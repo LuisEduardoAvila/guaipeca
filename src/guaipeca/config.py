@@ -348,20 +348,26 @@ class GuaipecaConfig:
 
         return config
 
-    def _validate_types(self) -> None:
-        """Validate that numeric and boolean config values have correct types.
+    def type_errors(self) -> list[str]:
+        """Collect every type error without raising, in check order.
 
-        Logs warnings for type mismatches and coerces where possible.
-        Raises ValueError for unfixable type errors.
+        Runs the same checks, in the same order, with the same messages as a
+        config load does; the first entry is exactly the ValueError that
+        ``from_yaml`` would raise. Dependent checks are skipped when their
+        input already failed (comparing a non-number would raise TypeError
+        instead of producing the next message), which mirrors what the
+        raise-on-first-error flow used to reach.
         """
+        errors: list[str] = []
+
         # Corpus weights must be numeric and non-negative
         for c in self.corpora:
             if isinstance(c.weight, bool) or not isinstance(c.weight, (int, float)):
-                raise ValueError(
+                errors.append(
                     f"Corpus '{c.name}' weight must be a number, got: {type(c.weight).__name__}"
                 )
-            if c.weight < 0:
-                raise ValueError(
+            elif c.weight < 0:
+                errors.append(
                     f"Corpus '{c.name}' weight must be >= 0, got: {c.weight}"
                 )
             if c.max_distance is not None and (
@@ -369,49 +375,59 @@ class GuaipecaConfig:
                 or not isinstance(c.max_distance, (int, float))
                 or c.max_distance < 0
             ):
-                raise ValueError(
+                errors.append(
                     f"corpora[{c.name}].max_distance must be null or a number >= 0 "
                     f"(1 - cosine similarity), got: {c.max_distance!r}"
                 )
 
         # Chunking config
-        if not isinstance(self.chunking.max_size, int) or isinstance(self.chunking.max_size, bool) or self.chunking.max_size < 1:
-            raise ValueError(f"chunking.max_size must be a positive integer, got: {self.chunking.max_size!r}")
-        if not isinstance(self.chunking.overlap, int) or isinstance(self.chunking.overlap, bool) or self.chunking.overlap < 0:
-            raise ValueError(f"chunking.overlap must be a non-negative integer, got: {self.chunking.overlap!r}")
-        if self.chunking.overlap >= self.chunking.max_size:
-            raise ValueError(
+        max_size_ok = (
+            isinstance(self.chunking.max_size, int)
+            and not isinstance(self.chunking.max_size, bool)
+            and self.chunking.max_size >= 1
+        )
+        if not max_size_ok:
+            errors.append(f"chunking.max_size must be a positive integer, got: {self.chunking.max_size!r}")
+        overlap_ok = (
+            isinstance(self.chunking.overlap, int)
+            and not isinstance(self.chunking.overlap, bool)
+            and self.chunking.overlap >= 0
+        )
+        if not overlap_ok:
+            errors.append(f"chunking.overlap must be a non-negative integer, got: {self.chunking.overlap!r}")
+        if max_size_ok and overlap_ok and self.chunking.overlap >= self.chunking.max_size:
+            errors.append(
                 f"chunking.overlap ({self.chunking.overlap}) must be less than "
                 f"chunking.max_size ({self.chunking.max_size})"
             )
 
         # Indexing config
         if not isinstance(self.indexing.max_file_size, int) or isinstance(self.indexing.max_file_size, bool) or self.indexing.max_file_size < 1:
-            raise ValueError(f"indexing.max_file_size must be a positive integer, got: {self.indexing.max_file_size!r}")
+            errors.append(f"indexing.max_file_size must be a positive integer, got: {self.indexing.max_file_size!r}")
 
         # Upload config
         if not isinstance(self.upload.max_file_size, int) or isinstance(self.upload.max_file_size, bool) or self.upload.max_file_size < 1:
-            raise ValueError(
+            errors.append(
                 f"upload.max_file_size must be a positive integer, "
                 f"got: {self.upload.max_file_size!r}"
             )
         if not isinstance(self.upload.auto_index, bool):
-            raise ValueError(f"upload.auto_index must be a boolean, got: {type(self.upload.auto_index).__name__}")
+            errors.append(f"upload.auto_index must be a boolean, got: {type(self.upload.auto_index).__name__}")
         if not isinstance(self.upload.allow, list) or not all(isinstance(a, str) for a in self.upload.allow):
-            raise ValueError(
+            errors.append(
                 f"upload.allow must be a list of strings, got: "
                 f"{self.upload.allow!r}"
             )
 
         # Embedding config
         if not isinstance(self.embedding.dimensions, int) or self.embedding.dimensions < 1:
-            raise ValueError(f"embedding.dimensions must be a positive integer, got: {self.embedding.dimensions!r}")
+            errors.append(f"embedding.dimensions must be a positive integer, got: {self.embedding.dimensions!r}")
 
         # Server config
         if not isinstance(self.server.port, int) or isinstance(self.server.port, bool) or self.server.port < 1 or self.server.port > 65535:
-            raise ValueError(f"server.port must be an integer 1-65535, got: {self.server.port!r}")
+            errors.append(f"server.port must be an integer 1-65535, got: {self.server.port!r}")
         if self.server.auth_token is not None and not isinstance(self.server.auth_token, str):
-            raise ValueError(f"server.auth_token must be a string or null, got: {type(self.server.auth_token).__name__}")
+            errors.append(f"server.auth_token must be a string or null, got: {type(self.server.auth_token).__name__}")
         # An explicitly configured but empty token is falsy, so the charset check
         # below is skipped AND _check_bearer's `if not auth_token: return True`
         # short-circuits before reading the header at all. Measured: with
@@ -419,8 +435,8 @@ class GuaipecaConfig:
         # Authorization header. That is worse than an open server, because a
         # configured token makes it look protected. Absent/null stays the way to
         # disable auth; an empty string is a typo, not a decision.
-        if self.server.auth_token is not None and not self.server.auth_token.strip():
-            raise ValueError(
+        if isinstance(self.server.auth_token, str) and not self.server.auth_token.strip():
+            errors.append(
                 "server.auth_token is empty (or whitespace only). A configured "
                 "token must have a value: an empty one would silently disable "
                 "authentication while appearing to enable it. Remove the "
@@ -438,45 +454,50 @@ class GuaipecaConfig:
         # Control characters are rejected for the same reason from the other
         # direction: they encode fine but cannot legally appear in an HTTP field
         # value, so the token could never be presented at all.
-        if self.server.auth_token:
+        if isinstance(self.server.auth_token, str) and self.server.auth_token:
             try:
                 self.server.auth_token.encode("latin-1")
             except UnicodeEncodeError:
-                raise ValueError(
+                errors.append(
                     "server.auth_token contains characters above U+00FF. Those "
                     "only authenticate with clients that send UTF-8 header "
                     "bytes; latin-1 clients would get a permanent silent 401. "
                     "Use printable ASCII."
-                ) from None
+                )
             if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in self.server.auth_token):
-                raise ValueError(
+                errors.append(
                     "server.auth_token contains control characters, which cannot "
                     "appear in an HTTP header value; such a token could never be "
                     "presented. Use printable ASCII."
                 )
-        if not isinstance(self.server.max_body_size, int) or isinstance(self.server.max_body_size, bool) or self.server.max_body_size < 1:
-            raise ValueError(f"server.max_body_size must be a positive integer, got: {self.server.max_body_size!r}")
+        max_body_ok = (
+            isinstance(self.server.max_body_size, int)
+            and not isinstance(self.server.max_body_size, bool)
+            and self.server.max_body_size >= 1
+        )
+        if not max_body_ok:
+            errors.append(f"server.max_body_size must be a positive integer, got: {self.server.max_body_size!r}")
         _MAX_BODY_HINT = 1_073_741_824  # 1 GB
-        if self.server.max_body_size > _MAX_BODY_HINT:
-            raise ValueError(
+        if max_body_ok and self.server.max_body_size > _MAX_BODY_HINT:
+            errors.append(
                 f"server.max_body_size ({self.server.max_body_size}) exceeds "
                 f"the recommended maximum of {_MAX_BODY_HINT} bytes (1 GB). "
                 f"This is unsafe on hosts with limited memory."
             )
-        if self.server.max_body_size > 100 * 1024 * 1024:  # > 100 MB
+        if max_body_ok and self.server.max_body_size > 100 * 1024 * 1024:  # > 100 MB
             logger.warning(
                 "server.max_body_size is %d bytes (%.1f MB); consider keeping it "
                 "below 100 MB to avoid memory pressure on resource-constrained hosts",
                 self.server.max_body_size, self.server.max_body_size / (1024 * 1024)
             )
         if self.server.transport == "sse":
-            raise ValueError(
+            errors.append(
                 "server.transport is 'sse', but the legacy SSE transport was removed in the "
                 "MCP SDK migration. Use 'http' instead: it serves POST /mcp for both protocol "
                 "eras. Valid values: 'stdio', 'http', 'both'."
             )
-        if self.server.transport not in ("stdio", "http", "both"):
-            raise ValueError(
+        elif self.server.transport not in ("stdio", "http", "both"):
+            errors.append(
                 f"server.transport must be one of 'stdio', 'http', 'both', got: "
                 f"{self.server.transport!r}"
             )
@@ -484,54 +505,66 @@ class GuaipecaConfig:
             not isinstance(self.server.allowed_origins, list)
             or not all(isinstance(o, str) for o in self.server.allowed_origins)
         ):
-            raise ValueError(
+            errors.append(
                 f"server.allowed_origins must be a list of strings or null, got: "
                 f"{self.server.allowed_origins!r}"
             )
 
         # Search config
         if not isinstance(self.search.hybrid, bool):
-            raise ValueError(f"search.hybrid must be a boolean, got: {type(self.search.hybrid).__name__}")
+            errors.append(f"search.hybrid must be a boolean, got: {type(self.search.hybrid).__name__}")
         if not isinstance(self.search.toc_rerank, bool):
-            raise ValueError(f"search.toc_rerank must be a boolean, got: {type(self.search.toc_rerank).__name__}")
+            errors.append(f"search.toc_rerank must be a boolean, got: {type(self.search.toc_rerank).__name__}")
         if not isinstance(self.search.toc_rerank_weight, (int, float)) or isinstance(self.search.toc_rerank_weight, bool) or self.search.toc_rerank_weight < 0:
-            raise ValueError(
+            errors.append(
                 f"search.toc_rerank_weight must be a non-negative number, got: {self.search.toc_rerank_weight!r}"
             )
         if not isinstance(self.search.fusion_alpha, (int, float)) or isinstance(self.search.fusion_alpha, bool) or not (0.0 <= self.search.fusion_alpha <= 1.0):
-            raise ValueError(
+            errors.append(
                 f"search.fusion_alpha must be a number in [0, 1], "
                 f"got: {self.search.fusion_alpha!r}"
             )
         if not isinstance(self.search.bm25_weight, (int, float)) or isinstance(self.search.bm25_weight, bool) or self.search.bm25_weight < 0:
-            raise ValueError(f"search.bm25_weight must be a non-negative number, got: {self.search.bm25_weight!r}")
+            errors.append(f"search.bm25_weight must be a non-negative number, got: {self.search.bm25_weight!r}")
         if not isinstance(self.search.dense_weight, (int, float)) or isinstance(self.search.dense_weight, bool) or self.search.dense_weight < 0:
-            raise ValueError(f"search.dense_weight must be a non-negative number, got: {self.search.dense_weight!r}")
+            errors.append(f"search.dense_weight must be a non-negative number, got: {self.search.dense_weight!r}")
         if not isinstance(self.search.rrf_k, int) or isinstance(self.search.rrf_k, bool) or self.search.rrf_k < 1:
-            raise ValueError(f"search.rrf_k must be a positive integer, got: {self.search.rrf_k!r}")
+            errors.append(f"search.rrf_k must be a positive integer, got: {self.search.rrf_k!r}")
         if not isinstance(self.search.max_chars, int) or isinstance(self.search.max_chars, bool) or self.search.max_chars < 1:
-            raise ValueError(f"search.max_chars must be a positive integer, got: {self.search.max_chars!r}")
+            errors.append(f"search.max_chars must be a positive integer, got: {self.search.max_chars!r}")
         if self.search.max_distance is not None and (
             isinstance(self.search.max_distance, bool)
             or not isinstance(self.search.max_distance, (int, float))
             or self.search.max_distance < 0
         ):
-            raise ValueError(
+            errors.append(
                 "search.max_distance must be null or a number >= 0 "
                 f"(1 - cosine similarity), got: {self.search.max_distance!r}"
             )
         if not isinstance(self.search.toc_rerank_weight, (int, float)) or isinstance(self.search.toc_rerank_weight, bool):
-            raise ValueError(
+            errors.append(
                 f"search.toc_rerank_weight must be a number, "
                 f"got: {self.search.toc_rerank_weight!r}"
             )
         if not isinstance(self.search.fusion_alpha, (int, float)) or isinstance(self.search.fusion_alpha, bool):
-            raise ValueError(
+            errors.append(
                 f"search.fusion_alpha must be a number in [0, 1], "
                 f"got: {self.search.fusion_alpha!r}"
             )
         if not isinstance(self.search.toc_rerank, bool):
-            raise ValueError(f"search.toc_rerank must be a boolean, got: {type(self.search.toc_rerank).__name__}")
+            errors.append(f"search.toc_rerank must be a boolean, got: {type(self.search.toc_rerank).__name__}")
+
+        return errors
+
+    def _validate_types(self) -> None:
+        """Validate that numeric and boolean config values have correct types.
+
+        Raises the first error collected by :meth:`type_errors`; a config
+        load still fails fast on the first problem it finds.
+        """
+        errors = self.type_errors()
+        if errors:
+            raise ValueError(errors[0])
 
     def get_corpus(self, name: str) -> CorpusConfig | None:
         """Find a corpus by name."""
