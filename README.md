@@ -410,10 +410,13 @@ guaipeca delete --corpus C <filename>  # Delete a file and re-index
 guaipeca uploads-status --corpus C [--json]  # Show upload manifest status
 guaipeca uploads-prune --corpus C [--apply] [--json]  # Prune stale manifest entries
 guaipeca serve [--transport both] [--port 8090]  # Start MCP server
+guaipeca config validate                        # Check the config as serve would
+guaipeca config get <section.key>               # Print one config value
+guaipeca config set <section.key> <value>       # Set one value, preserving comments and layout
 ```
 
-The CLI mirrors the MCP tools one-for-one (except `serve`, which is
-CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
+The CLI mirrors the MCP tools one-for-one (except `serve` and the `config`
+family, which are CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
 commands — `search`, `status`, `index`, `uploads-status`, and `uploads-prune`
@@ -429,6 +432,22 @@ the MCP `search` tool: `--return-mode`, `--max-chars`, `--section-mode`, and
 `--section-filter` (in addition to `--top-k`, `--corpora`, and `--hybrid`). A
 parity test (`tests/test_cli_mcp_parity.py`) fails if the two surfaces drift
 apart.
+
+The `config` family never starts the server: `config validate` reports every
+error `serve` would refuse to start with — the load-time type errors, then
+the bind-exposure and allowed-origin guards for socket transports — with the
+same messages `serve` prints, and exits 1 if any are present; warnings (such
+as a missing corpus path) are reported but do not change the exit code.
+`config get <section.key>` prints one value — `server.auth_token` prints as
+`(set, value hidden)` or `null`, never the secret. `config set
+<section.key> <value>` edits one value in place and preserves every byte it
+does not target (comments, line endings, layout); it uncomments the sample's
+`# auth_token:` example line when that is the target, and validates the result
+before writing, so a refused value leaves the file byte-identical.
+Block-valued keys (the `corpora` list, block lists such as
+`indexing.exclude_dirs`, mappings) are refused — edit those in the file
+directly. A `serve` refused for a config problem now points at `guaipeca
+config validate` for the full picture.
 
 ## Running as a systemd Service
 

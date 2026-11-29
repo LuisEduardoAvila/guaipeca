@@ -5,6 +5,24 @@ Notable changes to Guaipeca. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- **A `guaipeca config` command family for inspecting and editing the config
+  without starting the server.** `guaipeca config validate` runs exactly the
+  checks `serve` runs before opening a socket — the load-time type errors,
+  then the unauthenticated-public-bind and `allowed_origins` guards — with the
+  same messages, and exits 1 if any fail; warnings (missing corpus paths and
+  friends) are reported but do not change the exit code. `guaipeca config get
+  <section.key>` prints one config value; `server.auth_token` prints as
+  `(set, value hidden)` or `null`, never the secret. `guaipeca config set
+  <section.key> <value>` edits one value in place, preserving every byte it
+  does not touch (comments, line endings, layout), uncomments the sample's
+  `# auth_token:` example line when that is the target, and validates the
+  result before writing — a refused value leaves the file byte-identical.
+  Block-valued keys (the `corpora` list, block lists and mappings) are
+  refused; edit those in the file directly. A `serve` refused for a config
+  problem now points at `guaipeca config validate` for the full picture.
+
 ## [0.6.1] — 2026-11-23
 
 ### Changed
