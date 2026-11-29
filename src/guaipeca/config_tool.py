@@ -8,12 +8,22 @@ every byte the edit does not target.
 
 from __future__ import annotations
 
+import os
+import re
+import stat as stat_module
+import tempfile
+
+import yaml
+
 from .config import GuaipecaConfig
 
 # Sections ``config get`` / ``config set`` can address by dotted key. ``corpora``
 # is a list of nested blocks, not scalars, so it is excluded on purpose: there
 # is no single line to print or edit for it.
 CONFIG_SECTIONS = ("embedding", "chunking", "indexing", "server", "upload", "search")
+
+# A default config, used only to introspect which keys each section has.
+_SECTION_DEFAULTS = {name: getattr(GuaipecaConfig(), name) for name in CONFIG_SECTIONS}
 
 
 def render_value(value: object) -> str:
@@ -77,3 +87,230 @@ def collect_failures(config: GuaipecaConfig) -> list[str]:
             except ValueError as exc:
                 failures.append(str(exc))
     return failures
+
+
+# ---------------------------------------------------------------------------
+# config set: targeted line editing
+# ---------------------------------------------------------------------------
+
+
+def settable_key(dotted: str) -> tuple[str, str] | None:
+    """``(section, key)`` for a settable dotted key, else None.
+
+    Only the six flat sections are settable (``corpora`` is a list of blocks)
+    and only exactly two dotted parts are accepted, mirroring :func:`resolve_get`.
+    """
+    parts = dotted.split(".")
+    if len(parts) != 2 or not parts[1]:
+        return None
+    section, key = parts
+    if section not in CONFIG_SECTIONS or key.startswith("_"):
+        return None
+    if not hasattr(_SECTION_DEFAULTS[section], key):
+        return None
+    return section, key
+
+
+def _render_for_file(value: object) -> str:
+    """Render a value for writing into the config file.
+
+    Unquoted when the plain form round-trips through a YAML parse (the common
+    case, and what keeps the file readable); quoted via ``safe_dump`` when the
+    plain form would mean something else (``123`` for the string "123", ``a: b``,
+    the empty string, ...).
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        try:
+            if yaml.safe_load(value) == value:
+                return value
+        except yaml.YAMLError:
+            pass
+        return yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+    if isinstance(value, list):
+        return "[" + ", ".join(_render_for_file(item) for item in value) + "]"
+    raise ValueError(f"cannot render value of type {type(value).__name__} for config set")
+
+
+def _comment_start(text: str) -> int:
+    """Index of the ``#`` that starts a YAML comment in *text*, else -1.
+
+    A comment starts at a ``#`` at the start of the text or preceded by
+    whitespace, outside single/double quotes.
+    """
+    quote: str | None = None
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or text[i - 1] in " \t"):
+            return i
+    return -1
+
+
+def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
+    """Return *text* with ``section.key`` set to *value*, or raise ValueError.
+
+    Edits exactly one line - replaces an existing ``key:`` line, uncomments the
+    ``# key:`` example line, or inserts a new one - and preserves every other
+    byte: line endings, comments, spacing, encoding. Block-valued keys
+    (multi-line lists and mappings) are refused: replacing them is a multi-line
+    rewrite, and a one-line editor doing a multi-line rewrite is how configs
+    get damaged.
+    """
+    data = yaml.safe_load(text) or {}
+    current = data.get(section)
+    current_value = current.get(key) if isinstance(current, dict) else None
+
+    # Match on line bodies, keep the original endings: a CRLF file stays CRLF
+    # (including on the edited line) and a final line without a newline keeps
+    # that too.
+    lines = text.splitlines(keepends=True)
+    endings = [line[len(line.rstrip("\r\n")) :] for line in lines]
+    body = [line.rstrip("\r\n") for line in lines]
+    line_ending = "\r\n" if "\r\n" in endings else "\n"
+    rendered = _render_for_file(value)
+
+    def join() -> str:
+        return "".join(b + e for b, e in zip(body, endings))
+
+    section_re = re.compile(rf"^{re.escape(section)}[ \t]*:[ \t]*(#.*)?$")
+    section_idx = next(
+        (i for i, line in enumerate(body) if section_re.match(line)), None
+    )
+    if section_idx is None:
+        # Section absent: append it at the end. The file loaded (the caller
+        # checked), so appending a well-formed section cannot break it.
+        base = text if text.endswith("\n") else text + "\n"
+        return f"{base}\n{section}:{line_ending}  {key}: {rendered}{line_ending}"
+
+    # The section spans until the next top-level line (key or comment).
+    end = len(body)
+    for i in range(section_idx + 1, len(body)):
+        if body[i].strip() and body[i][:1] not in (" ", "\t"):
+            end = i
+            break
+
+    key_re = re.compile(rf"^([ \t]+){re.escape(key)}[ \t]*:(.*)$")
+    for i in range(section_idx + 1, end):
+        match = key_re.match(body[i])
+        if match is None:
+            continue
+        value_part = match.group(2)
+        cut = _comment_start(value_part)
+        value_only = value_part[:cut] if cut != -1 else value_part
+        if isinstance(current_value, (list, dict)) and not value_only.strip():
+            # The value continues on the following lines; this editor touches
+            # one line at a time. A trailing comment on the key line does not
+            # count as a value.
+            raise ValueError(f"{section}.{key} holds a block value; edit the file directly")
+        indent = match.group(1)
+        comment = f"  {value_part[cut:]}" if cut != -1 else ""
+        body[i] = f"{indent}{key}: {rendered}{comment}"
+        return join()
+
+    # No active line: the commented example line, if the file has one.
+    commented_re = re.compile(rf"^([ \t]*)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
+    for i in range(section_idx + 1, end):
+        match = commented_re.match(body[i])
+        if match is None:
+            continue
+        indent = match.group(1)
+        rest = match.group(2)
+        cut = _comment_start(rest)
+        comment = f"  {rest[cut:]}" if cut != -1 else ""
+        body[i] = f"{indent}{key}: {rendered}{comment}"
+        return join()
+
+    # Neither: insert. Indent like the section's existing keys; place after the
+    # section's last non-blank line so the new key reads as the section's last.
+    indent = "  "
+    for i in range(section_idx + 1, end):
+        stripped = body[i].lstrip(" \t")
+        if stripped and not stripped.startswith("#") and body[i][:1] in (" ", "\t"):
+            indent = body[i][: len(body[i]) - len(stripped)]
+            break
+    pos = section_idx + 1
+    for i in range(end - 1, section_idx, -1):
+        if body[i].strip():
+            pos = i + 1
+            break
+    body.insert(pos, f"{indent}{key}: {rendered}")
+    endings.insert(pos, endings[pos - 1] if pos > 0 else line_ending)
+    return join()
+
+
+def read_config_for_edit(path: str) -> tuple[str, str]:
+    """Read a config for editing, returning ``(text, encoding)``.
+
+    The file must load first - ``from_yaml`` is the authority on what a config
+    file is - so an unloadable file is refused with its own error before any
+    edit is even considered. The encoding is detected the same way the loader
+    detects it, so a cp1252 file stays cp1252 and a BOM'd file keeps its BOM.
+    """
+    GuaipecaConfig.from_yaml(path)
+    with open(path, "rb") as f:
+        raw = f.read()
+    # Detect the encoding to WRITE back with, not just to read with: the
+    # loader decodes a BOM-less UTF-8 file fine as "utf-8-sig" (there is no BOM
+    # to strip), but writing it that way would inject a BOM the file never had.
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig"), "utf-8-sig"
+    for encoding in ("utf-8", "cp1252"):
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"Cannot decode config file {path}")  # unreachable: from_yaml loaded it
+
+
+def write_config_value(
+    path: str, section: str, key: str, value: object
+) -> str:
+    """Set ``section.key`` to *value* in the file at *path*.
+
+    Returns the rendered value for the caller's confirmation line. The edit is
+    validated by loading the result from a temp file in the same directory
+    before ``os.replace`` swaps it in: a refused value leaves the original
+    file byte-identical. Raises ValueError (with the user-facing message) on
+    every refusal; the file is untouched whenever this raises.
+    """
+    text, encoding = read_config_for_edit(path)
+    new_text = set_value_in_text(text, section, key, value)
+    mode = stat_module.S_IMODE(os.stat(path).st_mode)
+    directory = os.path.dirname(os.path.abspath(path))
+    tmp = tempfile.NamedTemporaryFile(
+        "w", encoding=encoding, dir=directory, prefix=".guaipeca-set-", delete=False
+    )
+    name = tmp.name
+    try:
+        try:
+            tmp.write(new_text)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                f"value does not fit the file's {encoding} encoding: {exc}"
+            ) from None
+        finally:
+            tmp.close()
+        os.chmod(name, mode)
+        try:
+            GuaipecaConfig.from_yaml(name)
+        except yaml.YAMLError as exc:
+            # A structurally damaged file (a one-line edit cannot be expected
+            # to produce one, but refuse rather than traceback if it does).
+            raise ValueError(f"the edit produces invalid YAML: {exc}") from None
+        os.replace(name, path)
+    except BaseException:
+        if os.path.exists(name):
+            os.unlink(name)
+        raise
+    return _render_for_file(value)

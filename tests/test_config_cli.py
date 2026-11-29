@@ -355,3 +355,233 @@ def test_config_get_list_value_renders_items(tmp_path):
     result = _run_cli("--config", str(cfg), "config", "get", "upload.allow")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "[docs]"
+
+
+# ---------------------------------------------------------------------------
+# config set
+# ---------------------------------------------------------------------------
+
+# Mirrors the bundled sample's shape: comments, inline trailing comments, a
+# block list, a flow list, and the commented auth_token example line. Every
+# byte except the edited line must survive a set.
+SET_FIXTURE = (
+    "# Guaipeca - Lightweight Configurable RAG MCP Server\n"
+    "# \n"
+    "\n"
+    "corpora:\n"
+    "  # One corpus to start with: change `path` to a folder that exists\n"
+    "  - name: docs\n"
+    "    path: /path/to/your/docs\n"
+    "    extensions: [.md, .txt]\n"
+    "\n"
+    "# Chunking configuration\n"
+    "chunking:\n"
+    "  max_size: 2000                 # max chunk size in characters\n"
+    "  overlap: 200                    # overlap between consecutive chunks\n"
+    "\n"
+    "# Indexing configuration\n"
+    "indexing:\n"
+    "  data_dir: ~/.guaipeca/data     # where FAISS indexes are stored\n"
+    "  exclude_dirs:                  # directories to skip\n"
+    "    - node_modules\n"
+    "    - .git\n"
+    "\n"
+    "# MCP Server configuration\n"
+    "server:\n"
+    "  transport: both                # stdio | http | both\n"
+    "  port: 8090                     # HTTP port (if http or both)\n"
+    "  host: 127.0.0.1                # HTTP bind address\n"
+    "  # auth_token: <your-secret-token>  # Optional: set to require Bearer token auth on HTTP\n"
+    "\n"
+    "# Upload configuration\n"
+    "upload:\n"
+    "  allow: []                        # list of corpus names that accept uploads\n"
+    "  allowed_extensions:              # file extensions permitted for upload\n"
+    "    - .md\n"
+    "    - .txt\n"
+    "  auto_index: true                 # index the corpus automatically after upload\n"
+    "\n"
+    "# Search configuration\n"
+    "search:\n"
+    "  hybrid: true                     # Enable BM25 + FAISS search\n"
+    "  rrf_k: 60                        # RRF constant\n"
+    "  fusion_alpha: 0.3                 # Score-vs-rank blend\n"
+)
+
+
+def _set(cfg: Path, key: str, value: str) -> subprocess.CompletedProcess:
+    return _run_cli("--config", str(cfg), "config", "set", key, value)
+
+
+def _changed_lines(before: bytes, after: bytes) -> list[tuple[str, str]]:
+    b = before.decode("utf-8").splitlines(keepends=True)
+    a = after.decode("utf-8").splitlines(keepends=True)
+    assert len(b) == len(a), (len(b), len(a))
+    return [(x, y) for x, y in zip(b, a) if x != y]
+
+
+def test_config_set_preserves_every_unchanged_byte(tmp_path):
+    """Only the target line changes; comments, spacing and layout survive,
+    including the inline trailing comment on the edited line."""
+    cfg = _write_config(tmp_path, SET_FIXTURE)
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Wrote {cfg}: server.port = 9090"
+
+    after = cfg.read_bytes()
+    changed = _changed_lines(before, after)
+    assert len(changed) == 1, changed
+    old, new = changed[0]
+    assert old == "  port: 8090                     # HTTP port (if http or both)\n"
+    assert new == "  port: 9090  # HTTP port (if http or both)\n"
+
+    import yaml as _yaml
+
+    assert _yaml.safe_load(after.decode("utf-8"))["server"]["port"] == 9090
+
+
+def test_config_set_absent_key_inserted_in_right_section(tmp_path):
+    """An absent key is inserted inside its section, not appended to the file."""
+    fixture = SET_FIXTURE.replace(
+        "  host: 127.0.0.1                # HTTP bind address\n", ""
+    )
+    cfg = _write_config(tmp_path, fixture)
+    result = _set(cfg, "server.host", "10.0.0.5")
+    assert result.returncode == 0, result.stderr
+
+    before = fixture.splitlines(keepends=True)
+    after = cfg.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert len(after) == len(before) + 1
+    # Inserted after the section's last non-blank line (the commented
+    # auth_token example), still before the upload section.
+    insert_at = next(
+        i for i, line in enumerate(before) if line.startswith("  # auth_token:")
+    ) + 1
+    assert after[insert_at] == "  host: 10.0.0.5\n"
+    assert after[:insert_at] == before[:insert_at]
+    assert after[insert_at + 1 :] == before[insert_at:]
+
+
+def test_config_set_uncomments_example_line(tmp_path):
+    """The commented auth_token example becomes the live line, keeping its
+    trailing comment; the secret never appears on stdout."""
+    cfg = _write_config(tmp_path, SET_FIXTURE)
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.auth_token", "my-secret-token-123")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"Wrote {cfg}: server.auth_token = (value hidden)"
+    assert "my-secret-token-123" not in result.stdout
+
+    changed = _changed_lines(before, cfg.read_bytes())
+    assert len(changed) == 1, changed
+    old, new = changed[0]
+    assert old == (
+        "  # auth_token: <your-secret-token>  "
+        "# Optional: set to require Bearer token auth on HTTP\n"
+    )
+    assert new == (
+        "  auth_token: my-secret-token-123  "
+        "# Optional: set to require Bearer token auth on HTTP\n"
+    )
+
+    import yaml as _yaml
+
+    assert (
+        _yaml.safe_load(cfg.read_text(encoding="utf-8"))["server"]["auth_token"]
+        == "my-secret-token-123"
+    )
+
+
+def test_config_set_invalid_value_leaves_file_byte_identical(tmp_path):
+    """A value that fails validation is refused: exit 1, file untouched, no
+    temp file left behind."""
+    cfg = _write_config(tmp_path, SET_FIXTURE)
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "not-a-number")
+    assert result.returncode == 1, result.stderr
+    assert (
+        "Error: server.port must be an integer 1-65535, got: 'not-a-number'"
+        in result.stderr
+    )
+    assert cfg.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["guaipeca.yaml"]
+
+    # A value the file structure rejects (scalar for a mapping key) is refused
+    # the same way.
+    result = _set(cfg, "upload.replace", "true")
+    assert result.returncode == 1, result.stderr
+    assert "upload.replace must be a mapping" in result.stderr
+    assert cfg.read_bytes() == before
+
+
+def test_config_set_refuses_block_values_and_mappings(tmp_path):
+    """Block-valued keys and mapping values are refused before any write."""
+    cfg = _write_config(tmp_path, SET_FIXTURE)
+    before = cfg.read_bytes()
+
+    result = _set(cfg, "indexing.exclude_dirs", "node_modules")
+    assert result.returncode == 1, result.stderr
+    assert (
+        "Error: indexing.exclude_dirs holds a block value; edit the file directly"
+        in result.stderr
+    )
+    assert cfg.read_bytes() == before
+
+    result = _set(cfg, "corpora", "docs")
+    assert result.returncode == 1, result.stderr
+    assert "Error: corpora holds a block value; edit the file directly" in result.stderr
+
+    result = _set(cfg, "upload.replace", "{docs: true}")
+    assert result.returncode == 1, result.stderr
+    assert (
+        "Error: config set supports scalars and lists, not mappings" in result.stderr
+    )
+    assert cfg.read_bytes() == before
+
+    result = _set(cfg, "server.bogus", "x")
+    assert result.returncode == 1, result.stderr
+    assert "Error: Unknown config key: server.bogus" in result.stderr
+    assert cfg.read_bytes() == before
+
+
+def test_config_set_inline_list_value(tmp_path):
+    """Inline list values are written in place, comment preserved."""
+    cfg = _write_config(tmp_path, SET_FIXTURE)
+    before = cfg.read_bytes()
+    result = _set(cfg, "upload.allow", "[docs]")
+    assert result.returncode == 0, result.stderr
+    changed = _changed_lines(before, cfg.read_bytes())
+    assert len(changed) == 1, changed
+    old, new = changed[0]
+    assert old == (
+        "  allow: []                        # list of corpus names that accept uploads\n"
+    )
+    assert new == "  allow: [docs]  # list of corpus names that accept uploads\n"
+
+    import yaml as _yaml
+
+    assert _yaml.safe_load(cfg.read_text(encoding="utf-8"))["upload"]["allow"] == [
+        "docs"
+    ]
+
+
+def test_config_set_missing_section_appended(tmp_path):
+    """A file without the section gets the section appended at the end."""
+    fixture = SET_FIXTURE.split("# Search configuration\n")[0]
+    cfg = _write_config(tmp_path, fixture)
+    result = _set(cfg, "search.rrf_k", "60")
+    assert result.returncode == 0, result.stderr
+
+    after = cfg.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert after[-3:] == ["\n", "search:\n", "  rrf_k: 60\n"]
+    assert after[:-3] == fixture.splitlines(keepends=True)
+
+
+def test_config_set_preserves_crlf_line_endings(tmp_path):
+    """A CRLF file stays CRLF, including on the edited line."""
+    fixture = "server:\r\n  transport: http\r\n  port: 8090\r\n"
+    cfg = _write_config(tmp_path, fixture)
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_bytes() == b"server:\r\n  transport: http\r\n  port: 9090\r\n"

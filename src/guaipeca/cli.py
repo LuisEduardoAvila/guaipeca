@@ -7,6 +7,7 @@ Commands:
   guaipeca serve [--transport stdio|http|both] [--port N]
   guaipeca config validate             Check the config as serve would
   guaipeca config get <section.key>    Print one config value
+  guaipeca config set <section.key> <value>  Set one value, preserving layout
   guaipeca get-chunk <chunk_id>        Retrieve full chunk text
   guaipeca get-document --corpus C --path P   Retrieve full document text
   guaipeca list-documents [corpus]     List indexed documents
@@ -31,6 +32,8 @@ import logging
 import os
 import sys
 from pathlib import Path
+
+import yaml
 
 from . import __version__
 from .config import GuaipecaConfig
@@ -550,6 +553,42 @@ def cmd_config_get(args):
         print(render_value(value))
 
 
+def cmd_config_set(args):
+    """Set one config value in place, preserving every other byte.
+
+    The value is parsed as YAML (scalars and inline lists; mappings are
+    refused), written through a one-line editor, and validated by loading the
+    result before it replaces the original - a refused value leaves the file
+    byte-identical.
+    """
+    from .config_tool import settable_key, write_config_value
+
+    if args.key == "corpora":
+        print("Error: corpora holds a block value; edit the file directly", file=sys.stderr)
+        sys.exit(1)
+    resolved = settable_key(args.key)
+    if resolved is None:
+        print(f"Error: Unknown config key: {args.key}", file=sys.stderr)
+        sys.exit(1)
+    section, key = resolved
+    try:
+        value = yaml.safe_load(args.value)
+    except yaml.YAMLError as exc:
+        print(f"Error: cannot parse value as YAML: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if isinstance(value, dict):
+        print("Error: config set supports scalars and lists, not mappings", file=sys.stderr)
+        sys.exit(1)
+    path = _find_config(args.config)
+    try:
+        rendered = write_config_value(path, section, key, value)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    shown = "(value hidden)" if args.key == "server.auth_token" else rendered
+    print(f"Wrote {path}: {args.key} = {shown}")
+
+
 def cmd_get_chunk(args):
     """Retrieve the full text of a chunk by chunk_id (mirrors MCP get_chunk)."""
     config = _load_config(args.config)
@@ -858,6 +897,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_config_get = config_sub.add_parser("get", help="Print one config value")
     p_config_get.add_argument("key", help="Dotted key, e.g. server.host")
     p_config_get.set_defaults(func=cmd_config_get)
+
+    p_config_set = config_sub.add_parser(
+        "set", help="Set one config value, preserving comments and layout"
+    )
+    p_config_set.add_argument("key", help="Dotted key, e.g. server.port")
+    p_config_set.add_argument("value", help="New value: a YAML scalar or inline list")
+    p_config_set.set_defaults(func=cmd_config_set)
 
     # get-chunk
     p_get_chunk = subparsers.add_parser("get-chunk", help="Retrieve full chunk text by chunk ID")
