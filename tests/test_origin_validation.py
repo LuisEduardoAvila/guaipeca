@@ -3,7 +3,9 @@
 The only surviving tests after the Phase 4 migration are the unit tests for
 ``_origin_allowed`` — the e2e harness (``MockMCPServer``, ``_start_server``)
 drove ``GuaipecaMCPServer.run_http()``, the hand-rolled transport removed in
-Phase 4.  The e2e assertions live in ``tests/test_mcp_sdk_http.py``.
+Phase 4.  The e2e coverage lives in ``tests/test_mcp_sdk_http.py`` (origin
+policy, auth) and ``tests/test_cors_preflight.py`` (preflight and origin
+rejection); this module keeps the unit tests for ``_origin_allowed``.
 """
 
 from __future__ import annotations
