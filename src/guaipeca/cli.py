@@ -5,6 +5,8 @@ Commands:
   guaipeca search "query" [--top-k N] [--corpora name1,name2]
   guaipeca status                      Show index stats
   guaipeca serve [--transport stdio|http|both] [--port N]
+  guaipeca config validate             Check the config as serve would
+  guaipeca config get <section.key>    Print one config value
   guaipeca get-chunk <chunk_id>        Retrieve full chunk text
   guaipeca get-document --corpus C --path P   Retrieve full document text
   guaipeca list-documents [corpus]     List indexed documents
@@ -32,6 +34,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import GuaipecaConfig
+from .config_tool import collect_failures, render_value, resolve_get
 
 DEFAULT_CONFIG_PATHS = [
     "~/.guaipeca/guaipeca.yaml",
@@ -493,10 +496,58 @@ def cmd_serve(args):
             _allowed_origin_patterns(config.server.allowed_origins)
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
+            # This handler covers both pre-construction guards; validate runs
+            # them both (plus the type checks), so point there for the whole
+            # picture instead of one more line of stderr to read.
+            print(
+                "Run 'guaipeca config validate' to see every config problem at once.",
+                file=sys.stderr,
+            )
             sys.exit(1)
 
     server = GuaipecaMCPServer(config)
     server.run(transport=transport, host=host, port=port)
+
+
+def cmd_config_validate(args):
+    """Report every config error ``serve`` would trip on, without starting it.
+
+    Deliberately does not use ``_load_config``: the sample-config warning is
+    about index/serve runs, and a validator whose verdict depends on whether it
+    fell through to the bundled sample is confusing. The checks are the ones
+    serve runs: the load-time type errors, then the bind-exposure and
+    allowed-origin guards for socket transports. Warnings (missing corpus
+    paths and friends) are reported but do not fail the run.
+    """
+    path = _find_config(args.config)
+    try:
+        config = GuaipecaConfig.from_yaml(path)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    failures = collect_failures(config)
+    for msg in failures:
+        print(f"Error: {msg}", file=sys.stderr)
+    for warning in config.validate():
+        print(f"Warning: {warning}", file=sys.stderr)
+    sys.exit(1 if failures else 0)
+
+
+def cmd_config_get(args):
+    """Print one config value; the auth token is never printed.
+
+    Uses ``_load_config`` like every other command, so the GUAIPECA_AUTH_TOKEN
+    environment override is reflected (as hidden) and the usual warnings show.
+    """
+    config = _load_config(args.config)
+    value, error = resolve_get(config, args.key)
+    if error is not None:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    if args.key == "server.auth_token":
+        print("(set, value hidden)" if value is not None else "null")
+    else:
+        print(render_value(value))
 
 
 def cmd_get_chunk(args):
@@ -793,6 +844,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--transport", choices=["stdio", "http", "both"], help="Transport type")
     p_serve.add_argument("--port", type=int, help="HTTP port")
     p_serve.set_defaults(func=cmd_serve)
+
+    # config
+    p_config = subparsers.add_parser("config", help="Inspect or edit the config file")
+    config_sub = p_config.add_subparsers(dest="config_command", help="Config subcommand")
+    config_sub.required = True
+
+    p_config_validate = config_sub.add_parser(
+        "validate", help="Report every config error serve would trip on"
+    )
+    p_config_validate.set_defaults(func=cmd_config_validate)
+
+    p_config_get = config_sub.add_parser("get", help="Print one config value")
+    p_config_get.add_argument("key", help="Dotted key, e.g. server.host")
+    p_config_get.set_defaults(func=cmd_config_get)
 
     # get-chunk
     p_get_chunk = subparsers.add_parser("get-chunk", help="Retrieve full chunk text by chunk ID")
