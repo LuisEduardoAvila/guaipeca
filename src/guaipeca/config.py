@@ -241,8 +241,14 @@ class GuaipecaConfig:
     config_path: str | None = None
 
     @classmethod
-    def from_yaml(cls, path: str) -> GuaipecaConfig:
-        """Load config from a YAML file."""
+    def from_yaml(cls, path: str, *, strict: bool = True) -> GuaipecaConfig:
+        """Load config from a YAML file.
+
+        ``strict=False`` skips the type-validation raise so ``config
+        validate`` can report every type error instead of only the first.
+        Every other caller keeps the default, and therefore the first-error
+        behaviour ``serve`` relies on.
+        """
         path = os.path.expanduser(path)
         text = _read_config_text(path)
         data = yaml.safe_load(text)
@@ -343,8 +349,11 @@ class GuaipecaConfig:
             config_path=path,
         )
 
-        # P2-6: Validate config value types
-        config._validate_types()
+        # P2-6: Validate config value types. A non-strict load leaves the
+        # errors for the caller to collect: ``config validate`` prints them
+        # all, which is the whole point of the command. Serve keeps strict.
+        if strict:
+            config._validate_types()
 
         return config
 
@@ -541,18 +550,11 @@ class GuaipecaConfig:
                 "search.max_distance must be null or a number >= 0 "
                 f"(1 - cosine similarity), got: {self.search.max_distance!r}"
             )
-        if not isinstance(self.search.toc_rerank_weight, (int, float)) or isinstance(self.search.toc_rerank_weight, bool):
-            errors.append(
-                f"search.toc_rerank_weight must be a number, "
-                f"got: {self.search.toc_rerank_weight!r}"
-            )
-        if not isinstance(self.search.fusion_alpha, (int, float)) or isinstance(self.search.fusion_alpha, bool):
-            errors.append(
-                f"search.fusion_alpha must be a number in [0, 1], "
-                f"got: {self.search.fusion_alpha!r}"
-            )
-        if not isinstance(self.search.toc_rerank, bool):
-            errors.append(f"search.toc_rerank must be a boolean, got: {type(self.search.toc_rerank).__name__}")
+        # The three checks that used to sit here (toc_rerank_weight is a
+        # number, fusion_alpha is a number, toc_rerank is a bool) repeated the
+        # stronger checks above with weaker conditions. Raise-on-first made
+        # them unreachable; a collector would print a second message for the
+        # same bad value, so they are gone.
 
         return errors
 

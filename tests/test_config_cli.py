@@ -223,6 +223,55 @@ def test_config_validate_type_error_is_caught_and_reported(tmp_path):
     )
 
 
+def test_config_validate_reports_every_type_error_at_once(tmp_path):
+    """Three independent bad values produce three Error lines in one run.
+
+    A strict load raises on the first and would hide the rest; validate loads
+    non-strictly so the report is complete, in the loader's check order.
+    """
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {docs}\n"
+        "    weight: heavy\n"
+        "chunking:\n"
+        "  max_size: big\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "  port: not-a-port\n",
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("Error: ") == 3, result.stderr
+    lines = [line for line in result.stderr.splitlines() if line.startswith("Error: ")]
+    assert lines[0].startswith("Error: Corpus 'docs' weight must be a number")
+    assert lines[1].startswith("Error: chunking.max_size must be a positive integer")
+    assert lines[2].startswith("Error: server.port must be an integer 1-65535")
+
+
+def test_config_validate_reports_one_message_per_problem(tmp_path):
+    """A non-numeric value is one problem, not two: the collector must not
+    repeat the message a weaker duplicate check used to add."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {docs}\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "search:\n"
+        "  fusion_alpha: not-a-number\n",
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("search.fusion_alpha") == 1, result.stderr
+
+
 def test_config_validate_missing_config_file_exits_one(tmp_path):
     result = _run_cli("--config", str(tmp_path / "nope.yaml"), "config", "validate")
     assert result.returncode == 1, result.stderr
@@ -255,6 +304,32 @@ def test_config_validate_public_bind_without_token_matches_serve(tmp_path):
         "\nRun 'guaipeca config validate'", 1
     )[0]
     assert serve_block == _error_block(validate.stderr)
+
+
+def test_serve_config_type_error_is_clean_and_names_validate(tmp_path):
+    """A bad value used to traceback out of serve; now it is one Error block
+    that names the command which reports the rest."""
+    cfg = _write_config(
+        tmp_path,
+        "chunking:\n"
+        "  max_size: not-a-number\n"
+        "server:\n"
+        "  transport: stdio\n",
+    )
+    result = _run_cli("--config", str(cfg), "serve", "--transport", "stdio")
+    assert result.returncode == 1, result.stderr
+    assert "Error: chunking.max_size must be a positive integer" in result.stderr
+    assert "guaipeca config validate" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_serve_yaml_syntax_error_is_clean_and_names_validate(tmp_path):
+    cfg = _write_config(tmp_path, "server: [unclosed\n")
+    result = _run_cli("--config", str(cfg), "serve", "--transport", "stdio")
+    assert result.returncode == 1, result.stderr
+    assert "Error: invalid YAML in" in result.stderr
+    assert "guaipeca config validate" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_config_validate_reports_all_guard_failures_at_once(tmp_path):
@@ -434,7 +509,9 @@ def test_config_set_preserves_every_unchanged_byte(tmp_path):
     assert len(changed) == 1, changed
     old, new = changed[0]
     assert old == "  port: 8090                     # HTTP port (if http or both)\n"
-    assert new == "  port: 9090  # HTTP port (if http or both)\n"
+    # Same-width value: every byte except the value itself is unchanged, so
+    # the comment stays in its column.
+    assert new == old.replace("8090", "9090")
 
     import yaml as _yaml
 
@@ -557,7 +634,10 @@ def test_config_set_inline_list_value(tmp_path):
     assert old == (
         "  allow: []                        # list of corpus names that accept uploads\n"
     )
-    assert new == "  allow: [docs]  # list of corpus names that accept uploads\n"
+    # The value grew from "[]" to "[docs]", so the comment cannot keep its
+    # column unless the gap shrinks: it stays anchored at the same index.
+    assert new.startswith("  allow: [docs]")
+    assert new.index("#") == old.index("#"), (old, new)
 
     import yaml as _yaml
 

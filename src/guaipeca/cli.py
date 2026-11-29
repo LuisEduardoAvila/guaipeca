@@ -473,7 +473,33 @@ def cmd_status(args):
 
 def cmd_serve(args):
     """Start MCP server."""
-    config = _load_config(args.config)
+    # A bad config is the most common reason serve refuses to start, and the
+    # traceback it used to print read as a crash. Report it like the guards
+    # below and name the command that checks the whole file. Only the
+    # config-load boundary is caught, so real bugs still traceback.
+    try:
+        config = _load_config(args.config)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print(
+            "Run 'guaipeca config validate' to see every config problem at once.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except yaml.YAMLError as exc:
+        print(f"Error: invalid YAML in {args.config or 'config file'}: {exc}", file=sys.stderr)
+        print(
+            "Run 'guaipeca config validate' to see every config problem at once.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except KeyError as exc:
+        print(f"Error: corpora entry is missing the required key {exc}", file=sys.stderr)
+        print(
+            "Run 'guaipeca config validate' to see every config problem at once.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     # CLI overrides config
     transport = args.transport or config.server.transport
@@ -524,7 +550,9 @@ def cmd_config_validate(args):
     """
     path = _find_config(args.config)
     try:
-        config = GuaipecaConfig.from_yaml(path)
+        # strict=False: a strict load stops at the first bad value, which is
+        # right for serve but hides every later problem from a checker.
+        config = GuaipecaConfig.from_yaml(path, strict=False)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)

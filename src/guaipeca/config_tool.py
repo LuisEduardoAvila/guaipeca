@@ -155,6 +155,28 @@ def _comment_start(text: str) -> int:
     return -1
 
 
+def _rebuild_assignment(indent: str, key: str, tail: str, rendered: str) -> str:
+    """Rebuild one ``key:`` line, replacing only the old value.
+
+    *tail* is everything after the colon on the original line: the spacing
+    before the value, the value itself, the gap, and any trailing comment.
+    The spacing and the comment keep their columns when the rendered value is
+    no wider than the old value plus its gap; only a wider value pushes the
+    comment right, which no editor can avoid.
+    """
+    cut = _comment_start(tail)
+    value_part = tail[:cut] if cut != -1 else tail
+    lead_len = len(value_part) - len(value_part.lstrip(" \t"))
+    lead = value_part[:lead_len] or " "
+    old = value_part[lead_len:]
+    gap = old[len(old.rstrip(" \t")) :] or " "
+    if cut == -1:
+        return f"{indent}{key}:{lead}{rendered}{gap if old != old.rstrip(' \t') else ''}"
+    width = len(old.rstrip(" \t")) + len(gap)
+    pad = " " * max(1, width - len(rendered))
+    return f"{indent}{key}:{lead}{rendered}{pad}{tail[cut:]}"
+
+
 def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     """Return *text* with ``section.key`` set to *value*, or raise ValueError.
 
@@ -212,8 +234,7 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
             # count as a value.
             raise ValueError(f"{section}.{key} holds a block value; edit the file directly")
         indent = match.group(1)
-        comment = f"  {value_part[cut:]}" if cut != -1 else ""
-        body[i] = f"{indent}{key}: {rendered}{comment}"
+        body[i] = _rebuild_assignment(indent, key, value_part, rendered)
         return join()
 
     # No active line: the commented example line, if the file has one.
@@ -223,10 +244,7 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         if match is None:
             continue
         indent = match.group(1)
-        rest = match.group(2)
-        cut = _comment_start(rest)
-        comment = f"  {rest[cut:]}" if cut != -1 else ""
-        body[i] = f"{indent}{key}: {rendered}{comment}"
+        body[i] = _rebuild_assignment(indent, key, match.group(2), rendered)
         return join()
 
     # Neither: insert. Indent like the section's existing keys; place after the
