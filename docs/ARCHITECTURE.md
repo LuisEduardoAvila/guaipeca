@@ -410,7 +410,7 @@ The existing codebase supports container deployment without modifications:
 - `--transport http` selects HTTP-only mode
 - `GET /health` endpoint already exists for health checks
 
-See `docs/containerization-design.md` for the full design document and `docs/container-deployment.md` for deployment instructions.
+See the Container Architecture section above for an overview of the containerization design, and [container-deployment.md](container-deployment.md) for deployment instructions.
 
 ## ToC-Aware Features
 
