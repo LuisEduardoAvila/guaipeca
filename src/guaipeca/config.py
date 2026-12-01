@@ -260,6 +260,15 @@ class GuaipecaConfig:
     upload: UploadConfig = field(default_factory=UploadConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     config_path: str | None = None
+    # Structural problems collected on a non-strict load (from_yaml with
+    # strict=False): they happen before the dataclasses can be built, so
+    # type_errors cannot see them - a corpora that is not a list of mappings,
+    # a corpus entry missing 'name' or 'path', a malformed upload section.
+    # A strict load raises on the first of them instead, so it never
+    # populates this list.
+    structural_errors: list[str] = field(
+        default_factory=list, repr=False, compare=False
+    )
 
     @classmethod
     def from_yaml(cls, path: str, *, strict: bool = True) -> GuaipecaConfig:
@@ -267,8 +276,12 @@ class GuaipecaConfig:
 
         ``strict=False`` skips the type-validation raise so ``config
         validate`` can report every type error instead of only the first.
-        Every other caller keeps the default, and therefore the first-error
-        behaviour ``serve`` relies on.
+        It also collects the structural problems a strict load raises on
+        (corpora shape, a corpus entry missing ``'name'`` or ``'path'``, a
+        malformed upload section) into ``structural_errors`` instead of
+        stopping at the first, so validate reports those in the same run as
+        the type errors. Every other caller keeps the default, and therefore
+        the first-error behaviour ``serve`` relies on.
         """
         path = os.path.expanduser(path)
         text = _read_config_text(path)
@@ -287,29 +300,52 @@ class GuaipecaConfig:
                     "Unknown top-level config key %r; ignoring it.", key
                 )
 
+        # Structural problems a non-strict load collects instead of raising
+        # on; a strict load raises on the first one, as before.
+        structural_errors: list[str] = []
+
+        def structural(message: str) -> None:
+            if strict:
+                raise ValueError(message)
+            structural_errors.append(message)
+
         # Parse corpora. The shape is checked before iterating: a string
         # iterates character by character and a mapping over its keys, so
         # without this a scalar or mapping corpora would crash the loop with
         # an AttributeError instead of a load error every caller handles.
         raw_corpora = data.get("corpora", [])
         if not isinstance(raw_corpora, list):
-            raise ValueError(
+            structural(
                 f"corpora must be a list of corpus mappings, got: {raw_corpora!r}"
             )
+            raw_corpora = []
         corpora = []
         for c in raw_corpora:
             if not isinstance(c, dict):
-                raise ValueError(
+                structural(
                     f"corpora entry must be a mapping with 'name' and 'path' "
                     f"keys, got: {c!r}"
                 )
-            corpora.append(_build(
-                CorpusConfig,
-                c,
-                section=f"corpora[{c.get('name')!r}]",
-                name=c["name"],
-                path=c["path"],
-            ))
+                continue
+            # A strict load reaches c["name"] / c["path"] and raises KeyError
+            # on the first missing one; a non-strict load reports it and skips
+            # the entry, so the rest of the file still loads.
+            for required in ("name", "path"):
+                if required not in c:
+                    if strict:
+                        raise KeyError(required)
+                    structural_errors.append(
+                        f"corpora entry is missing the required key '{required}'"
+                    )
+                    break
+            else:
+                corpora.append(_build(
+                    CorpusConfig,
+                    c,
+                    section=f"corpora[{c.get('name')!r}]",
+                    name=c["name"],
+                    path=c["path"],
+                ))
 
         # Parse embedding
         embedding = _build(EmbeddingConfig, data.get("embedding"), section="embedding")
@@ -329,13 +365,25 @@ class GuaipecaConfig:
 
         # Parse upload
         upl = data.get("upload") or {}
+        if not isinstance(upl, dict) and not strict:
+            # A strict load would AttributeError on upl.get below (its
+            # pre-existing behaviour for this input); report it instead.
+            structural_errors.append(
+                f"upload must be a mapping, got: {upl!r}"
+            )
+            upl = {}
         # Validate upload.allow: must be a list of strings; reject strings/null.
-        if "allow" in upl and not isinstance(upl["allow"], list):
+        # A non-strict load collects no message for it: type_errors reports the
+        # same problem once the config is built ("upload.allow must be a list of
+        # strings"), and collecting it here too would print it twice.
+        if strict and "allow" in upl and not isinstance(upl["allow"], list):
             raise ValueError(
                 f"upload.allow must be a list of strings or null, got: "
                 f"{upl['allow']!r}"
             )
-        if upl.get("max_file_size") is not None and (
+        # A non-strict load collects no message: type_errors reports the same
+        # problem with the same message once the config is built.
+        if strict and upl.get("max_file_size") is not None and (
             not isinstance(upl["max_file_size"], int)
             or isinstance(upl["max_file_size"], bool)
             or upl["max_file_size"] < 1
@@ -348,17 +396,18 @@ class GuaipecaConfig:
         if replace is None:
             replace = {}
         if not isinstance(replace, dict):
-            raise ValueError(
+            structural(
                 f"upload.replace must be a mapping of corpus name to boolean, "
                 f"got: {replace!r}"
             )
+            replace = {}
         # Require real booleans. bool() would turn the string "false" and the
         # string "0" into True, silently granting overwrite authority the
         # operator wrote as false - so a coerced value is an error, not a
         # convenience.
         for name, flag in replace.items():
             if not isinstance(flag, bool):
-                raise ValueError(
+                structural(
                     f"upload.replace[{name!r}] must be true or false, "
                     f"got: {flag!r}. Quote-free booleans only - the string "
                     f"\"false\" reads as true and would enable overwriting."
@@ -381,6 +430,7 @@ class GuaipecaConfig:
             upload=upload,
             search=search,
             config_path=path,
+            structural_errors=structural_errors,
         )
 
         # P2-6: Validate config value types. A non-strict load leaves the

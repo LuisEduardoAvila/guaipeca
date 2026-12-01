@@ -648,6 +648,74 @@ def test_config_validate_null_or_float_corpus_path_is_clean(
     assert "TypeError" not in result.stderr
 
 
+def test_config_validate_reports_every_failure_past_a_load_time_error(tmp_path):
+    """upload.max_file_size: 0 used to stop the load before any type check
+    ran, so the fusion_alpha and port errors never printed. validate loads
+    non-strictly, so every failure appears in one run."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "  port: '8090'\n"
+        "upload:\n"
+        "  max_file_size: 0\n"
+        "search:\n"
+        "  fusion_alpha: 2\n",
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("Error: ") == 3, result.stderr
+    assert (
+        "Error: upload.max_file_size must be a positive integer, got: 0"
+        in result.stderr
+    ), result.stderr
+    assert (
+        "Error: server.port must be an integer 1-65535, got: '8090'"
+        in result.stderr
+    ), result.stderr
+    assert (
+        "Error: search.fusion_alpha must be a number in [0, 1], got: 2"
+        in result.stderr
+    ), result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_config_validate_reports_structural_error_with_type_errors(tmp_path):
+    """A structural problem (a corpus entry missing 'path') used to end the
+    run: the type errors after it never printed. Both appear in one run now,
+    structural first - the order the load hit them."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "server:\n"
+        "  port: '8090'\n",
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("Error: ") == 2, result.stderr
+    assert (
+        "Error: corpora entry is missing the required key 'path'"
+        in result.stderr
+    ), result.stderr
+    assert (
+        "Error: server.port must be an integer 1-65535, got: '8090'"
+        in result.stderr
+    ), result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_config_validate_non_mapping_upload_is_clean(tmp_path):
+    """upload: foo used to AttributeError out of the load (upl.get on a
+    string) before any check ran; it is a clean structural error now."""
+    cfg = _write_config(tmp_path, "upload: foo\n")
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert "Error: upload must be a mapping, got: 'foo'" in result.stderr, (
+        result.stderr
+    )
+    assert "Traceback" not in result.stderr
+
+
 # ---------------------------------------------------------------------------
 # config get
 # ---------------------------------------------------------------------------

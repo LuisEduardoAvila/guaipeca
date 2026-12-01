@@ -68,13 +68,16 @@ def resolve_get(config: GuaipecaConfig, dotted: str) -> tuple[object, str | None
 def collect_failures(config: GuaipecaConfig) -> list[str]:
     """Every error ``serve`` would refuse to start with, without raising.
 
-    Runs ``type_errors()`` first (what a config load raises), then the two
+    Runs the structural errors a non-strict load collected first (a strict
+    load raises on the first of them, before anything else ran), then
+    ``type_errors()`` (what a config load raises), then the two
     pre-construction guards ``cmd_serve`` runs for transports that open a
     socket - same calls, same order, same messages. A config that loads clean
     but binds dangerously gets the guard message; a type-invalid config gets
     the type errors, because serve would have died in the load, earlier.
     """
-    failures = list(config.type_errors())
+    failures = list(config.structural_errors)
+    failures.extend(config.type_errors())
     if failures:
         # serve would have died in the load, earlier: its strict from_yaml
         # raises the first type error before any guard runs, so a type-invalid
