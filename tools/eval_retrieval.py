@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Retrieval quality harness for Guaipeca.
 
-Measures recall@k and MRR for a golden query set against a live Guaipeca
-deployment, comparing search modes side by side (dense-only vs hybrid vs
-hybrid+toc_rerank).
+Measures recall@k, MRR@K, NDCG@K and hit@1 for a golden query set against a live
+Guaipeca deployment, comparing search modes side by side (dense-only vs BM25 vs
+hybrid vs hybrid+toc_rerank).
 
 Why this exists
 ---------------
@@ -19,7 +19,8 @@ Design
   toc_rerank) rather than a reimplementation.
 - A golden query is scored as a HIT if ANY expected source file appears in the
   top-k results. This avoids requiring exact chunk-ID stability across modes.
-- MRR uses the rank of the first correct result (1-based).
+- MRR@K and NDCG@K use the rank of the first correct result (1-based), capped at
+  the maximum cutoff K.
 - Modes are measured over the SAME loaded index in one process, so the
   comparison is apples-to-apples (same embedding cache, same model).
 
@@ -32,22 +33,29 @@ Golden set format (YAML or JSON)
           - hfm_admin_guide.pdf
           - consolidation_notes.md
         notes: "should hit the data-audit section"
+        kind: semantic            # optional: lexical | semantic | distractor | ...
 
 `expect` entries are matched by basename OR by substring of the result's
 source_path / location, case-insensitive.
 
+`kind` may be given explicitly, extracted from a ``kind:<value>`` token in
+``notes``, or default to ``uncategorized``.
+
 Usage
 -----
     python tools/eval_retrieval.py --queries tools/golden_queries.yaml
-    python tools/eval_retrieval.py --queries ... --top-k 5,10 --json out.json
-    python tools/eval_retrieval.py --queries ... --modes dense,hybrid
+    python tools/eval_retrieval.py --queries ... --cutoffs 5,10 --json out.json
+    python tools/eval_retrieval.py --queries ... --modes dense,bm25,hybrid
+
+    # Evaluate with a specific model (isolated index under data_dir/eval/...)
+    python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2
 
     # Calibrate a relevance floor (issue #12). No defaults are derived in code;
     # this exists so the numbers quoted in a PR can be reproduced.
     python tools/eval_retrieval.py --calibrate --on-topic "HFM consolidation" \
         --off-topic "sourdough starter" --off-topic "nginx reverse proxy"
 
-Exit code is 0 always (this is a measurement tool, not a gate); use --fail-on
+Exit code is 0 on success (this is a measurement tool, not a gate); use --fail-on
 later if you want CI gating.
 """
 
@@ -57,7 +65,9 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -66,12 +76,27 @@ from pathlib import Path
 
 SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
 
+_KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
+
+
+def _extract_kind(raw: dict) -> str:
+    """Kind precedence: explicit field > notes regex > default."""
+    explicit = raw.get("kind")
+    if explicit:
+        return str(explicit).strip().lower()
+    notes = str(raw.get("notes", ""))
+    m = _KIND_RE.search(notes)
+    if m:
+        return m.group(1).strip().lower()
+    return "uncategorized"
+
 
 def load_golden_set(path: str) -> list[dict]:
     """Load a golden query set from YAML or JSON.
 
     Returns a list of normalised query dicts:
-        {"query": str, "corpus": str|None, "expect": list[str], "notes": str}
+        {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
+         "kind": str}
     """
     p = Path(path)
     if not p.is_file():
@@ -121,6 +146,7 @@ def load_golden_set(path: str) -> list[dict]:
                 "corpus": raw.get("corpus") or raw.get("corpora"),
                 "expect": [str(e) for e in expect],
                 "notes": str(raw.get("notes", "")),
+                "kind": _extract_kind(raw),
             }
         )
     return normalised
@@ -200,32 +226,33 @@ def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
 def evaluate_mode(
     searcher,
     queries: list[dict],
-    hybrid: bool,
-    toc_rerank: bool,
-    top_k: int,
+    mode: str,
+    toc_rerank: bool = False,
+    cutoffs: tuple[int, ...] = (5, 10),
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
-    `toc_rerank` is toggled by mutating the config object the Searcher already
-    holds (the Searcher reads `config.search.toc_rerank` at query time), so no
+    ``mode`` is one of ``dense``, ``bm25``, ``hybrid``.
+    ``toc_rerank`` is toggled by mutating the config object the Searcher already
+    holds (the Searcher reads ``config.search.toc_rerank`` at query time), so no
     re-instantiation is needed.
     """
-    # Toggle toc_rerank on the live config (read at query time by Searcher).
+    max_k = max(cutoffs) if cutoffs else 0
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
     try:
-        return _evaluate_mode_inner(searcher, queries, hybrid, top_k)
+        return _evaluate_mode_inner(searcher, queries, mode, toc_rerank, max_k, cutoffs)
     finally:
-        # Restore: leaving the flag flipped made later measurement modes (and
-        # anything sharing the config) run with a setting the caller never chose.
         searcher.config.search.toc_rerank = original_toc
 
 
 def _evaluate_mode_inner(
     searcher,
     queries: list[dict],
-    hybrid: bool,
-    top_k: int,
+    mode: str,
+    toc_rerank: bool,
+    max_k: int,
+    cutoffs: tuple[int, ...],
 ) -> dict:
     ranks: list[int | None] = []
     per_query = []
@@ -239,7 +266,12 @@ def _evaluate_mode_inner(
                 else list(q["corpus"])
             )
 
-        res = searcher.search(q["query"], top_k=top_k, corpora=corpora, hybrid=hybrid)
+        if mode == "bm25":
+            res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
+        else:
+            res = searcher.search(
+                q["query"], top_k=max_k, corpora=corpora, hybrid=(mode == "hybrid")
+            )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
 
@@ -249,6 +281,7 @@ def _evaluate_mode_inner(
                 "query": q["query"],
                 "expect": q["expect"],
                 "notes": q["notes"],
+                "kind": q["kind"],
                 "rank": rank,
                 "top_files": [
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
@@ -257,43 +290,91 @@ def _evaluate_mode_inner(
             }
         )
 
-    scored = [q for q in queries if q["expect"]]
-    n = len(scored)
-    hits_1 = sum(1 for r in ranks if r == 1)
-    hits = sum(1 for r in ranks if r is not None)
-    mrr = (sum(1.0 / r for r in ranks if r is not None) / n) if n else 0.0
+    # Aggregate over scored queries only (expect non-empty)
+    scored_mask = [i for i, q in enumerate(queries) if q["expect"]]
+    scored_ranks = [ranks[i] for i in scored_mask]
+    overall = compute_metrics(scored_ranks, list(cutoffs))
+
+    # Per-kind metrics
+    by_kind: dict[str, dict] = {}
+    for i in scored_mask:
+        kind = queries[i]["kind"]
+        by_kind.setdefault(kind, []).append(ranks[i])
+
+    by_kind_metrics = {}
+    for kind, kind_ranks in by_kind.items():
+        by_kind_metrics[kind] = compute_metrics(kind_ranks, list(cutoffs))
 
     return {
-        "mode": f"hybrid={hybrid},toc_rerank={searcher.config.search.toc_rerank}",
-        "hybrid": hybrid,
-        "toc_rerank": searcher.config.search.toc_rerank,
-        "top_k": top_k,
-        "n_scored": n,
-        "hits": hits,
-        f"recall@{top_k}": round(hits / n, 4) if n else 0.0,
-        "hit@1": round(hits_1 / n, 4) if n else 0.0,
-        "mrr": round(mrr, 4),
+        "mode": mode,
+        "toc_rerank": toc_rerank,
+        "max_k": max_k,
+        "cutoffs": list(cutoffs),
+        "metrics": overall,
+        "by_kind": by_kind_metrics,
         "per_query": per_query,
     }
 
 
-def print_report(reports: list[dict], scored_total: int) -> None:
+def print_report(
+    reports: list[dict],
+    scored_total: int,
+    model_name: str,
+    dimensions: int,
+    config_path: str,
+) -> None:
     print()
-    print("=" * 64)
+    print("=" * 70)
     print(f"Guaipeca retrieval eval  (scored queries: {scored_total})")
-    print("=" * 64)
-    header = f"{'mode':<34} {'recall@k':>9} {'hit@1':>7} {'MRR':>7}"
+    print(f"  model: {model_name}  ({dimensions}d)")
+    print(f"  config: {config_path}")
+    print("=" * 70)
+
+    cols = reports[0]["cutoffs"] if reports else [5, 10]
+    # Build header dynamically
+    hdr_parts = [f"{'mode':<18}"]
+    for c in cols:
+        hdr_parts.append(f"R@{c}>4")
+    hdr_parts.extend(["MRR@10>6", "NDCG@10", "hit@1", "n>3"])
+    header = " ".join(hdr_parts)
     print(header)
     print("-" * len(header))
     for rep in reports:
-        k = rep["top_k"]
-        print(
-            f"{rep['mode']:<34} "
-            f"{rep[f'recall@{k}']:>9.3f} "
-            f"{rep['hit@1']:>7.3f} "
-            f"{rep['mrr']:>7.3f}"
-        )
+        m = rep["metrics"]
+        row = [f"{rep['mode']:<18}"]
+        for c in cols:
+            row.append(f"{m[f'recall@{c}']:>4.2f}")
+        row.extend([
+            f"{m['mrr@10']:>6.3f}",
+            f"{m['ndcg@10']:>7.3f}",
+            f"{m['hit@1']:>5.2f}",
+            f"{m['n_scored']:>3}",
+        ])
+        print(" ".join(row))
     print("-" * len(header))
+
+    # By-kind table
+    kinds = sorted({k for rep in reports for k in rep["by_kind"]})
+    if kinds:
+        print()
+        print("By kind")
+        print("-" * len(header))
+        for rep in reports:
+            for kind in kinds:
+                if kind not in rep["by_kind"]:
+                    continue
+                m = rep["by_kind"][kind]
+                row = [f"{rep['mode']}/{kind:<14}"]
+                for c in cols:
+                    row.append(f"{m[f'recall@{c}']:>4.2f}")
+                row.extend([
+                    f"{m['mrr@10']:>6.3f}",
+                    f"{m['ndcg@10']:>7.3f}",
+                    f"{m['hit@1']:>5.2f}",
+                    f"{m['n_scored']:>3}",
+                ])
+                print(" ".join(row))
+        print("-" * len(header))
 
 
 def print_per_query(reports: list[dict]) -> None:
@@ -316,14 +397,14 @@ def print_per_query(reports: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def parse_top_k(value: str) -> list[int]:
+def parse_cutoffs(value: str) -> list[int]:
     out = []
     for part in value.split(","):
         part = part.strip()
         if part:
             out.append(int(part))
     if not out:
-        raise SystemExit("error: --top-k must contain at least one integer")
+        raise SystemExit("error: --cutoffs must contain at least one integer")
     return out
 
 
@@ -368,8 +449,6 @@ def calibrate(
     separable at some threshold. ``suggested_max_distance`` is 1 - midpoint of
     that gap (None when the groups are not separable or a side is missing).
     """
-    # A corpus that never returns a hit is missing, not measured as 0.0, so the
-    # probe is taken per configured corpus rather than from the union of hits.
     corpus_names = sorted(searcher.corpora.keys())
 
     per_corpus = []
@@ -439,9 +518,24 @@ def print_calibration(report: dict) -> None:
     print()
 
 
+def _preflight_dimensions(searcher) -> None:
+    """Raise SystemExit if any loaded FAISS dimension mismatches the embedder."""
+    expected = searcher.embedder.dimensions
+    for name, corpus_idx in searcher.corpora.items():
+        corpus_idx._load()
+        if corpus_idx._faiss_index is not None and corpus_idx._faiss_index.ntotal > 0:
+            actual = corpus_idx._faiss_index.d
+            if actual != expected:
+                raise SystemExit(
+                    f"error: corpus '{name}' FAISS dimension ({actual}) does not match "
+                    f"embedder dimension ({expected}). Re-index with: "
+                    f"python tools/eval_retrieval.py --queries ... --reindex"
+                )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Measure Guaipeca retrieval quality (recall@k / MRR).",
+        description="Measure Guaipeca retrieval quality (recall@k / MRR / NDCG).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
@@ -449,10 +543,13 @@ def main(argv: list[str] | None = None) -> int:
                     help="Guaipeca config (default: ~/.guaipeca/guaipeca.yaml)")
     ap.add_argument("--queries", default=None,
                     help="Golden query set (.yaml or .json)")
-    ap.add_argument("--top-k", default="5", type=parse_top_k,
-                    help="Comma-separated k values to report, e.g. 5,10 (default: 5)")
-    ap.add_argument("--modes", default="dense,hybrid",
-                    help="Comma-separated modes: dense,hybrid (default: dense,hybrid)")
+    ap.add_argument("--cutoffs", "--top-k", dest="cutoffs", default="5,10",
+                    type=parse_cutoffs,
+                    help="Comma-separated k values to report, e.g. 5,10 (default: 5,10). "
+                         "--top-k is a deprecated alias.")
+    ap.add_argument("--modes", default="dense,bm25,hybrid",
+                    help="Comma-separated modes: dense,bm25,hybrid "
+                         "(default: dense,bm25,hybrid)")
     ap.add_argument("--toc-rerank", action="store_true",
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
@@ -463,6 +560,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="On-topic query for --calibrate (repeatable)")
     ap.add_argument("--off-topic", action="append", default=[],
                     help="Off-topic query for --calibrate (repeatable)")
+    ap.add_argument("--model", default=None,
+                    help="Override embedding model (builds isolated eval index)")
+    ap.add_argument("--dimensions", type=int, default=None,
+                    help="Override embedding dimensions (used with --model)")
+    ap.add_argument("--reindex", action="store_true",
+                    help="Force re-index before evaluating")
     ap.add_argument("--verbose", "-v", action="store_true")
     args = ap.parse_args(argv)
 
@@ -477,6 +580,19 @@ def main(argv: list[str] | None = None) -> int:
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
+
+    model_name = config.embedding.model
+    dimensions = config.embedding.dimensions
+
+    if args.model:
+        model_name = args.model
+        if args.dimensions:
+            dimensions = args.dimensions
+        config.embedding.model = model_name
+        config.embedding.dimensions = dimensions
+        slug = model_name.replace("/", "-")
+        original_data_dir = Path(config.indexing.data_dir)
+        config.indexing.data_dir = str(original_data_dir / "eval" / slug)
 
     converter = Converter(cache_dir=str(Path(config.indexing.data_dir) / "converted"))
     embedder = EmbeddingService(
@@ -502,6 +618,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Wrote JSON: {args.json_out}")
         return 0
 
+    # Ensure index is built for every corpus before evaluating
+    for name in searcher.corpora:
+        corpus_idx = searcher.corpora[name]
+        corpus_idx._load()
+        needs_index = (
+            corpus_idx._faiss_index is None
+            or corpus_idx._faiss_index.ntotal == 0
+        ) and (
+            corpus_idx._bm25_retriever is None
+            or not corpus_idx._bm25_corpus_texts
+        )
+        if needs_index or args.reindex:
+            print(f"Indexing corpus '{name}' ...")
+            searcher.index_corpus(corpus_name=name, force=args.reindex)
+
+    _preflight_dimensions(searcher)
+
     queries = load_golden_set(args.queries)
     scored = [q for q in queries if q["expect"]]
     if not queries:
@@ -515,43 +648,70 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"Loaded {len(queries)} queries ({len(scored)} scored) from {args.queries}")
     print(f"Config: {config_path}")
+    if args.model:
+        print(f"Model: {model_name} ({dimensions}d)")
 
     mode_specs = []
     for m in args.modes.split(","):
         m = m.strip().lower()
-        if m == "dense":
-            mode_specs.append((False, False))
-        elif m == "hybrid":
-            mode_specs.append((True, False))
+        if m in {"dense", "bm25", "hybrid"}:
+            mode_specs.append(m)
         else:
-            raise SystemExit(f"error: unknown mode {m!r} (use dense,hybrid)")
+            raise SystemExit(f"error: unknown mode {m!r} (use dense,bm25,hybrid)")
 
     if args.toc_rerank:
-        mode_specs += [(False, True), (True, True)]
+        # Only dense and hybrid get toc_rerank variants; bm25 is unaffected.
+        toc_modes = []
+        for m in mode_specs:
+            toc_modes.append(m)
+            if m in {"dense", "hybrid"}:
+                toc_modes.append(f"{m}+toc")
         # dedupe while preserving order
         seen = set()
-        mode_specs = [m for m in mode_specs if not (m in seen or seen.add(m))]
+        mode_specs = [m for m in toc_modes if not (m in seen or seen.add(m))]
 
     reports = []
-    for k in args.top_k:
-        for hybrid, toc in mode_specs:
-            rep = evaluate_mode(searcher, queries, hybrid=hybrid, toc_rerank=toc, top_k=k)
-            reports.append(rep)
+    cutoffs = tuple(args.cutoffs)
+    for mode in mode_specs:
+        toc = mode.endswith("+toc")
+        base_mode = mode.replace("+toc", "")
+        rep = evaluate_mode(searcher, queries, mode=base_mode, toc_rerank=toc, cutoffs=cutoffs)
+        rep["mode"] = mode  # preserve the +toc suffix in the report
+        reports.append(rep)
 
-    # Print one combined report per k (reports are ordered k-major).
-    per_k = len(mode_specs)
-    for i, k in enumerate(args.top_k):
-        group = reports[i * per_k:(i + 1) * per_k]
-        print_report(group, len(scored))
+    print_report(
+        reports,
+        scored_total=len(scored),
+        model_name=model_name,
+        dimensions=dimensions,
+        config_path=config_path,
+    )
 
     if args.verbose:
         print_per_query(reports)
 
     if args.json_out:
+        corpora_info = []
+        for name, corpus_idx in searcher.corpora.items():
+            corpus_idx._load()
+            corpora_info.append({
+                "name": name,
+                "path": corpus_idx.corpus.path,
+                "weight": corpus_idx.corpus.weight,
+                "chunks": len(corpus_idx._chunks),
+                "vectors": corpus_idx._faiss_index.ntotal if corpus_idx._faiss_index else 0,
+                "bm25_available": corpus_idx._bm25_retriever is not None,
+            })
         out = {
+            "schema_version": "1.1",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
+            "model": model_name,
+            "dimensions": dimensions,
+            "cutoffs": list(cutoffs),
             "scored_queries": len(scored),
+            "corpora": corpora_info,
             "reports": reports,
         }
         Path(args.json_out).write_text(json.dumps(out, indent=2), encoding="utf-8")

@@ -34,36 +34,43 @@ queries:
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:lexical — SSO under 5 Managing Security"
+    kind: lexical
 
   - query: "scheduling a nightly process that runs in the background"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:lexical — 16 Managing Jobs"
+    kind: lexical
 
   - query: "restricting which combinations of members are allowed in a form"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:lexical — 18 Defining Valid Intersections"
+    kind: lexical
 
   - query: "locking a period so nobody can post adjustments to it"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93999-628A8A5A.pdf"]
     notes: "kind:lexical — densest known miss; B 12 Reviewing and Approving Data"
+    kind: lexical
 
   - query: "MDX query syntax for pulling a custom slice of data"
     corpus: epm-docs
     expect: ["GUID-C284097E-4140-40A1-8E40-22E22B4B1C50.pdf"]
     notes: "kind:lexical — C 22 Query Designer and MDX Queries"
+    kind: lexical
 
   - query: "troubleshooting tool that checks connectivity problems"
     corpus: epm-docs
     expect: ["GUID-C284097E-4140-40A1-8E40-22E22B4B1C50.pdf"]
     notes: "kind:lexical — C 30 Smart View Diagnostics and Health Check"
+    kind: lexical
 
   - query: "machine learning predictions about future performance"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:lexical — 12 Configuring IPM Insights / C 19 IPM"
+    kind: lexical
 
   # =====================================================================
   # SEMANTIC — paraphrases, no shared vocabulary. The real signal.
@@ -72,61 +79,73 @@ queries:
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:semantic — aggregation/consolidation"
+    kind: semantic
 
   - query: "giving a colleague permission to only look at one department's figures"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:semantic — security/access classes"
+    kind: semantic
 
   - query: "I need to undo a change someone made last week"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf", "EPM-INFORMATION-DEVELOPMENT-TEAM-E93999-628A8A5A.pdf"]
     notes: "kind:semantic — audit trail (known rank-5 in all modes)"
+    kind: semantic
 
   - query: "why does my spreadsheet pull the wrong period's data"
     corpus: epm-docs
     expect: ["GUID-C284097E-4140-40A1-8E40-22E22B4B1C50.pdf"]
     notes: "kind:semantic — Smart View POV/connection"
+    kind: semantic
 
   - query: "how do I make a chart of the results for management"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf", "EPM-INFORMATION-DEVELOPMENT-TEAM-E93999-628A8A5A.pdf"]
     notes: "kind:semantic — dashboards"
+    kind: semantic
 
   - query: "the system is slow when many people use it at once, how do I investigate"
     corpus: epm-docs
     expect: ["GUID-C284097E-4140-40A1-8E40-22E22B4B1C50.pdf"]
     notes: "kind:semantic — diagnostics/health check"
+    kind: semantic
 
   - query: "reviewer signs off on submitted numbers before they are final"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93999-628A8A5A.pdf"]
     notes: "kind:semantic — B 12 Reviewing and Approving Data"
+    kind: semantic
 
   - query: "chain of reviewers from analyst up to finance director"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:semantic — 24 Managing Approval Unit Hierarchies"
+    kind: semantic
 
   - query: "entering a number into a cell on a grid layout"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93999-628A8A5A.pdf"]
     notes: "kind:semantic — B 4 Entering Data in Forms"
+    kind: semantic
 
   - query: "grouping several reports together into a collection"
     corpus: epm-docs
     expect: ["GUID-C284097E-4140-40A1-8E40-22E22B4B1C50.pdf"]
     notes: "kind:semantic — C 11 Books (known hard; top hit is Supplemental Data)"
+    kind: semantic
 
   - query: "extra details collected outside the main ledger"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:semantic — 28 Managing Supplemental Data (known hard)"
+    kind: semantic
 
   - query: "designing data entry screens for users"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:semantic — 19 Managing Forms (known hard)"
+    kind: semantic
 
   # =====================================================================
   # DISTRACTOR — near-miss sections exist. Tests precision.
@@ -135,16 +154,19 @@ queries:
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:distractor — Security vs Applications vs Smart View Options"
+    kind: distractor
 
   - query: "working with journals"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93999-628A8A5A.pdf"]
     notes: "kind:distractor — 4 journal sections across A and B"
+    kind: distractor
 
   - query: "managing tasks"
     corpus: epm-docs
     expect: ["EPM-INFORMATION-DEVELOPMENT-TEAM-E93973-628A1C2A.pdf"]
     notes: "kind:distractor — Task Manager vs Task Lists"
+    kind: distractor
 
   # =====================================================================
   # CROSS-CORPUS (workspace-docs)
@@ -153,16 +175,19 @@ queries:
     corpus: workspace-docs
     expect: ["kopia-restore.md", "troubleshooting-openclaw-with-pi.md"]
     notes: "kind:semantic"
+    kind: semantic
 
   - query: "how search engines are quarantined after repeated errors"
     corpus: workspace-docs
     expect: ["searxng-skill-design.md"]
     notes: "kind:lexical — suspension policy"
+    kind: lexical
 
   - query: "why was a hybrid chunking approach chosen over fixed windows"
     corpus: workspace-docs
     expect: ["fmem-architecture-v3.2.0.md", "ARCHITECTURE_REVIEW.md"]
     notes: "kind:semantic"
+    kind: semantic
 
   # =====================================================================
   # AMBIGUOUS — probes investigated in v3; no defensible single target.
@@ -172,8 +197,10 @@ queries:
     corpus: epm-docs
     expect: []
     notes: "kind:ambiguous — observed #1 Task Manager, #4 Managing Jobs; no single correct target"
+    kind: ambiguous
 
   - query: "what is the process for closing the books at month end"
     corpus: epm-docs
     expect: []
     notes: "kind:ambiguous — observed #1 Creating FCC Application, #2 Task Manager; spread across sections"
+    kind: ambiguous
