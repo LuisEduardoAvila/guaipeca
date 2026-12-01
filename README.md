@@ -641,7 +641,7 @@ Push to `main` triggers a GitHub Actions workflow that:
     host: 100.x.y.z          # this host's tailnet address, not 0.0.0.0
     port: 8090
     allowed_origins:
-      - http://hspi.tailnet-name.ts.net:8090   # if a browser UI uses it
+      - http://host.tailnet-name.ts.net:8090   # if a browser UI uses it
   ```
   An overlay bind still **requires `auth_token`**: the network authenticates
   *devices*, not *users of the service*, and a compromised device on your tailnet is
@@ -674,7 +674,7 @@ Push to `main` triggers a GitHub Actions workflow that:
   server:
     allowed_origins:
       - https://guaipeca.example.com   # exact match, scheme included
-      - http://192.168.1.20:3000
+      - http://192.168.x.y:3000
   ```
   Setting `allowed_origins` replaces the loopback default (it does not add to
   it), so list every origin you need. The matched entry is echoed back in
