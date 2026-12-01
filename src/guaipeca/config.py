@@ -271,17 +271,30 @@ class GuaipecaConfig:
     )
 
     @classmethod
-    def from_yaml(cls, path: str, *, strict: bool = True) -> GuaipecaConfig:
+    def from_yaml(
+        cls,
+        path: str,
+        *,
+        strict: bool = True,
+        apply_env_token: bool = True,
+    ) -> GuaipecaConfig:
         """Load config from a YAML file.
 
         ``strict=False`` skips the type-validation raise so ``config
         validate`` can report every type error instead of only the first.
         It also collects the structural problems a strict load raises on
-        (corpora shape, a corpus entry missing ``'name'`` or ``'path'``, a
-        malformed upload section) into ``structural_errors`` instead of
-        stopping at the first, so validate reports those in the same run as
-        the type errors. Every other caller keeps the default, and therefore
-        the first-error behaviour ``serve`` relies on.
+        (corpora shape, a section given as a scalar or list, a corpus entry
+        missing ``'name'`` or ``'path'``, a malformed upload section) into
+        ``structural_errors`` instead of stopping at the first, so validate
+        reports those in the same run as the type errors. Every other caller
+        keeps the default, and therefore the first-error behaviour
+        ``serve`` relies on.
+
+        ``apply_env_token=False`` loads the file exactly as written: the
+        GUAIPECA_AUTH_TOKEN override is skipped. ``config set`` needs that -
+        an env token in the calling shell must not mask a token the file
+        lacks (or the value the edit just wrote) when it checks whether the
+        result is serveable.
         """
         path = os.path.expanduser(path)
         text = _read_config_text(path)
@@ -289,6 +302,17 @@ class GuaipecaConfig:
 
         if not data:
             raise ValueError(f"Empty config file: {path}")
+
+        # A top-level scalar or list used to reach data.get(...) and crash
+        # with AttributeError (or, for a string, iterate character by
+        # character in the unknown-key loop first): a clean ValueError like
+        # the other load errors, in strict and non-strict alike - there is
+        # no section to report on when the top level is not a mapping.
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"Top-level config must be a mapping of sections, got a "
+                f"{type(data).__name__}"
+            )
 
         # Top-level keys that match no section are a typo or a key for another
         # version; warn so they are not dropped silently.
@@ -347,30 +371,52 @@ class GuaipecaConfig:
                     path=c["path"],
                 ))
 
+        def section_data(name: str) -> dict | None:
+            """The raw mapping for a flat section, or None for an absent one.
+
+            A section written as a scalar or list (``server: 5``,
+            ``chunking: [..]``) used to crash _build's field loop with
+            TypeError (iterating an int, hashing a dict key): it is a
+            structural problem like the others - a strict load raises it, a
+            non-strict load collects it and falls back to the defaults so
+            the rest of the report still runs.
+            """
+            raw = data.get(name)
+            if raw is None:
+                return None
+            if not isinstance(raw, dict):
+                structural(f"{name} must be a mapping, got: {raw!r}")
+                return None
+            return raw
+
         # Parse embedding
-        embedding = _build(EmbeddingConfig, data.get("embedding"), section="embedding")
+        embedding = _build(EmbeddingConfig, section_data("embedding"), section="embedding")
 
         # Parse chunking
-        chunking = _build(ChunkingConfig, data.get("chunking"), section="chunking")
+        chunking = _build(ChunkingConfig, section_data("chunking"), section="chunking")
 
         # Parse indexing
-        indexing = _build(IndexingConfig, data.get("indexing"), section="indexing")
+        indexing = _build(IndexingConfig, section_data("indexing"), section="indexing")
 
         # Parse server
-        server = _build(ServerConfig, data.get("server"), section="server")
-        # Allow env var override for auth token (security best practice)
-        env_token = os.environ.get("GUAIPECA_AUTH_TOKEN")
-        if env_token:
-            server.auth_token = env_token
+        server = _build(ServerConfig, section_data("server"), section="server")
+        # Allow env var override for auth token (security best practice);
+        # skipped when the caller loads the file exactly as written.
+        if apply_env_token:
+            env_token = os.environ.get("GUAIPECA_AUTH_TOKEN")
+            if env_token:
+                server.auth_token = env_token
 
         # Parse upload
-        upl = data.get("upload") or {}
-        if not isinstance(upl, dict) and not strict:
+        upl = data.get("upload")
+        if upl is None:
+            upl = {}
+        elif not isinstance(upl, dict):
             # A strict load would AttributeError on upl.get below (its
-            # pre-existing behaviour for this input); report it instead.
-            structural_errors.append(
-                f"upload must be a mapping, got: {upl!r}"
-            )
+            # pre-existing behaviour for this input); report it instead -
+            # and a falsy non-mapping (upload: [], upload: 0) is a mapping
+            # problem too, not an absent section.
+            structural(f"upload must be a mapping, got: {upl!r}")
             upl = {}
         # Validate upload.allow: must be a list of strings; reject strings/null.
         # A non-strict load collects no message for it: type_errors reports the
@@ -455,6 +501,14 @@ class GuaipecaConfig:
 
         # Corpus weights must be numeric and non-negative
         for c in self.corpora:
+            # A non-string name cannot be looked up by get_corpus or the
+            # tools that take a corpus name, and validate() would crash
+            # hashing it into the duplicate-name set: a type error like the
+            # other corpus fields, checked first in the loop.
+            if not isinstance(c.name, str):
+                errors.append(
+                    f"corpora[{c.name}].name must be a string, got: {c.name!r}"
+                )
             # Path and extensions are dereferenced in CorpusConfig.__post_init__
             # (expanduser, ext.startswith): before those guards, a bad value
             # crashed the load with TypeError/AttributeError instead of a
@@ -693,9 +747,13 @@ class GuaipecaConfig:
         warnings = []
         seen_names = set()
         for c in self.corpora:
-            if c.name in seen_names:
-                warnings.append(f"Duplicate corpus name: {c.name}")
-            seen_names.add(c.name)
+            # A non-string name is already an error (type_errors names it);
+            # it cannot be hashed into the duplicate set, so the name checks
+            # skip it - the path check below still runs.
+            if isinstance(c.name, str):
+                if c.name in seen_names:
+                    warnings.append(f"Duplicate corpus name: {c.name}")
+                seen_names.add(c.name)
             # A non-string path is already an error: type_errors names it
             # (corpora[...].path must be a string). os.path.isdir raises
             # TypeError on it, which would traceback validate() - in config

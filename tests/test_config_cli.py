@@ -1166,3 +1166,106 @@ def test_config_set_absent_key_below_column_zero_comment_inserts_in_section(
         "search:",
         "  hybrid: true",
     ]
+
+
+# ---------------------------------------------------------------------------
+# C5: no command tracebacks on the shapes a user can hand it
+# ---------------------------------------------------------------------------
+#
+# Each shape below used to escape a command as a TypeError/AttributeError:
+# a section given as a scalar or list (the field loop iterated it), a
+# top-level scalar or list (the loader called .get on it), and a corpus
+# whose name is a list (the duplicate-name set hashed it in validate()).
+
+
+C5_SHAPES = [
+    ("server: 5\n", "server"),
+    ("server:\n  - port: 8090\n", "server"),
+    ("chunking: 5\n", "chunking"),
+    ("just a plain string\n", "top-level"),
+    ("- a\n- b\n", "top-level"),
+    ("corpora:\n  - name: [a, b]\n    path: /no/such/corpus\n", "corpora"),
+]
+
+
+@pytest.mark.parametrize(
+    "text,section", C5_SHAPES, ids=[s for _, s in C5_SHAPES]
+)
+def test_validate_never_tracebacks_on_bad_shapes(tmp_path, text, section):
+    """validate reports a clean Error line and exits 1 on every shape: no
+    traceback from inside the loader, no partial report."""
+    cfg = _write_config(tmp_path, text)
+    result = _validate(cfg)
+    assert result.returncode == 1, (result.stderr)
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "Error:" in result.stderr, result.stderr
+
+
+def test_validate_bad_shape_names_the_problem(tmp_path):
+    """The Error line names the offending section, so the operator knows
+    which line to fix."""
+    for text, expected in (
+        ("server: 5\n", "Error: server must be a mapping, got: 5"),
+        ("server:\n  - port: 8090\n", "Error: server must be a mapping"),
+        ("chunking: 5\n", "Error: chunking must be a mapping, got: 5"),
+        ("just a plain string\n", "Error: Top-level config must be a mapping"),
+        ("- a\n- b\n", "Error: Top-level config must be a mapping"),
+    ):
+        cfg = _write_config(tmp_path, text)
+        result = _validate(cfg)
+        assert result.returncode == 1, result.stderr
+        assert expected in result.stderr, (text, result.stderr)
+
+
+def test_validate_list_corpus_name_is_a_type_error(tmp_path):
+    """A corpus name that is not a string cannot be looked up by any tool;
+    it is a type error like any other, and validate() must not hash it into
+    the duplicate-name set."""
+    cfg = _write_config(
+        tmp_path, "corpora:\n  - name: [a, b]\n    path: /no/such/corpus\n"
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert "Error: corpora" in result.stderr, result.stderr
+    assert ".name must be a string" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize(
+    "text,section", C5_SHAPES, ids=[s for _, s in C5_SHAPES]
+)
+def test_get_never_tracebacks_on_bad_shapes(tmp_path, text, section):
+    cfg = _write_config(tmp_path, text)
+    result = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "Error:" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize(
+    "text,section", C5_SHAPES, ids=[s for _, s in C5_SHAPES]
+)
+def test_set_never_tracebacks_on_bad_shapes_and_leaves_file(
+    tmp_path, text, section
+):
+    cfg = _write_config(tmp_path, text)
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "Error:" in result.stderr, result.stderr
+    assert cfg.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "text,section", C5_SHAPES, ids=[s for _, s in C5_SHAPES]
+)
+def test_serve_never_tracebacks_on_bad_shapes(tmp_path, text, section):
+    cfg = _write_config(tmp_path, text)
+    result = _run_cli(
+        "--config", str(cfg), "serve", "--transport", "stdio"
+    )
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "Error:" in result.stderr, result.stderr
+    assert "guaipeca config validate" in result.stderr, result.stderr
