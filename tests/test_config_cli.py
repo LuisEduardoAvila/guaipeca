@@ -621,6 +621,33 @@ def test_config_validate_corpus_missing_required_key_is_clean(
     assert "Traceback" not in result.stderr
 
 
+@pytest.mark.parametrize(
+    "path_text,expected",
+    [
+        ("path:", "corpora[docs].path must be a string, got: None"),
+        ("path: 1.5", "corpora[docs].path must be a string, got: 1.5"),
+    ],
+    ids=["null-corpus-path", "float-corpus-path"],
+)
+def test_config_validate_null_or_float_corpus_path_is_clean(
+    tmp_path, path_text, expected
+):
+    """A null or float corpus path used to traceback out of validate: the
+    type error printed first, then os.path.isdir(None) raised TypeError in
+    the warning pass that follows it. The type error is the one line; the
+    existence check skips paths that are not strings."""
+    cfg = _write_config(
+        tmp_path,
+        f"corpora:\n  - name: docs\n    {path_text}\n"
+        "server:\n  host: 127.0.0.1\n",
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert f"Error: {expected}" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr
+    assert "TypeError" not in result.stderr
+
+
 # ---------------------------------------------------------------------------
 # config get
 # ---------------------------------------------------------------------------

@@ -646,7 +646,11 @@ class GuaipecaConfig:
             if c.name in seen_names:
                 warnings.append(f"Duplicate corpus name: {c.name}")
             seen_names.add(c.name)
-            if not os.path.isdir(c.path):
+            # A non-string path is already an error: type_errors names it
+            # (corpora[...].path must be a string). os.path.isdir raises
+            # TypeError on it, which would traceback validate() - in config
+            # validate, right after the error line was already printed.
+            if isinstance(c.path, str) and not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")
         return warnings
 
