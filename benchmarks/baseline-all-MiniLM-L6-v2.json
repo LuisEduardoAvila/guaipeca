@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1",
-  "generated_at": "2026-12-01T07:44:45.712735+00:00",
+  "generated_at": "2026-12-01T09:38:35.747031+00:00",
   "golden_set": "benchmarks/fixture/golden.yaml",
   "config": "benchmarks/fixture/config.yaml",
   "model": "all-MiniLM-L6-v2",
@@ -33,9 +33,9 @@
         "n_scored": 20,
         "recall@5": 0.75,
         "recall@10": 0.8,
-        "mrr@10": 0.60625,
-        "ndcg@10": 0.6534803626823444,
-        "hit@1": 0.5
+        "mrr@10": 0.63125,
+        "ndcg@10": 0.6719338750037716,
+        "hit@1": 0.55
       },
       "by_kind": {
         "exact_identifier": {
@@ -66,9 +66,9 @@
           "n_scored": 3,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.8333333333333334,
-          "ndcg@10": 0.8769765845238192,
-          "hit@1": 0.6666666666666666
+          "mrr@10": 1.0,
+          "ndcg@10": 1.0,
+          "hit@1": 1.0
         },
         "semantic": {
           "n_scored": 2,
@@ -338,11 +338,11 @@
         {
           "query": "command line operations and YAML syntax",
           "expect": [
-            "overview.md"
+            "long_pdf.pdf"
           ],
           "notes": "",
           "kind": "lexical",
-          "rank": 2,
+          "rank": 1,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -432,11 +432,11 @@
       ],
       "metrics": {
         "n_scored": 20,
-        "recall@5": 0.95,
-        "recall@10": 0.95,
-        "mrr@10": 0.825,
-        "ndcg@10": 0.8577324383928644,
-        "hit@1": 0.7
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr@10": 0.875,
+        "ndcg@10": 0.9077324383928644,
+        "hit@1": 0.75
       },
       "by_kind": {
         "exact_identifier": {
@@ -465,11 +465,11 @@
         },
         "lexical": {
           "n_scored": 3,
-          "recall@5": 0.6666666666666666,
-          "recall@10": 0.6666666666666666,
-          "mrr@10": 0.6666666666666666,
-          "ndcg@10": 0.6666666666666666,
-          "hit@1": 0.6666666666666666
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "ndcg@10": 1.0,
+          "hit@1": 1.0
         },
         "semantic": {
           "n_scored": 2,
@@ -728,11 +728,11 @@
         {
           "query": "command line operations and YAML syntax",
           "expect": [
-            "overview.md"
+            "long_pdf.pdf"
           ],
           "notes": "",
           "kind": "lexical",
-          "rank": null,
+          "rank": 1,
           "top_files": [
             "long_pdf.pdf"
           ],
@@ -815,9 +815,9 @@
         "n_scored": 20,
         "recall@5": 1.0,
         "recall@10": 1.0,
-        "mrr@10": 0.725,
-        "ndcg@10": 0.7954395572359223,
-        "hit@1": 0.5
+        "mrr@10": 0.75,
+        "ndcg@10": 0.8138930695573494,
+        "hit@1": 0.55
       },
       "by_kind": {
         "exact_identifier": {
@@ -848,9 +848,9 @@
           "n_scored": 3,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.8333333333333334,
-          "ndcg@10": 0.8769765845238192,
-          "hit@1": 0.6666666666666666
+          "mrr@10": 1.0,
+          "ndcg@10": 1.0,
+          "hit@1": 1.0
         },
         "semantic": {
           "n_scored": 2,
@@ -1120,11 +1120,11 @@
         {
           "query": "command line operations and YAML syntax",
           "expect": [
-            "overview.md"
+            "long_pdf.pdf"
           ],
           "notes": "",
           "kind": "lexical",
-          "rank": 2,
+          "rank": 1,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",

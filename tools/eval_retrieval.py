@@ -123,7 +123,7 @@ def load_golden_set(path: str) -> list[dict]:
         )
 
     if isinstance(data, dict):
-        queries = data.get("queries", [])
+        queries = data.get("queries") or []
     elif isinstance(data, list):
         queries = data
     else:
@@ -290,6 +290,15 @@ def _evaluate_mode_inner(
             }
         )
 
+    # A benchmark that cannot search is not a benchmark. Surface search errors
+    # instead of recording them as legitimate misses.
+    errors = [pq["error"] for pq in per_query if pq.get("error")]
+    if errors:
+        raise SystemExit(
+            f"error: {mode} mode failed on {len(errors)} of {len(queries)} "
+            f"queries; first error: {errors[0]}"
+        )
+
     # Aggregate over scored queries only (expect non-empty)
     scored_mask = [i for i, q in enumerate(queries) if q["expect"]]
     scored_ranks = [ranks[i] for i in scored_mask]
@@ -352,9 +361,11 @@ def print_report(
         ])
         return " ".join(cells)
 
-    header = f"{'mode':<{label_width}}" + "".join(
-        f"{lbl:>{metric_width}}" for lbl in labels[:-1]
-    ) + f"{labels[-1]:>{n_width}}"
+    header = " ".join(
+        [f"{'mode':<{label_width}}"]
+        + [f"{lbl:>{metric_width}}" for lbl in labels[:-1]]
+        + [f"{labels[-1]:>{n_width}}"]
+    )
     print(header)
     print("-" * len(header))
     for rep in reports:
@@ -366,9 +377,11 @@ def print_report(
     if kinds:
         print()
         print("By kind")
-        by_kind_header = f"{'mode/kind':<{label_width}}" + "".join(
-            f"{lbl:>{metric_width}}" for lbl in labels[:-1]
-        ) + f"{labels[-1]:>{n_width}}"
+        by_kind_header = " ".join(
+            [f"{'mode/kind':<{label_width}}"]
+            + [f"{lbl:>{metric_width}}" for lbl in labels[:-1]]
+            + [f"{labels[-1]:>{n_width}}"]
+        )
         print(by_kind_header)
         print("-" * len(by_kind_header))
         for rep in reports:
@@ -399,15 +412,30 @@ def print_per_query(reports: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _write_json(path: str, payload) -> None:
+    """Write JSON, creating the parent directory so a late write cannot fail."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
 def parse_cutoffs(value: str) -> list[int]:
-    out = []
+    out: list[int] = []
     for part in value.split(","):
         part = part.strip()
-        if part:
-            out.append(int(part))
+        if not part:
+            continue
+        try:
+            k = int(part)
+        except ValueError:
+            raise SystemExit(f"error: --cutoffs values must be integers, got {part!r}")
+        if k < 1:
+            raise SystemExit(f"error: --cutoffs values must be >= 1, got {k}")
+        if k not in out:
+            out.append(k)
     if not out:
         raise SystemExit("error: --cutoffs must contain at least one integer")
-    return out
+    return sorted(out)
 
 
 # ---------------------------------------------------------------------------
@@ -530,8 +558,9 @@ def _preflight_dimensions(searcher) -> None:
             if actual != expected:
                 raise SystemExit(
                     f"error: corpus '{name}' FAISS dimension ({actual}) does not match "
-                    f"embedder dimension ({expected}). Re-index with: "
-                    f"python tools/eval_retrieval.py --queries ... --reindex"
+                    f"embedder dimension ({expected}). Re-index this corpus with the "
+                    "same --config and --model/--dimensions used for this run, adding "
+                    "--reindex."
                 )
 
 
@@ -579,6 +608,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.calibrate and not args.queries:
         raise SystemExit("error: --queries is required unless --calibrate is used")
+    if args.dimensions and not args.model:
+        raise SystemExit("error: --dimensions requires --model")
+
+    # Validate the golden set before touching any index: a typo'd --queries
+    # must not trigger an index build in the configured data_dir.
+    queries = None
+    if not args.calibrate:
+        queries = load_golden_set(args.queries)
+        if not queries:
+            raise SystemExit("error: golden set is empty")
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
@@ -605,7 +644,15 @@ def main(argv: list[str] | None = None) -> int:
         cache_ttl_seconds=config.embedding.cache_ttl_seconds,
         cache_max_entries=config.embedding.cache_max_entries,
     )
+    # Force the first embed so a model whose real width differs from config is
+    # corrected before any FAISS index is sized. Without this, a 768d model
+    # over a 384d config asserts inside index.add().
+    embedder.embed_query("warmup")
+    if isinstance(getattr(embedder, "dimensions", None), int):
+        config.embedding.dimensions = embedder.dimensions
+        dimensions = embedder.dimensions
     searcher = Searcher(config=config, embedding_service=embedder, converter=converter)
+    _preflight_dimensions(searcher)
 
     if args.calibrate:
         if not args.on_topic and not args.off_topic:
@@ -616,31 +663,84 @@ def main(argv: list[str] | None = None) -> int:
         report = calibrate(searcher, args.on_topic, args.off_topic)
         print_calibration(report)
         if args.json_out:
-            Path(args.json_out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+            _write_json(args.json_out, report)
             print(f"Wrote JSON: {args.json_out}")
         return 0
 
-    # Ensure index is built for every corpus before evaluating
-    for name in searcher.corpora:
-        corpus_idx = searcher.corpora[name]
-        corpus_idx._load()
-        needs_index = (
-            corpus_idx._faiss_index is None
-            or corpus_idx._faiss_index.ntotal == 0
-        ) and (
-            corpus_idx._bm25_retriever is None
-            or not corpus_idx._bm25_corpus_texts
-        )
-        if needs_index or args.reindex:
-            print(f"Indexing corpus '{name}' ...")
-            searcher.index_corpus(corpus_name=name, force=args.reindex)
+    # Parse modes first: which index components are required depends on them.
+    mode_specs: list[str] = []
+    for m in args.modes.split(","):
+        m = m.strip().lower()
+        if m not in {"dense", "bm25", "hybrid"}:
+            raise SystemExit(f"error: unknown mode {m!r} (use dense,bm25,hybrid)")
+        if m not in mode_specs:
+            mode_specs.append(m)
+    wants_dense = any(m in {"dense", "hybrid"} for m in mode_specs)
+    wants_bm25 = any(m in {"bm25", "hybrid"} for m in mode_specs)
+
+    # Build any missing index component before evaluating. Refuse to touch a
+    # corpus whose path is gone: force=True would overwrite a populated index
+    # with an empty one.
+    for name, corpus_idx in searcher.corpora.items():
+        with corpus_idx._rwlock.read_lock():
+            corpus_idx._load()
+            has_dense = (
+                corpus_idx._faiss_index is not None
+                and corpus_idx._faiss_index.ntotal > 0
+            )
+            has_bm25 = (
+                corpus_idx._bm25_retriever is not None
+                and bool(corpus_idx._bm25_corpus_texts)
+            )
+        needs_index = (wants_dense and not has_dense) or (wants_bm25 and not has_bm25)
+        if not (needs_index or args.reindex):
+            continue
+        corpus_path = Path(corpus_idx.corpus.path).expanduser()
+        if not corpus_path.is_dir():
+            raise SystemExit(
+                f"error: corpus '{name}' path does not exist or is not a directory: "
+                f"{corpus_path}; refusing to index"
+            )
+        print(f"Indexing corpus '{name}' ...")
+        stats = searcher.index_corpus(corpus_name=name, force=args.reindex)
+        error = stats.get("error") if isinstance(stats, dict) else None
+        if error:
+            raise SystemExit(f"error: indexing corpus '{name}' failed: {error}")
+        if (
+            isinstance(stats, dict)
+            and stats.get("files_indexed", 0) == 0
+            and stats.get("files_skipped", 0) == 0
+        ):
+            raise SystemExit(
+                f"error: corpus '{name}' produced no files from {corpus_path}; "
+                "refusing to score an empty index"
+            )
+
+    # Verify every requested mode actually has the component it needs.
+    for name, corpus_idx in searcher.corpora.items():
+        with corpus_idx._rwlock.read_lock():
+            corpus_idx._load()
+            dense_ok = (
+                corpus_idx._faiss_index is not None
+                and corpus_idx._faiss_index.ntotal > 0
+            )
+            bm25_ok = (
+                corpus_idx._bm25_retriever is not None
+                and bool(corpus_idx._bm25_corpus_texts)
+            )
+        if wants_dense and not dense_ok:
+            raise SystemExit(
+                f"error: corpus '{name}' has no dense index; re-run with --reindex"
+            )
+        if wants_bm25 and not bm25_ok:
+            raise SystemExit(
+                f"error: corpus '{name}' has no BM25 index; install bm25s "
+                "and re-run with --reindex"
+            )
 
     _preflight_dimensions(searcher)
 
-    queries = load_golden_set(args.queries)
     scored = [q for q in queries if q["expect"]]
-    if not queries:
-        raise SystemExit("error: golden set is empty")
     if not scored:
         print(
             "warning: no query has an 'expect' list — nothing can be scored. "
@@ -652,14 +752,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Config: {config_path}")
     if args.model:
         print(f"Model: {model_name} ({dimensions}d)")
-
-    mode_specs = []
-    for m in args.modes.split(","):
-        m = m.strip().lower()
-        if m in {"dense", "bm25", "hybrid"}:
-            mode_specs.append(m)
-        else:
-            raise SystemExit(f"error: unknown mode {m!r} (use dense,bm25,hybrid)")
 
     if args.toc_rerank:
         # Only dense and hybrid get toc_rerank variants; bm25 is unaffected.
@@ -716,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
             "corpora": corpora_info,
             "reports": reports,
         }
-        Path(args.json_out).write_text(json.dumps(out, indent=2), encoding="utf-8")
+        _write_json(args.json_out, out)
         print(f"\nWrote JSON: {args.json_out}")
 
     return 0

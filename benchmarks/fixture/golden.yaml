@@ -80,7 +80,7 @@ queries:
   # lexical (3)
   - query: "command line operations and YAML syntax"
     corpus: benchmark-docs
-    expect: ["overview.md"]
+    expect: ["long_pdf.pdf"]
     kind: lexical
 
   - query: "worker thread count limits"

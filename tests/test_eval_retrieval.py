@@ -247,16 +247,38 @@ def test_unknown_mode_still_errors(tmp_path):
         er.main(["--queries", str(golden), "--modes", "dense,foobar"])
 
 
-def test_toc_rerank_does_not_add_bm25():
+def test_toc_rerank_does_not_add_bm25(tmp_path):
     """--toc-rerank only adds variants for dense and hybrid, not bm25."""
-    # We test this indirectly via the CLI error path: if bm25+toc were added,
-    # it would not error but would create a bm25+toc mode that evaluates as bm25.
-    # Instead, verify that --modes bm25 --toc-rerank produces a single bm25 row.
-    golden = Path("/tmp/test_toc_rerank.yaml")
+    golden = tmp_path / "golden.yaml"
     golden.write_text('queries:\n  - query: x\n    expect: []\n', encoding="utf-8")
-    # The main function will print a report; we just need it not to crash.
-    rc = er.main(["--queries", str(golden), "--modes", "bm25", "--toc-rerank"])
+    out = tmp_path / "out.json"
+    rc = er.main(
+        ["--queries", str(golden), "--modes", "bm25", "--toc-rerank", "--json", str(out)]
+    )
     assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["mode"] for r in payload["reports"]] == ["bm25"]
+
+
+def test_null_queries_golden_set_exits_cleanly(tmp_path):
+    """A golden set with `queries:` null exits with the empty-set message."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text("queries:\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="golden set is empty"):
+        er.main(["--queries", str(golden)])
+
+
+def test_duplicate_modes_are_deduped(tmp_path):
+    """--modes dense,DENSE evaluates dense once."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: x\n    expect: []\n', encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = er.main(
+        ["--queries", str(golden), "--modes", "dense,DENSE", "--json", str(out)]
+    )
+    assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["mode"] for r in payload["reports"]] == ["dense"]
 
 
 def test_model_override_reaches_embedder_and_names_output(tmp_path):
