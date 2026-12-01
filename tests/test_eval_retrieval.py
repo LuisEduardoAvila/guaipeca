@@ -114,3 +114,31 @@ def test_calibrate_writes_calibration_json(tmp_path):
     assert rc == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert "corpora" in payload
+
+
+# ---------------------------------------------------------------------------
+# Pure metrics (#118)
+# ---------------------------------------------------------------------------
+
+
+def test_compute_metrics_hand_computed():
+    """Hand-computed sanity check for all metric formulas."""
+    ranks = [1, 3, 7, 12, None, 2, 5, 5, 10, None]
+    m = er.compute_metrics(ranks, cutoffs=[5, 10])
+    assert m["recall@5"] == pytest.approx(0.5)
+    assert m["recall@10"] == pytest.approx(0.7)
+    assert m["mrr@10"] == pytest.approx(0.247619)
+    assert m["ndcg@10"] == pytest.approx(0.352703, rel=1e-5)
+    assert m["hit@1"] == pytest.approx(0.1)
+    assert m["n_scored"] == 10
+
+
+def test_compute_metrics_empty():
+    """Empty input returns zeros for every field."""
+    m = er.compute_metrics([], cutoffs=[5, 10])
+    assert m["recall@5"] == 0.0
+    assert m["recall@10"] == 0.0
+    assert m["mrr@10"] == 0.0
+    assert m["ndcg@10"] == 0.0
+    assert m["hit@1"] == 0.0
+    assert m["n_scored"] == 0

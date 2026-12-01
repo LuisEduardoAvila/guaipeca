@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -156,6 +157,39 @@ def first_hit_rank(results: list[dict], expect: list[str]) -> int | None:
         if any(_matches(r, e) for e in expect):
             return rank
     return None
+
+
+def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
+    """Aggregate metrics over a list of first-hit ranks.
+
+    ``ndcg@K`` is document-level binary with one relevant target per query
+    (IDCG = 1).  Under this schema it is a monotone transform of first-hit
+    rank and adds no signal beyond MRR@K, but it is the honest version of
+    what the issue asks for.  Graded / per-chunk NDCG needs judgements that
+    do not exist in the repo.
+    """
+    K = max(cutoffs) if cutoffs else 0
+    n = len(ranks)
+    zeros = {f"recall@{c}": 0.0 for c in cutoffs}
+    zeros.update({f"mrr@{K}": 0.0, f"ndcg@{K}": 0.0, "hit@1": 0.0, "n_scored": n})
+    if n == 0:
+        return zeros
+
+    def _dcg(rank: int | None, k: int) -> float:
+        if rank is None or rank > k:
+            return 0.0
+        return 1.0 / math.log2(rank + 1)
+
+    out = {"n_scored": n}
+    for c in cutoffs:
+        hits = sum(1 for r in ranks if r is not None and r <= c)
+        out[f"recall@{c}"] = hits / n
+
+    mrr_hits = [r for r in ranks if r is not None and r <= K]
+    out[f"mrr@{K}"] = (sum(1.0 / r for r in mrr_hits) / n) if n else 0.0
+    out[f"ndcg@{K}"] = (sum(_dcg(r, K) for r in ranks) / n) if n else 0.0
+    out["hit@1"] = sum(1 for r in ranks if r == 1) / n
+    return out
 
 
 # ---------------------------------------------------------------------------
