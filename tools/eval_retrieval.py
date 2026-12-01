@@ -438,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     from guaipeca.embedding import EmbeddingService
     from guaipeca.search import Searcher
 
+    if not args.calibrate and not args.queries:
+        raise SystemExit("error: --queries is required unless --calibrate is used")
+
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
 
@@ -460,13 +463,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Config: {config_path}")
         report = calibrate(searcher, args.on_topic, args.off_topic)
         print_calibration(report)
-    if args.json_out:
-        Path(args.json_out).write_text(json.dumps(report, indent=2), encoding="utf-8")
-        print(f"Wrote JSON: {args.json_out}")
-    return 0
-
-    if not args.queries:
-        raise SystemExit("error: --queries is required unless --calibrate is used")
+        if args.json_out:
+            Path(args.json_out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+            print(f"Wrote JSON: {args.json_out}")
+        return 0
 
     queries = load_golden_set(args.queries)
     scored = [q for q in queries if q["expect"]]
