@@ -443,6 +443,30 @@ def test_config_get_list_value_renders_items(tmp_path):
     assert result.stdout.strip() == "[docs]"
 
 
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (
+            "server:\n  port: '8090'\n",
+            "Error: server.port must be an integer 1-65535, got: '8090'",
+        ),
+        ("server: [unclosed\n", "Error: invalid YAML in"),
+        ("", "Error: Empty config file"),
+        ("corpora:\n  - path: /docs\n", "Error: corpora entry is missing the required key"),
+    ],
+    ids=["type-error", "yaml-syntax-error", "empty-file", "corpus-missing-name"],
+)
+def test_config_get_unloadable_config_is_clean(tmp_path, text, expected):
+    """get loads through _load_config like every other command, so a config
+    that fails to load is a clean Error line and exit 1 - never a traceback
+    (the README promises get prints one value, not a stack)."""
+    cfg = _write_config(tmp_path, text)
+    result = _run_cli("--config", str(cfg), "config", "get", "server.host")
+    assert result.returncode == 1, result.stderr
+    assert expected in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr
+
+
 # ---------------------------------------------------------------------------
 # config set
 # ---------------------------------------------------------------------------

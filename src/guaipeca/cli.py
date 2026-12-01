@@ -576,7 +576,32 @@ def cmd_config_get(args):
     Uses ``_load_config`` like every other command, so the GUAIPECA_AUTH_TOKEN
     environment override is reflected (as hidden) and the usual warnings show.
     """
-    config = _load_config(args.config)
+    try:
+        config = _load_config(args.config)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print(
+            "Run 'guaipeca config validate' to see every config problem at once.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except yaml.YAMLError as exc:
+        print(
+            f"Error: invalid YAML in {args.config or 'config file'}: {exc}",
+            file=sys.stderr,
+        )
+        print(
+            "Run 'guaipeca config validate' to see every config problem at once.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except KeyError as exc:
+        print(f"Error: corpora entry is missing the required key {exc}", file=sys.stderr)
+        print(
+            "Run 'guaipeca config validate' to see every config problem at once.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     value, error = resolve_get(config, args.key)
     if error is not None:
         print(f"Error: {error}", file=sys.stderr)
