@@ -79,7 +79,7 @@ All changes in `src/guaipeca/mcp_server.py` unless noted.
 
 **Checkpoint: Code lands on a feature branch. Do NOT push or merge without Luis's explicit approval.**
 
-- [ ] 5.1 Run full test suite: `cd /home/luis/.openclaw/workspace/projects/guaipeca && python -m pytest tests/ -v`
+- [ ] 5.1 Run full test suite: `cd /path/to/guaipeca && python -m pytest tests/ -v`
 - [ ] 5.2 Run new streamable HTTP tests only: `python -m pytest tests/test_streamable_http.py -v`
 - [ ] 5.3 Manual curl: initialize handshake
   ```bash
