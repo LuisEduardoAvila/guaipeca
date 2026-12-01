@@ -1,0 +1,359 @@
+"""Regression tests for #117 (dead scoring path) and #118 (retrieval benchmark)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+# The tool lives outside the package; import it explicitly.
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import eval_retrieval as er
+
+
+@pytest.fixture(autouse=True)
+def _stub_deps():
+    """Patch production dependencies so main() can run without a real model."""
+    mock_config = MagicMock()
+    mock_config.search.toc_rerank = False
+    mock_config.search.hybrid = False
+    mock_config.search.max_distance = None
+    mock_config.search.rrf_k = 60
+    mock_config.search.dense_weight = 1.0
+    mock_config.search.bm25_weight = 1.0
+    mock_config.search.fusion_alpha = 0.3
+    mock_config.search.max_chars = 5000
+    mock_config.embedding.model = "fake-model"
+    mock_config.embedding.dimensions = 384
+    mock_config.embedding.cache_dir = "/tmp/fake"
+    mock_config.embedding.preprocess = False
+    mock_config.embedding.cache_ttl_seconds = 0
+    mock_config.embedding.cache_max_entries = 0
+    mock_config.indexing.data_dir = "/tmp/fake-data"
+    mock_config.corpora = []
+
+    mock_cfg_cls = MagicMock()
+    mock_cfg_cls.from_yaml.return_value = mock_config
+
+    mock_searcher = MagicMock()
+    mock_searcher.corpora = {}
+    mock_searcher.config = mock_config
+    mock_searcher.embedder.dimensions = 384
+    mock_searcher.search.return_value = {"results": [], "total": 0}
+    mock_searcher.search_bm25.return_value = {"results": [], "total": 0}
+
+    mock_embedder = MagicMock()
+    mock_embedder.model_name = "fake-model"
+    mock_embedder.dimensions = 384
+
+    with patch.dict(
+        sys.modules,
+        {
+            "guaipeca.config": MagicMock(GuaipecaConfig=mock_cfg_cls),
+            "guaipeca.converter": MagicMock(Converter=MagicMock()),
+            "guaipeca.embedding": MagicMock(EmbeddingService=mock_embedder),
+            "guaipeca.search": MagicMock(Searcher=MagicMock(return_value=mock_searcher)),
+        },
+    ):
+        yield
+
+
+# ---------------------------------------------------------------------------
+# #117 regression
+# ---------------------------------------------------------------------------
+
+
+def test_queries_mode_scores_and_prints(tmp_path, capsys):
+    """--queries reaches the scoring path and prints the eval header."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    rc = er.main(["--queries", str(golden), "--config", str(tmp_path / "cfg.yaml")])
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "Guaipeca retrieval eval" in captured.out
+
+
+def test_queries_json_writes_scoring_payload(tmp_path):
+    """--json writes a scoring payload without UnboundLocalError."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    out = tmp_path / "out.json"
+    rc = er.main(
+        ["--queries", str(golden), "--json", str(out), "--config", str(tmp_path / "cfg.yaml")]
+    )
+    assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert "golden_set" in payload
+    assert "reports" in payload
+
+
+def test_no_args_exits_nonzero():
+    """Without --queries or --calibrate main exits with a clear message."""
+    with pytest.raises(SystemExit, match="--queries is required unless --calibrate is used"):
+        er.main([])
+
+
+def test_calibrate_writes_calibration_json(tmp_path):
+    """--calibrate --json writes the calibration report, not scoring."""
+    out = tmp_path / "cal.json"
+    rc = er.main(
+        [
+            "--calibrate",
+            "--on-topic",
+            "alpha",
+            "--off-topic",
+            "beta",
+            "--json",
+            str(out),
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert "corpora" in payload
+
+
+# ---------------------------------------------------------------------------
+# Pure metrics (#118)
+# ---------------------------------------------------------------------------
+
+
+def test_compute_metrics_hand_computed():
+    """Hand-computed sanity check for all metric formulas."""
+    ranks = [1, 3, 7, 12, None, 2, 5, 5, 10, None]
+    m = er.compute_metrics(ranks, cutoffs=[5, 10])
+    assert m["recall@5"] == pytest.approx(0.5)
+    assert m["recall@10"] == pytest.approx(0.7)
+    assert m["mrr@10"] == pytest.approx(0.247619)
+    assert m["ndcg@10"] == pytest.approx(0.352703, rel=1e-5)
+    assert m["hit@1"] == pytest.approx(0.1)
+    assert m["n_scored"] == 10
+
+
+def test_compute_metrics_empty():
+    """Empty input returns zeros for every field."""
+    m = er.compute_metrics([], cutoffs=[5, 10])
+    assert m["recall@5"] == 0.0
+    assert m["recall@10"] == 0.0
+    assert m["mrr@10"] == 0.0
+    assert m["ndcg@10"] == 0.0
+    assert m["hit@1"] == 0.0
+    assert m["n_scored"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Kind parsing (#118)
+# ---------------------------------------------------------------------------
+
+
+def test_kind_parsing_precedence():
+    """Explicit kind field beats notes regex beats default."""
+    # explicit > notes regex
+    assert er._extract_kind({"kind": "foo", "notes": "kind:bar"}) == "foo"
+    # notes regex > default
+    assert er._extract_kind({"notes": "kind:baz some text"}) == "baz"
+    # default
+    assert er._extract_kind({"notes": "no kind here"}) == "uncategorized"
+    # empty explicit falls through to regex/default
+    assert er._extract_kind({"kind": "", "notes": "kind:qux"}) == "qux"
+
+
+def test_golden_queries_kinds_distribution():
+    """The real golden file has the expected kind counts."""
+    queries = er.load_golden_set(str(ROOT / "tools" / "golden_queries.yaml"))
+    kinds = {}
+    scored = 0
+    for q in queries:
+        kinds[q["kind"]] = kinds.get(q["kind"], 0) + 1
+        if q["expect"]:
+            scored += 1
+    assert kinds.get("lexical") == 8
+    assert kinds.get("semantic") == 14
+    assert kinds.get("distractor") == 3
+    assert kinds.get("ambiguous") == 2
+    assert scored == 25
+
+
+# ---------------------------------------------------------------------------
+# evaluate_mode dispatch and by_kind (#118)
+# ---------------------------------------------------------------------------
+
+
+def test_evaluate_mode_dispatch_and_by_kind():
+    """evaluate_mode calls the right Searcher method and aggregates by kind."""
+    calls = []
+
+    class FakeSearcher:
+        class config:
+            class search:
+                toc_rerank = False
+
+        def search(self, query, top_k, corpora, hybrid):
+            calls.append(("search", query, top_k, corpora, hybrid))
+            return {
+                "results": [
+                    {"source_path": "/docs/a.md", "location": "/docs/a.md"},
+                ]
+            }
+
+        def search_bm25(self, query, top_k, corpora):
+            calls.append(("search_bm25", query, top_k, corpora))
+            return {
+                "results": [
+                    {"source_path": "/docs/b.md", "location": "/docs/b.md"},
+                ]
+            }
+
+    searcher = FakeSearcher()
+    queries = [
+        {"query": "q1", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "lexical"},
+        {"query": "q2", "corpus": None, "expect": ["b.md"], "notes": "", "kind": "semantic"},
+    ]
+
+    # dense mode
+    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10))
+    assert rep["mode"] == "dense"
+    assert any(c[0] == "search" and c[4] is False for c in calls)
+    assert "by_kind" in rep
+    assert "lexical" in rep["by_kind"]
+    assert "semantic" in rep["by_kind"]
+    calls.clear()
+
+    # hybrid mode
+    rep = er.evaluate_mode(searcher, queries, mode="hybrid", cutoffs=(5, 10))
+    assert any(c[0] == "search" and c[4] is True for c in calls)
+    calls.clear()
+
+    # bm25 mode
+    rep = er.evaluate_mode(searcher, queries, mode="bm25", cutoffs=(5, 10))
+    assert any(c[0] == "search_bm25" for c in calls)
+
+
+def test_unknown_mode_still_errors(tmp_path):
+    """An invalid mode in --modes raises SystemExit."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: "test"\n    expect: ["f.md"]\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match="unknown mode"):
+        er.main(["--queries", str(golden), "--modes", "dense,foobar"])
+
+
+def test_toc_rerank_does_not_add_bm25(tmp_path):
+    """--toc-rerank only adds variants for dense and hybrid, not bm25."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: x\n    expect: []\n', encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = er.main(
+        ["--queries", str(golden), "--modes", "bm25", "--toc-rerank", "--json", str(out)]
+    )
+    assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["mode"] for r in payload["reports"]] == ["bm25"]
+
+
+def test_null_queries_golden_set_exits_cleanly(tmp_path):
+    """A golden set with `queries:` null exits with the empty-set message."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text("queries:\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="golden set is empty"):
+        er.main(["--queries", str(golden)])
+
+
+def test_duplicate_modes_are_deduped(tmp_path):
+    """--modes dense,DENSE evaluates dense once."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: x\n    expect: []\n', encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = er.main(
+        ["--queries", str(golden), "--modes", "dense,DENSE", "--json", str(out)]
+    )
+    assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["mode"] for r in payload["reports"]] == ["dense"]
+
+
+def test_model_override_reaches_embedder_and_names_output(tmp_path):
+    """--model overrides config and names the JSON / report output."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: "t"\n    expect: ["f.md"]\n', encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = er.main(
+        [
+            "--queries",
+            str(golden),
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--model",
+            "my-model",
+            "--dimensions",
+            "512",
+            "--json",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["model"] == "my-model"
+    assert payload["dimensions"] == 512
+
+
+def test_dimension_mismatch_errors_clearly(tmp_path):
+    """A FAISS dimension mismatch produces a clear SystemExit."""
+
+    mock_config = MagicMock()
+    mock_config.search.toc_rerank = False
+    mock_config.search.hybrid = False
+    mock_config.search.max_distance = None
+    mock_config.search.rrf_k = 60
+    mock_config.search.dense_weight = 1.0
+    mock_config.search.bm25_weight = 1.0
+    mock_config.search.fusion_alpha = 0.3
+    mock_config.search.max_chars = 5000
+    mock_config.embedding.model = "fake-model"
+    mock_config.embedding.dimensions = 768  # embedder says 768
+    mock_config.embedding.cache_dir = "/tmp/fake"
+    mock_config.embedding.preprocess = False
+    mock_config.embedding.cache_ttl_seconds = 0
+    mock_config.embedding.cache_max_entries = 0
+    mock_config.indexing.data_dir = str(tmp_path / "data")
+    mock_config.corpora = []
+
+    mock_cfg_cls = MagicMock()
+    mock_cfg_cls.from_yaml.return_value = mock_config
+
+    # Build a fake corpus index with d=384
+    fake_corpus = MagicMock()
+    fake_corpus._faiss_index = MagicMock()
+    fake_corpus._faiss_index.ntotal = 10
+    fake_corpus._faiss_index.d = 384  # but embedder is 768
+    fake_corpus._bm25_retriever = None
+    fake_corpus._bm25_corpus_texts = []
+
+    mock_searcher = MagicMock()
+    mock_searcher.corpora = {"docs": fake_corpus}
+    mock_searcher.embedder.dimensions = 768
+
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: "t"\n    expect: ["f.md"]\n', encoding="utf-8")
+
+    with patch.dict(
+        sys.modules,
+        {
+            "guaipeca.config": MagicMock(GuaipecaConfig=mock_cfg_cls),
+            "guaipeca.converter": MagicMock(Converter=MagicMock()),
+            "guaipeca.embedding": MagicMock(EmbeddingService=MagicMock()),
+            "guaipeca.search": MagicMock(Searcher=MagicMock(return_value=mock_searcher)),
+        },
+    ), pytest.raises(SystemExit, match="dimension"):
+        er.main(
+            ["--queries", str(golden), "--config", str(tmp_path / "cfg.yaml")]
+        )

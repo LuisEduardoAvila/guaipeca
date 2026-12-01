@@ -1,0 +1,105 @@
+queries:
+  # exact_identifier (5)
+  - query: "EnablePelimNewLogic flag documentation"
+    corpus: benchmark-docs
+    expect: ["api_reference.md"]
+    kind: exact_identifier
+
+  - query: "E_RESTORE_77 error code meaning"
+    corpus: benchmark-docs
+    expect: ["api_reference.md"]
+    kind: exact_identifier
+
+  - query: "What is the EnablePelimNewLogic setting"
+    corpus: benchmark-docs
+    expect: ["faq.md"]
+    kind: exact_identifier
+
+  - query: "Recovery mode triggered during partial failure code"
+    corpus: benchmark-docs
+    expect: ["api_reference.md"]
+    kind: exact_identifier
+
+  - query: "trie-based resolver flag name"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: exact_identifier
+
+  # table (5)
+  - query: "Default port for the server"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: table
+
+  - query: "Maximum request body size in bytes"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: table
+
+  - query: "Default number of worker threads"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: table
+
+  - query: "Supported configuration field types"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: table
+
+  - query: "Upper limit for concurrent connections"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: table
+
+  # long_pdf (5)
+  - query: "Who do I contact for critical issues that cannot be resolved"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: long_pdf
+
+  - query: "What triggers a partial rebuild from the last known good snapshot"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: long_pdf
+
+  - query: "Where is the parameter defaults table documented"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: long_pdf
+
+  - query: "How to run the installer script as root"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: long_pdf
+
+  - query: "Periodic re-indexing recommendation"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: long_pdf
+
+  # lexical (3)
+  - query: "command line operations and YAML syntax"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: lexical
+
+  - query: "worker thread count limits"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: lexical
+
+  - query: "curl installer script bash"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: lexical
+
+  # semantic (2)
+  - query: "how do I convert documents to markdown and chunk them"
+    corpus: benchmark-docs
+    expect: ["overview.md"]
+    kind: semantic
+
+  - query: "why should I rebuild the index from scratch"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: semantic

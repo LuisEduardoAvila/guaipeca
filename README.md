@@ -158,7 +158,8 @@ upload:
 
 # Search configuration (optional — all values have safe defaults)
 search:
-  hybrid: true               # Enable BM25 + FAISS hybrid search (default: true; see tools/eval_retrieval.py)
+  hybrid: true               # Enable BM25 + FAISS hybrid search (default: true; see
+                              # tools/eval_retrieval.py and benchmarks/README.md)
   bm25_weight: 1.0           # BM25 contribution weight in RRF fusion
   dense_weight: 1.0          # Dense (FAISS) contribution weight in RRF fusion
   rrf_k: 60                  # RRF constant (higher = smoother ranking)
@@ -305,6 +306,23 @@ Behaviour worth knowing:
   distribution (single-digit chunk counts) cannot be calibrated and should be left unset.
 - `status` reports the active floor per corpus, so an empty result can be attributed to filtering
   rather than a broken index.
+
+### Retrieval-quality benchmark
+
+`tools/eval_retrieval.py` measures recall@k, MRR@10, NDCG@10 and hit@1 against a
+golden query set. It supports `dense`, `bm25` and `hybrid` modes side-by-side,
+and can evaluate with `--model` to build an isolated model-scoped index.
+
+```bash
+python tools/eval_retrieval.py --queries tools/golden_queries.yaml
+python tools/eval_retrieval.py --queries tools/golden_queries.yaml --modes dense,bm25,hybrid
+python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2 --reindex
+```
+
+A reproducible fixture benchmark lives in `benchmarks/fixture/` (20 scored
+queries, five each of `exact_identifier`, `table`, and `long_pdf`). See
+`benchmarks/README.md` for the full documentation, baseline results, and the
+NDCG definition/caveat.
 
 > **Note:** `dedup_sections` is **not** an MCP tool argument. It is an option on the internal `Searcher.search()` method (`dedup_sections=true`), available when using Guaipeca as a Python library — it collapses results sharing a `section_id`, keeping only the best-scoring chunk per section. It is not exposed over MCP, and the `search` tool does not accept it.
 
