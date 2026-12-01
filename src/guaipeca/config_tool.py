@@ -187,6 +187,62 @@ def _rebuild_assignment(indent: str, key: str, tail: str, rendered: str) -> str:
     return f"{indent}{key}:{lead}{rendered}{pad}{tail[cut:]}"
 
 
+# A block-scalar header: | or >, an optional chomping/indentation indicator,
+# an optional comment. Such a value continues on the following lines, so the
+# header line alone does not hold the value - replacing it orphans the block.
+_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d?(?:[ \t]+#.*)?$")
+
+# One mapping line inside a section span: indentation, the key (plain or
+# quoted, and not a list item or comment), the colon, and the rest of the
+# line. Used to count how many times each key the file gives the section.
+_KEY_LINE_RE = re.compile(
+    r"^([ \t]+)(\"[^\"]*\"|'[^']*'|[^:#\s-][^:]*?)[ \t]*:(.*)$"
+)
+
+
+def _is_block_scalar_header(value_part: str) -> bool:
+    """True if *value_part* is a block-scalar header (``|``, ``>-``, ...)."""
+    return bool(_BLOCK_SCALAR_RE.match(value_part.strip()))
+
+
+def _section_key_lines(
+    body: list[str], start: int, end: int
+) -> list[tuple[int, str, str]]:
+    """``(line index, key, raw key text)`` for every mapping line in the span.
+
+    Lines inside a block-scalar value are content, not keys: after a header
+    the walk skips every line indented deeper than the header's key, so a
+    ``port:`` inside ``notes: |`` is neither counted as a second port nor
+    mistaken for the key the edit targets. The raw key text keeps the key's
+    own quoting when the line is rebuilt.
+    """
+    found: list[tuple[int, str, str]] = []
+    i = start
+    while i < end:
+        line = body[i]
+        if not line.strip():
+            i += 1
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        match = _KEY_LINE_RE.match(line)
+        if match is None:
+            i += 1
+            continue
+        raw_key = match.group(2)
+        key = raw_key[1:-1] if raw_key[:1] in "\"'" else raw_key
+        found.append((i, key, raw_key))
+        if _is_block_scalar_header(match.group(3)):
+            i += 1
+            while i < end:
+                nxt = body[i]
+                if nxt.strip() and len(nxt) - len(nxt.lstrip(" \t")) <= indent:
+                    break
+                i += 1
+            continue
+        i += 1
+    return found
+
+
 def _indented_line_follows(body: list[str], start: int) -> bool:
     """True if indented content follows ``body[start]`` before the next
     top-level key.
@@ -235,10 +291,27 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     def join() -> str:
         return "".join(b + e for b, e in zip(body, endings))
 
-    section_re = re.compile(rf"^{re.escape(section)}[ \t]*:[ \t]*(#.*)?$")
-    section_idx = next(
-        (i for i, line in enumerate(body) if section_re.match(line)), None
+    # A section header may carry quotes around the name ("server:",
+    # 'server:'): YAML compares keys by value, so a quoted header is the
+    # section the dotted key addresses. The backreference keeps the two
+    # quotes matching. A quoted header the old unquoted search missed looked
+    # absent, so set appended a second top-level block and PyYAML's
+    # last-wins rule made the append win over the quoted block's values.
+    section_re = re.compile(
+        rf'^(["\']?){re.escape(section)}\1[ \t]*:[ \t]*(#.*)?$'
     )
+    section_idxs = [i for i, line in enumerate(body) if section_re.match(line)]
+    if len(section_idxs) > 1:
+        # PyYAML's last-wins rule keeps only the final block, so every key
+        # the earlier blocks hold is dead: editing one would patch a dead
+        # line, appending would add a third block. A one-line editor cannot
+        # repair a duplicated section; name it.
+        raise ValueError(
+            f"the file has {len(section_idxs)} top-level {section} sections; "
+            f"the loader would keep only the last one. Remove the duplicate "
+            f"section and retry."
+        )
+    section_idx = section_idxs[0] if section_idxs else None
     if section_idx is None:
         # A section written as a flow value (``server: {port: 8090, ...}``)
         # is invisible to section_re: the value follows the colon, so the
@@ -248,15 +321,21 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         # success and the keys the flow held fall back to defaults. Refuse
         # it: turning a flow value into a block mapping is a multi-line
         # rewrite, not a one-line edit.
-        flow_re = re.compile(rf"^{re.escape(section)}[ \t]*:[ \t]*[{{\[]")
+        flow_re = re.compile(
+            rf"^(?:[\"']?){re.escape(section)}(?:[\"']?)[ \t]*:[ \t]*[{{\[]"
+        )
         if any(flow_re.match(line) for line in body):
             raise ValueError(
                 f"{section} holds a flow value; edit the file directly"
             )
         # Section absent: append it at the end. The file loaded (the caller
-        # checked), so appending a well-formed section cannot break it.
-        base = text if text.endswith("\n") else text + "\n"
-        return f"{base}\n{section}:{line_ending}  {key}: {rendered}{line_ending}"
+        # checked), so appending a well-formed section cannot break it. The
+        # separator the new section needs is added even when the file has
+        # no final newline, but no newline is appended after the new last
+        # line: the file's final-newline state is preserved.
+        if text.endswith("\n"):
+            return f"{text}\n{section}:{line_ending}  {key}: {rendered}{line_ending}"
+        return f"{text}{line_ending}\n{section}:{line_ending}  {key}: {rendered}"
 
     # The section spans until the next top-level key. A top-level comment
     # does not end it while indented content follows the comment: the block
@@ -273,21 +352,42 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
             end = i
             break
 
-    key_re = re.compile(rf"^([ \t]+){re.escape(key)}[ \t]*:(.*)$")
-    for i in range(section_idx + 1, end):
-        match = key_re.match(body[i])
-        if match is None:
-            continue
+    # Any key the section gives twice leaves a value the loader ignores
+    # (PyYAML keeps the last occurrence): editing next to such a duplicate
+    # would report success while the file still carries dead values, and a
+    # one-line editor cannot remove them. Name the first duplicate.
+    key_lines = _section_key_lines(body, section_idx + 1, end)
+    key_counts: dict[str, int] = {}
+    for _, line_key, _ in key_lines:
+        key_counts[line_key] = key_counts.get(line_key, 0) + 1
+    for dup_key, dup_n in key_counts.items():
+        if dup_n > 1:
+            raise ValueError(
+                f"{section}.{dup_key} appears {dup_n} times in the file; the "
+                f"loader would keep only the last one. Remove the duplicate "
+                f"key and retry."
+            )
+
+    # The edit target, if the section already holds it: at most one line by
+    # the check above.
+    target = next(((i, raw) for i, line_key, raw in key_lines if line_key == key), None)
+    if target is not None:
+        i, raw_key = target
+        match = re.match(rf"^([ \t]+){re.escape(raw_key)}[ \t]*:(.*)$", body[i])
         value_part = match.group(2)
         cut = _comment_start(value_part)
         value_only = value_part[:cut] if cut != -1 else value_part
-        if isinstance(current_value, (list, dict)) and not value_only.strip():
+        stripped = value_only.strip()
+        if (
+            _is_block_scalar_header(stripped)
+            or (isinstance(current_value, (list, dict)) and not stripped)
+        ):
             # The value continues on the following lines; this editor touches
             # one line at a time. A trailing comment on the key line does not
             # count as a value.
             raise ValueError(f"{section}.{key} holds a block value; edit the file directly")
         indent = match.group(1)
-        body[i] = _rebuild_assignment(indent, key, value_part, rendered)
+        body[i] = _rebuild_assignment(indent, raw_key, value_part, rendered)
         return join()
 
     # No active line: the commented example line, if the file has one.
@@ -316,8 +416,19 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         if body[i].strip():
             pos = i + 1
             break
+    # The line above the insertion point may be the file's last line without
+    # a trailing newline: copying its (empty) ending would splice the new
+    # key onto that line - into its trailing comment. Give that line the
+    # file's ending as the separator the new line needs, and let the new
+    # line carry the final-newline state (none) instead.
+    prev_ending = endings[pos - 1] if pos > 0 else line_ending
+    if pos > 0 and prev_ending == "":
+        endings[pos - 1] = line_ending
+        new_ending = ""
+    else:
+        new_ending = prev_ending
     body.insert(pos, f"{indent}{key}: {rendered}")
-    endings.insert(pos, endings[pos - 1] if pos > 0 else line_ending)
+    endings.insert(pos, new_ending)
     return join()
 
 

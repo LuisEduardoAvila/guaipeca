@@ -1169,6 +1169,173 @@ def test_config_set_absent_key_below_column_zero_comment_inserts_in_section(
 
 
 # ---------------------------------------------------------------------------
+# C2/C3: set never writes a file the loader would misread
+# ---------------------------------------------------------------------------
+
+
+def test_config_set_quoted_section_header_edits_in_place(tmp_path):
+    """A quoted section header ("server":) is the same section YAML compares
+    by key value: the old block-style search missed it, treated the section
+    as absent, and appended a second top-level server: block whose values
+    the loader kept over the quoted one's - while the quoted block stayed in
+    the file, dead. set must find the live occurrence and edit it, keeping
+    the header's bytes."""
+    cfg = _write_config(
+        tmp_path,
+        'corpora:\n'
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        '"server":\n'
+        "  port: 8090\n",
+    )
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text(encoding="utf-8").splitlines() == [
+        "corpora:",
+        "  - name: docs",
+        "    path: /no/such/corpus",
+        '"server":',
+        "  port: 9090",
+    ]
+    get = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert get.returncode == 0, get.stderr
+    assert get.stdout.strip() == "9090"
+
+
+def test_config_set_single_quoted_section_header_edits_in_place(tmp_path):
+    cfg = _write_config(tmp_path, "server:\n  port: 8090\n".replace("server:", "'server':"))
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text(encoding="utf-8").splitlines() == [
+        "'server':",
+        "  port: 9090",
+    ]
+
+
+def test_config_set_duplicate_top_level_section_refused(tmp_path):
+    """Two top-level server: blocks: the loader keeps only the last one, so
+    editing a key the first block holds would patch a dead line. set refuses
+    the file with a named error instead of choosing."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "  port: 8090\n"
+        "  host: 127.0.0.1\n"
+        "server:\n"
+        "  port: 9999\n",
+    )
+    before = cfg.read_bytes()
+    for key, value in (("server.port", "9090"), ("server.host", "10.0.0.5")):
+        result = _set(cfg, key, value)
+        assert result.returncode == 1, (key, result.stderr)
+        assert "top-level server sections" in result.stderr, result.stderr
+        assert "Traceback" not in result.stderr
+        assert cfg.read_bytes() == before
+
+
+def test_config_set_duplicate_key_in_section_refused(tmp_path):
+    """A duplicate auth_token inside the section: the old code edited the
+    first line, the loader kept the second, and the write reported success
+    for a value that never took effect. A duplicate of any key in the
+    section is refused: the file carries a value the loader ignores, and a
+    one-line editor cannot repair it."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "  auth_token: abc\n"
+        "  auth_token: def\n",
+    )
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.auth_token", "newtok")
+    assert result.returncode == 1, result.stderr
+    assert "server.auth_token appears 2 times" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr
+    assert cfg.read_bytes() == before
+
+    # A duplicate of a key the edit does not target is the same state:
+    # writing host next to a duplicate port would leave a value the loader
+    # ignores, so it is refused too.
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "  port: 8090\n"
+        "  port: 9999\n"
+        "  host: 127.0.0.1\n",
+    )
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.host", "10.0.0.5")
+    assert result.returncode == 1, result.stderr
+    assert "server.port appears 2 times" in result.stderr, result.stderr
+    assert cfg.read_bytes() == before
+
+
+def test_config_set_block_scalar_target_refused(tmp_path):
+    """A block-scalar value (host: |) continues on the following lines: the
+    old code replaced the header line and orphaned the block's content,
+    which the parser then folded into the new value - the write reported
+    success for a value the loader read as something else. Refuse it like
+    any other block value."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "  host: |\n"
+        "    127.0.0.1\n",
+    )
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.host", "10.0.0.5")
+    assert result.returncode == 1, result.stderr
+    assert (
+        "Error: server.host holds a block value; edit the file directly"
+        in result.stderr
+    ), result.stderr
+    assert "Traceback" not in result.stderr
+    assert cfg.read_bytes() == before
+
+    for header in ("|-", "|+", ">-", "|2"):
+        cfg = _write_config(
+            tmp_path, f"server:\n  host: {header}\n    127.0.0.1\n"
+        )
+        before = cfg.read_bytes()
+        result = _set(cfg, "server.host", "10.0.0.5")
+        assert result.returncode == 1, (header, result.stderr)
+        assert "holds a block value" in result.stderr, (header, result.stderr)
+        assert cfg.read_bytes() == before
+
+
+def test_config_set_no_trailing_newline_not_glued_into_comment(tmp_path):
+    """A file without a final newline whose last line is a trailing comment:
+    the insert path used to splice the new key directly onto that line. The
+    new key must start on its own line and the file must keep having no
+    final newline."""
+    cfg = _write_config(tmp_path, "server:\n  port: 8090  # comment")
+    result = _set(cfg, "server.host", "10.0.0.5")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_bytes() == b"server:\n  port: 8090  # comment\n  host: 10.0.0.5"
+    assert not cfg.read_bytes().endswith(b"\n")
+
+    # Replacing an existing key on such a file must not gain a newline either.
+    cfg = _write_config(tmp_path, "server:\n  port: 8090  # comment")
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_bytes() == b"server:\n  port: 9090  # comment"
+
+
+def test_config_set_missing_section_appended_keeps_missing_final_newline(
+    tmp_path
+):
+    """Appending an absent section to a file without a final newline keeps
+    the final-newline state: the separator the new section needs is added,
+    but no newline is appended after the last line."""
+    cfg = _write_config(tmp_path, "server:\n  port: 8090")
+    result = _set(cfg, "search.rrf_k", "60")
+    assert result.returncode == 0, result.stderr
+    assert (
+        cfg.read_bytes()
+        == b"server:\n  port: 8090\n\nsearch:\n  rrf_k: 60"
+    )
+
+
+# ---------------------------------------------------------------------------
 # C5: no command tracebacks on the shapes a user can hand it
 # ---------------------------------------------------------------------------
 #
