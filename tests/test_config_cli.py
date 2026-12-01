@@ -1109,3 +1109,60 @@ def test_config_set_flow_mapping_section_is_refused_and_leaves_file(tmp_path):
     get = _run_cli("--config", str(cfg), "config", "get", "server.transport")
     assert get.returncode == 0, get.stderr
     assert get.stdout.strip() == "http"
+
+
+def test_config_set_key_below_column_zero_comment_replaces_not_duplicates(
+    tmp_path
+):
+    """The section span used to end at the first column-0 line, comment
+    included, so a key below the comment was outside the span: set inserted
+    a duplicate key, reported success, and the old value won. A column-0
+    comment no longer ends the span while indented content follows it."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "# transport: stdio | http | both\n"
+        "  transport: stdio\n"
+        "  port: 8090\n",
+    )
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    # Exactly one port: line - the old one replaced in place, not a second
+    # key inserted. (A substring count would also hit "transport:", so
+    # compare the lines.)
+    assert cfg.read_text(encoding="utf-8").splitlines() == [
+        "server:",
+        "# transport: stdio | http | both",
+        "  transport: stdio",
+        "  port: 9090",
+    ]
+
+    get = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert get.returncode == 0, get.stderr
+    assert get.stdout.strip() == "9090"
+
+
+def test_config_set_absent_key_below_column_zero_comment_inserts_in_section(
+    tmp_path
+):
+    """The insert path must see the same span: an absent key below a
+    column-0 comment is inserted inside the section, after its last content
+    line - not duplicated against a line the span stopped before."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "# transport: stdio | http | both\n"
+        "  transport: stdio\n"
+        "search:\n"
+        "  hybrid: true\n",
+    )
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text(encoding="utf-8").splitlines() == [
+        "server:",
+        "# transport: stdio | http | both",
+        "  transport: stdio",
+        "  port: 9090",
+        "search:",
+        "  hybrid: true",
+    ]

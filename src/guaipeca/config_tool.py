@@ -187,6 +187,28 @@ def _rebuild_assignment(indent: str, key: str, tail: str, rendered: str) -> str:
     return f"{indent}{key}:{lead}{rendered}{pad}{tail[cut:]}"
 
 
+def _indented_line_follows(body: list[str], start: int) -> bool:
+    """True if indented content follows ``body[start]`` before the next
+    top-level key.
+
+    Used to decide whether a top-level comment still belongs to the section
+    above it: a comment with indented content below it (and no top-level key
+    in between) is part of that section's formatting, not a new section.
+    Blank lines are transparent, further top-level comments keep the walk
+    going, the first indented line ends it True, and the first top-level key
+    ends it False.
+    """
+    for i in range(start, len(body)):
+        stripped = body[i].strip()
+        if not stripped:
+            continue
+        if body[i][:1] in (" ", "\t"):
+            return True
+        if not stripped.startswith("#"):
+            return False
+    return False
+
+
 def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     """Return *text* with ``section.key`` set to *value*, or raise ValueError.
 
@@ -236,10 +258,18 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         base = text if text.endswith("\n") else text + "\n"
         return f"{base}\n{section}:{line_ending}  {key}: {rendered}{line_ending}"
 
-    # The section spans until the next top-level line (key or comment).
+    # The section spans until the next top-level key. A top-level comment
+    # does not end it while indented content follows the comment: the block
+    # below the comment still belongs to the section, and stopping the span
+    # at the comment would make set insert a duplicate of a key the section
+    # already holds.
     end = len(body)
     for i in range(section_idx + 1, len(body)):
         if body[i].strip() and body[i][:1] not in (" ", "\t"):
+            if body[i].strip().startswith("#") and _indented_line_follows(
+                body, i
+            ):
+                continue
             end = i
             break
 
@@ -261,7 +291,10 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         return join()
 
     # No active line: the commented example line, if the file has one.
-    commented_re = re.compile(rf"^([ \t]*)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
+    # The comment must be indented: uncommenting a column-0 ``# key:`` line
+    # would create a top-level key outside the section, which a one-line
+    # editor inside the section must never do.
+    commented_re = re.compile(rf"^([ \t]+)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
     for i in range(section_idx + 1, end):
         match = commented_re.match(body[i])
         if match is None:
