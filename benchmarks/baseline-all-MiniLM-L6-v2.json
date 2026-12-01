@@ -1,0 +1,1208 @@
+{
+  "schema_version": "1.1",
+  "generated_at": "2026-12-01T07:44:45.712735+00:00",
+  "golden_set": "benchmarks/fixture/golden.yaml",
+  "config": "benchmarks/fixture/config.yaml",
+  "model": "all-MiniLM-L6-v2",
+  "dimensions": 384,
+  "cutoffs": [
+    5,
+    10
+  ],
+  "scored_queries": 20,
+  "corpora": [
+    {
+      "name": "benchmark-docs",
+      "path": "./benchmarks/fixture/corpus",
+      "weight": 1.0,
+      "chunks": 27,
+      "vectors": 27,
+      "bm25_available": true
+    }
+  ],
+  "reports": [
+    {
+      "mode": "dense",
+      "toc_rerank": false,
+      "max_k": 10,
+      "cutoffs": [
+        5,
+        10
+      ],
+      "metrics": {
+        "n_scored": 20,
+        "recall@5": 0.75,
+        "recall@10": 0.8,
+        "mrr@10": 0.60625,
+        "ndcg@10": 0.6534803626823444,
+        "hit@1": 0.5
+      },
+      "by_kind": {
+        "exact_identifier": {
+          "n_scored": 5,
+          "recall@5": 0.8,
+          "recall@10": 1.0,
+          "mrr@10": 0.725,
+          "ndcg@10": 0.7892789260714372,
+          "hit@1": 0.6
+        },
+        "table": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.85,
+          "ndcg@10": 0.8861353116146786,
+          "hit@1": 0.8
+        },
+        "long_pdf": {
+          "n_scored": 5,
+          "recall@5": 0.4,
+          "recall@10": 0.4,
+          "mrr@10": 0.25,
+          "ndcg@10": 0.28613531161467864,
+          "hit@1": 0.2
+        },
+        "lexical": {
+          "n_scored": 3,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.8333333333333334,
+          "ndcg@10": 0.8769765845238192,
+          "hit@1": 0.6666666666666666
+        },
+        "semantic": {
+          "n_scored": 2,
+          "recall@5": 0.5,
+          "recall@10": 0.5,
+          "mrr@10": 0.25,
+          "ndcg@10": 0.31546487678572877,
+          "hit@1": 0.0
+        }
+      },
+      "per_query": [
+        {
+          "query": "EnablePelimNewLogic flag documentation",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "config_guide.md",
+            "overview.md",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "E_RESTORE_77 error code meaning",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "api_reference.md",
+            "retention_policy.md",
+            "faq.md",
+            "troubleshooting.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What is the EnablePelimNewLogic setting",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "config_guide.md",
+            "changelog.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Recovery mode triggered during partial failure code",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "api_reference.md",
+            "retention_policy.md",
+            "troubleshooting.md",
+            "api_reference.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "trie-based resolver flag name",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 8,
+          "top_files": [
+            "api_reference.md",
+            "api_reference.md",
+            "faq.md",
+            "config_guide.md",
+            "config_guide.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Default port for the server",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "config_guide.md",
+            "long_pdf.pdf",
+            "long_pdf.pdf",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Maximum request body size in bytes",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 4,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "faq.md",
+            "config_guide.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Default number of worker threads",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "config_guide.md",
+            "faq.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Supported configuration field types",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "overview.md",
+            "faq.md",
+            "long_pdf.pdf",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Upper limit for concurrent connections",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "changelog.md",
+            "api_reference.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Who do I contact for critical issues that cannot be resolved",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": null,
+          "top_files": [
+            "troubleshooting.md",
+            "troubleshooting.md",
+            "overview.md",
+            "api_reference.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What triggers a partial rebuild from the last known good snapshot",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": null,
+          "top_files": [
+            "api_reference.md",
+            "retention_policy.md",
+            "faq.md",
+            "overview.md",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Where is the parameter defaults table documented",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 4,
+          "top_files": [
+            "config_guide.md",
+            "faq.md",
+            "api_reference.md",
+            "long_pdf.pdf",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How to run the installer script as root",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "changelog.md",
+            "config_guide.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Periodic re-indexing recommendation",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": null,
+          "top_files": [
+            "faq.md",
+            "changelog.md",
+            "faq.md",
+            "retention_policy.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "command line operations and YAML syntax",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 2,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "overview.md",
+            "long_pdf.pdf",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "worker thread count limits",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "changelog.md",
+            "overview.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "curl installer script bash",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "changelog.md",
+            "long_pdf.pdf",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "how do I convert documents to markdown and chunk them",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 2,
+          "top_files": [
+            "changelog.md",
+            "overview.md",
+            "changelog.md",
+            "overview.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "why should I rebuild the index from scratch",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": null,
+          "top_files": [
+            "troubleshooting.md",
+            "changelog.md",
+            "faq.md",
+            "overview.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "mode": "bm25",
+      "toc_rerank": false,
+      "max_k": 10,
+      "cutoffs": [
+        5,
+        10
+      ],
+      "metrics": {
+        "n_scored": 20,
+        "recall@5": 0.95,
+        "recall@10": 0.95,
+        "mrr@10": 0.825,
+        "ndcg@10": 0.8577324383928644,
+        "hit@1": 0.7
+      },
+      "by_kind": {
+        "exact_identifier": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.7,
+          "ndcg@10": 0.7785578521428744,
+          "hit@1": 0.4
+        },
+        "table": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.8,
+          "ndcg@10": 0.8523719014285831,
+          "hit@1": 0.6
+        },
+        "long_pdf": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "ndcg@10": 1.0,
+          "hit@1": 1.0
+        },
+        "lexical": {
+          "n_scored": 3,
+          "recall@5": 0.6666666666666666,
+          "recall@10": 0.6666666666666666,
+          "mrr@10": 0.6666666666666666,
+          "ndcg@10": 0.6666666666666666,
+          "hit@1": 0.6666666666666666
+        },
+        "semantic": {
+          "n_scored": 2,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "ndcg@10": 1.0,
+          "hit@1": 1.0
+        }
+      },
+      "per_query": [
+        {
+          "query": "EnablePelimNewLogic flag documentation",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "changelog.md",
+            "long_pdf.pdf",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "E_RESTORE_77 error code meaning",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 2,
+          "top_files": [
+            "retention_policy.md",
+            "api_reference.md",
+            "long_pdf.pdf",
+            "retention_policy.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "What is the EnablePelimNewLogic setting",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "faq.md",
+            "faq.md",
+            "api_reference.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "Recovery mode triggered during partial failure code",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "api_reference.md",
+            "retention_policy.md",
+            "api_reference.md",
+            "changelog.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "trie-based resolver flag name",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 2,
+          "top_files": [
+            "api_reference.md",
+            "long_pdf.pdf",
+            "faq.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Default port for the server",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "faq.md",
+            "long_pdf.pdf",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Maximum request body size in bytes",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Default number of worker threads",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "faq.md",
+            "long_pdf.pdf",
+            "api_reference.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "Supported configuration field types",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "config_guide.md",
+            "long_pdf.pdf",
+            "config_guide.md",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Upper limit for concurrent connections",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 2,
+          "top_files": [
+            "changelog.md",
+            "config_guide.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Who do I contact for critical issues that cannot be resolved",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "troubleshooting.md",
+            "retention_policy.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What triggers a partial rebuild from the last known good snapshot",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "api_reference.md",
+            "faq.md",
+            "faq.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Where is the parameter defaults table documented",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "long_pdf.pdf",
+            "changelog.md",
+            "config_guide.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How to run the installer script as root",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Periodic re-indexing recommendation",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "faq.md",
+            "changelog.md",
+            "overview.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "command line operations and YAML syntax",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": null,
+          "top_files": [
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "worker thread count limits",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "curl installer script bash",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "how do I convert documents to markdown and chunk them",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "overview.md",
+            "overview.md",
+            "faq.md",
+            "changelog.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "why should I rebuild the index from scratch",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "faq.md",
+            "retention_policy.md",
+            "retention_policy.md",
+            "overview.md"
+          ],
+          "error": null
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "toc_rerank": false,
+      "max_k": 10,
+      "cutoffs": [
+        5,
+        10
+      ],
+      "metrics": {
+        "n_scored": 20,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr@10": 0.725,
+        "ndcg@10": 0.7954395572359223,
+        "hit@1": 0.5
+      },
+      "by_kind": {
+        "exact_identifier": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.65,
+          "ndcg@10": 0.7385072130432616,
+          "hit@1": 0.4
+        },
+        "table": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.8,
+          "ndcg@10": 0.8523719014285831,
+          "hit@1": 0.6
+        },
+        "long_pdf": {
+          "n_scored": 5,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.65,
+          "ndcg@10": 0.7385072130432616,
+          "hit@1": 0.4
+        },
+        "lexical": {
+          "n_scored": 3,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.8333333333333334,
+          "ndcg@10": 0.8769765845238192,
+          "hit@1": 0.6666666666666666
+        },
+        "semantic": {
+          "n_scored": 2,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.75,
+          "ndcg@10": 0.8154648767857288,
+          "hit@1": 0.5
+        }
+      },
+      "per_query": [
+        {
+          "query": "EnablePelimNewLogic flag documentation",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "changelog.md",
+            "config_guide.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "E_RESTORE_77 error code meaning",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 2,
+          "top_files": [
+            "retention_policy.md",
+            "api_reference.md",
+            "faq.md",
+            "retention_policy.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What is the EnablePelimNewLogic setting",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "faq.md",
+            "config_guide.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "Recovery mode triggered during partial failure code",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 1,
+          "top_files": [
+            "api_reference.md",
+            "retention_policy.md",
+            "troubleshooting.md",
+            "api_reference.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "trie-based resolver flag name",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "exact_identifier",
+          "rank": 4,
+          "top_files": [
+            "api_reference.md",
+            "faq.md",
+            "api_reference.md",
+            "long_pdf.pdf",
+            "config_guide.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Default port for the server",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "long_pdf.pdf",
+            "config_guide.md",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Maximum request body size in bytes",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "overview.md",
+            "faq.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Default number of worker threads",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "faq.md",
+            "long_pdf.pdf",
+            "config_guide.md",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Supported configuration field types",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "config_guide.md",
+            "config_guide.md",
+            "long_pdf.pdf",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Upper limit for concurrent connections",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "table",
+          "rank": 2,
+          "top_files": [
+            "changelog.md",
+            "config_guide.md",
+            "long_pdf.pdf",
+            "api_reference.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Who do I contact for critical issues that cannot be resolved",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 2,
+          "top_files": [
+            "troubleshooting.md",
+            "long_pdf.pdf",
+            "overview.md",
+            "retention_policy.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What triggers a partial rebuild from the last known good snapshot",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 2,
+          "top_files": [
+            "api_reference.md",
+            "long_pdf.pdf",
+            "retention_policy.md",
+            "faq.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Where is the parameter defaults table documented",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "long_pdf.pdf",
+            "config_guide.md",
+            "faq.md",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How to run the installer script as root",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "changelog.md",
+            "config_guide.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Periodic re-indexing recommendation",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "long_pdf",
+          "rank": 4,
+          "top_files": [
+            "faq.md",
+            "changelog.md",
+            "faq.md",
+            "long_pdf.pdf",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "command line operations and YAML syntax",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 2,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "overview.md",
+            "long_pdf.pdf",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "worker thread count limits",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "top_files": [
+            "config_guide.md",
+            "long_pdf.pdf",
+            "changelog.md",
+            "overview.md",
+            "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "curl installer script bash",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "changelog.md",
+            "troubleshooting.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "how do I convert documents to markdown and chunk them",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "overview.md",
+            "changelog.md",
+            "faq.md",
+            "overview.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "why should I rebuild the index from scratch",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 2,
+          "top_files": [
+            "troubleshooting.md",
+            "long_pdf.pdf",
+            "changelog.md",
+            "overview.md",
+            "faq.md"
+          ],
+          "error": null
+        }
+      ]
+    }
+  ]
+}
