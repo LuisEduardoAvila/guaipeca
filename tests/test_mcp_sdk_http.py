@@ -223,6 +223,23 @@ def test_evil_origin_rejected(client):
     assert response.status_code == 403
 
 
+def test_evil_origin_gets_403_not_401_with_auth_enabled(auth_client):
+    """A disallowed Origin on a token-protected server must get 403, never 401.
+
+    The origin policy (``_CorsMiddleware``) must veto before Bearer auth can
+    answer: a 401 would tell a cross-origin page that authentication ran and
+    failed — a token oracle. The JSON body pins the veto to the middleware;
+    the SDK's transport-security layer answers 403 with plain text instead.
+    """
+    response = auth_client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        headers={"Origin": EVIL_ORIGIN},
+    )
+    assert response.status_code == 403
+    assert response.json() == {"error": "origin not allowed"}
+
+
 def test_loopback_origin_allowed(client):
     session_id = _initialize(client)
     response = client.post(

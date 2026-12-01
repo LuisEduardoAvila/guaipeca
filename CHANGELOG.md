@@ -7,6 +7,19 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Added
 
+- **Retrieval-quality benchmark (`tools/eval_retrieval.py`).** Adds `recall@k`,
+  `MRR@K`, `NDCG@K` (document-level binary, IDCG=1), `hit@1`, and per-kind
+  breakdowns. Supports `dense`, `bm25`, and `hybrid` modes side-by-side.
+  `--model` builds an isolated model-scoped index under
+  `<data_dir>/eval/<model-slug>/`. The fixture corpus lives in
+  `benchmarks/fixture/` with 20 scored queries covering exact identifiers,
+  tables, and long-PDF retrieval. Baseline JSONs are included for
+  `all-MiniLM-L6-v2` and `BAAI/bge-small-en-v1.5`.
+- **`Searcher.search_bm25`** for BM25-only search across corpora, merging
+  per-corpus results by score (corpus weight already applied in
+  `CorpusIndex.search_bm25`).
+- **`kind`** field in golden queries (`tools/golden_queries.yaml`), with
+  explicit `kind:` entries and regex fallback from `notes`.
 - **A `guaipeca config` command family for inspecting and editing the config
   without starting the server.** `guaipeca config validate` runs exactly the
   checks `serve` runs before opening a socket — the load-time type errors,
@@ -22,6 +35,17 @@ Notable changes to Guaipeca. Format loosely follows
   Block-valued keys (the `corpora` list, block lists and mappings) are
   refused; edit those in the file directly. A `serve` refused for a config
   problem now points at `guaipeca config validate` for the full picture.
+
+### Changed
+
+- **MRR is now bounded by the maximum cutoff (`MRR@K`).** Previously the harness
+  reported an unbounded MRR that could include ranks beyond the reported `k`.
+  The new `MRR@K` metric only counts first-hit ranks `≤ K`, matching the
+  standard definition.
+- **`--top-k` is a deprecated alias for `--cutoffs`.** The argument now accepts
+  comma-separated cutoffs (default `5,10`) and writes fixed metric columns
+  (`R@5`, `R@10`, `MRR@10`, `NDCG@10`, `hit@1`, `n`) in both the printed report
+  and JSON output.
 
 ## [0.6.1] — 2026-11-23
 

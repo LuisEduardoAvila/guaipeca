@@ -1,0 +1,32 @@
+corpora:
+  - name: benchmark-docs
+    path: ./benchmarks/fixture/corpus
+    extensions: [".md", ".txt", ".pdf"]
+    weight: 1.0
+
+embedding:
+  model: all-MiniLM-L6-v2
+  dimensions: 384
+  cache_dir: ~/.guaipeca/models
+
+chunking:
+  max_size: 2000
+  overlap: 200
+  table_aware: true
+  split_on_headings: true
+
+indexing:
+  data_dir: ~/.guaipeca/benchmark-data
+  incremental: true
+  max_file_size: 52428800
+  exclude_dirs: [node_modules, .git, venv, __pycache__]
+
+search:
+  hybrid: true
+  bm25_weight: 1.0
+  dense_weight: 1.0
+  rrf_k: 60
+  max_chars: 8000
+  toc_rerank: false
+  toc_rerank_weight: 0.3
+  fusion_alpha: 0.3

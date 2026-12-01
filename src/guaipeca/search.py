@@ -293,6 +293,72 @@ class Searcher:
                 **floor_keys,
             }
 
+    def search_bm25(
+        self,
+        query: str,
+        top_k: int = 5,
+        corpora: list[str] | None = None,
+    ) -> dict:
+        """BM25-only search across selected corpora.
+
+        Merges per-corpus results by score descending. Corpus weight is already
+        applied inside ``CorpusIndex.search_bm25`` (index.py:494), so it must
+        not be applied again here.
+        """
+        if top_k < 1:
+            return {"results": [], "total": 0, "query": query, "error": "top_k must be >= 1"}
+
+        if not query.strip():
+            return {"results": [], "total": 0, "query": query, "error": "query required"}
+
+        if len(query) > MAX_QUERY_LENGTH:
+            return {
+                "results": [],
+                "total": 0,
+                "query": query[:100] + "...",
+                "error": f"Query too long ({len(query)} chars, max {MAX_QUERY_LENGTH})",
+            }
+
+        search_corpora = corpora if corpora else list(self.corpora.keys())
+        for name in search_corpora:
+            if name not in self.corpora:
+                return {
+                    "results": [], "total": 0, "query": query,
+                    "error": f"corpus not found: {name}",
+                }
+
+        all_results = []
+        any_bm25 = False
+        for name in search_corpora:
+            corpus_idx = self.corpora[name]
+            with corpus_idx._rwlock.read_lock():
+                corpus_idx._load()
+                has_bm25 = corpus_idx._bm25_retriever is not None
+            if has_bm25:
+                any_bm25 = True
+                hits = corpus_idx.search_bm25(query, top_k=top_k * 2)
+                all_results.extend(hits)
+
+        if not any_bm25:
+            return {
+                "results": [],
+                "total": 0,
+                "query": query,
+                "error": (
+                    "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
+                ),
+            }
+
+        all_results.sort(key=lambda r: r["score"], reverse=True)
+        final = all_results[:top_k]
+        return {
+            "results": final,
+            "total": len(final),
+            "query": query,
+            "mode": "bm25",
+            "hybrid": False,
+        }
+
     def _resolve_max_distance(self, corpus_name: str, requested: float | None) -> float | None:
         """Effective relevance floor for one corpus.
 
