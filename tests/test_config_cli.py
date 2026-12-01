@@ -502,6 +502,31 @@ def test_config_validate_yaml_syntax_error_is_clean(tmp_path):
     assert "Traceback" not in result.stderr
 
 
+@pytest.mark.parametrize(
+    "text,missing_key",
+    [
+        ("corpora:\n  - name: docs\n", "'path'"),
+        ("corpora:\n  - path: /docs\n", "'name'"),
+    ],
+    ids=["corpus-missing-path", "corpus-missing-name"],
+)
+def test_config_validate_corpus_missing_required_key_is_clean(
+    tmp_path, text, missing_key
+):
+    """A corpus entry missing 'name' or 'path' used to traceback out of
+    validate (KeyError from from_yaml); serve and get already refuse it with
+    one Error line, and validate must agree - it is the command serve points
+    at, so it cannot be the one that crashes on the very config it names."""
+    cfg = _write_config(tmp_path, text + "server:\n  host: 127.0.0.1\n")
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert (
+        f"Error: corpora entry is missing the required key {missing_key}"
+        in result.stderr
+    ), result.stderr
+    assert "Traceback" not in result.stderr
+
+
 # ---------------------------------------------------------------------------
 # config get
 # ---------------------------------------------------------------------------
@@ -841,5 +866,31 @@ def test_config_set_yaml_syntax_error_is_clean_and_leaves_file(tmp_path):
     result = _set(cfg, "server.port", "9090")
     assert result.returncode == 1, result.stderr
     assert "Error: invalid YAML in" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert cfg.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "text,missing_key",
+    [
+        ("corpora:\n  - name: docs\n", "'path'"),
+        ("corpora:\n  - path: /docs\n", "'name'"),
+    ],
+    ids=["corpus-missing-path", "corpus-missing-name"],
+)
+def test_config_set_corpus_missing_required_key_is_clean_and_leaves_file(
+    tmp_path, text, missing_key
+):
+    """The load-first gate (read_config_for_edit) runs from_yaml, so a corpus
+    entry missing a required key used to traceback out of set; it is refused
+    like any other unloadable file: clean Error line, exit 1, file untouched."""
+    cfg = _write_config(tmp_path, text + "server:\n  host: 127.0.0.1\n")
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 1, result.stderr
+    assert (
+        f"Error: corpora entry is missing the required key {missing_key}"
+        in result.stderr
+    ), result.stderr
     assert "Traceback" not in result.stderr
     assert cfg.read_bytes() == before

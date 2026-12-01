@@ -562,6 +562,12 @@ def cmd_config_validate(args):
         # point at a crash.
         print(f"Error: invalid YAML in {path}: {exc}", file=sys.stderr)
         sys.exit(1)
+    except KeyError as exc:
+        # A corpus entry missing 'name' or 'path' raises KeyError from
+        # from_yaml before any check runs; serve and get already refuse it
+        # with this line. No hint here: this command IS the one serve names.
+        print(f"Error: corpora entry is missing the required key {exc}", file=sys.stderr)
+        sys.exit(1)
     failures = collect_failures(config)
     for msg in failures:
         print(f"Error: {msg}", file=sys.stderr)
@@ -649,6 +655,12 @@ def cmd_config_set(args):
         # parser's own error on an unparseable file: refuse it like the
         # loader does, leaving the file untouched.
         print(f"Error: invalid YAML in {path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except KeyError as exc:
+        # The same load-first gate runs from_yaml, so a corpus entry missing
+        # 'name' or 'path' reaches the edit as a KeyError, not a refusal:
+        # report it the way serve and get do, file untouched.
+        print(f"Error: corpora entry is missing the required key {exc}", file=sys.stderr)
         sys.exit(1)
     shown = "(value hidden)" if args.key == "server.auth_token" else rendered
     print(f"Wrote {path}: {args.key} = {shown}")
