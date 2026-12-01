@@ -8,7 +8,7 @@ Instructions for AI agents working in this repository.
 repository are written during real deployments, so drafts naturally contain the
 author's own infrastructure. None of that may reach a commit.
 
-**Remove or generalize, in any document under `docs/` or in architecture prose:**
+**Remove or generalize, in any tracked file (not only `docs/`):**
 
 - Real IP addresses of home/lab machines (LAN `192.168.x`, tailnet `100.x`, public).
   Write `100.x.y.z`, `192.168.x`, or a named placeholder instead.
@@ -32,9 +32,13 @@ Sanitise before staging, not after review — a commit is already public once pu
 **Check before committing:**
 
 ```bash
-git diff --cached -- docs/ | grep -nE "100\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.[0-9]+|/home/[a-z]+|\.ts\.net|hspi|evo"
+git diff --cached -- . | grep -E '^\+' \
+  | grep -nE '([0-9]{1,3}\.){3}[0-9]{1,3}|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z0-9-]+\.ts\.net' \
+  | grep -vE '100\.64\.0\.0/10|192\.168\.0\.0/16|172\.16\.0\.0/12|10\.0\.0\.0/8|127\.0\.0\.1|192\.168\.x(\.y)?|100\.x\.y\.z|host\.tailnet-name\.ts\.net|example\.(com|org|net)'
 ```
 
+It reads added lines only, so a sanitising commit does not fail on the lines it
+removes, and it skips the address classes and placeholders listed under "Keep".
 An empty result is the expected one. If it matches, fix the document rather than
 the check.
 
