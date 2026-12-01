@@ -331,26 +331,34 @@ def print_report(
     print("=" * 70)
 
     cols = reports[0]["cutoffs"] if reports else [5, 10]
-    # Build header dynamically
-    hdr_parts = [f"{'mode':<18}"]
-    for c in cols:
-        hdr_parts.append(f"R@{c}>4")
-    hdr_parts.extend(["MRR@10>6", "NDCG@10", "hit@1", "n>3"])
-    header = " ".join(hdr_parts)
+    max_k = max(cols) if cols else 0
+    labels = (
+        [f"R@{c}" for c in cols]
+        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", "n"]
+    )
+    label_width = 18
+    metric_width = 9
+    n_width = 4
+
+    def _row(name: str, metrics: dict) -> str:
+        cells = [f"{name:<{label_width}}"]
+        for c in cols:
+            cells.append(f"{metrics[f'recall@{c}']:>{metric_width}.3f}")
+        cells.extend([
+            f"{metrics[f'mrr@{max_k}']:>{metric_width}.3f}",
+            f"{metrics[f'ndcg@{max_k}']:>{metric_width}.3f}",
+            f"{metrics['hit@1']:>{metric_width}.3f}",
+            f"{metrics['n_scored']:>{n_width}}",
+        ])
+        return " ".join(cells)
+
+    header = f"{'mode':<{label_width}}" + "".join(
+        f"{lbl:>{metric_width}}" for lbl in labels[:-1]
+    ) + f"{labels[-1]:>{n_width}}"
     print(header)
     print("-" * len(header))
     for rep in reports:
-        m = rep["metrics"]
-        row = [f"{rep['mode']:<18}"]
-        for c in cols:
-            row.append(f"{m[f'recall@{c}']:>4.2f}")
-        row.extend([
-            f"{m['mrr@10']:>6.3f}",
-            f"{m['ndcg@10']:>7.3f}",
-            f"{m['hit@1']:>5.2f}",
-            f"{m['n_scored']:>3}",
-        ])
-        print(" ".join(row))
+        print(_row(rep["mode"], rep["metrics"]))
     print("-" * len(header))
 
     # By-kind table
@@ -358,23 +366,17 @@ def print_report(
     if kinds:
         print()
         print("By kind")
-        print("-" * len(header))
+        by_kind_header = f"{'mode/kind':<{label_width}}" + "".join(
+            f"{lbl:>{metric_width}}" for lbl in labels[:-1]
+        ) + f"{labels[-1]:>{n_width}}"
+        print(by_kind_header)
+        print("-" * len(by_kind_header))
         for rep in reports:
             for kind in kinds:
                 if kind not in rep["by_kind"]:
                     continue
-                m = rep["by_kind"][kind]
-                row = [f"{rep['mode']}/{kind:<14}"]
-                for c in cols:
-                    row.append(f"{m[f'recall@{c}']:>4.2f}")
-                row.extend([
-                    f"{m['mrr@10']:>6.3f}",
-                    f"{m['ndcg@10']:>7.3f}",
-                    f"{m['hit@1']:>5.2f}",
-                    f"{m['n_scored']:>3}",
-                ])
-                print(" ".join(row))
-        print("-" * len(header))
+                print(_row(f"{rep['mode']}/{kind}", rep["by_kind"][kind]))
+        print("-" * len(by_kind_header))
 
 
 def print_per_query(reports: list[dict]) -> None:
