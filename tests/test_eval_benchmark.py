@@ -5,18 +5,16 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from unittest.mock import patch
-
-import pytest
 
 # Ensure project root is on sys.path so tools/ imports work.
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-import eval_retrieval as er  # noqa: E402
-from guaipeca.config import CorpusConfig, GuaipecaConfig, IndexingConfig  # noqa: E402
-from guaipeca.search import Searcher  # noqa: E402
+import eval_retrieval as er
+
+from guaipeca.config import CorpusConfig, GuaipecaConfig
+from guaipeca.search import Searcher
 
 FIXTURE_DIR = ROOT / "benchmarks" / "fixture"
 GOLDEN = FIXTURE_DIR / "golden.yaml"

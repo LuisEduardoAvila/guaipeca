@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-import eval_retrieval as er  # noqa: E402
+import eval_retrieval as er
 
 
 @pytest.fixture(autouse=True)
@@ -286,7 +286,6 @@ def test_model_override_reaches_embedder_and_names_output(tmp_path):
 
 def test_dimension_mismatch_errors_clearly(tmp_path):
     """A FAISS dimension mismatch produces a clear SystemExit."""
-    import numpy as np
 
     mock_config = MagicMock()
     mock_config.search.toc_rerank = False
@@ -332,8 +331,7 @@ def test_dimension_mismatch_errors_clearly(tmp_path):
             "guaipeca.embedding": MagicMock(EmbeddingService=MagicMock()),
             "guaipeca.search": MagicMock(Searcher=MagicMock(return_value=mock_searcher)),
         },
-    ):
-        with pytest.raises(SystemExit, match="dimension"):
-            er.main(
-                ["--queries", str(golden), "--config", str(tmp_path / "cfg.yaml")]
-            )
+    ), pytest.raises(SystemExit, match="dimension"):
+        er.main(
+            ["--queries", str(golden), "--config", str(tmp_path / "cfg.yaml")]
+        )

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from guaipeca.chunking import Chunk
 from guaipeca.config import (
@@ -159,7 +158,7 @@ def test_bm25_two_corpora_merge_by_weighted_score(tmp_path):
 
 def test_bm25_no_index_gives_error_envelope(tmp_path):
     """If no corpus has a BM25 retriever, return a clear error envelope."""
-    searcher, converter = _make_searcher(
+    searcher, _converter = _make_searcher(
         tmp_path,
         [CorpusConfig(name="docs", path=str(tmp_path), extensions=[".md"])],
         SearchConfig(hybrid=True),
@@ -172,7 +171,7 @@ def test_bm25_no_index_gives_error_envelope(tmp_path):
 
 def test_bm25_validation_top_k(tmp_path):
     """top_k < 1 returns a validation error envelope."""
-    searcher, converter = _make_searcher(
+    searcher, _converter = _make_searcher(
         tmp_path,
         [CorpusConfig(name="docs", path=str(tmp_path), extensions=[".md"])],
         SearchConfig(hybrid=True),
@@ -183,7 +182,7 @@ def test_bm25_validation_top_k(tmp_path):
 
 def test_bm25_validation_empty_query(tmp_path):
     """Empty query returns a validation error envelope."""
-    searcher, converter = _make_searcher(
+    searcher, _converter = _make_searcher(
         tmp_path,
         [CorpusConfig(name="docs", path=str(tmp_path), extensions=[".md"])],
         SearchConfig(hybrid=True),
@@ -194,7 +193,7 @@ def test_bm25_validation_empty_query(tmp_path):
 
 def test_bm25_validation_unknown_corpus(tmp_path):
     """Unknown corpus returns a validation error envelope."""
-    searcher, converter = _make_searcher(
+    searcher, _converter = _make_searcher(
         tmp_path,
         [CorpusConfig(name="docs", path=str(tmp_path), extensions=[".md"])],
         SearchConfig(hybrid=True),
@@ -205,7 +204,7 @@ def test_bm25_validation_unknown_corpus(tmp_path):
 
 def test_bm25_validation_long_query(tmp_path):
     """Over-long query returns a validation error envelope."""
-    searcher, converter = _make_searcher(
+    searcher, _converter = _make_searcher(
         tmp_path,
         [CorpusConfig(name="docs", path=str(tmp_path), extensions=[".md"])],
         SearchConfig(hybrid=True),
