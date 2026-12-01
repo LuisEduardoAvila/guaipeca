@@ -435,6 +435,11 @@ class GuaipecaConfig:
         # Server config
         if not isinstance(self.server.port, int) or isinstance(self.server.port, bool) or self.server.port < 1 or self.server.port > 65535:
             errors.append(f"server.port must be an integer 1-65535, got: {self.server.port!r}")
+        # Without this check a non-string host sails through the load and
+        # crashes the bind-exposure guard, which calls str methods on it -
+        # in serve, and in config validate whenever the guard runs.
+        if not isinstance(self.server.host, str):
+            errors.append(f"server.host must be a string, got: {self.server.host!r}")
         if self.server.auth_token is not None and not isinstance(self.server.auth_token, str):
             errors.append(f"server.auth_token must be a string or null, got: {type(self.server.auth_token).__name__}")
         # An explicitly configured but empty token is falsy, so the charset check

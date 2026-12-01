@@ -75,6 +75,13 @@ def collect_failures(config: GuaipecaConfig) -> list[str]:
     the type errors, because serve would have died in the load, earlier.
     """
     failures = list(config.type_errors())
+    if failures:
+        # serve would have died in the load, earlier: its strict from_yaml
+        # raises the first type error before any guard runs, so a type-invalid
+        # config gets the type errors and nothing after. Running the guards
+        # anyway would also crash them on the very values the type checks
+        # refused (an int host, an int origins list).
+        return failures
     if config.server.transport in ("http", "both"):
         from .mcp_sdk.http import _allowed_origin_patterns, _check_bind_exposure
 

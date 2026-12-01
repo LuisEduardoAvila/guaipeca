@@ -120,6 +120,10 @@ T1_MATRIX = [
         lambda: _config_with(server=ServerConfig(port="8090")),
     ),
     (
+        "non-string server.host",
+        lambda: _config_with(server=ServerConfig(host=123)),
+    ),
+    (
         "empty server.auth_token",
         lambda: _config_with(server=ServerConfig(auth_token="")),
     ),
@@ -330,6 +334,72 @@ def test_serve_yaml_syntax_error_is_clean_and_names_validate(tmp_path):
     assert "Error: invalid YAML in" in result.stderr
     assert "guaipeca config validate" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_config_validate_type_error_skips_the_guards(tmp_path):
+    """A type-invalid config gets the type errors and nothing after: serve
+    would have died in the load, earlier, so the guard messages (public bind,
+    bad origins) would never have been reached - and the guards must not run
+    on values their type check has already refused."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    cfg = _write_config(
+        tmp_path,
+        _clean_config_text(docs).replace(
+            "transport: stdio\n",
+            "transport: http\n"
+            "  host: 0.0.0.0\n"
+            "  allowed_origins: 123\n",
+        ),
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("Error: ") == 1, result.stderr
+    assert (
+        "Error: server.allowed_origins must be a list of strings or null, got: 123"
+        in result.stderr
+    )
+    # The guard that the type-invalid config would also trip must not run.
+    assert "refusing to serve an unauthenticated public bind" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_config_validate_non_string_host_is_a_type_error(tmp_path):
+    """server.host has no type check at all, so a numeric host reached the
+    bind-exposure guard and crashed it; it is a type error like any other."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    cfg = _write_config(
+        tmp_path,
+        _clean_config_text(docs).replace("transport: stdio\n", "transport: http\n  host: 123\n"),
+    )
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert "Error: server.host must be a string, got: 123" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_serve_non_string_host_matches_validate(tmp_path):
+    """validate and serve agree on a non-string host: serve's strict load
+    raises the same first error validate reports, cleanly."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        "  transport: http\n"
+        "  host: 123\n",
+    )
+    validate = _validate(cfg)
+    assert validate.returncode == 1, validate.stderr
+    assert "Error: server.host must be a string, got: 123" in validate.stderr
+
+    serve = _run_cli("--config", str(cfg), "serve", "--transport", "http")
+    assert serve.returncode == 1, serve.stderr
+    assert "Error: server.host must be a string, got: 123" in serve.stderr
+    assert "guaipeca config validate" in serve.stderr
+    assert "Traceback" not in serve.stderr
 
 
 def test_config_validate_reports_all_guard_failures_at_once(tmp_path):
