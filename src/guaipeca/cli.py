@@ -556,6 +556,12 @@ def cmd_config_validate(args):
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    except yaml.YAMLError as exc:
+        # serve catches the same failure and points at this command; a
+        # validator that tracebacks on unparseable YAML would make that hint
+        # point at a crash.
+        print(f"Error: invalid YAML in {path}: {exc}", file=sys.stderr)
+        sys.exit(1)
     failures = collect_failures(config)
     for msg in failures:
         print(f"Error: {msg}", file=sys.stderr)
@@ -612,6 +618,12 @@ def cmd_config_set(args):
         rendered = write_config_value(path, section, key, value)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except yaml.YAMLError as exc:
+        # The edit's load-first gate (read_config_for_edit) raises the
+        # parser's own error on an unparseable file: refuse it like the
+        # loader does, leaving the file untouched.
+        print(f"Error: invalid YAML in {path}: {exc}", file=sys.stderr)
         sys.exit(1)
     shown = "(value hidden)" if args.key == "server.auth_token" else rendered
     print(f"Wrote {path}: {args.key} = {shown}")

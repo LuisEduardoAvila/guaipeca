@@ -360,6 +360,17 @@ def test_bare_config_subcommand_is_an_error():
     assert result.returncode == 2, result.stderr
 
 
+def test_config_validate_yaml_syntax_error_is_clean(tmp_path):
+    """Unparseable YAML exits 1 with a clean Error line, not a traceback from
+    inside the parser - serve points operators at validate, so the command it
+    names must be the one that does not crash."""
+    cfg = _write_config(tmp_path, "server: [unclosed\n")
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert "Error: invalid YAML in" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 # ---------------------------------------------------------------------------
 # config get
 # ---------------------------------------------------------------------------
@@ -665,3 +676,15 @@ def test_config_set_preserves_crlf_line_endings(tmp_path):
     result = _set(cfg, "server.port", "9090")
     assert result.returncode == 0, result.stderr
     assert cfg.read_bytes() == b"server:\r\n  transport: http\r\n  port: 9090\r\n"
+
+
+def test_config_set_yaml_syntax_error_is_clean_and_leaves_file(tmp_path):
+    """A set on an unparseable file is refused before any write: clean Error
+    line, exit 1, file byte-identical - no parser traceback."""
+    cfg = _write_config(tmp_path, "server: [unclosed\n")
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 1, result.stderr
+    assert "Error: invalid YAML in" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert cfg.read_bytes() == before
