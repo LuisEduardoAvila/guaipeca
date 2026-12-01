@@ -14,8 +14,8 @@ This guide covers deploying Guaipeca in a Docker container on a VM (ARM64 or x86
 ### Step 1: Get the Code
 
 ```bash
-git clone https://github.com/LuisEduardoAvila/SmartSpud.git
-cd SmartSpud/projects/guaipeca
+git clone https://github.com/LuisEduardoAvila/guaipeca.git
+cd guaipeca
 ```
 
 ### Step 2: Prepare the Data Directory
@@ -170,8 +170,8 @@ tailnet address instead.
 ## Option 3: Build from Source
 
 ```bash
-git clone https://github.com/LuisEduardoAvila/SmartSpud.git
-cd SmartSpud/projects/guaipeca
+git clone https://github.com/LuisEduardoAvila/guaipeca.git
+cd guaipeca
 
 # Build the image
 docker build -t guaipeca:local .
