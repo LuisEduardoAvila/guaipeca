@@ -85,15 +85,24 @@ class CorpusConfig:
     max_distance: float | None = None
 
     def __post_init__(self):
-        # Expand ~ in path
-        self.path = os.path.expanduser(self.path)
+        # Expand ~ in path. A non-string path used to crash here with a
+        # TypeError before any check could run; the raw value is kept instead
+        # so type_errors can name it - a strict load still refuses it, and
+        # config validate reports it.
+        if isinstance(self.path, str):
+            self.path = os.path.expanduser(self.path)
         # Normalize extensions to lowercase with leading dot; coerce None.
-        # Consumers compare Path(filename).suffix.lower().
+        # Consumers compare Path(filename).suffix.lower(). A value the loop
+        # cannot normalize (a non-iterable, or an entry without string
+        # methods) used to crash here with TypeError/AttributeError; the raw
+        # value is kept instead, for the same reason.
         if self.extensions is None:
             self.extensions = [".md", ".txt"]
-        else:
+        elif isinstance(self.extensions, (str, bytes, list, tuple, set, dict)):
             self.extensions = [
                 (ext if ext.startswith(".") else f".{ext}").lower()
+                if isinstance(ext, str)
+                else ext
                 for ext in self.extensions
             ]
 
@@ -109,7 +118,10 @@ class EmbeddingConfig:
     cache_max_entries: int = 10000  # Max embedding cache entries
 
     def __post_init__(self):
-        self.cache_dir = os.path.expanduser(self.cache_dir)
+        # A non-string cache_dir used to crash here with a TypeError; the raw
+        # value is kept instead so type_errors can name it.
+        if isinstance(self.cache_dir, str):
+            self.cache_dir = os.path.expanduser(self.cache_dir)
 
 
 @dataclass
@@ -132,7 +144,10 @@ class IndexingConfig:
     )
 
     def __post_init__(self):
-        self.data_dir = os.path.expanduser(self.data_dir)
+        # A non-string data_dir used to crash here with a TypeError; the raw
+        # value is kept instead so type_errors can name it.
+        if isinstance(self.data_dir, str):
+            self.data_dir = os.path.expanduser(self.data_dir)
 
 
 @dataclass
@@ -176,10 +191,16 @@ class UploadConfig:
     def __post_init__(self):
         # Normalize extensions to have a leading dot and be lowercase,
         # mirroring CorpusConfig. Consumers compare Path(filename).suffix.lower().
-        self.allowed_extensions = [
-            (ext if ext.startswith(".") else f".{ext}").lower()
-            for ext in self.allowed_extensions
-        ]
+        # A value the loop cannot normalize (None, a non-iterable, or an entry
+        # without string methods) used to crash here; the raw value is kept
+        # instead so type_errors can name it.
+        if isinstance(self.allowed_extensions, (str, bytes, list, tuple, set, dict)):
+            self.allowed_extensions = [
+                (ext if ext.startswith(".") else f".{ext}").lower()
+                if isinstance(ext, str)
+                else ext
+                for ext in self.allowed_extensions
+            ]
 
 
 @dataclass
@@ -384,6 +405,19 @@ class GuaipecaConfig:
 
         # Corpus weights must be numeric and non-negative
         for c in self.corpora:
+            # Path and extensions are dereferenced in CorpusConfig.__post_init__
+            # (expanduser, ext.startswith): before those guards, a bad value
+            # crashed the load with TypeError/AttributeError instead of a
+            # reportable error, so the checks run first, in that order.
+            if not isinstance(c.path, str):
+                errors.append(f"corpora[{c.name}].path must be a string, got: {c.path!r}")
+            if not isinstance(c.extensions, list) or not all(
+                isinstance(e, str) for e in c.extensions
+            ):
+                errors.append(
+                    f"corpora[{c.name}].extensions must be a list of strings, "
+                    f"got: {c.extensions!r}"
+                )
             if isinstance(c.weight, bool) or not isinstance(c.weight, (int, float)):
                 errors.append(
                     f"Corpus '{c.name}' weight must be a number, got: {type(c.weight).__name__}"
@@ -424,6 +458,8 @@ class GuaipecaConfig:
             )
 
         # Indexing config
+        if not isinstance(self.indexing.data_dir, str):
+            errors.append(f"indexing.data_dir must be a string, got: {self.indexing.data_dir!r}")
         if not isinstance(self.indexing.max_file_size, int) or isinstance(self.indexing.max_file_size, bool) or self.indexing.max_file_size < 1:
             errors.append(f"indexing.max_file_size must be a positive integer, got: {self.indexing.max_file_size!r}")
 
@@ -440,8 +476,17 @@ class GuaipecaConfig:
                 f"upload.allow must be a list of strings, got: "
                 f"{self.upload.allow!r}"
             )
+        if not isinstance(self.upload.allowed_extensions, list) or not all(
+            isinstance(e, str) for e in self.upload.allowed_extensions
+        ):
+            errors.append(
+                f"upload.allowed_extensions must be a list of strings, got: "
+                f"{self.upload.allowed_extensions!r}"
+            )
 
         # Embedding config
+        if not isinstance(self.embedding.cache_dir, str):
+            errors.append(f"embedding.cache_dir must be a string, got: {self.embedding.cache_dir!r}")
         if not isinstance(self.embedding.dimensions, int) or self.embedding.dimensions < 1:
             errors.append(f"embedding.dimensions must be a positive integer, got: {self.embedding.dimensions!r}")
 

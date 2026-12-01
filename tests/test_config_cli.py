@@ -96,6 +96,16 @@ T1_MATRIX = [
         ),
     ),
     (
+        "non-string corpus path",
+        lambda: _config_with(corpora=[CorpusConfig(name="docs", path=123)]),
+    ),
+    (
+        "non-string corpus extension",
+        lambda: _config_with(
+            corpora=[CorpusConfig(name="docs", path="/docs", extensions=[123])]
+        ),
+    ),
+    (
         "string chunking.max_size",
         lambda: _config_with(chunking=ChunkingConfig(max_size="x")),
     ),
@@ -108,12 +118,26 @@ T1_MATRIX = [
         lambda: _config_with(indexing=IndexingConfig(max_file_size="x")),
     ),
     (
+        "non-string indexing.data_dir",
+        lambda: _config_with(indexing=IndexingConfig(data_dir=123)),
+    ),
+    (
         "non-bool upload.auto_index",
         lambda: _config_with(upload=UploadConfig(auto_index="yes")),
     ),
     (
+        "non-string upload.allowed_extensions entry",
+        lambda: _config_with(
+            upload=UploadConfig(allowed_extensions=[123])
+        ),
+    ),
+    (
         "non-positive embedding.dimensions",
         lambda: _config_with(embedding=EmbeddingConfig(dimensions=0)),
+    ),
+    (
+        "non-string embedding.cache_dir",
+        lambda: _config_with(embedding=EmbeddingConfig(cache_dir=123)),
     ),
     (
         "string server.port",
@@ -377,6 +401,76 @@ def test_config_validate_non_string_host_is_a_type_error(tmp_path):
     assert result.returncode == 1, result.stderr
     assert "Error: server.host must be a string, got: 123" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (
+            "corpora:\n  - name: docs\n    path: 123\n",
+            "corpora[docs].path must be a string, got: 123",
+        ),
+        (
+            "corpora:\n  - name: docs\n    path: /docs\n    extensions: [123]\n",
+            "corpora[docs].extensions must be a list of strings, got: [123]",
+        ),
+        (
+            "embedding:\n  cache_dir: 123\n",
+            "embedding.cache_dir must be a string, got: 123",
+        ),
+        (
+            "indexing:\n  data_dir: 123\n",
+            "indexing.data_dir must be a string, got: 123",
+        ),
+        (
+            ("corpora:\n  - name: docs\n    path: /docs\n"
+             "upload:\n  allowed_extensions: [123]\n"),
+            "upload.allowed_extensions must be a list of strings, got: [123]",
+        ),
+    ],
+    ids=[
+        "int-corpus-path",
+        "int-corpus-extension",
+        "int-embedding-cache-dir",
+        "int-indexing-data-dir",
+        "int-upload-allowed-extensions",
+    ],
+)
+def test_config_validate_non_string_path_and_list_fields_are_clean(
+    tmp_path, text, expected
+):
+    """These fields are dereferenced in __post_init__ during the load
+    (expanduser, ext.startswith), so a bad value used to escape validate as
+    a TypeError/AttributeError traceback before any check ran. They are type
+    errors now, reported like every other bad value."""
+    cfg = _write_config(tmp_path, text + "server:\n  host: 127.0.0.1\n")
+    result = _validate(cfg)
+    assert result.returncode == 1, result.stderr
+    assert f"Error: {expected}" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_serve_non_string_corpus_path_matches_validate(tmp_path):
+    """validate and serve agree on a non-string corpus path: serve's strict
+    load raises the same first error validate reports, with the usual hint
+    - where a TypeError out of expanduser used to be."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: 123\n"
+        "server:\n"
+        "  transport: stdio\n",
+    )
+    validate = _validate(cfg)
+    assert validate.returncode == 1, validate.stderr
+    assert "Error: corpora[docs].path must be a string, got: 123" in validate.stderr
+
+    serve = _run_cli("--config", str(cfg), "serve", "--transport", "stdio")
+    assert serve.returncode == 1, serve.stderr
+    assert "Error: corpora[docs].path must be a string, got: 123" in serve.stderr
+    assert "guaipeca config validate" in serve.stderr
+    assert "Traceback" not in serve.stderr
 
 
 def test_serve_non_string_host_matches_validate(tmp_path):
