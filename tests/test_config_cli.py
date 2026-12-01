@@ -1083,3 +1083,29 @@ def test_config_set_corpus_missing_required_key_is_clean_and_leaves_file(
     ), result.stderr
     assert "Traceback" not in result.stderr
     assert cfg.read_bytes() == before
+
+
+def test_config_set_flow_mapping_section_is_refused_and_leaves_file(tmp_path):
+    """A section written as a flow mapping is invisible to the block-style
+    key search: "section absent" appended a second top-level server: block,
+    and PyYAML's last-wins rule silently discarded the flow values - the
+    write reported success, the new port won, and transport fell back to the
+    default. set refuses the file instead."""
+    cfg = _write_config(
+        tmp_path,
+        "server: {transport: http, port: 8080, host: 127.0.0.1}\n",
+    )
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 1, result.stderr
+    assert (
+        "Error: server holds a flow value; edit the file directly"
+        in result.stderr
+    ), result.stderr
+    assert "Traceback" not in result.stderr
+    assert cfg.read_bytes() == before
+
+    # The flow values are intact: what get reads is still what the file says.
+    get = _run_cli("--config", str(cfg), "config", "get", "server.transport")
+    assert get.returncode == 0, get.stderr
+    assert get.stdout.strip() == "http"

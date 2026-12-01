@@ -218,6 +218,19 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         (i for i, line in enumerate(body) if section_re.match(line)), None
     )
     if section_idx is None:
+        # A section written as a flow value (``server: {port: 8090, ...}``)
+        # is invisible to section_re: the value follows the colon, so the
+        # line does not end at it. Treating it as "section absent" would
+        # append a second top-level ``server:`` block, and PyYAML's last-wins
+        # rule would silently discard the flow values - the write reports
+        # success and the keys the flow held fall back to defaults. Refuse
+        # it: turning a flow value into a block mapping is a multi-line
+        # rewrite, not a one-line edit.
+        flow_re = re.compile(rf"^{re.escape(section)}[ \t]*:[ \t]*[{{\[]")
+        if any(flow_re.match(line) for line in body):
+            raise ValueError(
+                f"{section} holds a flow value; edit the file directly"
+            )
         # Section absent: append it at the end. The file loaded (the caller
         # checked), so appending a well-formed section cannot break it.
         base = text if text.endswith("\n") else text + "\n"
