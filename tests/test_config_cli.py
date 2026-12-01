@@ -424,6 +424,67 @@ def test_config_validate_reports_all_guard_failures_at_once(tmp_path):
     assert "server.allowed_origins entry '*' contains '*'" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "corpora,expected",
+    [
+        ("{a: b}", "corpora must be a list of corpus mappings"),
+        ('"x"', "corpora must be a list of corpus mappings"),
+        ("null", "corpora must be a list of corpus mappings"),
+        ("[just-a-string]", "corpora entry must be a mapping"),
+    ],
+    ids=["mapping", "string", "null", "string-entry"],
+)
+def test_loader_refuses_non_mapping_corpora(tmp_path, corpora, expected):
+    """A corpora section that is not a list of mappings used to crash the
+    loader (c.get('name') on a str); it is a clean ValueError like the other
+    structural problems the loader refuses."""
+    cfg = _write_config(tmp_path, f"corpora: {corpora}\n")
+    with pytest.raises(ValueError) as exc:
+        GuaipecaConfig.from_yaml(str(cfg))
+    assert expected in str(exc.value), str(exc.value)
+
+
+def test_config_validate_non_mapping_corpora_is_clean(tmp_path):
+    for text in (
+        "corpora: {a: b}\nserver:\n  transport: stdio\n",
+        'corpora: "x"\nserver:\n  transport: stdio\n',
+    ):
+        cfg = _write_config(tmp_path, text)
+        result = _validate(cfg)
+        assert result.returncode == 1, result.stderr
+        assert "Error: corpora" in result.stderr, result.stderr
+        assert "Traceback" not in result.stderr
+
+
+def test_config_get_non_mapping_corpora_is_clean(tmp_path):
+    cfg = _write_config(tmp_path, "corpora: \"x\"\n")
+    result = _run_cli("--config", str(cfg), "config", "get", "server.host")
+    assert result.returncode == 1, result.stderr
+    assert "Error: corpora must be a list of corpus mappings" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_config_set_non_mapping_corpora_is_clean_and_leaves_file(tmp_path):
+    cfg = _write_config(tmp_path, "corpora: \"x\"\n")
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 1, result.stderr
+    assert "Error: corpora must be a list of corpus mappings" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert cfg.read_bytes() == before
+
+
+def test_serve_non_mapping_corpora_is_clean_and_names_validate(tmp_path):
+    """serve gains a clean error for this case only: the same ValueError the
+    loader raises, with the usual validate hint, where a traceback used to be."""
+    cfg = _write_config(tmp_path, "corpora: {a: b}\n")
+    result = _run_cli("--config", str(cfg), "serve", "--transport", "stdio")
+    assert result.returncode == 1, result.stderr
+    assert "Error: corpora must be a list of corpus mappings" in result.stderr
+    assert "guaipeca config validate" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_bare_config_subcommand_is_an_error():
     """``guaipeca config`` with no subcommand is a usage error, not a crash."""
     result = _run_cli("config")

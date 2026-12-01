@@ -266,9 +266,22 @@ class GuaipecaConfig:
                     "Unknown top-level config key %r; ignoring it.", key
                 )
 
-        # Parse corpora
+        # Parse corpora. The shape is checked before iterating: a string
+        # iterates character by character and a mapping over its keys, so
+        # without this a scalar or mapping corpora would crash the loop with
+        # an AttributeError instead of a load error every caller handles.
+        raw_corpora = data.get("corpora", [])
+        if not isinstance(raw_corpora, list):
+            raise ValueError(
+                f"corpora must be a list of corpus mappings, got: {raw_corpora!r}"
+            )
         corpora = []
-        for c in data.get("corpora", []):
+        for c in raw_corpora:
+            if not isinstance(c, dict):
+                raise ValueError(
+                    f"corpora entry must be a mapping with 'name' and 'path' "
+                    f"keys, got: {c!r}"
+                )
             corpora.append(_build(
                 CorpusConfig,
                 c,
