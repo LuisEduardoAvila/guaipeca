@@ -263,7 +263,7 @@ Ten tools are exposed:
   - `GET /mcp` — Returns `405 Method Not Allowed`: Guaipeca is request/response with no server-initiated messages, so the SSE-upgrade path is intentionally not implemented
 - **Shared endpoints** — `GET /health` (health check), `GET /tools` (convenience endpoint listing available tools), `DELETE /documents?corpus=<name>&filename=<name>` (delete a file from an upload-enabled corpus)
 - **Session store** — owned by the SDK's `StreamableHTTPSessionManager`; Guaipeca no longer keeps its own session dict or locks.
-- **Implementation** — the official `mcp` SDK (`Server.streamable_http_app`) under uvicorn. Tools are registered once and shared by both transports; blocking retrieval work runs on a worker thread (`anyio.to_thread`) so the event loop stays free. Origin/DNS-rebinding validation and the request-body cap are SDK `TransportSecuritySettings` / `max_request_body_size`, configured from `server.allowed_origins` and `server.max_body_size`. CORS response headers are added by a small ASGI middleware because the SDK validates Origin but does not emit `Access-Control-Allow-Origin`. Shutdown is uvicorn's graceful path — no `os._exit`.
+- **Implementation** — the official `mcp` SDK (`Server.streamable_http_app`) under uvicorn. Tools are registered once and shared by both transports; blocking retrieval work runs on a worker thread (`anyio.to_thread`) so the event loop stays free. Origin/DNS-rebinding validation and the request-body cap are SDK `TransportSecuritySettings` / `max_request_body_size`; one settings object built per `build_app` feeds the Streamable HTTP app, the SSE app and the outer middleware, so every route sees the same allowlists. CORS response headers are added by a small ASGI middleware because the SDK validates Origin but does not emit `Access-Control-Allow-Origin`. Host validation on every route is a second small ASGI middleware that applies the SDK's own matcher before auth and before origin. Shutdown is uvicorn's graceful path — no `os._exit`.
 - **both** — stdio runs in a daemon thread with its own event loop, HTTP (uvicorn) in the main thread
 
 ### Authentication
@@ -271,6 +271,7 @@ Ten tools are exposed:
 - Bearer token auth (`server.auth_token` config field) — optional on a loopback bind, **required for any non-loopback bind**; the server refuses to start if it is missing
 - When auth is enabled, CORS is restricted (`null` origin instead of `*`)
 - Origin validation (`_origin_allowed()`): requests with an unrecognised `Origin` get `403` before auth runs. Default policy accepts loopback origins only; `server.allowed_origins` (list of exact strings) replaces that default. A missing `Origin` is always allowed (non-browser clients). Validated origins are echoed in `Access-Control-Allow-Origin`.
+- Host validation (`_HostMiddleware`): every route — `POST /mcp`, the SSE routes, `/health`, `/tools`, `/download`, `DELETE /documents` — answers `421` to a `Host` header outside the allowlist, before auth runs. Default policy is loopback plus the bind host; on a wildcard bind the host's own interface addresses (or an explicit `server.allowed_hosts` list, which replaces the derived set) instead of loopback only. `server.allowed_hosts` entries are exact Host values (no scheme); only a trailing `:*` wildcard is allowed, any other `*` is refused at startup.
 - Error messages are sanitized: absolute file paths replaced with `[path]`, messages truncated to 300 characters
 
 ### Network exposure
@@ -286,7 +287,9 @@ cannot classify addresses" (it easily can): classifying an address says nothing 
 **who can route to it**, and a permanent exemption for a "trusted" range is a promise the
 process cannot keep once deployment topology changes. See
 [`network-access-design.md`](network-access-design.md) — the trust-class table there is
-policy and advice, not enforcement.
+policy and advice, not enforcement. Host validation (#59) does not touch this rule:
+`_check_bind_exposure()` still refuses exactly the non-loopback-without-token binds and
+nothing else; the new Host allowlist is a per-request check, not a bind policy.
 
 Summary: reach the service over an encrypted overlay (Tailscale/WireGuard) rather than
 a plaintext LAN bind, publish narrowly rather than broadly, and keep the token required

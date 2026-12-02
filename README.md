@@ -710,6 +710,28 @@ Push to `main` triggers a GitHub Actions workflow that:
   preflights (`OPTIONS`) advertise only the methods the requested route
   actually serves (e.g. `GET` on `/health`), and a preflight for a path the
   app does not serve gets the same `404` the real request would.
+- **Host validation (DNS-rebinding protection):** every HTTP route —
+  `POST /mcp`, the SSE routes, and the custom ones (`/health`, `/tools`,
+  `/download`, `DELETE /documents`) — answers `421 Invalid Host header` when
+  the `Host` header is not in the allowlist, checked before auth and before
+  origin validation. By default the allowlist is loopback plus the bind
+  host; on a wildcard bind (`0.0.0.0` / `::`) the host's own interface
+  addresses are added, and startup logs them with a warning, because an
+  address clients use that the process cannot see — a reverse-proxy
+  hostname, a container's published address — is invisible from inside.
+  List it explicitly if clients reach you that way:
+  ```yaml
+  server:
+    allowed_hosts:
+      - guaipeca.example.com     # exact Host header value, no scheme
+      - guaipeca.example.com:*   # any port on that host
+      - 192.168.x.y:8090
+  ```
+  Loopback and the bind host stay allowed even when the list is set, and on
+  a wildcard bind the list replaces the derived interface addresses. Entries
+  are exact — the SDK compares the raw header bytes, so only a trailing
+  `:*` is a wildcard; any other `*`, or an entry carrying a scheme, is
+  rejected at startup with a message naming the entry.
 - **HTTP endpoints:**
   - `POST /mcp` — Streamable HTTP transport (MCP protocol version `2025-11-25`); JSON-RPC request in, JSON-RPC response inline. `initialize` issues an `Mcp-Session-Id` header used on subsequent requests. Modern clients should prefer this endpoint. A client may send `MCP-Protocol-Version` on subsequent requests; an absent header is treated as the `2025-03-26` baseline, an unknown value gets `400`.
   - `DELETE /mcp` — terminate a Streamable HTTP session (send the `Mcp-Session-Id` header)

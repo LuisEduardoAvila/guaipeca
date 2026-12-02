@@ -82,6 +82,14 @@ server:
   host: 127.0.0.1                # HTTP bind address. 0.0.0.0 exposes every route
                                 # to the network and REQUIRES auth_token below.
   # auth_token: <your-secret-token>  # Optional: set to require Bearer token auth on HTTP
+  # allowed_hosts:                   # Optional: extra exact Host header values the
+  #   # DNS-rebinding check accepts (no scheme; a trailing ":*" matches any
+  #   # port). Loopback and the bind host stay allowed; on a 0.0.0.0 bind the
+  #   # host's own interface addresses are added, and this list replaces them.
+  #   # Use it for a hostname, a reverse proxy, or a published address the
+  #   # process cannot see from inside:
+  #   - guaipeca.example.com
+  #   - guaipeca.example.com:*
 
 # Upload configuration (MCP file ingestion)
 # Controls which corpora accept uploaded files via the upload tool.

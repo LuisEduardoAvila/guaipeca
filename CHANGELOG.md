@@ -20,6 +20,13 @@ Notable changes to Guaipeca. Format loosely follows
   `CorpusIndex.search_bm25`).
 - **`kind`** field in golden queries (`tools/golden_queries.yaml`), with
   explicit `kind:` entries and regex fallback from `notes`.
+- **`server.allowed_hosts`** — explicit allowlist of exact `Host` header
+  values for the DNS-rebinding check on every route. Loopback and the bind
+  host stay allowed; on a wildcard bind the list replaces the derived
+  interface addresses. Use it for a hostname, a reverse proxy, or a
+  container's published address — any address the process cannot see from
+  inside. Only a trailing `:*` wildcard is allowed; any other `*`, or an
+  entry carrying a scheme, is refused at startup.
 
 ### Changed
 
@@ -45,6 +52,29 @@ Notable changes to Guaipeca. Format loosely follows
   (`MAX_SECTION_FILTER_LENGTH` in `search.py`); longer values are rejected
   before any corpus access — it is a section ID or heading prefix, not prose.
   The `search` tool schema now documents this and sets `maxLength`.
+- **Host validation on every route.** `POST /mcp`, the SSE routes and the
+  custom routes (`/health`, `/tools`, `/download`, `DELETE /documents`) all
+  answer `421` to a `Host` header outside the allowlist, through one
+  middleware applying the SDK's own matcher, checked before auth and before
+  origin. Previously only the routes the SDK builds itself checked the Host
+  header, so the custom routes answered any host on a wildcard bind.
+- **Wildcard bind no longer loopback-only.** A `0.0.0.0` / `::` bind now
+  derives the host's own interface addresses into the Host allowlist (logged
+  at startup with a warning naming them) instead of accepting only loopback
+  Host headers on the SDK routes; `::1` is no longer misread as a wildcard
+  bind.
+- **`serve` exits with a clean `Error:` line, not a traceback, when
+  `server.allowed_hosts` contains a `*` that is not a trailing `:*`, or an
+  entry carrying a scheme** — the same pre-construction pass that already
+  validated `server.allowed_origins`.
+
+### Migration note
+
+If your container is published on a non-loopback address (e.g. a tailnet
+address port-mapped on the host) or sits behind a reverse proxy, clients
+arriving through that address now get `421` until it is listed in
+`server.allowed_hosts` in the config file — the container's own interface
+enumeration cannot see the published address from inside.
 
 ## [0.6.1] — 2026-11-23
 

@@ -278,6 +278,24 @@ In all cases keep `auth_token` set. A tailnet address authenticates *devices*, n
 `server.allowed_origins` — see
 [docs/network-access-design.md](network-access-design.md).
 
+And every route answers `421` to a `Host` header that is not in the allowlist.
+On the container's wildcard bind the allowlist is derived from the container's
+own interfaces, and a bridge-mode container sees only its internal addresses —
+the published address is invisible from inside, so a request that arrives
+through it is rejected until you list it:
+
+```yaml
+# config file, e.g. /data/config/guaipeca.yaml
+server:
+  allowed_hosts:
+    - 100.x.y.z:8090             # this host's tailnet address, as published above
+```
+
+`server.allowed_hosts` is a config-file key only — there is no environment
+variable for it, so adding it means editing the file. Loopback and the bind
+host stay allowed either way; the list is for the address clients actually
+use when it is not one of those.
+
 ### Health Check
 
 The container includes a built-in health check hitting `GET /health`:
