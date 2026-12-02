@@ -1,10 +1,15 @@
 """PR-fix round for the config CLI (review at 61db2f5): the six P1 findings
-and the four base-behaviour regressions R1-R4.
+and the four base-behaviour regressions R1-R4, plus the second review
+round's findings F1-F4: a traceback in get, the falsy-section regression,
+a write-side OSError, and the file-shape gate - one clean refusal for
+every shape the editor cannot address, file byte-identical.
 
 Each test pins the state the RULES allow: the value written and effective, a
 named refusal with the file byte-identical, or a clean Error - never a
 traceback, a partial write, or a silent success. The P1 tests are red at
-61db2f5; R1-R4 pin the behaviour the previous head (2de3512) had.
+61db2f5; R1-R4 pin the behaviour the previous head (2de3512) had, where the
+second round's contract did not flip them - R2 and R4 now pin the refusal
+that replaces the base's append and in-place anchor edit.
 """
 
 from __future__ import annotations
@@ -46,6 +51,20 @@ def _set(cfg: Path, key: str, value: str) -> subprocess.CompletedProcess:
 
 def _validate(cfg: Path) -> subprocess.CompletedProcess:
     return _run_cli("--config", str(cfg), "config", "validate")
+
+
+def _refuse(cfg: Path, key: str, value: str, reason: str) -> None:
+    """Pin a file-shape refusal: exit 1, the exact one-line refusal, no
+    traceback, file byte-identical."""
+    before = cfg.read_bytes()
+    result = _set(cfg, key, value)
+    assert result.returncode == 1, (key, result.stderr)
+    assert "Traceback" not in result.stderr, result.stderr
+    assert (
+        f"Error: config set cannot safely edit this file: {reason}. "
+        "Edit it by hand." in result.stderr
+    ), result.stderr
+    assert cfg.read_bytes() == before
 
 
 # ---------------------------------------------------------------------------
@@ -124,15 +143,14 @@ def test_p1_2a_nested_mapping_key_is_not_the_section_key(tmp_path):
     assert get.stdout.strip() == "127.0.0.1"
 
 
-def test_p1_2b_commented_example_scan_stops_at_block_scalar_content(tmp_path):
-    """A ``# port:`` line inside a block scalar is content, not the
-    section's commented example: uncommenting it wrote the new value into
-    the block's text (the host key's value became ``port: 8090``) while the
-    port key was never written. The scan must not descend into block
-    scalar content: port is absent from the section, so it is inserted at
-    the section's own indent, and the block's content keeps its bytes -
-    the ``#`` line is block content, and a shallower insert ends the
-    block, it does not edit it."""
+def test_p1_2b_block_scalar_file_is_refused(tmp_path):
+    """A block scalar anywhere in the file is refused at file level: the
+    ``# port:`` line inside it is the block's text, not the section's
+    commented example, and the edit the previous head made (next to the
+    block) lands next to text the line search cannot tell from keys. The
+    second round's contract flips this pin from "the edit next to the
+    block succeeds" to refusal: one named Error line with the header's
+    line, file byte-identical, the block's content intact."""
     cfg = _write_config(
         tmp_path,
         "server:\n"
@@ -140,24 +158,15 @@ def test_p1_2b_commented_example_scan_stops_at_block_scalar_content(tmp_path):
         "  host: |\n"
         "    # port: 8090\n",
     )
-    result = _set(cfg, "server.port", "8090")
-    assert result.returncode == 0, result.stderr
-    assert "Wrote" in result.stdout, result.stdout
-    assert cfg.read_text(encoding="utf-8").splitlines() == [
-        "server:",
-        "  auth_token: tok",
-        "  host: |",
-        "    # port: 8090",
-        "  port: 8090",
-    ]
+    _refuse(cfg, "server.port", "8090", "the file uses a block scalar on line 3")
     import yaml as _yaml
 
     loaded = _yaml.safe_load(cfg.read_text(encoding="utf-8"))["server"]
     assert loaded["host"] == "# port: 8090\n"
-    assert loaded["port"] == 8090
+    assert "port" not in loaded
     get = _run_cli("--config", str(cfg), "config", "get", "server.port")
     assert get.returncode == 0, get.stderr
-    assert get.stdout.strip() == "8090"
+    assert get.stdout.strip() == "8090"  # the default: the file says nothing
 
 
 def test_p1_2c_nested_key_is_not_a_duplicate_of_the_section_key(tmp_path):
@@ -379,11 +388,12 @@ def test_p1_6b_escaped_quoted_header_refused_not_appended(tmp_path):
     assert get.stdout.strip() == "tok2"
 
 
-def test_p1_6c_anchored_block_header_is_editable(tmp_path):
-    """``server: &srv`` with a block below is a header the parser accepts:
-    the anchor names the block, and the block's keys are the section's
-    keys. The previous head edited this file; the editor must keep
-    doing so - in place, keeping the anchor's bytes."""
+def test_p1_6c_anchored_block_header_is_refused(tmp_path):
+    """``server: &srv`` with a block below: the previous head edited this
+    file in place, keeping the anchor's bytes - and an in-place edit is
+    the only one that could. The second round's contract flips this pin:
+    an anchor anywhere in the file is refused, named with its line, file
+    byte-identical, and the file still loads with its values."""
     cfg = _write_config(
         tmp_path,
         "server: &srv\n"
@@ -392,15 +402,7 @@ def test_p1_6c_anchored_block_header_is_editable(tmp_path):
         "  port: 8090\n"
         "  auth_token: tok3\n",
     )
-    result = _set(cfg, "server.port", "9000")
-    assert result.returncode == 0, result.stderr
-    assert cfg.read_text(encoding="utf-8").splitlines() == [
-        "server: &srv",
-        "  transport: stdio",
-        "  host: 127.0.0.1",
-        "  port: 9000",
-        "  auth_token: tok3",
-    ]
+    _refuse(cfg, "server.port", "9000", "the file uses an anchor on line 1")
     get = _run_cli("--config", str(cfg), "config", "get", "server.auth_token")
     assert get.returncode == 0, get.stderr
     assert get.stdout.strip() == "tok3"
@@ -451,21 +453,29 @@ def test_r1_falsy_upload_section_is_clean_again(tmp_path, value):
     assert "Traceback" not in result.stderr, result.stderr
 
 
-def test_r2_null_server_section_is_appended_again(tmp_path):
+def test_r2_null_server_section_is_refused(tmp_path):
     """``server: null`` / ``server: ~`` is the absent section to the
-    loader: the previous head appended a live block and the write took
-    effect. The 'holds a scalar value' refusal now raised on it refused a
-    file the base edited successfully."""
+    loader, but the line is a dead one the moment an append exists:
+    last-wins keeps the append and the null line is left claiming the
+    section. The append the previous head made is refused now - the second
+    round's contract flips this pin from append to refusal, file
+    byte-identical. (An empty ``server:`` line - no value at all - is not a
+    null: it is the insertable absent section, pinned in
+    test_f4_empty_section_header_stays_editable.)"""
     for line in ("server: null\n", "server: ~\n"):
         cfg = _write_config(tmp_path, line)
-        result = _set(cfg, "server.port", "9090")
-        assert result.returncode == 0, (line, result.stderr)
-        assert "Wrote" in result.stdout, result.stdout
+        _refuse(
+            cfg,
+            "server.port",
+            "9090",
+            "the server section is written as null, and an append next to "
+            "it would leave a dead section",
+        )
+        # The file still loads clean: the null section is the absent one.
+        assert _validate(cfg).returncode == 0, _validate(cfg).stderr
         get = _run_cli("--config", str(cfg), "config", "get", "server.port")
         assert get.returncode == 0, get.stderr
-        assert get.stdout.strip() == "9090"
-        # The file still loads clean with the appended block live.
-        assert _validate(cfg).returncode == 0, _validate(cfg).stderr
+        assert get.stdout.strip() == "8090"  # the default: the file says nothing
 
 
 def test_r3_hashable_non_string_corpus_name_is_clean_again(tmp_path):
@@ -504,11 +514,12 @@ def test_r3_hashable_non_string_corpus_name_is_clean_again(tmp_path):
     assert "Traceback" not in result.stderr, result.stderr
 
 
-def test_r4_anchored_server_section_is_editable_again(tmp_path):
-    """``server: &srv`` was editable at 2de3512 and is refused now as
-    'holds a scalar value'. The write must succeed again: the previous
-    head's append took effect by last-wins, and an in-place edit is at
-    least as good - the anchor's bytes survive either way."""
+def test_r4_anchored_server_section_is_refused(tmp_path):
+    """``server: &srv`` was editable at 2de3512 and the previous head kept
+    it editable; the second round's contract flips it: an anchor anywhere
+    in the file is refused, named with its line, file byte-identical -
+    the anchored block survives the refusal, and the file still loads
+    clean."""
     cfg = _write_config(
         tmp_path,
         "server: &srv\n"
@@ -516,16 +527,9 @@ def test_r4_anchored_server_section_is_editable_again(tmp_path):
         "  host: 127.0.0.1\n"
         "  port: 8090\n",
     )
-    result = _set(cfg, "server.port", "9090")
-    assert result.returncode == 0, result.stderr
-    assert "Wrote" in result.stdout, result.stdout
-    get = _run_cli("--config", str(cfg), "config", "get", "server.port")
-    assert get.returncode == 0, get.stderr
-    assert get.stdout.strip() == "9090"
-    # The anchor's bytes are still in the file (in-place edit) or the
-    # file still carries the anchored block; either way the write is the
-    # one that took effect.
+    _refuse(cfg, "server.port", "9090", "the file uses an anchor on line 1")
     assert "server: &srv" in cfg.read_text(encoding="utf-8")
+    assert _validate(cfg).returncode == 0, _validate(cfg).stderr
 
 
 # ---------------------------------------------------------------------------
@@ -621,3 +625,112 @@ def test_f3_read_only_config_dir_is_a_clean_refusal(tmp_path):
     finally:
         os.chmod(cfg_dir, 0o755)
     assert cfg.read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# F4: the file-shape gate - one clean refusal for every shape the editor
+# cannot address, file byte-identical
+# ---------------------------------------------------------------------------
+#
+# The gate classifies the file before any edit and refuses, in the
+# cannot-safely-edit shape, every construct the line search cannot tell from
+# keys. The block-scalar, anchor, and null-section refusals are pinned in
+# P1-2b, P1-6c/R4, and R2; this section pins the remaining file-level shapes
+# (tag, multi-line quoted, explicit key) with their exact line, and the two
+# shapes that must stay editable (an empty header, a flow value a key holds).
+# The alias branch is defensive: an alias always follows the anchor it names,
+# which the gate refuses first, so a valid file never reaches an alias line
+# with nothing but an alias to report.
+
+
+def test_f4_empty_section_header_stays_editable(tmp_path):
+    """An empty ``server:`` header - no value at all - is not a null: it is
+    the insertable absent section, so set inserts the key in the section.
+    The null refusal (R2) is for a header that holds a null, which would
+    leave a dead line next to the append."""
+    cfg = _write_config(tmp_path, "server:\n")
+    result = _set(cfg, "server.port", "9090")
+    assert result.returncode == 0, result.stderr
+    assert "Wrote" in result.stdout, result.stdout
+    assert cfg.read_text(encoding="utf-8").splitlines() == [
+        "server:",
+        "  port: 9090",
+    ]
+    get = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert get.returncode == 0, get.stderr
+    assert get.stdout.strip() == "9090"
+
+
+@pytest.mark.parametrize(
+    "text, construct",
+    [
+        (
+            "server: &srv\n  port: 8090\n",
+            "the file uses an anchor on line 1",
+        ),
+        (
+            "server:\n  port: 8090\n  host: !!str 127.0.0.1\n",
+            "the file uses a tag on line 3",
+        ),
+        (
+            'server:\n  port: 8090\n  auth_token: "tok one\ntok two"\n',
+            "the file uses a multi-line quoted scalar on line 3",
+        ),
+        (
+            "? server\n:\n  port: 8090\n",
+            "the file uses an explicit key on line 1",
+        ),
+    ],
+    ids=["anchor", "tag", "multi-line-quoted", "explicit-key"],
+)
+def test_f4_file_level_construct_is_refused_with_its_line(tmp_path, text, construct):
+    """A construct the line search cannot tell from keys is refused whole,
+    named with the line it sits on, file byte-identical, and the file still
+    loads: the gate runs before the edit, so nothing is appended or
+    discarded."""
+    cfg = _write_config(tmp_path, text)
+    _refuse(cfg, "server.port", "9090", construct)
+    assert _validate(cfg).returncode == 0, _validate(cfg).stderr
+
+
+def test_f4_block_scalar_a_sibling_key_holds_is_refused_with_its_line(tmp_path):
+    """A block scalar a key other than the target holds is the file's text:
+    the line search cannot tell its content from the section's keys, so an
+    insert next to it could land inside the block. Refused with the
+    header's line, file byte-identical; the target's own block scalar is the
+    'holds a block value' case, which names the key instead (P1-2b pins the
+    non-target refusal for a block whose content looks like a key)."""
+    cfg = _write_config(
+        tmp_path,
+        "server:\n"
+        "  host: |\n"
+        "    127.0.0.1\n",
+    )
+    _refuse(cfg, "server.port", "9090", "the file uses a block scalar on line 2")
+    assert _validate(cfg).returncode == 0, _validate(cfg).stderr
+
+
+def test_f4_flow_list_value_a_key_holds_is_not_a_refusal(tmp_path):
+    """A flow collection a key holds on one line (``allowed_extensions:
+    [.md, .txt]``) is a value the editor replaces whole, not a construct it
+    cannot address: the gate refuses a flow section HEADER (the block the
+    line search cannot see), not a flow value. Editing a sibling key leaves
+    the flow list's bytes intact."""
+    cfg = _write_config(
+        tmp_path,
+        "upload:\n"
+        "  allowed_extensions: [.md, .txt]\n",
+    )
+    result = _set(cfg, "upload.auto_index", "false")
+    assert result.returncode == 0, result.stderr
+    assert "Wrote" in result.stdout, result.stdout
+    assert cfg.read_text(encoding="utf-8").splitlines() == [
+        "upload:",
+        "  allowed_extensions: [.md, .txt]",
+        "  auto_index: false",
+    ]
+    get = _run_cli(
+        "--config", str(cfg), "config", "get", "upload.allowed_extensions"
+    )
+    assert get.returncode == 0, get.stderr
+    assert get.stdout.strip() == "[.md, .txt]", get.stdout
