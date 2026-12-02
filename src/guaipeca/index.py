@@ -156,8 +156,11 @@ class CorpusIndex:
         self.embedder = embedding_service
         self.converter = converter or Converter()
 
-        # Paths
-        self.index_dir = Path(indexing.data_dir) / "corpora" / corpus.name
+        # Paths. A corpus name is a string for the loader; a hashable
+        # non-string one (an int) survives the load and reaches this path
+        # join, which a PosixPath cannot take: coerce it to the directory
+        # name it would read as.
+        self.index_dir = Path(indexing.data_dir) / "corpora" / str(corpus.name)
         self.index_dir.mkdir(parents=True, exist_ok=True)
         self.faiss_path = self.index_dir / "faiss_index.fai"
         self.metadata_path = self.index_dir / "metadata.json"

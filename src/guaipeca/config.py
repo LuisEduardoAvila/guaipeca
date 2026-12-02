@@ -412,11 +412,14 @@ class GuaipecaConfig:
         if upl is None:
             upl = {}
         elif not isinstance(upl, dict):
-            # A strict load would AttributeError on upl.get below (its
-            # pre-existing behaviour for this input); report it instead -
-            # and a falsy non-mapping (upload: [], upload: 0) is a mapping
-            # problem too, not an absent section.
-            structural(f"upload must be a mapping, got: {upl!r}")
+            # A truthy non-mapping (upload: 5, upload: [..]) is a mapping
+            # problem: a strict load would AttributeError on upl.get below
+            # (its pre-existing behaviour for this input); report it instead.
+            # A falsy one (upload: [], upload: 0, false, '') is the absent
+            # section, not a problem: the defaults stand, as the ``or {}``
+            # before the shape check gave it.
+            if upl:
+                structural(f"upload must be a mapping, got: {upl!r}")
             upl = {}
         # Validate upload.allow: must be a list of strings; reject strings/null.
         # A non-strict load collects no message for it: type_errors reports the
@@ -464,8 +467,11 @@ class GuaipecaConfig:
             section="upload",
         )
 
-        # Parse search
-        search = _build(SearchConfig, data.get("search"), section="search")
+        # Parse search: through section_data like the other five flat
+        # sections. search was the one section that skipped the shape check,
+        # so a scalar or list (``search: 5``) escaped every command as a
+        # TypeError out of _build's field loop instead of a structural error.
+        search = _build(SearchConfig, section_data("search"), section="search")
 
         config = cls(
             corpora=corpora,
@@ -501,14 +507,19 @@ class GuaipecaConfig:
 
         # Corpus weights must be numeric and non-negative
         for c in self.corpora:
-            # A non-string name cannot be looked up by get_corpus or the
-            # tools that take a corpus name, and validate() would crash
-            # hashing it into the duplicate-name set: a type error like the
-            # other corpus fields, checked first in the loop.
+            # A name the duplicate-name set cannot hash (a list, a mapping)
+            # would crash a hashing duplicate check: a type error like the
+            # other corpus fields, checked first in the loop. A hashable
+            # non-string name (an int) is loadable and comparable by
+            # equality, so it stays clean - only the unhashable shape is an
+            # error.
             if not isinstance(c.name, str):
-                errors.append(
-                    f"corpora[{c.name}].name must be a string, got: {c.name!r}"
-                )
+                try:
+                    hash(c.name)
+                except TypeError:
+                    errors.append(
+                        f"corpora[{c.name}].name must be a string, got: {c.name!r}"
+                    )
             # Path and extensions are dereferenced in CorpusConfig.__post_init__
             # (expanduser, ext.startswith): before those guards, a bad value
             # crashed the load with TypeError/AttributeError instead of a
