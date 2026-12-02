@@ -251,21 +251,34 @@ def _interface_host_candidates() -> list[str]:
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None):
             candidates.append(info[4][0])
-    except (OSError, socket.gaierror):
+    except Exception as exc:
+        # Exception, not (OSError, gaierror): enumeration is best effort and
+        # must never abort startup (the design gate says derive-and-warn, not
+        # refuse). Review found two escapes from the narrower tuple:
+        # UnicodeError for an over-length hostname label, and psutil.Error
+        # (a sibling of OSError, not a subclass).
         logger.warning(
             "could not enumerate this host's addresses for the wildcard-bind "
-            "Host allowlist; if clients connect through an address not "
-            "listed here, add it to server.allowed_hosts"
+            "Host allowlist (%s); if clients connect through an address not "
+            "listed here, add it to server.allowed_hosts",
+            type(exc).__name__,
         )
     try:
         import psutil
-
-        for addresses in psutil.net_if_addrs().values():
-            for address in addresses:
-                if address.family in (socket.AF_INET, socket.AF_INET6) and address.address:
-                    candidates.append(address.address)
-    except (ImportError, OSError):
-        pass
+    except ImportError:
+        psutil = None
+    if psutil is not None:
+        try:
+            for addresses in psutil.net_if_addrs().values():
+                for address in addresses:
+                    if address.family in (socket.AF_INET, socket.AF_INET6) and address.address:
+                        candidates.append(address.address)
+        except Exception as exc:
+            logger.warning(
+                "could not enumerate network interfaces via psutil (%s); "
+                "falling back to the addresses already found",
+                type(exc).__name__,
+            )
     parseable: list[str] = []
     for candidate in candidates:
         clean = candidate.split("%", 1)[0]
@@ -317,6 +330,7 @@ def _allowed_host_patterns(
     host: str,
     allowed_origins: list[str] | None,
     allowed_hosts: list[str] | None = None,
+    interface_hosts: list[str] | None = None,
 ) -> list[str]:
     """Host-header patterns paired with :func:`_allowed_origin_patterns`.
 
@@ -338,7 +352,11 @@ def _allowed_host_patterns(
         if allowed_hosts:
             patterns.extend(allowed_hosts)
         else:
-            for address in _interface_host_candidates():
+            # build_app enumerates once and passes the result in, so the
+            # warning it logs cannot disagree with the enforced list.
+            for address in (
+                interface_hosts if interface_hosts is not None else _interface_host_candidates()
+            ):
                 if ":" in address:
                     patterns.append(f"[{address}]")
                     patterns.append(f"[{address}]:*")
@@ -374,12 +392,15 @@ def _security_settings(
     host: str,
     allowed_origins: list[str] | None,
     allowed_hosts: list[str] | None = None,
+    interface_hosts: list[str] | None = None,
 ) -> TransportSecuritySettings:
     """Build the DNS-rebinding settings from the existing origin policy."""
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_origins=_allowed_origin_patterns(allowed_origins),
-        allowed_hosts=_allowed_host_patterns(host, allowed_origins, allowed_hosts),
+        allowed_hosts=_allowed_host_patterns(
+            host, allowed_origins, allowed_hosts, interface_hosts
+        ),
     )
 
 
@@ -1069,22 +1090,27 @@ def build_app(
 
     # One settings object feeds the streamable app, the SSE app and (from
     # here on) the outer Host middleware: /mcp, /sse, /messages and every
-    # custom route see the same allowlist (issue #59).
-    security = _security_settings(bind_host, allowed_origins, allowed_hosts)
+    # custom route see the same allowlist (issue #59). Enumerate the
+    # interfaces once, so the enforced list and the warning cannot disagree.
+    wildcard_default = _is_wildcard_bind(bind_host) and not allowed_hosts
+    interface_hosts = _interface_host_candidates() if wildcard_default else None
+    security = _security_settings(
+        bind_host, allowed_origins, allowed_hosts, interface_hosts
+    )
     # The effective allowlist, once per build_app: it is what every route
     # matches a client's Host header against (issue #59).
     logger.info(
         "Host allowlist for DNS-rebinding protection: %s",
         ", ".join(security.allowed_hosts),
     )
-    if _is_wildcard_bind(bind_host) and not allowed_hosts:
+    if wildcard_default:
         # The derived set is best effort and sees only this process's view of
         # the machine: a published/NAT address or a proxy hostname is invisible
         # here (a bridge-mode container sees only its internal addresses).
         # Name what was derived and the escape hatch; never refuse to start —
         # the documented container shape publishes on 127.0.0.1 while binding
         # 0.0.0.0 inside.
-        derived = ", ".join(f"[{a}]" if ":" in a else a for a in _interface_host_candidates())
+        derived = ", ".join(f"[{a}]" if ":" in a else a for a in (interface_hosts or []))
         logger.warning(
             "wildcard bind %r: Host allowlist derived from this host's own "
             "addresses (%s). A published/NAT address or a proxy hostname is "

@@ -234,6 +234,46 @@ def test_build_app_survives_interface_enumeration_failure(monkeypatch):
         assert client.get("/health", headers={**AUTH, "Host": "127.0.0.1:8090"}).status_code == 200
 
 
+def test_build_app_survives_unicode_error_from_getaddrinfo(monkeypatch):
+    """An over-length hostname label raises UnicodeError, not OSError.
+
+    Review R1: the narrow (OSError, gaierror) guard let UnicodeError escape,
+    so a no-config wildcard bind aborted startup instead of warning.
+    """
+    def _boom(host, port, *args, **kwargs):
+        raise UnicodeError("label too long")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    with _client(host="0.0.0.0") as client:
+        assert client.get("/health", headers={**AUTH, "Host": "127.0.0.1:8090"}).status_code == 200
+
+
+def test_build_app_survives_psutil_error(monkeypatch):
+    """psutil.Error is not an OSError; it must not abort a wildcard-bind build."""
+    import sys
+    import types
+
+    class _PsutilError(Exception):
+        pass
+
+    fake = types.ModuleType("psutil")
+    fake.Error = _PsutilError
+
+    def _boom():
+        raise _PsutilError("access denied")
+
+    fake.net_if_addrs = _boom
+    monkeypatch.setitem(sys.modules, "psutil", fake)
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+
+    with _client(host="0.0.0.0") as client:
+        # The getaddrinfo candidates still reach the allowlist and /tools.
+        response = client.get("/tools", headers={**AUTH, "Host": "[2001:db8::5]:8090"})
+        assert response.status_code == 200
+
+
 # ---------------------------------------------------------------------------
 # #59 task 1.5: one settings object for /mcp and the SSE routes
 # ---------------------------------------------------------------------------
@@ -362,6 +402,14 @@ def test_host_matrix_on_tools(monkeypatch):
             assert response.status_code == 200, host
         # The explicit list replaced the derived set: the derived address is out.
         assert client.get("/tools", headers={**AUTH, "Host": "[2001:db8::5]:8090"}).status_code == 421
+        assert client.get("/tools", headers={**AUTH, "Host": "evil.example"}).status_code == 421
+
+    # Review CR2: the acceptance matrix's derived-LAN-IP-on-/tools case was
+    # not exercised (the explicit list above suppresses derivation).
+    with _client(host="0.0.0.0") as client:
+        for host in ("127.0.0.1:8090", "[2001:db8::5]:8090"):
+            response = client.get("/tools", headers={**AUTH, "Host": host})
+            assert response.status_code == 200, host
         assert client.get("/tools", headers={**AUTH, "Host": "evil.example"}).status_code == 421
 
 
@@ -518,7 +566,7 @@ def test_wildcard_bind_logs_derived_hosts(monkeypatch, caplog):
 def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
     """The CLI's pre-construction check refuses `*` with `Error:` and no traceback.
 
-    Shaped on test_cors_cluster.py::test_star_in_allowed_origins_is_a_clean_error:
+    Shaped on test_cors_cluster.py::test_star_in_allowed_origins_is_a_clean_error_not_a_traceback:
     the refusal must happen before the ~3s embedding-model load. The fake
     server records construction, so the negative control is explicit: on an
     unfixed CLI, cmd_serve falls through to the constructor and run (the

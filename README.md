@@ -714,24 +714,29 @@ Push to `main` triggers a GitHub Actions workflow that:
   `POST /mcp`, the SSE routes, and the custom ones (`/health`, `/tools`,
   `/download`, `DELETE /documents`) — answers `421 Invalid Host header` when
   the `Host` header is not in the allowlist, checked before auth and before
-  origin validation. By default the allowlist is loopback plus the bind
-  host; on a wildcard bind (`0.0.0.0` / `::`) the host's own interface
-  addresses are added, and startup logs them with a warning, because an
-  address clients use that the process cannot see — a reverse-proxy
-  hostname, a container's published address — is invisible from inside.
-  List it explicitly if clients reach you that way:
+  origin validation. By default the allowlist is loopback plus a concrete
+  bind host; a wildcard bind (`0.0.0.0` / `::`) has no Host form of its
+  own, so it adds the host's own interface addresses instead, and startup
+  logs them with a warning, because an address clients use that the
+  process cannot see — a reverse-proxy hostname, a container's published
+  address — is invisible from inside. List it explicitly if clients reach
+  you that way:
   ```yaml
   server:
     allowed_hosts:
       - guaipeca.example.com     # exact Host header value, no scheme
-      - guaipeca.example.com:*   # any port on that host
+      - guaipeca.example.com:*   # host:port with any port; the portless form needs its own entry
       - 192.168.x.y:8090
   ```
-  Loopback and the bind host stay allowed even when the list is set, and on
-  a wildcard bind the list replaces the derived interface addresses. Entries
-  are exact — the SDK compares the raw header bytes, so only a trailing
-  `:*` is a wildcard; any other `*`, or an entry carrying a scheme, is
-  rejected at startup with a message naming the entry.
+  Loopback is always allowed and a concrete bind address is added
+  automatically; a wildcard bind has no Host form. A non-empty list is
+  added on top of those and, on a wildcard bind, replaces the derived
+  interface addresses (an empty list is treated as unset). Entries are
+  exact and case-sensitive — the SDK compares the raw header bytes, so
+  only a trailing `:*` is a wildcard; any other `*`, or an entry carrying
+  a scheme, is rejected at startup with a message naming the entry. The
+  derived set is a startup snapshot: a new DHCP/VPN address needs a restart
+  or an explicit entry.
 - **HTTP endpoints:**
   - `POST /mcp` — Streamable HTTP transport (MCP protocol version `2025-11-25`); JSON-RPC request in, JSON-RPC response inline. `initialize` issues an `Mcp-Session-Id` header used on subsequent requests. Modern clients should prefer this endpoint. A client may send `MCP-Protocol-Version` on subsequent requests; an absent header is treated as the `2025-03-26` baseline, an unknown value gets `400`.
   - `DELETE /mcp` — terminate a Streamable HTTP session (send the `Mcp-Session-Id` header)

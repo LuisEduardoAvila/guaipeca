@@ -21,11 +21,13 @@ Notable changes to Guaipeca. Format loosely follows
 - **`kind`** field in golden queries (`tools/golden_queries.yaml`), with
   explicit `kind:` entries and regex fallback from `notes`.
 - **`server.allowed_hosts`** — explicit allowlist of exact `Host` header
-  values for the DNS-rebinding check on every route. Loopback and the bind
-  host stay allowed; on a wildcard bind the list replaces the derived
-  interface addresses. Use it for a hostname, a reverse proxy, or a
-  container's published address — any address the process cannot see from
-  inside. Only a trailing `:*` wildcard is allowed; any other `*`, or an
+  values for the DNS-rebinding check on every route. Loopback is always
+  allowed and a concrete bind address is added automatically; on a wildcard
+  bind the list replaces the derived interface addresses. Use it for a
+  hostname, a reverse proxy, or a container's published address — any
+  address the process cannot see from inside. Matching is exact and
+  case-sensitive; only a trailing `:*` wildcard is allowed, and it requires
+  a port, so a portless `Host` needs its own entry. Any other `*`, or an
   entry carrying a scheme, is refused at startup.
 
 ### Changed
