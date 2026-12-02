@@ -577,7 +577,14 @@ def cmd_config_validate(args):
 
 
 def cmd_config_get(args):
-    """Print one config value; the auth token is never printed.
+    """Print one config value.
+
+    The token the file itself holds is printed like any other value - it is
+    on disk where get already reads from, and a get that could not read the
+    token back could not tell which of two blocks the loader keeps. What is
+    never printed is the token the GUAIPECA_AUTH_TOKEN environment supplies:
+    that is the secret the operator kept out of the file, and printing it
+    would move it into a terminal's scrollback.
 
     Uses ``_load_config`` like every other command, so the GUAIPECA_AUTH_TOKEN
     environment override is reflected (as hidden) and the usual warnings show.
@@ -613,7 +620,19 @@ def cmd_config_get(args):
         print(f"Error: {error}", file=sys.stderr)
         sys.exit(1)
     if args.key == "server.auth_token":
-        print("(set, value hidden)" if value is not None else "null")
+        if value is None:
+            print("null")
+        else:
+            # The file as written, with no environment override: if it
+            # holds the value that takes effect, the token is the file's
+            # own and is printed; otherwise the effective value came from
+            # the environment and stays hidden.
+            path = _find_config(args.config)
+            as_written = GuaipecaConfig.from_yaml(path, apply_env_token=False)
+            if as_written.server.auth_token == value:
+                print(render_value(value))
+            else:
+                print("(set, value hidden)")
     else:
         print(render_value(value))
 

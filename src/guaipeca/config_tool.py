@@ -197,9 +197,11 @@ def _rebuild_assignment(indent: str, key: str, tail: str, rendered: str) -> str:
 
 
 # A block-scalar header: | or >, an optional chomping/indentation indicator,
-# an optional comment. Such a value continues on the following lines, so the
-# header line alone does not hold the value - replacing it orphans the block.
-_BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d?(?:[ \t]+#.*)?$")
+# an optional comment. The indicator and the chomping sign are legal in
+# either order (``|2-`` as well as ``|-2``), and either may be absent. Such a
+# value continues on the following lines, so the header line alone does not
+# hold the value - replacing it orphans the block.
+_BLOCK_SCALAR_RE = re.compile(r"^[|>](?:[+-]?\d?|\d?[+-]?)(?:[ \t]+#.*)?$")
 
 # One mapping line inside a section span: indentation, the key (plain or
 # quoted, and not a list item or comment), the colon, and the rest of the
@@ -216,25 +218,45 @@ def _is_block_scalar_header(value_part: str) -> bool:
 
 def _section_key_lines(
     body: list[str], start: int, end: int
-) -> list[tuple[int, str, str]]:
-    """``(line index, key, raw key text)`` for every mapping line in the span.
+) -> tuple[list[tuple[int, str, str]], list[tuple[int, str]]]:
+    """The section's own mapping lines in the span, and the block content.
 
-    Lines inside a block-scalar value are content, not keys: after a header
-    the walk skips every line indented deeper than the header's key, so a
-    ``port:`` inside ``notes: |`` is neither counted as a second port nor
-    mistaken for the key the edit targets. The raw key text keeps the key's
-    own quoting when the line is rebuilt.
+    ``keys`` is ``(line index, key, raw key text)`` for the lines at the
+    section's key indent - the indent of the span's first mapping line,
+    which in valid YAML is always a direct child of the section. Only those
+    are the section's keys: a line indented deeper is a key of a nested
+    mapping or text of a block scalar, and counting it would make set
+    rewrite a nested key under the section's name, refuse a nested key as a
+    duplicate of the section's, or land an edit inside a block. The raw key
+    text keeps the key's own quoting when the line is rebuilt.
+
+    ``shadows`` is ``(line index, key)`` for the mapping-shaped lines
+    inside a block-scalar value: they are the block's text, not keys, but
+    they carry names the operator may take for the section's, so an edit of
+    one of them is refused, named, instead of inserted next to a line that
+    looks like it. Comment lines in the content are not shadows: a comment
+    is where the commented-example line the editor may uncomment lives.
     """
+    key_indent = None
+    for i in range(start, end):
+        if not body[i].strip() or _KEY_LINE_RE.match(body[i]) is None:
+            continue
+        key_indent = len(body[i]) - len(body[i].lstrip(" \t"))
+        break
+    if key_indent is None:
+        return [], []
+
     found: list[tuple[int, str, str]] = []
+    shadows: list[tuple[int, str]] = []
     i = start
     while i < end:
         line = body[i]
-        if not line.strip():
+        match = _KEY_LINE_RE.match(line)
+        if match is None:
             i += 1
             continue
         indent = len(line) - len(line.lstrip(" \t"))
-        match = _KEY_LINE_RE.match(line)
-        if match is None:
+        if indent != key_indent:
             i += 1
             continue
         raw_key = match.group(2)
@@ -244,12 +266,18 @@ def _section_key_lines(
             i += 1
             while i < end:
                 nxt = body[i]
-                if nxt.strip() and len(nxt) - len(nxt.lstrip(" \t")) <= indent:
+                if nxt.strip() and len(nxt) - len(nxt.lstrip(" \t")) <= key_indent:
                     break
+                cmatch = _KEY_LINE_RE.match(nxt)
+                if cmatch is not None:
+                    ckey = cmatch.group(2)
+                    shadows.append(
+                        (i, ckey[1:-1] if ckey[:1] in "\"'" else ckey)
+                    )
                 i += 1
             continue
         i += 1
-    return found
+    return found, shadows
 
 
 def _indented_line_follows(body: list[str], start: int) -> bool:
@@ -300,51 +328,93 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     def join() -> str:
         return "".join(b + e for b, e in zip(body, endings))
 
-    # A section header may carry quotes around the name ("server:",
-    # 'server:'): YAML compares keys by value, so a quoted header is the
-    # section the dotted key addresses. The backreference keeps the two
-    # quotes matching. A quoted header the old unquoted search missed looked
-    # absent, so set appended a second top-level block and PyYAML's
-    # last-wins rule made the append win over the quoted block's values.
-    section_re = re.compile(
-        rf'^(["\']?){re.escape(section)}\1[ \t]*:[ \t]*(#.*)?$'
+    # The loader sees the section in every form that names it at the top
+    # level: the block form (``server:``, value on the following lines),
+    # an anchor (``server: &srv``), a flow value (``server: {..}``), any
+    # other scalar (``server: 5``, ``server: null``), an alias
+    # (``server: *srv``), and the explicit-key form (``? server`` / ``:``).
+    # A header may carry matching quotes around the name ("server:"): YAML
+    # compares keys by value, so a quoted header is the section the dotted
+    # key addresses.
+    #
+    # The editor can address the block form and the anchor: in both, the
+    # block's keys are the section's keys, in place. A ``null``/``~`` line
+    # is the absent section to the loader, so appending a live block is the
+    # whole edit. The remaining forms hold the value where a one-line edit
+    # cannot follow - or in a line the search above cannot parse at all -
+    # and are refused, named, with the file byte-identical: treating any of
+    # them as absent would append a second top-level block, and PyYAML's
+    # last-wins rule would make the append win over what the loader kept.
+    name_re = rf'(?:["\']?){re.escape(section)}(?:["\']?)'
+    block_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*(#.*)?$")
+    anchor_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*&[^\s#]+[ \t]*(#.*)?$")
+    flow_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*[{{\[]")
+    valued_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*(\S.*)?$")
+    explicit_re = re.compile(rf"^\?[ \t]*{name_re}[ \t]*(#.*)?$")
+    form_rejected = (
+        f"{section} is written in a form config set cannot address; "
+        f"edit the file directly"
     )
-    section_idxs = [i for i, line in enumerate(body) if section_re.match(line)]
-    if len(section_idxs) > 1:
+    header_idxs = [
+        i
+        for i, line in enumerate(body)
+        if (
+            block_re.match(line)
+            or flow_re.match(line)
+            or valued_re.match(line)
+            or explicit_re.match(line)
+        )
+    ]
+    if len(header_idxs) > 1:
         # PyYAML's last-wins rule keeps only the final block, so every key
         # the earlier blocks hold is dead: editing one would patch a dead
         # line, appending would add a third block. A one-line editor cannot
-        # repair a duplicated section; name it.
+        # repair a duplicated section; name it. The count spans every
+        # header form - a flow second block is a duplicate as much as a
+        # block one.
         raise ValueError(
-            f"the file has {len(section_idxs)} top-level {section} sections; "
+            f"the file has {len(header_idxs)} top-level {section} sections; "
             f"the loader would keep only the last one. Remove the duplicate "
             f"section and retry."
         )
-    section_idx = section_idxs[0] if section_idxs else None
+    section_idx = header_idxs[0] if header_idxs else None
+    append = False
     if section_idx is None:
-        # A top-level line that names the section but carries a value on the
-        # line itself is invisible to section_re: the value follows the
-        # colon, so the line does not end at it. Treating the section as
-        # absent would append a second top-level block, and PyYAML's
-        # last-wins rule would silently discard the line's value - the write
-        # reports success next to a value the loader ignores. Refuse it:
-        # turning a flow or scalar value into a block mapping is a
-        # multi-line rewrite, not a one-line edit.
-        flow_re = re.compile(
-            rf"^(?:[\"']?){re.escape(section)}(?:[\"']?)[ \t]*:[ \t]*[{{\[]"
-        )
-        valued_re = re.compile(
-            rf"^(?:[\"']?){re.escape(section)}(?:[\"']?)[ \t]*:[ \t]*\S"
-        )
-        for line in body:
-            if flow_re.match(line):
-                raise ValueError(
-                    f"{section} holds a flow value; edit the file directly"
-                )
-            if valued_re.match(line):
+        if current is not None:
+            # The parser reads a section but no line names it: a key form
+            # the search above cannot parse (an explicit key, a quoted key
+            # whose escapes decode to the name). Refuse rather than append
+            # a second block the loader would keep over this one.
+            raise ValueError(form_rejected)
+        append = True
+    else:
+        line = body[section_idx]
+        if block_re.match(line) or anchor_re.match(line):
+            pass  # editable: the block's keys are the section's keys
+        elif explicit_re.match(line):
+            raise ValueError(form_rejected)
+        elif flow_re.match(line):
+            raise ValueError(
+                f"{section} holds a flow value; edit the file directly"
+            )
+        else:
+            # A scalar on the line. null and ~ are the absent section:
+            # appending a live block is the edit, as for a section that is
+            # not written at all. Anything else (an alias, a real scalar)
+            # is refused: turning it into a block mapping is a multi-line
+            # rewrite, not a one-line edit.
+            tail = valued_re.match(line).group(1) or ""
+            cut = _comment_start(tail)
+            token = (tail[:cut] if cut != -1 else tail).strip()
+            if token in ("null", "Null", "NULL", "~"):
+                append = True
+            elif token.startswith("*"):
+                raise ValueError(form_rejected)
+            else:
                 raise ValueError(
                     f"{section} holds a scalar value; edit the file directly"
                 )
+    if append:
         # Section absent: append it at the end. The file loaded (the caller
         # checked), so appending a well-formed section cannot break it. The
         # separator the new section needs is added even when the file has
@@ -373,7 +443,7 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     # (PyYAML keeps the last occurrence): editing next to such a duplicate
     # would report success while the file still carries dead values, and a
     # one-line editor cannot remove them. Name the first duplicate.
-    key_lines = _section_key_lines(body, section_idx + 1, end)
+    key_lines, shadows = _section_key_lines(body, section_idx + 1, end)
     key_counts: dict[str, int] = {}
     for _, line_key, _ in key_lines:
         key_counts[line_key] = key_counts.get(line_key, 0) + 1
@@ -384,6 +454,18 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
                 f"loader would keep only the last one. Remove the duplicate "
                 f"key and retry."
             )
+    # A name that appears only as block-scalar content is the block's text,
+    # not a key the edit could address: the edit used to land on that line,
+    # destroying the stored text while the key it named was never written.
+    # Refuse it, named, with the file byte-identical - inserting next to a
+    # line that looks like the key would leave the operator's own line
+    # claiming the name inside the block.
+    if any(shadow_key == key for _, shadow_key in shadows):
+        raise ValueError(
+            f"{section}.{key} appears inside a block-scalar value in the "
+            f"{section} section; the editor cannot tell that text from the "
+            f"key it names. Edit the file directly."
+        )
 
     # The edit target, if the section already holds it: at most one line by
     # the check above.
@@ -410,11 +492,24 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     # No active line: the commented example line, if the file has one.
     # The comment must be indented: uncommenting a column-0 ``# key:`` line
     # would create a top-level key outside the section, which a one-line
-    # editor inside the section must never do.
+    # editor inside the section must never do. And when the section holds
+    # keys, the comment must sit at the section's own key indent: a comment
+    # nested in a deeper mapping belongs to that mapping (uncommenting it
+    # would create a nested key), and one inside a block scalar is the
+    # block's content (uncommenting it would rewrite the stored text).
+    key_indent = None
+    if key_lines:
+        first_line = body[key_lines[0][0]]
+        key_indent = len(first_line) - len(first_line.lstrip(" \t"))
     commented_re = re.compile(rf"^([ \t]+)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
     for i in range(section_idx + 1, end):
         match = commented_re.match(body[i])
         if match is None:
+            continue
+        if (
+            key_indent is not None
+            and len(match.group(1)) != key_indent
+        ):
             continue
         indent = match.group(1)
         body[i] = _rebuild_assignment(indent, key, match.group(2), rendered)
@@ -465,8 +560,15 @@ def read_config_for_edit(path: str) -> tuple[str, str]:
     The encoding is detected the same way the loader detects it, so a cp1252
     file stays cp1252 and a BOM'd file keeps its BOM.
     """
-    with open(path, "rb") as f:
-        raw = f.read()
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        # The loader turns the same failure into the ValueError its Error
+        # line prints; a file the OS will not give up (mode 000, a /proc
+        # entry that opens but refuses the read) must refuse the same way
+        # here - a bare OSError would traceback out of config set.
+        raise ValueError(f"Cannot read config file {path}: {e}") from e
     # Detect the encoding to WRITE back with, not just to read with: the
     # loader decodes a BOM-less UTF-8 file fine as "utf-8-sig" (there is no BOM
     # to strip), but writing it that way would inject a BOM the file never had.
@@ -544,9 +646,21 @@ def write_config_value(
         # Success means the written value is the value that takes effect:
         # the file the edit produced must read back what was written, not a
         # default, a duplicate's value, or something the parser folded
-        # differently.
+        # differently. The comparison runs the written value through the
+        # section's own __post_init__ first: the loader normalizes some
+        # values on the way in (expanduser on a directory, dot-and-lower on
+        # an extension list), and that normalized form IS the value that
+        # takes effect - comparing it against the raw argument refused every
+        # ~ path and [MD, TXT] list although the write was exactly what the
+        # loader turns them into.
         effective, error = resolve_get(result, f"{section}.{key}")
-        if error is not None or effective != value:
+        if error is not None:
+            raise ValueError(
+                f"{section}.{key} would not take effect as written: the "
+                f"file could not be read back. The file was not modified."
+            )
+        normalized = getattr(type(getattr(result, section))(**{key: value}), key)
+        if effective != normalized:
             raise ValueError(
                 f"{section}.{key} would not take effect as written: the file "
                 f"would read back {effective!r}, not {value!r}. The file was "
