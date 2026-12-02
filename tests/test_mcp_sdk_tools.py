@@ -344,8 +344,7 @@ def test_sse_hook_rejects_a_renamed_lowlevel_server(monkeypatch):
         sdk_http._build_sse_app(
             build_server(server_instance=StubMCPServer()),
             max_body_size=1024,
-            allowed_origins=None,
-            host="127.0.0.1",
+            transport_security=sdk_http._security_settings("127.0.0.1", None),
         )
 
     class SlottedRename:

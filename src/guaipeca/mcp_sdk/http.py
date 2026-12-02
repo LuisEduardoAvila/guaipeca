@@ -44,8 +44,10 @@ from __future__ import annotations
 import asyncio
 import errno
 import hmac
+import ipaddress
 import logging
 import mimetypes
+import socket
 import sys
 import urllib.parse
 from pathlib import Path
@@ -77,7 +79,10 @@ __all__ = [
     # Private by naming convention, listed here because the test suite imports
     # them directly to exercise the Bearer comparison in isolation (#43).
     "_check_bearer",
+    "_interface_host_candidates",
+    "_is_wildcard_bind",
     "_security_settings",
+    "_validate_allowed_hosts",
     "build_app",
     "serve",
 ]
@@ -154,6 +159,119 @@ def _allowed_origin_patterns(allowed_origins: list[str] | None) -> list[str]:
     return patterns
 
 
+def _validate_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
+    """Normalise ``server.allowed_hosts`` and refuse entries that could never match.
+
+    An entry is an exact Host header value: host and port only. A scheme
+    would never match (the Host header carries none), and the SDK's matcher
+    understands exactly one wildcard — a trailing ``:*`` matching any port —
+    so any other ``*`` is a silent misconfiguration and is refused at
+    startup, the way :func:`_allowed_origin_patterns` refuses a ``*`` origin
+    (#37). Entries are stripped; one that is empty after stripping is named
+    and skipped (#79 precedent). There is no case-folding: the SDK compares
+    the exact header bytes.
+
+    Returns:
+        The cleaned entries; an empty list when nothing is allowed.
+
+    Raises:
+        ValueError: when an entry carries a scheme or a ``*`` that is not a
+            trailing ``:*``, naming the key and the entry.
+    """
+    if not allowed_hosts:
+        return []
+    entries: list[str] = []
+    for entry in allowed_hosts:
+        stripped = entry.strip()
+        if not stripped:
+            logger.warning(f"ignoring empty server.allowed_hosts entry {entry!r}")
+            continue
+        if "://" in stripped:
+            raise ValueError(
+                f"server.allowed_hosts entry {entry!r} carries a scheme. Host "
+                f"entries are exact Host header values (host and port only, "
+                f"no scheme); the scheme would never match."
+            )
+        if stripped.endswith(":*"):
+            base = stripped[:-2]
+            if not base or "*" in base:
+                raise ValueError(
+                    f"server.allowed_hosts entry {entry!r} is not a valid "
+                    f"'<host>:*' wildcard: the part before ':*' must be a "
+                    f"plain host."
+                )
+        elif "*" in stripped:
+            raise ValueError(
+                f"server.allowed_hosts entry {entry!r} contains '*'. The "
+                f"matcher understands only a trailing ':*' wildcard (any "
+                f"port); list each host explicitly, with a port when it is "
+                f"not the default."
+            )
+        entries.append(stripped)
+    return entries
+
+
+def _is_wildcard_bind(host: str) -> bool:
+    """Whether ``host`` is an unspecified-address wildcard bind (``0.0.0.0``/``::``).
+
+    ``ipaddress`` says it precisely: ``is_unspecified`` is True for
+    ``0.0.0.0`` and ``::`` and False for ``::1``, which the old
+    ``startswith("::")`` prefix test wrongly treated as a wildcard (issue
+    #59). A hostname is not a wildcard: it binds whatever it resolves to.
+    """
+    try:
+        return ipaddress.ip_address(host.strip()).is_unspecified
+    except ValueError:
+        return False
+
+
+def _interface_host_candidates() -> list[str]:
+    """The host's own IP addresses, as Host-header candidates (issue #59).
+
+    A wildcard bind has no Host form of its own, so the allowlist must name
+    the addresses a client actually connects to. stdlib
+    ``socket.getaddrinfo(socket.gethostname(), None)`` covers the primary
+    names; psutil, when importable (precedent: ``embedding.py``), covers the
+    interfaces it enumerates.
+
+    Best effort: enumeration can fail in a stripped-down container, and a
+    startup failure here would break a deployment whose config is otherwise
+    valid — so whatever is found is returned and nothing is raised. Only
+    parseable addresses survive (``getaddrinfo`` can report junk families),
+    an IPv6 ``%zone`` suffix is stripped (the Host header never carries
+    one), and the result is de-duplicated in order.
+    """
+    candidates: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            candidates.append(info[4][0])
+    except (OSError, socket.gaierror):
+        logger.warning(
+            "could not enumerate this host's addresses for the wildcard-bind "
+            "Host allowlist; if clients connect through an address not "
+            "listed here, add it to server.allowed_hosts"
+        )
+    try:
+        import psutil
+
+        for addresses in psutil.net_if_addrs().values():
+            for address in addresses:
+                if address.family in (socket.AF_INET, socket.AF_INET6) and address.address:
+                    candidates.append(address.address)
+    except (ImportError, OSError):
+        pass
+    parseable: list[str] = []
+    for candidate in candidates:
+        clean = candidate.split("%", 1)[0]
+        try:
+            ipaddress.ip_address(clean)
+        except ValueError:
+            continue
+        if clean not in parseable:
+            parseable.append(clean)
+    return parseable
+
+
 # #77: a serialised origin is scheme://host[:port]; a browser emits at most a
 # few hundred bytes, so 2048 is a generous cap for anything legitimate.
 _MAX_ORIGIN_BYTES = 2048
@@ -189,18 +307,39 @@ def _matched_origin(origin: str, allowed_origins: list[str] | None) -> str | Non
     return None
 
 
-def _allowed_host_patterns(host: str, allowed_origins: list[str] | None) -> list[str]:
+def _allowed_host_patterns(
+    host: str,
+    allowed_origins: list[str] | None,
+    allowed_hosts: list[str] | None = None,
+) -> list[str]:
     """Host-header patterns paired with :func:`_allowed_origin_patterns`.
 
     The Host header names the address the client connected to, so with the
-    loopback default it must be loopback *plus the bind host* (``0.0.0.0`` and
-    friends have no Host form of their own). An explicit origin allowlist
-    means the operator fronts the server with a real hostname, so that
-    hostname's hosts are allowed alongside loopback.
+    loopback default it must be loopback *plus the bind host*. A wildcard
+    bind (``0.0.0.0``/``::``) has no Host form of its own: it takes the
+    host's own interface addresses, or an explicit ``allowed_hosts`` list,
+    which replaces the derived set (issue #59 — loopback-only on a wildcard
+    bind 421'd every LAN/tailnet client while the custom routes stayed open).
+    An explicit origin allowlist means the operator fronts the server with a
+    real hostname, so that hostname's hosts are allowed alongside loopback.
     """
     patterns = list(_LOOPBACK_HOST_PATTERNS)
     bind = (host or "").strip()
-    if bind and not bind.startswith(("0.0.0.0", "::")) and bind not in {
+    if _is_wildcard_bind(bind):
+        # 0.0.0.0 / :: : clients address this host's real interfaces. An
+        # explicit list is the operator's word and replaces the derived set;
+        # an empty one reads as "derive" (the allowed_origins precedent).
+        if allowed_hosts:
+            patterns.extend(allowed_hosts)
+        else:
+            for address in _interface_host_candidates():
+                if ":" in address:
+                    patterns.append(f"[{address}]")
+                    patterns.append(f"[{address}]:*")
+                else:
+                    patterns.append(address)
+                    patterns.append(f"{address}:*")
+    elif bind and bind not in {
         "localhost",
         "127.0.0.1",
         "[::1]",
@@ -208,6 +347,10 @@ def _allowed_host_patterns(host: str, allowed_origins: list[str] | None) -> list
         # Non-wildcard bind (a LAN address): clients address it directly.
         patterns.append(bind)
         patterns.append(f"{bind}:*")
+    if allowed_hosts and not _is_wildcard_bind(bind):
+        # A specific bind already allows its own address; explicit entries
+        # add the names a proxy or published address presents.
+        patterns.extend(allowed_hosts)
     if allowed_origins:
         for origin in allowed_origins:
             try:
@@ -222,13 +365,15 @@ def _allowed_host_patterns(host: str, allowed_origins: list[str] | None) -> list
 
 
 def _security_settings(
-    host: str, allowed_origins: list[str] | None
+    host: str,
+    allowed_origins: list[str] | None,
+    allowed_hosts: list[str] | None = None,
 ) -> TransportSecuritySettings:
     """Build the DNS-rebinding settings from the existing origin policy."""
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_origins=_allowed_origin_patterns(allowed_origins),
-        allowed_hosts=_allowed_host_patterns(host, allowed_origins),
+        allowed_hosts=_allowed_host_patterns(host, allowed_origins, allowed_hosts),
     )
 
 
@@ -529,8 +674,7 @@ def _build_sse_app(
     lowlevel_server: Any,
     *,
     max_body_size: int,
-    allowed_origins: list[str] | None,
-    host: str,
+    transport_security: TransportSecuritySettings,
 ) -> Any:
     """Build the legacy SSE Starlette app around an existing low-level server.
 
@@ -574,6 +718,9 @@ def _build_sse_app(
             "drop this check."
         )
     wrapper._lowlevel_server = lowlevel_server
+    # transport_security is always passed, so sse_app()'s host fallback (used
+    # only when it is None) never fires: one settings object per build_app,
+    # shared with the streamable app and the outer Host middleware.
     return wrapper.sse_app(
         sse_path="/sse",
         # "/messages/" with the trailing slash, deliberately. The SDK routes this
@@ -584,8 +731,7 @@ def _build_sse_app(
         # transport). The old hand-rolled server accepted both.
         message_path="/messages/",
         max_request_body_size=max_body_size,
-        transport_security=_security_settings(host, allowed_origins),
-        host=host,
+        transport_security=transport_security,
     )
 
 
@@ -855,6 +1001,10 @@ def build_app(
     auth_token = getattr(server_config, "auth_token", None)
     max_body_size = getattr(server_config, "max_body_size", DEFAULT_MAX_BODY_SIZE)
     allowed_origins = getattr(server_config, "allowed_origins", None)
+    # Refuse an unmatchable entry (a scheme, a stray '*') before anything is
+    # built, so serve() turns it into the same Error:-line exit as the origin
+    # list (issue #59).
+    allowed_hosts = _validate_allowed_hosts(getattr(server_config, "allowed_hosts", None))
     bind_host = host or getattr(server_config, "host", "127.0.0.1")
 
     # Announce only if nobody has yet: cmd_serve checks before constructing the
@@ -865,6 +1015,11 @@ def build_app(
         bind_host, auth_token, announce=not _BIND_ANNOUNCED
     )
     globals()["_BIND_ANNOUNCED"] = True
+
+    # One settings object feeds the streamable app, the SSE app and (from
+    # here on) the outer Host middleware: /mcp, /sse, /messages and every
+    # custom route see the same allowlist (issue #59).
+    security = _security_settings(bind_host, allowed_origins, allowed_hosts)
 
     srv = build_server(server_instance)
 
@@ -889,7 +1044,7 @@ def build_app(
         # Response mode is deliberately not changed in this phase.
         "json_response": True,
         "max_request_body_size": max_body_size,
-        "transport_security": _security_settings(bind_host, allowed_origins),
+        "transport_security": security,
         "custom_starlette_routes": custom_routes,
     }
     if auth_token:
@@ -922,8 +1077,7 @@ def build_app(
     sse_app = _build_sse_app(
         srv,
         max_body_size=max_body_size,
-        allowed_origins=allowed_origins,
-        host=bind_host,
+        transport_security=security,
     )
     # Wrapped, not mounted: Mount strips the matched prefix from
     # ``scope["path"]``, so the SDK's inner routes (which expect the absolute
