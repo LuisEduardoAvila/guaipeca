@@ -56,16 +56,18 @@ def _validate(cfg: Path) -> subprocess.CompletedProcess:
 
 @pytest.mark.parametrize(
     "value",
-    ["5", "[1, 2]", '"x"', "0"],
-    ids=["int", "list", "string", "zero"],
+    ["5", "[1, 2]", '"x"'],
+    ids=["int", "list", "string"],
 )
 def test_p1_1_search_as_scalar_or_list_is_a_named_error_not_a_traceback(
     tmp_path, value
 ):
-    """``search: <non-mapping>`` used to escape every command as a
+    """``search: <truthy non-mapping>`` used to escape every command as a
     TypeError/AttributeError out of _build's field loop: search was the one
     flat section not routed through the section shape check. It is a
-    structural error like the other five sections."""
+    structural error like the other five sections. The falsy ``0`` is not a
+    shape error - it is the absent section, pinned clean in
+    test_f2_falsy_flat_section_is_the_absent_section_again."""
     cfg = _write_config(tmp_path, f"search: {value}\n")
     for args in (
         ("config", "validate"),
@@ -524,3 +526,35 @@ def test_r4_anchored_server_section_is_editable_again(tmp_path):
     # file still carries the anchored block; either way the write is the
     # one that took effect.
     assert "server: &srv" in cfg.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# F2: a falsy non-mapping flat section is the absent section, not a
+# structural error
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "section",
+    ["server", "search", "indexing", "chunking", "embedding"],
+)
+@pytest.mark.parametrize(
+    "value",
+    ["[]", "0", "false", "''"],
+    ids=["empty-list", "zero", "false", "empty-string"],
+)
+def test_f2_falsy_flat_section_is_the_absent_section_again(
+    tmp_path, section, value
+):
+    """``server: []`` / ``0`` / ``false`` / ``''`` loaded clean at 2de3512:
+    _build's ``data or {}`` treated a falsy section as absent, and the
+    defaults stood. The shape check added for the truthy cases raised on
+    the falsy ones too, refusing files the base accepted. A falsy
+    non-mapping is the absent section: validate is clean and the section's
+    keys read back as defaults. Truthy non-mappings keep the structural
+    error (P1-1 pins it for search)."""
+    cfg = _write_config(tmp_path, f"{section}: {value}\n")
+    result = _validate(cfg)
+    assert result.returncode == 0, (section, value, result.stderr)
+    assert "Error:" not in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr

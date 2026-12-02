@@ -374,18 +374,22 @@ class GuaipecaConfig:
         def section_data(name: str) -> dict | None:
             """The raw mapping for a flat section, or None for an absent one.
 
-            A section written as a scalar or list (``server: 5``,
+            A section written as a truthy scalar or list (``server: 5``,
             ``chunking: [..]``) used to crash _build's field loop with
             TypeError (iterating an int, hashing a dict key): it is a
             structural problem like the others - a strict load raises it, a
             non-strict load collects it and falls back to the defaults so
-            the rest of the report still runs.
+            the rest of the report still runs. A falsy one (``server: []``,
+            ``0``, ``false``, ``''``) is the absent section, not a problem:
+            the defaults stand, as the ``or {}`` in _build gave it before
+            the shape check existed - the same rule upload gets below.
             """
             raw = data.get(name)
             if raw is None:
                 return None
             if not isinstance(raw, dict):
-                structural(f"{name} must be a mapping, got: {raw!r}")
+                if raw:
+                    structural(f"{name} must be a mapping, got: {raw!r}")
                 return None
             return raw
 
