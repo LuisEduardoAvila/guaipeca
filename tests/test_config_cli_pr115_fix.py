@@ -529,6 +529,38 @@ def test_r4_anchored_server_section_is_editable_again(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# F1: get with an env token and a mistyped file token is a clean Error,
+# not a traceback
+# ---------------------------------------------------------------------------
+
+
+def test_f1_get_auth_token_with_env_override_and_bad_file_value_is_clean(
+    tmp_path, monkeypatch
+):
+    """``auth_token: 123`` with GUAIPECA_AUTH_TOKEN set: the effective load
+    passes - the env token replaces the value before the type check runs -
+    and the as-written strict load at the end of get is the one that sees
+    the 123. It raised a bare ValueError out of the CLI: a traceback. It
+    must fail like every other get load error: one Error line, the
+    validate hint, exit 1, file untouched."""
+    cfg = _write_config(tmp_path, "server:\n  auth_token: 123\n")
+    monkeypatch.setenv("GUAIPECA_AUTH_TOKEN", "env-token")
+    before = cfg.read_bytes()
+    result = _run_cli("--config", str(cfg), "config", "get", "server.auth_token")
+    assert result.returncode == 1, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+    assert (
+        "Error: server.auth_token must be a string or null, got: int"
+        in result.stderr
+    ), result.stderr
+    assert (
+        "Run 'guaipeca config validate' to see every config problem at once."
+        in result.stderr
+    ), result.stderr
+    assert cfg.read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
 # F2: a falsy non-mapping flat section is the absent section, not a
 # structural error
 # ---------------------------------------------------------------------------

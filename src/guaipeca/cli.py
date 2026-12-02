@@ -628,7 +628,22 @@ def cmd_config_get(args):
             # own and is printed; otherwise the effective value came from
             # the environment and stays hidden.
             path = _find_config(args.config)
-            as_written = GuaipecaConfig.from_yaml(path, apply_env_token=False)
+            try:
+                as_written = GuaipecaConfig.from_yaml(path, apply_env_token=False)
+            except ValueError as exc:
+                # The as-written load is the one that fails: the effective
+                # load above passed because the GUAIPECA_AUTH_TOKEN override
+                # replaced the value before the type check ran, masking a
+                # type error the file itself carries. A get that could not
+                # read the file's own token back could not tell which value
+                # the file holds, so it fails like every other load error:
+                # one Error line, the validate hint, exit 1.
+                print(f"Error: {exc}", file=sys.stderr)
+                print(
+                    "Run 'guaipeca config validate' to see every config problem at once.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
             if as_written.server.auth_token == value:
                 print(render_value(value))
             else:
