@@ -1,0 +1,205 @@
+"""Input caps and corpora semantics for Searcher.search (issue #61).
+
+Five survivors from the #61 triage live in Searcher.search (not the MCP
+handler), so CLI and direct callers get them too:
+
+1. corpora dedupe — the same name twice must not search the corpus twice
+2. section_filter cap — a filter is a section id/heading prefix, not prose;
+   enforcing it bounds the O(chunks x filter_len) scan in the matcher
+3. filter_lower hoist — the filter is lower-cased once per request, not
+   once per chunk
+4. corpora=[] semantics — an explicit empty list searches nothing: an
+   empty success, not the old falsy fallthrough to all corpora
+
+#55 already landed the top_k clamp and the raw 20-corpus cap in the MCP
+handler (mcp_server.py); the raw cap stays there on purpose — it must run
+on the raw list BEFORE dedupe, so 1000 repeated names are still rejected.
+"""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+from guaipeca.config import GuaipecaConfig, SearchConfig
+from guaipeca.search import MAX_SECTION_FILTER_LENGTH, Searcher
+
+
+class _RWLock:
+    def read_lock(self):
+        return nullcontext()
+
+
+class _StubCorpus:
+    """Counts the calls Searcher.search makes per corpus entry.
+
+    Provides the surface search() touches: the read lock, _load, the FAISS
+    ntotal probe, and the per-corpus search methods. Dense search returns
+    nothing — these tests count calls, not results.
+    """
+
+    def __init__(self):
+        self.search_calls = 0
+        self.search_section_calls = 0
+        self.search_bm25_calls = 0
+        self.load_calls = 0
+        self._rwlock = _RWLock()
+        self._faiss_index = SimpleNamespace(ntotal=10)
+        self._bm25_retriever = None
+        self.corpus = SimpleNamespace(weight=1.0)
+        self._section_map: dict = {}
+        self._stable_id_to_pos: dict = {}
+        self._chunks: list = []
+
+    def _load(self):
+        self.load_calls += 1
+
+    def search(self, query_vector, top_k=None):
+        self.search_calls += 1
+        return []
+
+    def search_section(self, query_vector, section_filter, top_k=None, require_floor=None):
+        self.search_section_calls += 1
+        return []
+
+    def search_bm25(self, query, top_k=None):
+        self.search_bm25_calls += 1
+        return []
+
+
+def _make_searcher(corpora: dict) -> Searcher:
+    """A Searcher that never loads a model (Searcher.__new__ pattern from
+    tests/test_dedup_sections.py) with the given name -> stub map."""
+    cfg = GuaipecaConfig(corpora=[], search=SearchConfig())
+    searcher = Searcher.__new__(Searcher)
+    searcher.config = cfg
+    searcher.embedder = SimpleNamespace(embed_query=lambda q: [0.0])
+    searcher.corpora = corpora
+    return searcher
+
+
+# ---------------------------------------------------------------------------
+# corpora dedupe
+# ---------------------------------------------------------------------------
+
+
+def test_duplicate_corpora_are_searched_once():
+    """['docs']*20 is one corpus said 20 times, not 20 searches."""
+    stub = _StubCorpus()
+    searcher = _make_searcher({"docs": stub})
+
+    result = searcher.search("q", top_k=5, corpora=["docs"] * 20, hybrid=False)
+
+    assert stub.search_calls == 1, (
+        f"dense search ran {stub.search_calls} times for one corpus named 20 "
+        f"times; duplicates must be deduped before any corpus access"
+    )
+    assert result["total"] == 0  # the stub returns nothing; the point is the call count
+
+
+# ---------------------------------------------------------------------------
+# corpora=[] semantics
+# ---------------------------------------------------------------------------
+
+
+def test_empty_corpora_list_is_empty_success():
+    """An explicit [] is 'search nothing': an empty success, no error, no access."""
+    stub = _StubCorpus()
+    searcher = _make_searcher({"docs": stub})
+
+    result = searcher.search("q", top_k=5, corpora=[], hybrid=False)
+
+    assert result["results"] == []
+    assert result["total"] == 0
+    assert result["query"] == "q"
+    assert "error" not in result, (
+        f"corpora=[] must be an empty success, got error: {result.get('error')!r}"
+    )
+    assert stub.search_calls == 0, "corpora=[] must not search any corpus"
+    assert stub.load_calls == 0, "corpora=[] must not even load an index"
+
+
+# ---------------------------------------------------------------------------
+# section_filter cap
+# ---------------------------------------------------------------------------
+
+
+def test_section_filter_over_cap_is_rejected_before_corpus_access():
+    """4097 chars is prose, not a section id: rejected before any lookup.
+
+    The corpora dict is empty, so any access past the cap would surface as
+    a 'corpus not found' error (or a KeyError) instead of the cap's message.
+    """
+    searcher = _make_searcher({})
+
+    result = searcher.search(
+        "q", top_k=5, corpora=["docs"], hybrid=False,
+        section_filter="x" * 4097,
+    )
+
+    assert "error" in result
+    assert "section_filter" in result["error"]
+    assert "4096" in result["error"]
+    assert "corpus not found" not in result["error"]
+
+
+def test_section_filter_at_cap_is_not_a_length_error():
+    """Exactly 4096 chars is legal: the length error must not fire.
+
+    On an empty searcher the search then reports no indexed content — that
+    is the expected next error, not the cap.
+    """
+    searcher = _make_searcher({})
+
+    result = searcher.search(
+        "q", top_k=5, hybrid=False, section_filter="x" * 4096,
+    )
+
+    assert "section_filter too long" not in result.get("error", "")
+    assert MAX_SECTION_FILTER_LENGTH == 4096
+
+
+# ---------------------------------------------------------------------------
+# filter_lower hoist
+# ---------------------------------------------------------------------------
+
+
+def test_section_filter_is_lowered_once_not_per_chunk():
+    """The matcher must lower the filter once per request, not per chunk.
+
+    A str subclass counts its own lower() calls. The filter matches by
+    heading prefix in the hybrid branch, but only on the LAST chunk, so an
+    un-hoisted matcher calls lower() once per chunk examined.
+    """
+
+    class _CountingFilter(str):
+        calls = 0
+
+        def lower(self):
+            _CountingFilter.calls += 1
+            return super().lower()
+
+    n = 20
+    chunks = [SimpleNamespace(heading_path=["Intro"]) for _ in range(n - 1)]
+    chunks.append(SimpleNamespace(heading_path=["Chapter", "Final"]))
+    stub = _StubCorpus()
+    stub._section_map = {"sec1": [f"docs:{i}" for i in range(n)]}
+    stub._stable_id_to_pos = {f"docs:{i}": i for i in range(n)}
+    stub._chunks = chunks
+    searcher = _make_searcher({"docs": stub})
+
+    _CountingFilter.calls = 0
+    searcher.search(
+        "q", top_k=5, corpora=["docs"], hybrid=True,
+        section_filter=_CountingFilter("Chapter"),
+    )
+
+    # The last chunk's heading joins to "Chapter Final", so the request
+    # matched by prefix — the matcher really ran, and it examined all 20
+    # chunks before finding the match.
+    assert stub.search_section_calls == 1
+    assert _CountingFilter.calls <= 2, (
+        f"section_filter.lower() ran {_CountingFilter.calls} times for one "
+        f"request over {n} chunks; it must be O(1) per request, hoisted out "
+        f"of the per-chunk loop"
+    )

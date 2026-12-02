@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 
 # Maximum query length to prevent DoS via memory exhaustion
 MAX_QUERY_LENGTH = 10_000
+# Maximum section_filter length: a section id or heading prefix, not prose.
+# Bounds the O(chunks x filter_len) scan in the section matcher.
+MAX_SECTION_FILTER_LENGTH = 4096
 
 
 class Searcher:
@@ -119,11 +122,36 @@ class Searcher:
                 "error": f"Invalid return_mode: {return_mode!r}. Must be 'chunks', 'documents', or 'auto'.",
             }
 
+        # Validate section_filter length: it is a section id or heading
+        # prefix, not prose. Enforced once here, before any corpus access or
+        # embedding; the MCP handler already turns result["error"] into an
+        # isError, so there is deliberately no second check downstream.
+        if section_filter is not None and len(section_filter) > MAX_SECTION_FILTER_LENGTH:
+            return {
+                "results": [],
+                "total": 0,
+                "query": query,
+                "error": (
+                    f"section_filter too long ({len(section_filter)} chars, "
+                    f"max {MAX_SECTION_FILTER_LENGTH})"
+                ),
+            }
+
         # Determine max_chars threshold
         chars_threshold = max_chars if max_chars is not None else self.config.search.max_chars
 
-        # Determine which corpora to search
-        search_corpora = corpora if corpora else list(self.corpora.keys())
+        # Determine which corpora to search. None means all; an explicit empty
+        # list means "search nothing" — an empty success, not the old falsy
+        # fallthrough to every corpus, and not an error. Duplicates are
+        # deduped in order: a name twice is a typo, not a request to pay for
+        # the search twice. The MCP handler caps the RAW list before it gets
+        # here, so dedupe cannot be used to smuggle in 1000 entries.
+        if corpora is None:
+            search_corpora = list(self.corpora.keys())
+        elif not corpora:
+            return {"results": [], "total": 0, "query": query}
+        else:
+            search_corpora = list(dict.fromkeys(corpora))
         for name in search_corpora:
             if name not in self.corpora:
                 return {"results": [], "total": 0, "query": query, "error": f"corpus not found: {name}"}
@@ -714,6 +742,11 @@ class Searcher:
         """
         query_vector = self.embedder.embed_query(query)
 
+        # Lower the filter once per request: the matcher below compares it
+        # against every chunk's heading path, so a per-chunk .lower() is
+        # O(chunks) work on a value that never changes.
+        filter_lower = section_filter.lower()
+
         all_results = []
         section_found = False
         filtered_by_distance = 0
@@ -756,8 +789,9 @@ class Searcher:
                                 # Fuzzy match: check if filter is a substring of any heading in the path,
                                 # or if the filter matches as a prefix of the joined heading_path.
                                 # This handles headings with emojis, annotations, or extra text.
+                                # filter_lower was computed once per request, above the
+                                # corpora loop — not per chunk.
                                 joined = " ".join(chunk.heading_path)
-                                filter_lower = section_filter.lower()
                                 joined_lower = joined.lower()
                                 if (joined_lower.startswith(filter_lower)
                                         or filter_lower in joined_lower
