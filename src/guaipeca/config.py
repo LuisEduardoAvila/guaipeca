@@ -204,6 +204,15 @@ class ServerConfig:
     # allowlist. Requests with NO Origin header (curl, CLI, non-browser
     # MCP clients) are always allowed.
     allowed_origins: list[str] | None = None
+    # Allowed Host header values for DNS-rebinding protection on every route.
+    # Entries are exact Host header values (host and port only, no scheme; the
+    # SDK compares the raw header bytes, so no case-folding). A trailing ":*"
+    # matches any port on the base host; any other "*" is rejected at startup.
+    # None (default) => loopback plus the bind host; on a wildcard bind, plus
+    # the host's own interface addresses. A non-empty list is added on top of
+    # loopback and the bind host, and replaces the derived addresses on a
+    # wildcard bind.
+    allowed_hosts: list[str] | None = None
 
 
 def _build(cls, data: dict | None, *, section: str, **explicit):
@@ -487,6 +496,14 @@ class GuaipecaConfig:
             raise ValueError(
                 f"server.allowed_origins must be a list of strings or null, got: "
                 f"{self.server.allowed_origins!r}"
+            )
+        if self.server.allowed_hosts is not None and (
+            not isinstance(self.server.allowed_hosts, list)
+            or not all(isinstance(h, str) for h in self.server.allowed_hosts)
+        ):
+            raise ValueError(
+                f"server.allowed_hosts must be a list of strings or null, got: "
+                f"{self.server.allowed_hosts!r}"
             )
 
         # Search config

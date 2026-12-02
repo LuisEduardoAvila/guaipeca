@@ -66,6 +66,7 @@ def _full_config_dict(tmp_path) -> dict:
             "auth_token": "tok",
             "max_body_size": 12345,
             "allowed_origins": ["http://localhost:9999"],
+            "allowed_hosts": ["192.168.x.y", "guaipeca.example.com:*"],
         },
         "upload": {
             "allow": ["docs"],
@@ -138,6 +139,31 @@ def test_round_trip_preserves_explicit_hybrid_false(tmp_path):
     data = _full_config_dict(tmp_path)
     cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
     assert cfg.search.hybrid is False
+
+
+# ---------------------------------------------------------------------------
+# server.allowed_hosts (issue #59): exact Host header values, one trailing
+# ":*" wildcard
+# ---------------------------------------------------------------------------
+
+
+def test_allowed_hosts_round_trip(tmp_path):
+    """server.allowed_hosts round-trips: an explicit list in, the same list out."""
+    data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+            "server": {"allowed_hosts": ["192.168.x.y", "guaipeca.example.com:*"]}}
+    cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
+    assert cfg.server.allowed_hosts == ["192.168.x.y", "guaipeca.example.com:*"]
+
+
+def test_allowed_hosts_wrong_type_raises(tmp_path):
+    """A string, a number, or a list with a non-string entry, is refused."""
+    for bad in ("192.168.x.y", 8090, ["192.168.x.y", 8090]):
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "server": {"allowed_hosts": bad}}
+        with pytest.raises(
+            ValueError, match="server.allowed_hosts must be a list of strings or null"
+        ):
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))
 
 
 # ---------------------------------------------------------------------------
