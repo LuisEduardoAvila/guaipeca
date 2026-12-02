@@ -37,6 +37,11 @@ Security notes
   :func:`_guard_asgi` re-applies the same Bearer check as the custom routes
   before merging them; without it a token-protected server would expose
   ``/sse`` and ``/messages`` unauthenticated.
+* Host validation applies to every route through one outer
+  :class:`_HostMiddleware` that reuses the SDK's own matcher: without it the
+  SDK would guard only the routes it builds itself, and the custom routes
+  would answer any Host header (issue #59). The Origin arm stays with
+  :class:`_CorsMiddleware`.
 """
 
 from __future__ import annotations
@@ -55,7 +60,8 @@ from typing import TYPE_CHECKING, Any
 
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
@@ -658,6 +664,57 @@ class _CorsMiddleware:
         await self.app(scope, receive, send_with_cors)
 
 
+class _HostMiddleware:
+    """Answer 421 for a Host header the allowlist rejects, on every route.
+
+    The SDK applies its DNS-rebinding check only on the routes it builds
+    itself; the custom routes (``/health``, ``/tools``, ``/download``,
+    ``DELETE /documents``, the ``/mcp/`` redirect) would otherwise answer any
+    Host header (issue #59). This wraps the whole app once and reads the Host
+    exactly the way the SDK does (``Headers(scope).get("host")`` — the first
+    header, a missing one is a rejection), so every route gets its verdict
+    from the SDK's own matcher: there is no second implementation to drift
+    from.
+
+    Host only: the Origin arm stays in :class:`_CorsMiddleware` (403). A
+    rejected Host is answered before auth and before origin — the order
+    ``validate_request`` uses on ``/mcp`` — with a body byte-identical to the
+    SDK's, so a client cannot tell which layer answered.
+    """
+
+    def __init__(self, app: Any, security: TransportSecuritySettings) -> None:
+        self.app = app
+        self.security = security
+        # The matcher is a private SDK method. Check before binding, the
+        # _lowlevel_server pattern: an SDK rename must fail loudly at build
+        # time, not silently reopen the custom routes.
+        middleware = TransportSecurityMiddleware(security)
+        if not hasattr(middleware, "_validate_host"):
+            raise RuntimeError(
+                "TransportSecurityMiddleware no longer has '_validate_host', so "
+                "the SDK's matcher has been renamed or removed. Guaipeca's Host "
+                "allowlist would stop applying to the custom routes rather than "
+                "fail. Update _HostMiddleware() to use the SDK's new hook (see "
+                "issue #59); do not drop this check."
+            )
+        # Bound once at build time: the settings are fixed for the app's life.
+        self._validate_host = middleware._validate_host
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        # Keyword, not positional: the first constructor argument is a
+        # str->str mapping, and the scope is a third thing (see the SDK's
+        # own RequestBodyLimitMiddleware usage).
+        host = Headers(scope=scope).get("host")
+        if not self._validate_host(host):
+            # Byte-identical to the SDK's 421 on /mcp.
+            await Response("Invalid Host header", status_code=421)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 def _server_config(config: GuaipecaConfig) -> Any:
     """``config.server`` if present, else None.
 
@@ -793,8 +850,8 @@ def _guard_asgi(
 
 def _health(server_instance: GuaipecaMCPServer):
     async def _handler(request: Any) -> JSONResponse:
-        if not _check_bearer(request, getattr(_server_config(server_instance.config), "auth_token", None)):
-            return _unauthorized()
+        # The Bearer check is applied by _guard_asgi in build_app; the token
+        # is read there, once, so the handler never recomputes it.
         return JSONResponse({"status": "ok", "server": "guaipeca", "version": __version__})
 
     return _handler
@@ -802,9 +859,6 @@ def _health(server_instance: GuaipecaMCPServer):
 
 def _tools(server_instance: GuaipecaMCPServer):
     async def _handler(request: Any) -> JSONResponse:
-        auth_token = getattr(_server_config(server_instance.config), "auth_token", None)
-        if not _check_bearer(request, auth_token):
-            return _unauthorized()
         # Same list the SDK advertises: _tools_with_corpus_enum() is what
         # build_server()'s tools/list handler returns.
         return JSONResponse(
@@ -831,13 +885,11 @@ def _tools(server_instance: GuaipecaMCPServer):
     return _handler
 
 
-def _download(server_instance: GuaipecaMCPServer, auth_token: str | None):
+def _download(server_instance: GuaipecaMCPServer):
     """``GET /download/{corpus}/{filename}`` with the same checks and errors."""
 
     async def _handler(request: Any) -> Any:
-        if not _check_bearer(request, auth_token):
-            return _unauthorized()
-
+        # The Bearer check is applied by _guard_asgi in build_app (task 2.2).
         # Starlette decodes the path; ``:path`` keeps embedded slashes so the
         # traversal checks below see the same string the old handler did.
         corpus_name = request.path_params["corpus"]
@@ -872,13 +924,11 @@ def _download(server_instance: GuaipecaMCPServer, auth_token: str | None):
     return _handler
 
 
-def _delete_documents(server_instance: GuaipecaMCPServer, auth_token: str | None):
+def _delete_documents(server_instance: GuaipecaMCPServer):
     """``DELETE /documents?corpus=&filename=`` — delegates to ``_handle_delete``."""
 
     async def _handler(request: Any) -> JSONResponse:
-        if not _check_bearer(request, auth_token):
-            return _unauthorized()
-
+        # The Bearer check is applied by _guard_asgi in build_app (task 2.2).
         corpus_name = request.query_params.get("corpus")
         filename = request.query_params.get("filename")
         if not corpus_name or not filename:
@@ -986,8 +1036,9 @@ def build_app(
 ) -> Any:
     """Assemble the HTTP app: SDK Streamable HTTP plus Guaipeca's plain endpoints.
 
-    Returns the SDK app wrapped in :class:`_CorsMiddleware` (an ASGI callable),
-    so the annotation is ``Any`` rather than ``Starlette``.
+    Returns the SDK app wrapped in :class:`_CorsMiddleware` and
+    :class:`_HostMiddleware` (ASGI callables), so the annotation is ``Any``
+    rather than ``Starlette``.
 
     ``host`` is the bind address, used to refuse an unauthenticated public
     bind and to add its Host header form to the allowlist. Omitted, the
@@ -1020,6 +1071,28 @@ def build_app(
     # here on) the outer Host middleware: /mcp, /sse, /messages and every
     # custom route see the same allowlist (issue #59).
     security = _security_settings(bind_host, allowed_origins, allowed_hosts)
+    # The effective allowlist, once per build_app: it is what every route
+    # matches a client's Host header against (issue #59).
+    logger.info(
+        "Host allowlist for DNS-rebinding protection: %s",
+        ", ".join(security.allowed_hosts),
+    )
+    if _is_wildcard_bind(bind_host) and not allowed_hosts:
+        # The derived set is best effort and sees only this process's view of
+        # the machine: a published/NAT address or a proxy hostname is invisible
+        # here (a bridge-mode container sees only its internal addresses).
+        # Name what was derived and the escape hatch; never refuse to start —
+        # the documented container shape publishes on 127.0.0.1 while binding
+        # 0.0.0.0 inside.
+        derived = ", ".join(f"[{a}]" if ":" in a else a for a in _interface_host_candidates())
+        logger.warning(
+            "wildcard bind %r: Host allowlist derived from this host's own "
+            "addresses (%s). A published/NAT address or a proxy hostname is "
+            "invisible from inside the process, so if clients connect through "
+            "one it must be listed in server.allowed_hosts.",
+            bind_host,
+            derived or "none found",
+        )
 
     srv = build_server(server_instance)
 
@@ -1032,11 +1105,18 @@ def build_app(
         Route("/mcp/", _mcp_trailing_slash, methods=["GET", "POST", "DELETE"]),
         Route(
             "/download/{corpus}/{filename:path}",
-            _download(server_instance, auth_token),
+            _download(server_instance),
             methods=["GET"],
         ),
-        Route("/documents", _delete_documents(server_instance, auth_token), methods=["DELETE"]),
+        Route("/documents", _delete_documents(server_instance), methods=["DELETE"]),
     ]
+    # The same one wrapper the SSE routes get below: build_app reads the token
+    # once, so a later change to config.server.auth_token cannot change what a
+    # built app accepts. /mcp/ stays unwrapped: a 308 redirect with no data of
+    # its own, and /mcp is the SDK's guarded route.
+    for route in custom_routes:
+        if route.path != "/mcp/":
+            route.app = _guard_asgi(route.app, auth_token)
 
     kwargs: dict[str, Any] = {
         "streamable_http_path": "/mcp",
@@ -1093,7 +1173,9 @@ def build_app(
         route.app = _guard_asgi(route.app, auth_token, deprecation_headers=is_stream)
         app.routes.append(route)
 
-    return _CorsMiddleware(app, auth_token, allowed_origins)
+    # _HostMiddleware outside _CorsMiddleware: a rejected Host is 421 before
+    # auth and before the origin policy (issue #59).
+    return _HostMiddleware(_CorsMiddleware(app, auth_token, allowed_origins), security)
 
 
 # ---- uvicorn run loop -------------------------------------------------------

@@ -24,11 +24,13 @@ enumeration returns.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 from contextlib import contextmanager
 
 import pytest
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from starlette.testclient import TestClient
 
 from guaipeca.config import ServerConfig
@@ -254,3 +256,256 @@ def test_mcp_and_sse_share_the_host_allowlist(monkeypatch):
         assert client.post(
             "/messages/", headers={**AUTH, **json_headers, "Host": "guaipeca.example.com"}, json={"jsonrpc": "2.0"}
         ).status_code != 421
+
+
+# ---------------------------------------------------------------------------
+# #59 task 2.1: one outer middleware, the SDK's matcher, every route
+# ---------------------------------------------------------------------------
+
+
+def _asgi_status(app, method, path, headers):
+    """The status code one raw ASGI request gets from ``app``.
+
+    ``headers`` is a list of (name, value) pairs so the same name may appear
+    twice. httpx always fills in a Host header, so a missing-host request is
+    only expressible this way: the scope carries exactly the headers given.
+    """
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(key.lower().encode(), value.encode("latin-1")) for key, value in headers],
+        "client": ("127.0.0.1", 41234),
+        "server": ("127.0.0.1", 8090),
+    }
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    async def run():
+        await app(scope, receive, send)
+
+    asyncio.run(run())
+    start = next(message for message in sent if message["type"] == "http.response.start")
+    return start["status"]
+
+
+def _bare_app(host="127.0.0.1", allowed_hosts=None, auth_token=TOKEN):
+    """build_app() without a TestClient, for middleware-level inspection."""
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.host = host
+    config.server.auth_token = auth_token
+    if allowed_hosts is not None:
+        config.server.allowed_hosts = allowed_hosts
+    config.corpora = []
+    config.get_corpus = lambda name: None
+    return build_app(config, _Stub(config), host=host)
+
+
+# ---------------------------------------------------------------------------
+# #59 task 2.1: one outer middleware, the SDK's matcher, every route
+# ---------------------------------------------------------------------------
+
+
+def test_custom_routes_answer_421_on_disallowed_host(monkeypatch):
+    """Every route 421s a disallowed Host, before auth and before origin."""
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    with _client(host="0.0.0.0") as client:
+        for method, path in (
+            ("GET", "/health"),
+            ("GET", "/tools"),
+            ("GET", "/download/corpus_a/file.txt"),
+            ("DELETE", "/documents?corpus=corpus_a&filename=file.txt"),
+            ("POST", "/mcp/"),
+            ("POST", "/mcp"),
+            ("GET", "/sse"),
+        ):
+            response = client.request(
+                method, path, headers={**AUTH, "Host": "evil.example"}, json=MCP_INITIALIZE
+            )
+            assert response.status_code == 421, (method, path, response.status_code)
+            assert response.text == "Invalid Host header", (method, path, response.text)
+
+    # 421 before auth: no Authorization header at all.
+    with _client(host="0.0.0.0") as client:
+        response = client.get("/health", headers={"Host": "evil.example"})
+        assert response.status_code == 421
+        assert response.text == "Invalid Host header"
+    # 421 before origin: a disallowed Origin cannot turn it into a 403.
+    with _client(host="0.0.0.0") as client:
+        response = client.get(
+            "/health", headers={"Host": "evil.example", "Origin": "http://evil.example"}
+        )
+        assert response.status_code == 421
+
+
+def test_host_matrix_on_tools(monkeypatch):
+    """/tools: loopback, a derived address and an explicit host pass; a stranger 421s."""
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    with _client(host="0.0.0.0", allowed_hosts=["guaipeca.example.com"]) as client:
+        for host in ("127.0.0.1:8090", "localhost", "guaipeca.example.com"):
+            response = client.get("/tools", headers={**AUTH, "Host": host})
+            assert response.status_code == 200, host
+        # The explicit list replaced the derived set: the derived address is out.
+        assert client.get("/tools", headers={**AUTH, "Host": "[2001:db8::5]:8090"}).status_code == 421
+        assert client.get("/tools", headers={**AUTH, "Host": "evil.example"}).status_code == 421
+
+
+def test_host_matrix_on_mcp(monkeypatch):
+    """/mcp: the same matrix, through the SDK's own route."""
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    with _client(host="0.0.0.0", allowed_hosts=["guaipeca.example.com"]) as client:
+        for host in ("127.0.0.1:8090", "localhost", "guaipeca.example.com"):
+            response = client.post("/mcp", headers={**AUTH, "Host": host}, json=MCP_INITIALIZE)
+            assert response.status_code != 421, host
+        # The explicit list replaced the derived set: the derived address is out.
+        assert (
+            client.post("/mcp", headers={**AUTH, "Host": "[2001:db8::5]:8090"}, json=MCP_INITIALIZE).status_code
+            == 421
+        )
+        assert (
+            client.post("/mcp", headers={**AUTH, "Host": "evil.example"}, json=MCP_INITIALIZE).status_code
+            == 421
+        )
+
+
+def test_missing_host_header_is_421(monkeypatch):
+    """No Host header is a rejection, and of two, the first one wins."""
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    app = _bare_app(host="0.0.0.0")
+    # httpx would fill the gap, so the request goes through raw ASGI:
+    # a scope with exactly the headers named.
+    assert _asgi_status(app, "GET", "/health", [("Authorization", f"Bearer {TOKEN}")]) == 421
+    # First header wins, the way Headers(scope).get("host") reads it.
+    assert (
+        _asgi_status(
+            app,
+            "GET",
+            "/health",
+            [("Authorization", f"Bearer {TOKEN}"), ("Host", "127.0.0.1:8090")],
+        )
+        == 200
+    )
+    assert (
+        _asgi_status(
+            app,
+            "GET",
+            "/health",
+            [("Authorization", f"Bearer {TOKEN}"), ("Host", "evil.example"), ("Host", "127.0.0.1:8090")],
+        )
+        == 421
+    )
+
+
+def test_host_middleware_matches_sdk_verdict(monkeypatch):
+    """The app's matcher and the SDK's own agree on every candidate host.
+
+    One settings object feeds the middleware and the SDK routes; the
+    middleware must not grow a second, drifting matcher (issue #59).
+    """
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    app = _bare_app(host="0.0.0.0", allowed_hosts=["guaipeca.example.com"])
+    # The built app carries the one settings object (task 1.5).
+    assert isinstance(app.security, TransportSecuritySettings)
+    sdk_verdict = TransportSecurityMiddleware(app.security)._validate_host
+    battery = [
+        "127.0.0.1",
+        "127.0.0.1:8090",
+        "localhost:443",
+        "[::1]:1234",
+        "guaipeca.example.com",
+        "guaipeca.example.com:8090",
+        "[2001:db8::5]:8090",
+        "evil.example",
+        "evil.example:8090",
+        "100.x.y.z",
+        "100.x.y.z:*",
+        "100.x.y.z:8090",
+        "",
+        None,
+    ]
+    for host in battery:
+        assert app._validate_host(host) == sdk_verdict(host), host
+    # And the e2e verdict on a custom route follows the same list.
+    with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+        assert client.get("/health", headers={**AUTH, "Host": "guaipeca.example.com"}).status_code == 200
+        assert client.get("/health", headers={**AUTH, "Host": "evil.example"}).status_code == 421
+
+
+def test_bearer_wrapper_is_built_once_from_build_app():
+    """The token is read in build_app, once: a later config change cannot
+    change what a built app accepts, and all four custom routes still 401."""
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.host = "127.0.0.1"
+    config.server.auth_token = TOKEN
+    config.corpora = []
+    config.get_corpus = lambda name: None
+    app = build_app(config, _Stub(config), host="127.0.0.1")
+
+    loopback = {"Host": "127.0.0.1:8090"}
+    with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+        # All four custom routes 401 without the token.
+        assert client.get("/health", headers=loopback).status_code == 401
+        assert client.get("/tools", headers=loopback).status_code == 401
+        assert client.get("/download/corpus_a/file.txt", headers=loopback).status_code == 401
+        assert client.request("DELETE", "/documents", headers=loopback).status_code == 401
+        # ...and pass with it (a 404/400 past the wrapper proves the check passed).
+        assert client.get("/health", headers={**AUTH, **loopback}).status_code == 200
+        assert client.get("/tools", headers={**AUTH, **loopback}).status_code == 200
+        assert client.get("/download/corpus_a/file.txt", headers={**AUTH, **loopback}).status_code == 404
+        assert (
+            client.request("DELETE", "/documents", headers={**AUTH, **loopback}).status_code == 400
+        )
+
+        # Changing the config after build_app does not change the accepted
+        # token: the wrapper was built once, with the token build_app read.
+        config.server.auth_token = "changed"
+        assert client.get("/health", headers={**AUTH, **loopback}).status_code == 200
+        assert (
+            client.get(
+                "/health", headers={"Authorization": "Bearer changed", **loopback}
+            ).status_code
+            == 401
+        )
+
+
+def test_wildcard_bind_logs_derived_hosts(monkeypatch, caplog):
+    """A wildcard bind logs the effective allowlist and the escape hatch.
+
+    The derived set sees only this process's own view of the machine, so the
+    warning must name the derived addresses and server.allowed_hosts — and
+    the app must still start and serve loopback.
+    """
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5", "192.168.x.y"]))
+    monkeypatch.setattr("psutil.net_if_addrs", dict)
+
+    with caplog.at_level(logging.INFO, logger="guaipeca.mcp_sdk.http"), _client(host="0.0.0.0") as client:
+        assert client.get("/health", headers={**AUTH, "Host": "127.0.0.1:8090"}).status_code == 200
+
+    info = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert any("[2001:db8::5]" in r.getMessage() for r in info), caplog.text
+    warning = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        "[2001:db8::5]" in r.getMessage() and "server.allowed_hosts" in r.getMessage() for r in warning
+    ), caplog.text
