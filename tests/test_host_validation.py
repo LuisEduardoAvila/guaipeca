@@ -509,3 +509,50 @@ def test_wildcard_bind_logs_derived_hosts(monkeypatch, caplog):
     assert any(
         "[2001:db8::5]" in r.getMessage() and "server.allowed_hosts" in r.getMessage() for r in warning
     ), caplog.text
+
+# ---------------------------------------------------------------------------
+# #59 task 2.4: `serve` exits early on a bad allowed_hosts list
+# ---------------------------------------------------------------------------
+
+
+def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
+    """The CLI's pre-construction check refuses `*` with `Error:` and no traceback.
+
+    Shaped on test_cors_cluster.py::test_star_in_allowed_origins_is_a_clean_error:
+    the refusal must happen before the ~3s embedding-model load, so the fake
+    server must never run.
+    """
+    from guaipeca import cli
+
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.allowed_hosts = ["*"]
+    config.corpora = []
+    config.server.transport = "http"
+
+    called = {"run": False}
+
+    class _FakeServer:
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self, **kwargs):
+            called["run"] = True
+
+    monkeypatch.setattr("guaipeca.mcp_server.GuaipecaMCPServer", _FakeServer)
+    monkeypatch.setattr(cli, "_load_config", lambda _p: config)
+
+    args = type("Args", (), {})()
+    args.config = "x.yaml"
+    args.transport = None
+    args.port = None
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.cmd_serve(args)
+
+    out = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert "Error:" in out.err
+    assert "server.allowed_hosts" in out.err
+    assert "Traceback" not in out.err, "the operator gets a traceback, not a message"
+    assert not called["run"], "the server must not start with a bad allowed_hosts"
