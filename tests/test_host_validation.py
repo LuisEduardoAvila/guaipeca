@@ -519,8 +519,11 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
     """The CLI's pre-construction check refuses `*` with `Error:` and no traceback.
 
     Shaped on test_cors_cluster.py::test_star_in_allowed_origins_is_a_clean_error:
-    the refusal must happen before the ~3s embedding-model load, so the fake
-    server must never run.
+    the refusal must happen before the ~3s embedding-model load. The fake
+    server records construction, so the negative control is explicit: on an
+    unfixed CLI, cmd_serve falls through to the constructor and run (the
+    fake never validates), so no SystemExit is raised and the
+    construction/run asserts would fail even if it somehow exited later.
     """
     from guaipeca import cli
 
@@ -530,11 +533,11 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
     config.corpora = []
     config.server.transport = "http"
 
-    called = {"run": False}
+    called = {"constructed": False, "run": False}
 
     class _FakeServer:
         def __init__(self, *a, **k):
-            pass
+            called["constructed"] = True
 
         def run(self, **kwargs):
             called["run"] = True
@@ -555,4 +558,7 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
     assert "Error:" in out.err
     assert "server.allowed_hosts" in out.err
     assert "Traceback" not in out.err, "the operator gets a traceback, not a message"
+    assert not called["constructed"], (
+        "the server was constructed: the validation ran too late to save the model load"
+    )
     assert not called["run"], "the server must not start with a bad allowed_hosts"
