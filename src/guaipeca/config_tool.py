@@ -210,6 +210,16 @@ _KEY_LINE_RE = re.compile(
     r"^([ \t]+)(\"[^\"]*\"|'[^']*'|[^:#\s-][^:]*?)[ \t]*:(.*)$"
 )
 
+# A mapping line at any indent (including column 0): optional indent, the key
+# (plain or quoted, and not a list item, an explicit key, or a comment), the
+# colon, and the rest of the line. The file-shape gate reads the value of
+# every line with it, wherever the line sits: a dangerous construct (an
+# anchor, a tag, a multi-line quoted scalar) anywhere in the file makes the
+# file unsafe for a one-line editor, not only in the section being edited.
+_ANY_KEY_LINE_RE = re.compile(
+    r"^[ \t]*(\"[^\"]*\"|'[^']*'|[^\s:#\-?][^:]*?)[ \t]*:(.*)$"
+)
+
 
 def _is_block_scalar_header(value_part: str) -> bool:
     """True if *value_part* is a block-scalar header (``|``, ``>-``, ...)."""
@@ -313,6 +323,78 @@ def _indented_line_follows(body: list[str], start: int) -> bool:
     return False
 
 
+def _mapping_value(line: str) -> str | None:
+    """The value part of a ``key: value`` line, stripped of leading space.
+
+    None when the line is not a mapping line: a list item (``- foo``), an
+    explicit-key line (``? foo``), a comment, or a bare value. The gate reads
+    the start of this value to name the construct the line introduces.
+    """
+    match = _ANY_KEY_LINE_RE.match(line)
+    if match is None:
+        return None
+    return match.group(2).lstrip(" \t")
+
+
+def _is_multiline_quoted(value: str) -> bool:
+    """True if *value* opens a quoted scalar that does not close on the line.
+
+    A quoted value that runs past the line the editor reads is multi-line: the
+    editor sees an opening quote and no closing one, and cannot tell where the
+    value ends, so a key it inserts or replaces could land inside the quoted
+    text. A quote that closes on the line is a single-line scalar and is safe.
+    In a double-quoted scalar a backslash escapes the next character; in a
+    single-quoted scalar a doubled quote (``''``) is the escape.
+    """
+    quote = value[:1]
+    if quote not in ('"', "'"):
+        return False
+    j, n = 1, len(value)
+    while j < n:
+        ch = value[j]
+        if quote == '"' and ch == "\\":
+            j += 2
+            continue
+        if ch == quote:
+            if quote == "'" and j + 1 < n and value[j + 1] == "'":
+                j += 2  # '' is the escape, not the close
+                continue
+            return False  # the quote closes on this line
+        j += 1
+    return True  # the quote never closes on this line
+
+
+def _file_shape_gate(body: list[str]) -> None:
+    """Refuse a file the one-line editor cannot address, before any edit.
+
+    A line-by-line pass that names the first construct the editor cannot
+    reason about: an explicit key, an anchor, an alias, a tag, or a multi-line
+    quoted scalar. Each is refused with its line, in the cannot-safely-edit
+    shape, the file left byte-identical. The block-scalar check is not here:
+    it depends on which key the edit targets, so it runs where the target is
+    known (the section's own keys).
+    """
+    for i, line in enumerate(body):
+        stripped = line.lstrip(" \t")
+        if stripped == "?" or (
+            stripped[:1] == "?" and (len(stripped) == 1 or stripped[1] in " \t")
+        ):
+            raise _cannot_safely_edit(f"the file uses an explicit key on line {i + 1}")
+        value = _mapping_value(line)
+        if value is None:
+            continue
+        if value.startswith("&"):
+            raise _cannot_safely_edit(f"the file uses an anchor on line {i + 1}")
+        if value.startswith("*"):
+            raise _cannot_safely_edit(f"the file uses an alias on line {i + 1}")
+        if value.startswith("!"):
+            raise _cannot_safely_edit(f"the file uses a tag on line {i + 1}")
+        if _is_multiline_quoted(value):
+            raise _cannot_safely_edit(
+                f"the file uses a multi-line quoted scalar on line {i + 1}"
+            )
+
+
 def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     """Return *text* with ``section.key`` set to *value*, or raise ValueError.
 
@@ -339,26 +421,34 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
     def join() -> str:
         return "".join(b + e for b, e in zip(body, endings))
 
+    # The file-shape gate, before any edit: a file that carries a construct
+    # the line search cannot tell from keys (an explicit key, an anchor, an
+    # alias, a tag, a multi-line quoted scalar) is refused whole, named with
+    # the line, in the cannot-safely-edit shape. The file is left
+    # byte-identical. The block-scalar case is decided below, where the
+    # target key is known: a block scalar the edit does not target is the
+    # file's text, while the target's own is the "holds a block value" case.
+    _file_shape_gate(body)
+
     # The loader sees the section in every form that names it at the top
-    # level: the block form (``server:``, value on the following lines),
-    # an anchor (``server: &srv``), a flow value (``server: {..}``), any
-    # other scalar (``server: 5``, ``server: null``), an alias
-    # (``server: *srv``), and the explicit-key form (``? server`` / ``:``).
-    # A header may carry matching quotes around the name ("server:"): YAML
-    # compares keys by value, so a quoted header is the section the dotted
-    # key addresses.
+    # level: the block form (``server:``, value on the following lines), a
+    # flow value (``server: {..}``), any other scalar (``server: 5``,
+    # ``server: null``), an alias (``server: *srv``), and the explicit-key
+    # form (``? server`` / ``:``). A header may carry matching quotes around
+    # the name ("server:"): YAML compares keys by value, so a quoted header
+    # is the section the dotted key addresses.
     #
-    # The editor can address the block form and the anchor: in both, the
-    # block's keys are the section's keys, in place. A ``null``/``~`` line
-    # is the absent section to the loader, so appending a live block is the
-    # whole edit. The remaining forms hold the value where a one-line edit
-    # cannot follow - or in a line the search above cannot parse at all -
-    # and are refused, named, with the file byte-identical: treating any of
-    # them as absent would append a second top-level block, and PyYAML's
-    # last-wins rule would make the append win over what the loader kept.
+    # The editor can address only the block form: the block's keys are the
+    # section's keys, in place. A ``null``/``~`` line is the absent section
+    # to the loader, but the line is a dead one the moment an append exists
+    # (last-wins keeps the append), so it is refused rather than appended.
+    # The remaining forms hold the value where a one-line edit cannot follow
+    # - or in a line the search above cannot parse at all - and are refused,
+    # named, with the file byte-identical: treating any of them as absent
+    # would append a second top-level block, and PyYAML's last-wins rule
+    # would make the append win over what the loader kept.
     name_re = rf'(?:["\']?){re.escape(section)}(?:["\']?)'
     block_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*(#.*)?$")
-    anchor_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*&[^\s#]+[ \t]*(#.*)?$")
     flow_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*[{{\[]")
     valued_re = re.compile(rf"^{name_re}[ \t]*:[ \t]*(\S.*)?$")
     explicit_re = re.compile(rf"^\?[ \t]*{name_re}[ \t]*(#.*)?$")
@@ -400,7 +490,7 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         append = True
     else:
         line = body[section_idx]
-        if block_re.match(line) or anchor_re.match(line):
+        if block_re.match(line):
             pass  # editable: the block's keys are the section's keys
         elif explicit_re.match(line):
             raise ValueError(form_rejected)
@@ -409,16 +499,21 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
                 f"{section} holds a flow value; edit the file directly"
             )
         else:
-            # A scalar on the line. null and ~ are the absent section:
-            # appending a live block is the edit, as for a section that is
-            # not written at all. Anything else (an alias, a real scalar)
-            # is refused: turning it into a block mapping is a multi-line
-            # rewrite, not a one-line edit.
+            # A scalar on the line. null and ~ are the absent section to the
+            # loader, but the line is a dead one the moment an append exists
+            # (last-wins keeps the append, the null line is left claiming the
+            # section): refusing it is the only edit that leaves no dead line.
+            # Anything else (an alias, a real scalar) is refused too: turning
+            # it into a block mapping is a multi-line rewrite, not a one-line
+            # edit.
             tail = valued_re.match(line).group(1) or ""
             cut = _comment_start(tail)
             token = (tail[:cut] if cut != -1 else tail).strip()
             if token in ("null", "Null", "NULL", "~"):
-                append = True
+                raise _cannot_safely_edit(
+                    f"the {section} section is written as null, and an append "
+                    f"next to it would leave a dead section"
+                )
             elif token.startswith("*"):
                 raise ValueError(form_rejected)
             else:
@@ -477,6 +572,21 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
             f"{section} section; the editor cannot tell that text from the "
             f"key it names. Edit the file directly."
         )
+
+    # A block scalar the edit does not target is the file's text, not a key
+    # the editor can address: the editor's line search cannot tell the block's
+    # content from the section's keys, so an insert or a replace could land
+    # inside the block, next to a line that looks like the key. Refuse it,
+    # named with the header's line, file byte-identical. The target's own
+    # block scalar is the "holds a block value" case below, which names the
+    # key instead.
+    for i, line_key, _ in key_lines:
+        if line_key == key:
+            continue
+        if _is_block_scalar_header(_mapping_value(body[i]) or ""):
+            raise _cannot_safely_edit(
+                f"the file uses a block scalar on line {i + 1}"
+            )
 
     # The edit target, if the section already holds it: at most one line by
     # the check above.
