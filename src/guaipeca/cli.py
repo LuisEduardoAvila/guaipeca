@@ -651,15 +651,16 @@ def cmd_config_set(args):
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     except yaml.YAMLError as exc:
-        # The edit's load-first gate (read_config_for_edit) raises the
-        # parser's own error on an unparseable file: refuse it like the
-        # loader does, leaving the file untouched.
+        # The gate (read_config_for_edit) parses the file with the loader's
+        # own parser and raises its error on an unparseable file: refuse it
+        # like the loader does, leaving the file untouched.
         print(f"Error: invalid YAML in {path}: {exc}", file=sys.stderr)
         sys.exit(1)
     except KeyError as exc:
-        # The same load-first gate runs from_yaml, so a corpus entry missing
-        # 'name' or 'path' reaches the edit as a KeyError, not a refusal:
-        # report it the way serve and get do, file untouched.
+        # The post-write strict load (write_config_value) runs from_yaml on
+        # the result, so a corpus entry missing 'name' or 'path' surfaces
+        # from there as a KeyError: report it the way serve and get do, file
+        # untouched.
         print(f"Error: corpora entry is missing the required key {exc}", file=sys.stderr)
         sys.exit(1)
     shown = "(value hidden)" if args.key == "server.auth_token" else rendered

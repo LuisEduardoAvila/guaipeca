@@ -864,8 +864,15 @@ SET_FIXTURE = (
 )
 
 
-def _set(cfg: Path, key: str, value: str) -> subprocess.CompletedProcess:
-    return _run_cli("--config", str(cfg), "config", "set", key, value)
+def _set(
+    cfg: Path,
+    key: str,
+    value: str,
+    env_overrides: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess:
+    return _run_cli(
+        "--config", str(cfg), "config", "set", key, value, env_overrides=env_overrides
+    )
 
 
 def _changed_lines(before: bytes, after: bytes) -> list[tuple[str, str]]:
@@ -904,7 +911,10 @@ def test_config_set_absent_key_inserted_in_right_section(tmp_path):
         "  host: 127.0.0.1                # HTTP bind address\n", ""
     )
     cfg = _write_config(tmp_path, fixture)
-    result = _set(cfg, "server.host", "10.0.0.5")
+    # A loopback value: set applies serve's bind guard, and a public bind
+    # the file does not authenticate is not written (the insertion this
+    # test pins is independent of the address).
+    result = _set(cfg, "server.host", "127.0.0.1")
     assert result.returncode == 0, result.stderr
 
     before = fixture.splitlines(keepends=True)
@@ -915,7 +925,7 @@ def test_config_set_absent_key_inserted_in_right_section(tmp_path):
     insert_at = next(
         i for i, line in enumerate(before) if line.startswith("  # auth_token:")
     ) + 1
-    assert after[insert_at] == "  host: 10.0.0.5\n"
+    assert after[insert_at] == "  host: 127.0.0.1\n"
     assert after[:insert_at] == before[:insert_at]
     assert after[insert_at + 1 :] == before[insert_at:]
 
@@ -1302,15 +1312,33 @@ def test_config_set_block_scalar_target_refused(tmp_path):
         assert cfg.read_bytes() == before
 
 
+def test_config_set_section_holding_a_scalar_refused(tmp_path):
+    """A section written as an inline value (server: 5) is not a section the
+    editor can address: treating it as absent would append a second
+    top-level server block, and PyYAML's last-wins rule would keep the
+    append over the line the loader ignores. Refuse it, like the flow case,
+    and name the shape."""
+    for line in ("server: 5\n", "server: 5  # a note\n", '"server": 5\n'):
+        cfg = _write_config(tmp_path, line)
+        before = cfg.read_bytes()
+        result = _set(cfg, "server.port", "9090")
+        assert result.returncode == 1, (line, result.stderr)
+        assert "server holds a scalar value" in result.stderr, result.stderr
+        assert "Traceback" not in result.stderr, result.stderr
+        assert cfg.read_bytes() == before
+
+
 def test_config_set_no_trailing_newline_not_glued_into_comment(tmp_path):
     """A file without a final newline whose last line is a trailing comment:
     the insert path used to splice the new key directly onto that line. The
     new key must start on its own line and the file must keep having no
     final newline."""
+    # A loopback value: the file carries no token, and set applies serve's
+    # bind guard, so a public address would be refused before the edit.
     cfg = _write_config(tmp_path, "server:\n  port: 8090  # comment")
-    result = _set(cfg, "server.host", "10.0.0.5")
+    result = _set(cfg, "server.host", "127.0.0.1")
     assert result.returncode == 0, result.stderr
-    assert cfg.read_bytes() == b"server:\n  port: 8090  # comment\n  host: 10.0.0.5"
+    assert cfg.read_bytes() == b"server:\n  port: 8090  # comment\n  host: 127.0.0.1"
     assert not cfg.read_bytes().endswith(b"\n")
 
     # Replacing an existing key on such a file must not gain a newline either.
@@ -1436,3 +1464,189 @@ def test_serve_never_tracebacks_on_bad_shapes(tmp_path, text, section):
     assert "Traceback" not in result.stderr, result.stderr
     assert "Error:" in result.stderr, result.stderr
     assert "guaipeca config validate" in result.stderr, result.stderr
+
+
+# ---------------------------------------------------------------------------
+# C4/C1/C6: set reports success only for a value that takes effect
+# ---------------------------------------------------------------------------
+#
+# The gate and the post-write check must judge the file exactly as written,
+# the way serve would run it in a clean environment: a strict load before
+# editing is a gate that refuses to repair the file (a string port is a type
+# error serve trips on, and set must be able to fix exactly those), and a
+# post-write check that honours GUAIPECA_AUTH_TOKEN would let set write a
+# tokenless public bind that serve in a clean environment refuses.
+
+
+def test_config_set_repairs_a_value_validate_refuses(tmp_path):
+    """The gate before editing is lenient: a strict load raises on the
+    string port before set could ever repair it. The repair succeeds, and
+    the result loads strict - the written value is the effective value."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        '  port: "8090"\n',
+    )
+    assert _validate(cfg).returncode == 1
+    result = _set(cfg, "server.port", "8091")
+    assert result.returncode == 0, result.stderr
+    assert "port: 8091" in cfg.read_text(encoding="utf-8")
+    assert "Wrote" in result.stdout
+    after = _validate(cfg)
+    assert after.returncode == 0, after.stderr
+
+
+def test_config_set_tokenless_public_bind_refused_with_and_without_env(tmp_path):
+    """set applies serve's bind guard to the file as written: a public bind
+    with no token in the file is not written, whether or not the calling
+    shell carries GUAIPECA_AUTH_TOKEN - the env token is not the file's, and
+    serve in a clean environment would refuse exactly this file."""
+    text = (
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        "  transport: http\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n"
+    )
+    for env in (None, {"GUAIPECA_AUTH_TOKEN": "envtok"}):
+        cfg = _write_config(tmp_path, text)
+        before = cfg.read_bytes()
+        result = _set(cfg, "server.port", "8091", env_overrides=env)
+        assert result.returncode == 1, (env, result.stderr)
+        assert "refusing to serve an unauthenticated public bind" in result.stderr, result.stderr
+        assert "Traceback" not in result.stderr, result.stderr
+        assert "Wrote" not in result.stdout
+        assert cfg.read_bytes() == before
+
+
+def test_config_set_wildcard_origin_refused(tmp_path):
+    """The same applies to serve's origin guard: a wildcard entry is a
+    misconfiguration that would be silent at runtime, so set does not write
+    it."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        "  transport: http\n"
+        '  allowed_origins:\n'
+        '    - "*"\n',
+    )
+    before = cfg.read_bytes()
+    result = _set(cfg, "server.port", "8091")
+    assert result.returncode == 1, result.stderr
+    assert "contains '*'" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "Wrote" not in result.stdout
+    assert cfg.read_bytes() == before
+
+
+def test_config_set_public_bind_with_token_in_file_succeeds(tmp_path):
+    """The guard is on the file's own token, not on the environment's: a
+    public bind the file authenticates is a legitimate configuration, and
+    set must not start refusing it."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        "  transport: http\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n"
+        "  auth_token: filetok123\n",
+    )
+    result = _set(cfg, "server.port", "8091")
+    assert result.returncode == 0, result.stderr
+    assert "port: 8091" in cfg.read_text(encoding="utf-8")
+    assert "Wrote" in result.stdout
+
+
+def test_config_set_env_token_does_not_mask_written_value(tmp_path):
+    """The post-write check loads the file as written: with
+    GUAIPECA_AUTH_TOKEN in the shell, a write of server.auth_token must
+    still be judged against the file's value, not the env's."""
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        "  auth_token: filetok123\n",
+    )
+    result = _set(
+        cfg, "server.auth_token", "newtok456",
+        env_overrides={"GUAIPECA_AUTH_TOKEN": "envtok"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "auth_token: newtok456" in cfg.read_text(encoding="utf-8")
+    assert "(value hidden)" in result.stdout
+
+
+def test_write_config_value_refuses_when_written_value_not_effective(
+    tmp_path, monkeypatch
+):
+    """C1 as a backstop: whatever the editor produced, success is reported
+    only if the written value is the one the file reads back. A file the
+    loader reads differently (a second server block wins by last-wins) is
+    refused, and the original file is left byte-identical."""
+    from guaipeca import config_tool
+
+    cfg = _write_config(tmp_path, "server:\n  port: 8090\n")
+    before = cfg.read_bytes()
+
+    def divergent_editor(text, section, key, value):
+        return text + "server:\n  port: 9999\n"
+
+    monkeypatch.setattr(config_tool, "set_value_in_text", divergent_editor)
+    with pytest.raises(ValueError) as exc:
+        config_tool.write_config_value(str(cfg), "server", "port", 9091)
+    assert "9999" in str(exc.value)
+    assert "9091" in str(exc.value)
+    assert cfg.read_bytes() == before
+
+
+def test_validate_does_not_announce_unauthenticated_loopback(
+    tmp_path, caplog
+):
+    """validate reports; it does not perform serve's announcement. The
+    unauthenticated-loopback warning is a start-of-service statement, and
+    the _BIND_ANNOUNCED flag it sets is process state serve owns: a
+    validator that set it would silence serve's own warning in the same
+    process, and the line on the operator's stderr would claim a service is
+    running that the validator only checked."""
+    import logging
+
+    from guaipeca.config_tool import collect_failures
+    from guaipeca.mcp_sdk import http as http_mod
+
+    cfg = _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /no/such/corpus\n"
+        "server:\n"
+        "  transport: http\n",
+    )
+    # CLI level: the announcement line must not reach the operator's stderr.
+    result = _validate(cfg)
+    assert result.returncode == 0, result.stderr
+    assert "serving without authentication" not in result.stderr, result.stderr
+
+    # Library level: collect_failures neither logs the announcement nor
+    # flips the process-wide flag.
+    config = GuaipecaConfig.from_yaml(str(cfg), strict=False)
+    http_mod._BIND_ANNOUNCED = False
+    with caplog.at_level(logging.WARNING, logger="guaipeca.mcp_sdk.http"):
+        failures = collect_failures(config)
+    assert failures == []
+    assert not any(
+        "serving without authentication" in r.message for r in caplog.records
+    )
+    assert http_mod._BIND_ANNOUNCED is False

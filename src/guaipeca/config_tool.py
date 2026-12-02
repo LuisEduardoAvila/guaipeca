@@ -72,9 +72,13 @@ def collect_failures(config: GuaipecaConfig) -> list[str]:
     load raises on the first of them, before anything else ran), then
     ``type_errors()`` (what a config load raises), then the two
     pre-construction guards ``cmd_serve`` runs for transports that open a
-    socket - same calls, same order, same messages. A config that loads clean
-    but binds dangerously gets the guard message; a type-invalid config gets
-    the type errors, because serve would have died in the load, earlier.
+    socket - same checks, same order, same messages, but with the bind
+    guard's announcement suppressed: validate reports, it does not start a
+    service, and the unauthenticated-loopback line (and the ``_BIND_ANNOUNCED``
+    flag it sets) belongs to serve's start of service, not to a check.
+    A config that loads clean but binds dangerously gets the guard message;
+    a type-invalid config gets the type errors, because serve would have died
+    in the load, earlier.
     """
     failures = list(config.structural_errors)
     failures.extend(config.type_errors())
@@ -86,10 +90,15 @@ def collect_failures(config: GuaipecaConfig) -> list[str]:
         # refused (an int host, an int origins list).
         return failures
     if config.server.transport in ("http", "both"):
-        from .mcp_sdk.http import _allowed_origin_patterns, _check_bind_exposure
+        from .mcp_sdk.http import (
+            _allowed_origin_patterns,
+            _check_bind_exposure_and_announce,
+        )
 
         for check in (
-            lambda: _check_bind_exposure(config.server.host, config.server.auth_token),
+            lambda: _check_bind_exposure_and_announce(
+                config.server.host, config.server.auth_token, announce=False
+            ),
             lambda: _allowed_origin_patterns(config.server.allowed_origins),
         ):
             try:
@@ -313,21 +322,29 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
         )
     section_idx = section_idxs[0] if section_idxs else None
     if section_idx is None:
-        # A section written as a flow value (``server: {port: 8090, ...}``)
-        # is invisible to section_re: the value follows the colon, so the
-        # line does not end at it. Treating it as "section absent" would
-        # append a second top-level ``server:`` block, and PyYAML's last-wins
-        # rule would silently discard the flow values - the write reports
-        # success and the keys the flow held fall back to defaults. Refuse
-        # it: turning a flow value into a block mapping is a multi-line
-        # rewrite, not a one-line edit.
+        # A top-level line that names the section but carries a value on the
+        # line itself is invisible to section_re: the value follows the
+        # colon, so the line does not end at it. Treating the section as
+        # absent would append a second top-level block, and PyYAML's
+        # last-wins rule would silently discard the line's value - the write
+        # reports success next to a value the loader ignores. Refuse it:
+        # turning a flow or scalar value into a block mapping is a
+        # multi-line rewrite, not a one-line edit.
         flow_re = re.compile(
             rf"^(?:[\"']?){re.escape(section)}(?:[\"']?)[ \t]*:[ \t]*[{{\[]"
         )
-        if any(flow_re.match(line) for line in body):
-            raise ValueError(
-                f"{section} holds a flow value; edit the file directly"
-            )
+        valued_re = re.compile(
+            rf"^(?:[\"']?){re.escape(section)}(?:[\"']?)[ \t]*:[ \t]*\S"
+        )
+        for line in body:
+            if flow_re.match(line):
+                raise ValueError(
+                    f"{section} holds a flow value; edit the file directly"
+                )
+            if valued_re.match(line):
+                raise ValueError(
+                    f"{section} holds a scalar value; edit the file directly"
+                )
         # Section absent: append it at the end. The file loaded (the caller
         # checked), so appending a well-formed section cannot break it. The
         # separator the new section needs is added even when the file has
@@ -435,25 +452,47 @@ def set_value_in_text(text: str, section: str, key: str, value: object) -> str:
 def read_config_for_edit(path: str) -> tuple[str, str]:
     """Read a config for editing, returning ``(text, encoding)``.
 
-    The file must load first - ``from_yaml`` is the authority on what a config
-    file is - so an unloadable file is refused with its own error before any
-    edit is even considered. The encoding is detected the same way the loader
-    detects it, so a cp1252 file stays cp1252 and a BOM'd file keeps its BOM.
+    The gate before the edit is lenient: the file must be parseable (a
+    non-empty mapping to ``yaml.safe_load``), not serveable. A file whose
+    values a strict load refuses - a string port is the case set exists for -
+    is exactly what set is there to repair, and a strict gate before editing
+    refused the repair of the very defect serve trips on. The strict load
+    still runs, after the edit, on the result (``write_config_value``): a
+    write is reported only for a file serve would accept. Unparseable files
+    and non-mapping top levels are refused here with the same errors the
+    loader raises.
+
+    The encoding is detected the same way the loader detects it, so a cp1252
+    file stays cp1252 and a BOM'd file keeps its BOM.
     """
-    GuaipecaConfig.from_yaml(path)
     with open(path, "rb") as f:
         raw = f.read()
     # Detect the encoding to WRITE back with, not just to read with: the
     # loader decodes a BOM-less UTF-8 file fine as "utf-8-sig" (there is no BOM
     # to strip), but writing it that way would inject a BOM the file never had.
     if raw.startswith(b"\xef\xbb\xbf"):
-        return raw.decode("utf-8-sig"), "utf-8-sig"
-    for encoding in ("utf-8", "cp1252"):
-        try:
-            return raw.decode(encoding), encoding
-        except UnicodeDecodeError:
-            continue
-    raise ValueError(f"Cannot decode config file {path}")  # unreachable: from_yaml loaded it
+        text, encoding = raw.decode("utf-8-sig"), "utf-8-sig"
+    else:
+        text = None
+        for encoding in ("utf-8", "cp1252"):
+            try:
+                text = raw.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        if text is None:
+            raise ValueError(f"Cannot decode config file {path}")
+    data = yaml.safe_load(text)
+    if not data:
+        raise ValueError(f"Empty config file: {path}")
+    if not isinstance(data, dict):
+        # Same message the loader raises: a top-level scalar or list is not a
+        # config, and there is no section for a one-line edit to land in.
+        raise ValueError(
+            f"Top-level config must be a mapping of sections, got a "
+            f"{type(data).__name__}"
+        )
+    return text, encoding
 
 
 def write_config_value(
@@ -461,11 +500,16 @@ def write_config_value(
 ) -> str:
     """Set ``section.key`` to *value* in the file at *path*.
 
-    Returns the rendered value for the caller's confirmation line. The edit is
-    validated by loading the result from a temp file in the same directory
-    before ``os.replace`` swaps it in: a refused value leaves the original
-    file byte-identical. Raises ValueError (with the user-facing message) on
-    every refusal; the file is untouched whenever this raises.
+    Returns the rendered value for the caller's confirmation line. The result
+    is validated from a temp file in the same directory before ``os.replace``
+    swaps it in, and only then is the write reported: the file is strict-loaded
+    exactly as written (the GUAIPECA_AUTH_TOKEN override is not applied - a
+    token in the calling shell must not mask the token the file carries, or
+    lacks, when the result is judged), the written value must be the value the
+    file reads back, and for socket transports serve's own bind and origin
+    guards must pass it. A refused write leaves the original file
+    byte-identical. Raises ValueError (with the user-facing message) on every
+    refusal; the file is untouched whenever this raises.
     """
     text, encoding = read_config_for_edit(path)
     new_text = set_value_in_text(text, section, key, value)
@@ -488,11 +532,40 @@ def write_config_value(
             tmp.close()
         os.chmod(name, mode)
         try:
-            GuaipecaConfig.from_yaml(name)
+            # Strict, as written: a type-invalid or structurally damaged
+            # result (a one-line edit cannot be expected to produce one, but
+            # refuse rather than traceback if it does) is reported the way
+            # serve would report it. apply_env_token=False judges the file
+            # the way serve runs it in a clean environment: a token in the
+            # calling shell is not the file's.
+            result = GuaipecaConfig.from_yaml(name, apply_env_token=False)
         except yaml.YAMLError as exc:
-            # A structurally damaged file (a one-line edit cannot be expected
-            # to produce one, but refuse rather than traceback if it does).
             raise ValueError(f"the edit produces invalid YAML: {exc}") from None
+        # Success means the written value is the value that takes effect:
+        # the file the edit produced must read back what was written, not a
+        # default, a duplicate's value, or something the parser folded
+        # differently.
+        effective, error = resolve_get(result, f"{section}.{key}")
+        if error is not None or effective != value:
+            raise ValueError(
+                f"{section}.{key} would not take effect as written: the file "
+                f"would read back {effective!r}, not {value!r}. The file was "
+                f"not modified."
+            )
+        # And, for the transports that open a socket, the file must be one
+        # serve would start: the same guards, with the announcement
+        # suppressed - set does not start a service, and a tokenless public
+        # bind is not written silently.
+        if result.server.transport in ("http", "both"):
+            from .mcp_sdk.http import (
+                _allowed_origin_patterns,
+                _check_bind_exposure_and_announce,
+            )
+
+            _check_bind_exposure_and_announce(
+                result.server.host, result.server.auth_token, announce=False
+            )
+            _allowed_origin_patterns(result.server.allowed_origins)
         os.replace(name, path)
     except BaseException:
         if os.path.exists(name):
