@@ -280,6 +280,17 @@ def _section_key_lines(
     return found, shadows
 
 
+def _cannot_safely_edit(reason: str) -> ValueError:
+    """The user-facing refusal for a file the editor will not touch.
+
+    One clean line, always the same shape, whatever the reason: the file is
+    left byte-identical, and the operator is pointed at the file itself.
+    """
+    return ValueError(
+        f"config set cannot safely edit this file: {reason}. Edit it by hand."
+    )
+
+
 def _indented_line_follows(body: list[str], start: int) -> bool:
     """True if indented content follows ``body[start]`` before the next
     top-level key.
@@ -611,16 +622,38 @@ def write_config_value(
     file reads back, and for socket transports serve's own bind and origin
     guards must pass it. A refused write leaves the original file
     byte-identical. Raises ValueError (with the user-facing message) on every
-    refusal; the file is untouched whenever this raises.
+    refusal; the file is untouched whenever this raises. An OS failure on the
+    write side - a directory that cannot stage the temp file, a rename the
+    OS refuses - is refused as a file the editor cannot safely touch, the
+    same shape as every other refusal.
     """
     text, encoding = read_config_for_edit(path)
     new_text = set_value_in_text(text, section, key, value)
-    mode = stat_module.S_IMODE(os.stat(path).st_mode)
-    directory = os.path.dirname(os.path.abspath(path))
-    tmp = tempfile.NamedTemporaryFile(
-        "w", encoding=encoding, dir=directory, prefix=".guaipeca-set-", delete=False
-    )
+    try:
+        mode = stat_module.S_IMODE(os.stat(path).st_mode)
+        directory = os.path.dirname(os.path.abspath(path))
+        tmp = tempfile.NamedTemporaryFile(
+            "w", encoding=encoding, dir=directory, prefix=".guaipeca-set-",
+            delete=False,
+        )
+    except OSError as e:
+        # A directory the OS will not let us stage a temp file in (a
+        # read-only directory, a vanished file) raises a bare
+        # PermissionError out of config set: refuse it the way every other
+        # un-editable file is refused, file untouched.
+        raise _cannot_safely_edit(f"the write could not be prepared: {e}") from e
     name = tmp.name
+
+    def _remove_tmp(tmp_name: str) -> None:
+        try:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+        except OSError:
+            # A read-only directory keeps the temp file behind it: the
+            # Error line already names the failure, and a second error
+            # here would mask it.
+            pass
+
     try:
         try:
             tmp.write(new_text)
@@ -681,8 +714,16 @@ def write_config_value(
             )
             _allowed_origin_patterns(result.server.allowed_origins)
         os.replace(name, path)
+    except OSError as e:
+        _remove_tmp(name)
+        # A failure in the write region itself - the rename onto a
+        # directory the OS will not let us write, a disk-full flush - is
+        # an un-editable file like the prepare failures: refuse it the
+        # same way, original file untouched.
+        raise _cannot_safely_edit(
+            f"the write could not be completed: {e}"
+        ) from e
     except BaseException:
-        if os.path.exists(name):
-            os.unlink(name)
+        _remove_tmp(name)
         raise
     return _render_for_file(value)

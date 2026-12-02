@@ -590,3 +590,34 @@ def test_f2_falsy_flat_section_is_the_absent_section_again(
     assert result.returncode == 0, (section, value, result.stderr)
     assert "Error:" not in result.stderr, result.stderr
     assert "Traceback" not in result.stderr, result.stderr
+
+
+# ---------------------------------------------------------------------------
+# F3: a config in a directory the OS will not let us write to is a clean
+# refusal, not a PermissionError traceback
+# ---------------------------------------------------------------------------
+
+
+def test_f3_read_only_config_dir_is_a_clean_refusal(tmp_path):
+    """The config lives in a mode-555 directory: staging the result in a
+    temp file in the same directory raised a bare PermissionError out of
+    config set. It must refuse like every other un-editable file - one
+    Error line in the cannot-safely-edit shape, exit 1, file
+    byte-identical."""
+    cfg_dir = tmp_path / "ro"
+    cfg_dir.mkdir()
+    cfg = _write_config(cfg_dir, "server:\n  port: 8090\n")
+    before = cfg.read_bytes()
+    os.chmod(cfg_dir, 0o555)
+    try:
+        result = _set(cfg, "server.port", "9090")
+        assert result.returncode == 1, result.stderr
+        assert "Traceback" not in result.stderr, result.stderr
+        assert (
+            "Error: config set cannot safely edit this file: the write "
+            "could not be prepared" in result.stderr
+        ), result.stderr
+        assert "Edit it by hand." in result.stderr, result.stderr
+    finally:
+        os.chmod(cfg_dir, 0o755)
+    assert cfg.read_bytes() == before
