@@ -799,6 +799,15 @@ class GuaipecaMCPServer:
                 corpus = arguments.get("corpus", "")
                 source = arguments.get("source", "")
                 apply = arguments.get("apply", False)
+                # The SDK does not validate against inputSchema, so a client
+                # sending apply="false" must be rejected here: the string is
+                # truthy and would write a manifest the caller asked only to
+                # preview. adopt_uploads enforces the same rule for callers
+                # that bypass this adapter.
+                if not isinstance(apply, bool):
+                    return self._error_result(
+                        f"apply must be a boolean, got {type(apply).__name__}"
+                    )
                 result = adopt_uploads(self.config, corpus, source, apply=apply)
                 if result.get("error"):
                     return self._error_result(result["error"])

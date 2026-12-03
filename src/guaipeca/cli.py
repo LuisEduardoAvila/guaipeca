@@ -711,7 +711,10 @@ def cmd_uploads_adopt(args):
         ("skipped_missing", "Missing on disk"),
         ("skipped_outside", "Outside the corpus directory"),
         ("skipped_nested", "In a subdirectory (not addressable)"),
-        ("skipped_non_absolute", "Index key is not absolute"),
+        (
+            "skipped_non_absolute",
+            "Index key is not absolute (make corpus.path absolute and reindex)",
+        ),
         ("skipped_reserved", "Reserved names"),
         ("skipped_extension", "Extension not allowed"),
         ("unindexed", "Unindexed (run 'guaipeca index' to make searchable)"),
@@ -729,6 +732,8 @@ def cmd_uploads_adopt(args):
                 )
             else:
                 print(f"    - {item}")
+    for note in result.get("notes", []):
+        print(f"  Note: {note}")
     print()
 
 

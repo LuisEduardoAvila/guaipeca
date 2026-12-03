@@ -291,3 +291,110 @@ def test_escaping_symlink_is_not_an_orphan_and_not_adopted(tmp_path):
 
     assert result["adopted"] == []
     assert _manifest(corpus) == {}
+
+
+def test_all_dry_run_writes_nothing(tmp_path):
+    """--all without apply reports candidates and leaves the corpus untouched."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert result["dry_run"] is True
+    assert result["would_adopt"] == ["a.md"]
+    assert result["adopted"] == []
+    assert _manifest(corpus) == {}
+
+
+def test_non_boolean_apply_is_rejected(tmp_path):
+    """A truthy non-boolean apply must not be read as consent to write."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+
+    result = adopt_uploads(config, "uploads", "all", apply="false")
+
+    assert "apply must be a boolean" in result["error"]
+    assert _manifest(corpus) == {}
+
+
+def test_symlinked_entry_uses_the_entry_name_extension(tmp_path):
+    """Adoption checks the name delete/upload will use, not the link target."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    (corpus / "target.bin").write_bytes(b"bin")
+    os.symlink(corpus / "a.md", corpus / "note.csv")
+    os.symlink(corpus / "target.bin", corpus / "link.md")
+    _write_index(
+        config,
+        {
+            str(corpus / "note.csv"): _sha(b"hello"),
+            str(corpus / "link.md"): _sha(b"bin"),
+        },
+    )
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    # note.csv is not an allowed entry name even though it points at a.md.
+    assert result["skipped_extension"] == ["note.csv"]
+    assert "note.csv" not in _manifest(corpus)
+    # link.md is an allowed entry name, so it is adopted with the target's hash.
+    assert result["adopted"] == ["link.md"]
+    assert _manifest(corpus)["link.md"]["sha256"] == _sha(b"bin")
+
+
+def test_relative_index_key_reports_an_actionable_note(tmp_path):
+    """Refusing a relative key must explain the fix, not only the refusal."""
+    config = _config(tmp_path)
+    (tmp_path / "corpus" / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"corpus/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert result["skipped_non_absolute"] == ["corpus/a.md"]
+    assert any("corpus.path absolute" in note for note in result["notes"])
+
+
+def test_cli_requires_a_source_and_maps_the_flags():
+    """--from-index / --all are required and map to the core source values."""
+    import pytest
+
+    from guaipeca.cli import build_parser
+
+    parser = build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["uploads-adopt", "--corpus", "c"])
+
+    all_args = parser.parse_args(["uploads-adopt", "--corpus", "c", "--all"])
+    assert all_args.from_index is False
+
+    index_args = parser.parse_args(["uploads-adopt", "--corpus", "c", "--from-index"])
+    assert index_args.from_index is True
+
+
+def test_mcp_handler_rejects_non_boolean_apply(tmp_path):
+    """The MCP adapter must not pass a truthy string through to the core."""
+    from guaipeca.mcp_server import GuaipecaMCPServer
+
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+
+    server = object.__new__(GuaipecaMCPServer)
+    server.config = config
+    response = server._handle_tool_call(
+        {
+            "name": "uploads_adopt",
+            "arguments": {
+                "corpus": "uploads",
+                "source": "all",
+                "apply": "false",
+            },
+        }
+    )
+
+    assert response.get("isError") is True
+    assert "apply must be a boolean" in response["content"][0]["text"]
+    assert _manifest(corpus) == {}

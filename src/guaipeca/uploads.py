@@ -3,14 +3,16 @@
 These helpers are the single source of truth for the write-side operations
 exposed by both the CLI (``guaipeca upload`` / ``guaipeca delete`` /
 ``guaipeca list-folders`` / ``guaipeca uploads-status`` /
-``guaipeca uploads-prune``) and the MCP server (``upload`` / ``delete`` /
-``list_folders`` / ``uploads_status`` / ``uploads_prune`` tools). Keeping
-them here prevents the two adapters from drifting apart.
+``guaipeca uploads-prune`` / ``guaipeca uploads-adopt``) and the MCP server
+(``upload`` / ``delete`` / ``list_folders`` / ``uploads_status`` /
+``uploads_prune`` / ``uploads_adopt`` tools). Keeping them here prevents the
+two adapters from drifting apart.
 
-The server tracks every file it uploads in a per-corpus manifest
-(``uploaded.json`` next to the corpus files). Overwriting or deleting a file
-the server did not upload is refused, so the API can never clobber or remove
-documents that predate it.
+The server tracks every file it manages in a per-corpus manifest
+(``uploaded.json`` next to the corpus files). A file gets there by being
+uploaded through the API or by an explicit ``uploads-adopt`` run. Overwriting
+or deleting a file the server did not upload or adopt is refused; adoption is
+the deliberate way to grant that authority over a pre-existing document.
 
 The functions operate on raw bytes; base64 decoding (required by the MCP
 protocol) is the caller's responsibility.
@@ -724,8 +726,9 @@ def _load_index_hashes(config: GuaipecaConfig, corpus_name: str) -> dict | None:
 
     The keys are source-file paths recorded by the indexer and the values are
     SHA256 digests of the source bytes, which is the same function the upload
-    manifest uses. A corrupt file is reported as absent so adoption refuses
-    instead of guessing.
+    manifest uses. A corrupt or missing file is reported as absent, so
+    ``--from-index`` refuses instead of guessing; ``--all`` hashes the files
+    itself and does not need this data.
     """
     path = config.data_dir / corpus_name / "file_hashes.json"
     try:
@@ -779,6 +782,15 @@ def adopt_uploads(
     if source not in ("index", "all"):
         return {"error": f"Invalid source '{source}': use 'index' or 'all'"}
 
+    # Dry run is the safety property, so a truthy non-boolean ("false", 1,
+    # "no") must not be read as consent to write. The MCP SDK does not
+    # validate arguments against the schema, so this check belongs in the
+    # shared core as well as the adapter.
+    if not isinstance(apply, bool):
+        return {
+            "error": f"apply must be a boolean, got {type(apply).__name__}"
+        }
+
     corpus_path = Path(corpus.path)
     try:
         corpus_resolved = corpus_path.resolve()
@@ -801,6 +813,7 @@ def adopt_uploads(
     skipped_extension: list[str] = []
     skipped_changed: list[dict] = []
     unindexed: list[str] = []
+    notes: list[str] = []
     index_available = False
 
     if source == "index":
@@ -840,7 +853,11 @@ def adopt_uploads(
                 skipped_reserved.append(name)
                 continue
             try:
-                if resolved.suffix.lower() not in config.upload.allowed_extensions:
+                # The API addresses the entry by name, and save_upload /
+                # delete_upload validate that name's extension. Checking the
+                # resolved target instead would adopt a `note.csv` symlink to
+                # an allowed `.md` and then refuse to delete it.
+                if key_path.suffix.lower() not in config.upload.allowed_extensions:
                     skipped_extension.append(name)
                     continue
                 if not resolved.is_file():
@@ -883,6 +900,13 @@ def adopt_uploads(
                 continue
             if name not in index_names:
                 unindexed.append(name)
+
+    if skipped_non_absolute:
+        notes.append(
+            "Some index keys are relative because corpus.path is relative. "
+            "Make corpus.path absolute and re-run 'guaipeca index'; adoption "
+            "will not guess which directory a relative key was recorded from."
+        )
 
     # An existing entry wins: adoption must not rewrite a hash the server
     # already recorded, which would silently bless a changed file.
@@ -947,5 +971,6 @@ def adopt_uploads(
         "skipped_extension": sorted(skipped_extension),
         "skipped_changed": skipped_changed,
         "unindexed": sorted(unindexed),
+        "notes": notes,
     }
 
