@@ -282,3 +282,54 @@ def test_bm25_validation_long_query(tmp_path):
     long_q = "x" * (MAX_QUERY_LENGTH + 1)
     result = searcher.search_bm25(long_q, top_k=5)
     assert result.get("error", "").startswith("Query too long")
+
+
+def test_bm25_multiple_missing_corpora_all_named(tmp_path):
+    """Every missing requested corpus is named, with the plural noun."""
+    searcher, converter = _make_searcher(
+        tmp_path,
+        [
+            CorpusConfig(name="alpha", path=str(tmp_path), extensions=[".md"]),
+            CorpusConfig(name="beta", path=str(tmp_path), extensions=[".md"]),
+            CorpusConfig(name="gamma", path=str(tmp_path), extensions=[".md"]),
+        ],
+        SearchConfig(hybrid=True),
+    )
+    _add_chunk(searcher, converter, "alpha", tmp_path, "a.md", "alpha text", HIGH_EMBEDDING)
+
+    result = searcher.search_bm25("alpha", top_k=5, corpora=["alpha", "beta", "gamma"])
+
+    assert result["total"] == 0
+    assert result["results"] == []
+    assert "No BM25 index for corpora" in result.get("error", "")
+    assert "'beta'" in result["error"]
+    assert "'gamma'" in result["error"]
+
+
+def test_bm25_unrequested_missing_corpus_is_ignored(tmp_path):
+    """A corpus outside the requested scope may lack an index without failing."""
+    searcher, converter = _make_searcher(
+        tmp_path,
+        [
+            CorpusConfig(name="alpha", path=str(tmp_path), extensions=[".md"]),
+            CorpusConfig(name="beta", path=str(tmp_path), extensions=[".md"]),
+        ],
+        SearchConfig(hybrid=True),
+    )
+    _add_chunk(searcher, converter, "alpha", tmp_path, "a.md", "alpha text", HIGH_EMBEDDING)
+
+    result = searcher.search_bm25("alpha", top_k=5, corpora=["alpha"])
+
+    assert "error" not in result
+    assert result["total"] == 1
+
+
+def test_bm25_zero_configured_corpora_keeps_old_envelope(tmp_path):
+    """No configured corpora is the original all-missing error, not a new one."""
+    searcher, _converter = _make_searcher(tmp_path, [], SearchConfig(hybrid=True))
+
+    result = searcher.search_bm25("anything", top_k=5)
+
+    assert result["total"] == 0
+    assert result["results"] == []
+    assert result.get("error", "").startswith("No BM25 index found")

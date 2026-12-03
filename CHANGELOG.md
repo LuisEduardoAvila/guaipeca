@@ -50,8 +50,8 @@ Notable changes to Guaipeca. Format loosely follows
   indistinguishable from "corpus b had no matches". `corpora=None` (every
   configured corpus) follows the same rule. The eval-harness preflight uses the
   same `CorpusIndex.has_bm25_index` predicate, so a retriever loaded from disk
-  counts as indexed even though `_bm25_corpus_texts` is only populated by a
-  build.
+  counts as indexed even though the in-memory corpus texts it was built from
+  are not restored on load.
 - **Duplicate names in `corpora` were searched once per occurrence**
   (20 duplicates = 20× the dense+BM25 cost); they are now deduped before
   lookup. An explicit `corpora=[]` fell through to *all* corpora (falsy
