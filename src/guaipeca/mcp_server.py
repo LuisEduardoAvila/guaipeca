@@ -38,7 +38,7 @@ from typing import Any
 from .config import GuaipecaConfig
 from .converter import Converter
 from .embedding import EmbeddingService
-from .search import Searcher
+from .search import MAX_SECTION_FILTER_LENGTH, Searcher
 from .uploads import (
     delete_upload,
     list_upload_folders,
@@ -173,10 +173,14 @@ TOOLS = [
                 },
                 "section_filter": {
                     "type": "string",
+                    "maxLength": MAX_SECTION_FILTER_LENGTH,
                     "description": (
                         "Restrict search to a section ID or heading path prefix, "
-                        "e.g. 'Chapter 3'. Only has effect when section_mode is "
-                        "true; ignored otherwise."
+                        "e.g. 'Chapter 3'. Restricts results whenever provided; "
+                        "with a filter set, section_mode is ignored and results "
+                        "are returned as chunks. A section ID or heading prefix, "
+                        "not prose: longer than "
+                        f"{MAX_SECTION_FILTER_LENGTH} characters is rejected."
                     ),
                 },
                 "max_distance": {

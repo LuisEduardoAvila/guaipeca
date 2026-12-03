@@ -40,8 +40,9 @@
             "type": "string"
           },
           "section_filter": {
-            "description": "Restrict search to a section ID or heading path prefix, e.g. 'Chapter 3'. Only has effect when section_mode is true; ignored otherwise.",
-            "type": "string"
+            "description": "Restrict search to a section ID or heading path prefix, e.g. 'Chapter 3'. Restricts results whenever provided; with a filter set, section_mode is ignored and results are returned as chunks. A section ID or heading prefix, not prose: longer than 4096 characters is rejected.",
+            "type": "string",
+            "maxLength": 4096
           },
           "section_mode": {
             "default": false,

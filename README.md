@@ -268,7 +268,7 @@ search(query="revenue", section_filter="Financial Statements")
 ```
 
 **section_mode** groups results by document section, returning full section text instead of individual chunks.
-**section_filter** restricts search to a specific section (by section ID or heading path prefix).
+**section_filter** restricts search to a specific section (by section ID or heading path prefix), whenever provided — with or without `section_mode`; when a filter is set, `section_mode` has no effect.
 
 **return_mode** controls result granularity:
 - `chunks` (default) — returns individual chunks with summary, location, and score
@@ -280,6 +280,13 @@ search(query="revenue", section_filter="Financial Statements")
 names (a bare string is treated as a one-element list); `return_mode` must be
 `chunks`, `documents` or `auto`. Invalid values are rejected with an error
 naming the offending argument.
+
+**corpora semantics:** omit `corpora` to search every corpus; pass an explicit
+empty list `[]` to search *nothing* — an empty success (`total: 0`), not an
+error and not a fallthrough to all corpora. Duplicate names are searched once
+(order-preserving dedupe); the raw list is capped at 20 entries before dedupe.
+`section_filter` is a section ID or heading prefix, not prose — values longer
+than 4096 characters are rejected before any corpus is touched.
 
 **max_distance** sets a relevance floor for dense hits, so an off-topic query can return an
 empty result set instead of the least-bad chunk:
