@@ -268,7 +268,7 @@ search(query="revenue", section_filter="Financial Statements")
 ```
 
 **section_mode** groups results by document section, returning full section text instead of individual chunks.
-**section_filter** restricts search to a specific section (by section ID or heading path prefix), whenever provided — with or without `section_mode`.
+**section_filter** restricts search to a specific section (by section ID or heading path prefix), whenever provided — with or without `section_mode`; when a filter is set, `section_mode` has no effect.
 
 **return_mode** controls result granularity:
 - `chunks` (default) — returns individual chunks with summary, location, and score

@@ -1,7 +1,8 @@
 """Input caps and corpora semantics for Searcher.search (issue #61).
 
 Five survivors from the #61 triage live in Searcher.search (not the MCP
-handler), so CLI and direct callers get them too:
+handler), so CLI and direct callers get them too. Search_bm25 mirrors the
+corpora semantics (dedupe, explicit []) for its eval-harness caller:
 
 1. corpora dedupe — the same name twice must not search the corpus twice
 2. section_filter cap — a filter is a section id/heading prefix, not prose;
@@ -97,6 +98,21 @@ def test_duplicate_corpora_are_searched_once():
     assert result["total"] == 0  # the stub returns nothing; the point is the call count
 
 
+def test_bm25_duplicate_corpora_are_searched_once():
+    """search_bm25 must use the same dedupe as search()."""
+    stub = _StubCorpus()
+    stub._bm25_retriever = object()  # pretend the corpus has a BM25 index
+    searcher = _make_searcher({"docs": stub})
+
+    result = searcher.search_bm25("q", top_k=5, corpora=["docs"] * 20)
+
+    assert stub.search_bm25_calls == 1, (
+        f"BM25 search ran {stub.search_bm25_calls} times for one corpus named "
+        f"20 times; duplicates must be deduped before any corpus access"
+    )
+    assert result["total"] == 0
+
+
 # ---------------------------------------------------------------------------
 # corpora=[] semantics
 # ---------------------------------------------------------------------------
@@ -117,6 +133,24 @@ def test_empty_corpora_list_is_empty_success():
     )
     assert stub.search_calls == 0, "corpora=[] must not search any corpus"
     assert stub.load_calls == 0, "corpora=[] must not even load an index"
+
+
+def test_bm25_empty_corpora_list_is_empty_success():
+    """search_bm25 mirrors search(): an explicit [] searches nothing, no error."""
+    stub = _StubCorpus()
+    stub._bm25_retriever = object()
+    searcher = _make_searcher({"docs": stub})
+
+    result = searcher.search_bm25("q", top_k=5, corpora=[])
+
+    assert result["results"] == []
+    assert result["total"] == 0
+    assert result["query"] == "q"
+    assert "error" not in result, (
+        f"corpora=[] must be an empty success, got error: {result.get('error')!r}"
+    )
+    assert stub.load_calls == 0, "corpora=[] must not even load an index"
+    assert stub.search_bm25_calls == 0, "corpora=[] must not search any corpus"
 
 
 # ---------------------------------------------------------------------------

@@ -176,10 +176,10 @@ TOOLS = [
                     "maxLength": MAX_SECTION_FILTER_LENGTH,
                     "description": (
                         "Restrict search to a section ID or heading path prefix, "
-                        "e.g. 'Chapter 3'. Restricts results whenever provided, "
-                        "with or without section_mode — section_mode only "
-                        "controls whether results are grouped by section. A "
-                        "section ID or heading prefix, not prose: longer than "
+                        "e.g. 'Chapter 3'. Restricts results whenever provided; "
+                        "with a filter set, section_mode is ignored and results "
+                        "are returned as chunks. A section ID or heading prefix, "
+                        "not prose: longer than "
                         f"{MAX_SECTION_FILTER_LENGTH} characters is rejected."
                     ),
                 },

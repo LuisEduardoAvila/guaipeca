@@ -347,7 +347,16 @@ class Searcher:
                 "error": f"Query too long ({len(query)} chars, max {MAX_QUERY_LENGTH})",
             }
 
-        search_corpora = corpora if corpora else list(self.corpora.keys())
+        # None means all; an explicit [] means "search nothing" — the same
+        # contract as search(). A name twice is a typo, not a request to pay
+        # for the search twice. The MCP handler caps the raw list, so dedupe
+        # cannot be used to smuggle in a longer one.
+        if corpora is None:
+            search_corpora = list(self.corpora.keys())
+        elif not corpora:
+            return {"results": [], "total": 0, "query": query}
+        else:
+            search_corpora = list(dict.fromkeys(corpora))
         for name in search_corpora:
             if name not in self.corpora:
                 return {

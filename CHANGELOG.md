@@ -39,7 +39,8 @@ Notable changes to Guaipeca. Format loosely follows
   lookup. An explicit `corpora=[]` fell through to *all* corpora (falsy
   check); it now returns an empty success before any lookup. `section_filter`
   was lower-cased per chunk inside the matcher (O(chunks)); it is now computed
-  once per request.
+  once per request. `search_bm25` follows the same `corpora` rules (dedupe,
+  `[]` = empty success) as `search`.
 - **`section_filter` is capped at 4096 characters**
   (`MAX_SECTION_FILTER_LENGTH` in `search.py`); longer values are rejected
   before any corpus access — it is a section ID or heading prefix, not prose.
