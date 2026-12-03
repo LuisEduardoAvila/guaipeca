@@ -433,6 +433,20 @@ class CorpusIndex:
         else:
             self._bm25_retriever = None
 
+    @property
+    def has_bm25_index(self) -> bool:
+        """True when a BM25 retriever is available for this corpus.
+
+        The retriever is what ``search_bm25`` uses. ``_bm25_corpus_texts`` is
+        only populated during a build and is not restored from disk on load,
+        so it must not be part of this check: a retriever loaded from disk is
+        fully usable with an empty ``_bm25_corpus_texts``.
+
+        Callers must have loaded the corpus first (``_load()`` under the read
+        lock), as ``search_bm25`` and the eval preflight already do.
+        """
+        return self._bm25_retriever is not None
+
     def search_bm25(self, query: str, top_k: int = 5) -> list[dict]:
         """BM25 keyword search on this corpus.
 

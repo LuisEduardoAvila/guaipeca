@@ -688,10 +688,7 @@ def main(argv: list[str] | None = None) -> int:
                 corpus_idx._faiss_index is not None
                 and corpus_idx._faiss_index.ntotal > 0
             )
-            has_bm25 = (
-                corpus_idx._bm25_retriever is not None
-                and bool(corpus_idx._bm25_corpus_texts)
-            )
+            has_bm25 = corpus_idx.has_bm25_index
         needs_index = (wants_dense and not has_dense) or (wants_bm25 and not has_bm25)
         if not (needs_index or args.reindex):
             continue
@@ -724,10 +721,7 @@ def main(argv: list[str] | None = None) -> int:
                 corpus_idx._faiss_index is not None
                 and corpus_idx._faiss_index.ntotal > 0
             )
-            bm25_ok = (
-                corpus_idx._bm25_retriever is not None
-                and bool(corpus_idx._bm25_corpus_texts)
-            )
+            bm25_ok = corpus_idx.has_bm25_index
         if wants_dense and not dense_ok:
             raise SystemExit(
                 f"error: corpus '{name}' has no dense index; re-run with --reindex"

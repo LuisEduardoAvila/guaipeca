@@ -43,6 +43,15 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **`Searcher.search_bm25` silently omitted a requested corpus with no BM25
+  index** and returned the other corpora's hits with no error. It now fails
+  closed: an error names every requested corpus that has no BM25 index, and no
+  partial results are returned, so "corpus b never ran" is no longer
+  indistinguishable from "corpus b had no matches". `corpora=None` (every
+  configured corpus) follows the same rule. The eval-harness preflight uses the
+  same `CorpusIndex.has_bm25_index` predicate, so a retriever loaded from disk
+  counts as indexed even though `_bm25_corpus_texts` is only populated by a
+  build.
 - **Duplicate names in `corpora` were searched once per occurrence**
   (20 duplicates = 20× the dense+BM25 cost); they are now deduped before
   lookup. An explicit `corpora=[]` fell through to *all* corpora (falsy

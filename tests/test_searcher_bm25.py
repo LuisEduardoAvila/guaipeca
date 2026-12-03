@@ -169,6 +169,76 @@ def test_bm25_no_index_gives_error_envelope(tmp_path):
     assert result["total"] == 0
 
 
+def test_bm25_partial_missing_corpus_errors(tmp_path):
+    """A requested corpus with no BM25 index is an error, not a silent omission."""
+    searcher, converter = _make_searcher(
+        tmp_path,
+        [
+            CorpusConfig(name="alpha", path=str(tmp_path), extensions=[".md"]),
+            CorpusConfig(name="beta", path=str(tmp_path), extensions=[".md"]),
+        ],
+        SearchConfig(hybrid=True),
+    )
+    _add_chunk(searcher, converter, "alpha", tmp_path, "a.md", "alpha text", HIGH_EMBEDDING)
+    # beta has no chunks, so no BM25 index.
+
+    result = searcher.search_bm25("alpha", top_k=5, corpora=["alpha", "beta"])
+    assert result["total"] == 0
+    assert result["results"] == []
+    assert "beta" in result.get("error", "")
+    assert "No BM25 index" in result.get("error", "")
+
+
+def test_bm25_partial_missing_default_scope_errors(tmp_path):
+    """corpora=None means all corpora, so an unindexed one is still a scope loss."""
+    searcher, converter = _make_searcher(
+        tmp_path,
+        [
+            CorpusConfig(name="alpha", path=str(tmp_path), extensions=[".md"]),
+            CorpusConfig(name="beta", path=str(tmp_path), extensions=[".md"]),
+        ],
+        SearchConfig(hybrid=True),
+    )
+    _add_chunk(searcher, converter, "alpha", tmp_path, "a.md", "alpha text", HIGH_EMBEDDING)
+
+    result = searcher.search_bm25("alpha", top_k=5)
+    assert result["total"] == 0
+    assert result["results"] == []
+    assert "beta" in result.get("error", "")
+
+
+def test_bm25_all_indexed_unchanged(tmp_path):
+    """When every requested corpus is indexed, the success envelope is unchanged."""
+    searcher, converter = _make_searcher(
+        tmp_path,
+        [
+            CorpusConfig(name="alpha", path=str(tmp_path), extensions=[".md"]),
+            CorpusConfig(name="beta", path=str(tmp_path), extensions=[".md"]),
+        ],
+        SearchConfig(hybrid=True),
+    )
+    _add_chunk(searcher, converter, "alpha", tmp_path, "a.md", "shared term", HIGH_EMBEDDING)
+    _add_chunk(searcher, converter, "beta", tmp_path, "b.md", "shared term", HIGH_EMBEDDING)
+
+    result = searcher.search_bm25("shared", top_k=5, corpora=["alpha", "beta"])
+    assert "error" not in result
+    assert result["total"] == 2
+
+
+def test_has_bm25_index_uses_the_retriever_not_the_texts(tmp_path):
+    """A retriever loaded from disk is usable even though corpus texts are not restored."""
+    searcher, _converter = _make_searcher(
+        tmp_path,
+        [CorpusConfig(name="docs", path=str(tmp_path), extensions=[".md"])],
+        SearchConfig(hybrid=True),
+    )
+    corpus_idx = searcher.corpora["docs"]
+    corpus_idx._bm25_retriever = object()
+    corpus_idx._bm25_corpus_texts = []
+
+    assert corpus_idx.has_bm25_index is True
+
+
 def test_bm25_validation_top_k(tmp_path):
     """top_k < 1 returns a validation error envelope."""
     searcher, _converter = _make_searcher(
