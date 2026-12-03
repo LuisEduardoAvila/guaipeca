@@ -374,9 +374,18 @@ def test_cli_requires_a_source_and_maps_the_flags():
     assert index_args.from_index is True
 
 
-def test_mcp_handler_rejects_non_boolean_apply(tmp_path):
-    """The MCP adapter must not pass a truthy string through to the core."""
+def test_mcp_handler_rejects_non_boolean_apply(tmp_path, monkeypatch):
+    """The adapter must refuse before the core is reached, not rely on it."""
+    from guaipeca import mcp_server
     from guaipeca.mcp_server import GuaipecaMCPServer
+
+    calls = []
+
+    def fake_adopt(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {}
+
+    monkeypatch.setattr(mcp_server, "adopt_uploads", fake_adopt)
 
     config = _config(tmp_path)
     corpus = tmp_path / "corpus"
@@ -397,4 +406,100 @@ def test_mcp_handler_rejects_non_boolean_apply(tmp_path):
 
     assert response.get("isError") is True
     assert "apply must be a boolean" in response["content"][0]["text"]
+    # If the core's guard were the only defense, this call would have run.
+    assert calls == []
     assert _manifest(corpus) == {}
+
+
+def test_mcp_handler_forwards_source_and_apply(tmp_path, monkeypatch):
+    """The handler forwards the call and a true apply writes the manifest."""
+    from guaipeca import mcp_server
+    from guaipeca.mcp_server import GuaipecaMCPServer
+
+    seen = {}
+    real_adopt = mcp_server.adopt_uploads
+
+    def spy(config, corpus, source, apply):
+        seen.update(corpus=corpus, source=source, apply=apply)
+        return real_adopt(config, corpus, source, apply)
+
+    monkeypatch.setattr(mcp_server, "adopt_uploads", spy)
+
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+
+    server = object.__new__(GuaipecaMCPServer)
+    server.config = config
+    response = server._handle_tool_call(
+        {
+            "name": "uploads_adopt",
+            "arguments": {
+                "corpus": "uploads",
+                "source": "all",
+                "apply": True,
+            },
+        }
+    )
+
+    assert "isError" not in response
+    assert seen == {"corpus": "uploads", "source": "all", "apply": True}
+    assert _manifest(corpus)["a.md"]["sha256"] == _sha(b"hello")
+
+
+def test_all_with_relative_index_key_warns_about_unindexed(tmp_path):
+    """--all must not call an indexed file unindexed on a relative key."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"corpus/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert result["skipped_non_absolute"] == ["corpus/a.md"]
+    assert any("corpus.path absolute" in note for note in result["notes"])
+
+
+def test_subdirectory_symlink_into_root_is_nested_not_adopted(tmp_path):
+    """A subdir key that resolves to the root must not adopt corpus/<name>."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "target.md").write_text("hello", encoding="utf-8")
+    (corpus / "sub").mkdir()
+    os.symlink(corpus / "target.md", corpus / "sub" / "link.md")
+    _write_index(config, {str(corpus / "sub" / "link.md"): _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["would_adopt"] == []
+    assert result["skipped_nested"] == [str(corpus / "sub" / "link.md")]
+    assert _manifest(corpus) == {}
+
+
+def test_all_does_not_treat_subdir_symlink_as_root_index_entry(tmp_path):
+    """--all must not mark a root file indexed because a subdir link points to it."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "target.md").write_text("hello", encoding="utf-8")
+    (corpus / "link.md").write_text("different", encoding="utf-8")
+    (corpus / "sub").mkdir()
+    os.symlink(corpus / "target.md", corpus / "sub" / "link.md")
+    _write_index(config, {str(corpus / "sub" / "link.md"): _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert "link.md" in result["unindexed"]
+
+
+def test_symlink_loop_index_entry_is_skipped_not_crash(tmp_path):
+    """A self-referential index entry is reported, not an uncaught traceback."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    loop = corpus / "loop.md"
+    os.symlink(loop, loop)
+    _write_index(config, {str(loop): _sha(b"x")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert result["would_adopt"] == []
+    assert str(loop) in result["skipped_missing"]

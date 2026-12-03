@@ -213,7 +213,8 @@ def _is_manageable_file(corpus_path: Path, candidate: Path) -> bool:
         if not candidate.is_file():
             return False
         return candidate.resolve().parent == corpus_path.resolve()
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
+        # Python 3.12 raises RuntimeError (not OSError) for a symlink loop.
         return False
 
 
@@ -227,7 +228,7 @@ def _iter_manageable_documents(corpus_path: Path, allowed_extensions: list[str])
     """
     try:
         children = sorted(corpus_path.iterdir(), key=lambda p: p.name)
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         return
     for child in children:
         name = child.name
@@ -236,7 +237,7 @@ def _iter_manageable_documents(corpus_path: Path, allowed_extensions: list[str])
         try:
             if child.suffix.lower() not in allowed_extensions:
                 continue
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             continue
         if not _is_manageable_file(corpus_path, child):
             continue
@@ -794,7 +795,7 @@ def adopt_uploads(
     corpus_path = Path(corpus.path)
     try:
         corpus_resolved = corpus_path.resolve()
-    except OSError as e:
+    except (OSError, RuntimeError, ValueError) as e:
         return {"error": f"Cannot resolve corpus path: {e}"}
 
     manifest = _read_manifest(corpus_path)
@@ -839,7 +840,7 @@ def adopt_uploads(
                 continue
             try:
                 resolved = key_path.resolve()
-            except (OSError, ValueError):
+            except (OSError, RuntimeError, ValueError):
                 skipped_missing.append(key)
                 continue
             if not resolved.is_relative_to(corpus_resolved):
@@ -849,6 +850,17 @@ def adopt_uploads(
                 skipped_nested.append(key)
                 continue
             name = key_path.name
+            try:
+                # A symlink in a subdirectory can resolve into the root, but
+                # the API addresses files as corpus/<name>. Adopt the key only
+                # when that addressed path is the file the indexer read.
+                addressed = (corpus_resolved / name).resolve()
+            except (OSError, RuntimeError, ValueError):
+                skipped_missing.append(name)
+                continue
+            if addressed != resolved:
+                skipped_nested.append(key)
+                continue
             if name.startswith(".") or _is_reserved_name(name):
                 skipped_reserved.append(name)
                 continue
@@ -865,7 +877,7 @@ def adopt_uploads(
                     continue
                 actual = _sha256_file(resolved)
                 size_bytes = resolved.stat().st_size
-            except (OSError, ValueError):
+            except (OSError, RuntimeError, ValueError):
                 skipped_missing.append(name)
                 continue
             if actual != recorded:
@@ -880,13 +892,30 @@ def adopt_uploads(
         index_available = index_hashes is not None
         if index_hashes is not None:
             for key in index_hashes:
-                if isinstance(key, str) and Path(key).is_absolute():
-                    try:
-                        resolved = Path(key).resolve()
-                    except (OSError, ValueError):
-                        continue
-                    if resolved.parent == corpus_resolved:
-                        index_names.add(Path(key).name)
+                if not isinstance(key, str):
+                    continue
+                key_path = Path(key)
+                if not key_path.is_absolute():
+                    # Same ambiguity as the --from-index branch: a relative
+                    # key resolves against the CWD, so it cannot tell us that
+                    # this file is indexed. Report it instead of calling the
+                    # file unindexed on a guess.
+                    skipped_non_absolute.append(key)
+                    continue
+                try:
+                    resolved = key_path.resolve()
+                except (OSError, RuntimeError, ValueError):
+                    continue
+                if resolved.parent != corpus_resolved:
+                    continue
+                name = key_path.name
+                try:
+                    addressed = (corpus_resolved / name).resolve()
+                except (OSError, RuntimeError, ValueError):
+                    continue
+                if addressed != resolved:
+                    continue
+                index_names.add(name)
         for name, path in _iter_manageable_documents(
             corpus_path, config.upload.allowed_extensions
         ):
@@ -933,7 +962,7 @@ def adopt_uploads(
                     try:
                         actual = _sha256_file(path)
                         size_bytes = path.stat().st_size
-                    except (OSError, ValueError):
+                    except (OSError, RuntimeError, ValueError):
                         skipped_missing.append(name)
                         continue
                     expected = candidates[name]["sha256"]
