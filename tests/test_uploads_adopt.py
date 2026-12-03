@@ -322,6 +322,8 @@ def test_missing_corpus_directory_is_an_error(tmp_path):
     result = adopt_uploads(config, "uploads", "all", apply=False)
 
     assert "Corpus directory not found" in result["error"]
+    assert "'uploads'" in result["error"]
+    assert str(tmp_path) not in result["error"]
 
 
 def test_missing_index_file_errors(tmp_path):
@@ -591,4 +593,4 @@ def test_symlink_loop_index_entry_is_skipped_not_crash(tmp_path):
     result = adopt_uploads(config, "uploads", "index", apply=False)
 
     assert result["would_adopt"] == []
-    assert str(loop) in result["skipped_missing"]
+    assert result["skipped_missing"] == ["loop.md"]

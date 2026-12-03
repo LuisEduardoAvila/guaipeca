@@ -868,10 +868,14 @@ def adopt_uploads(
     corpus_path = Path(corpus.path)
     try:
         corpus_resolved = corpus_path.resolve()
-    except (OSError, RuntimeError, ValueError) as e:
-        return {"error": f"Cannot resolve corpus path: {e}"}
-    if not corpus_path.is_dir():
-        return {"error": f"Corpus directory not found or unreadable: '{corpus_name}'"}
+    except (OSError, RuntimeError, ValueError):
+        return {"error": f"Cannot resolve the directory for corpus '{corpus_name}'"}
+    try:
+        corpus_is_dir = corpus_path.is_dir()
+    except (OSError, RuntimeError, ValueError):
+        corpus_is_dir = False
+    if not corpus_is_dir:
+        return {"error": f"Corpus directory not found: '{corpus_name}'"}
 
     manifest = _read_manifest(corpus_path)
 
@@ -904,7 +908,7 @@ def adopt_uploads(
         index_available = True
         for key, recorded in index_hashes.items():
             if not isinstance(key, str) or not isinstance(recorded, str):
-                skipped_missing.append(str(key))
+                skipped_missing.append(_display_path(corpus_path, str(key)))
                 continue
             resolved, name, skip = _address_index_key(
                 corpus_path, corpus_resolved, key
@@ -913,7 +917,7 @@ def adopt_uploads(
                 skipped_non_absolute.append(key)
                 continue
             if skip == "missing":
-                skipped_missing.append(key)
+                skipped_missing.append(_display_path(corpus_path, key))
                 continue
             if skip == "outside":
                 # Do not echo absolute server paths (e.g. /etc/shadow) to an
