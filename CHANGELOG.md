@@ -32,6 +32,19 @@ Notable changes to Guaipeca. Format loosely follows
   (`R@5`, `R@10`, `MRR@10`, `NDCG@10`, `hit@1`, `n`) in both the printed report
   and JSON output.
 
+### Fixed
+
+- **Duplicate names in `corpora` were searched once per occurrence**
+  (20 duplicates = 20× the dense+BM25 cost); they are now deduped before
+  lookup. An explicit `corpora=[]` fell through to *all* corpora (falsy
+  check); it now returns an empty success before any lookup. `section_filter`
+  was lower-cased per chunk inside the matcher (O(chunks)); it is now computed
+  once per request.
+- **`section_filter` is capped at 4096 characters**
+  (`MAX_SECTION_FILTER_LENGTH` in `search.py`); longer values are rejected
+  before any corpus access — it is a section ID or heading prefix, not prose.
+  The `search` tool schema now documents this and sets `maxLength`.
+
 ## [0.6.1] — 2026-11-23
 
 ### Changed

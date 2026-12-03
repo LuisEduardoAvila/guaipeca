@@ -63,7 +63,11 @@ class TestSearchDescription:
 
     def test_section_filter_documents_section_mode_dependency(self):
         desc = _tool("search")["inputSchema"]["properties"]["section_filter"]["description"]
+        # section_filter restricts results whenever provided; section_mode
+        # only controls grouping. The old "ignored otherwise" wording was
+        # false and steered callers into thinking they had to set section_mode.
         assert "section_mode" in desc
+        assert "ignored" not in desc.lower()
 
     def test_status_describes_itself_as_discovery(self):
         assert "corpus names" in _tool("status")["description"].lower()
