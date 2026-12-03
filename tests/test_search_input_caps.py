@@ -55,6 +55,10 @@ class _StubCorpus:
     def _load(self):
         self.load_calls += 1
 
+    @property
+    def has_bm25_index(self) -> bool:
+        return self._bm25_retriever is not None
+
     def search(self, query_vector, top_k=None):
         self.search_calls += 1
         return []

@@ -332,6 +332,12 @@ class Searcher:
         Merges per-corpus results by score descending. Corpus weight is already
         applied inside ``CorpusIndex.search_bm25`` (index.py:494), so it must
         not be applied again here.
+
+        Fails closed on scope: if any requested corpus has no BM25 index, the
+        result is an error naming those corpora and no partial results. A
+        corpus that never ran must not look like a corpus with no matches.
+        ``corpora=None`` means every configured corpus, so it is subject to the
+        same rule.
         """
         if top_k < 1:
             return {"results": [], "total": 0, "query": query, "error": "top_k must be >= 1"}
@@ -364,27 +370,44 @@ class Searcher:
                     "error": f"corpus not found: {name}",
                 }
 
-        all_results = []
-        any_bm25 = False
+        # Fail closed before searching: a requested corpus with no BM25 index
+        # is missing scope, not an empty match set. Searching the rest and
+        # returning its hits would make "corpus b never ran" indistinguishable
+        # from "corpus b had no matches".
+        no_bm25_error = (
+            "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
+        )
+        if not search_corpora:
+            # corpora=None with no configured corpora: keep the old envelope.
+            return {
+                "results": [], "total": 0, "query": query, "error": no_bm25_error,
+            }
+
+        missing_bm25: list[str] = []
         for name in search_corpora:
             corpus_idx = self.corpora[name]
             with corpus_idx._rwlock.read_lock():
                 corpus_idx._load()
-                has_bm25 = corpus_idx._bm25_retriever is not None
-            if has_bm25:
-                any_bm25 = True
-                hits = corpus_idx.search_bm25(query, top_k=top_k * 2)
-                all_results.extend(hits)
+                if not corpus_idx.has_bm25_index:
+                    missing_bm25.append(name)
 
-        if not any_bm25:
-            return {
-                "results": [],
-                "total": 0,
-                "query": query,
-                "error": (
-                    "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
-                ),
-            }
+        if missing_bm25:
+            if len(missing_bm25) == len(search_corpora):
+                error = no_bm25_error
+            else:
+                names = ", ".join(f"'{name}'" for name in missing_bm25)
+                noun = "corpus" if len(missing_bm25) == 1 else "corpora"
+                error = (
+                    f"No BM25 index for {noun} {names}. "
+                    "Re-run 'guaipeca index' with bm25s installed."
+                )
+            return {"results": [], "total": 0, "query": query, "error": error}
+
+        all_results = []
+        for name in search_corpora:
+            corpus_idx = self.corpora[name]
+            hits = corpus_idx.search_bm25(query, top_k=top_k * 2)
+            all_results.extend(hits)
 
         all_results.sort(key=lambda r: r["score"], reverse=True)
         final = all_results[:top_k]
