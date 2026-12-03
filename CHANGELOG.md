@@ -39,6 +39,19 @@ Notable changes to Guaipeca. Format loosely follows
   directory and lists files the index never read. Dry run by default, and
   existing entries are never overwritten. Only flat files in the corpus root
   are adopted; nested, outside and non-absolute index keys are reported.
+- **Sanitisation gate for the staged diff (`tools/check_sanitised.py`).**
+  `python3 tools/check_sanitised.py` scans the lines a commit would add
+  (`git diff --cached`) for real IP addresses, personal `/home/<name>` and
+  `/Users/<name>` paths, and `*.ts.net` names. Each match is checked against
+  the allowlist individually — no whole-line fail-open — so a real value on
+  the same line as a placeholder is still reported; it prints one
+  `path:line: match` per finding and exits 0 clean, 1 on findings. The
+  wildcard, broadcast and default-route forms (`0.0.0.0`, `255.255.255.255`,
+  `0.0.0.0/0`), the class ranges, loopback and the documented placeholders are
+  allowed, and a line may carry `sanitize-ignore` for a deliberate
+  version-like dotted quad. Bare hostnames and IPv6 literals are not detected
+  and need manual review. Advisory: no pre-commit hook runs it and CI does not
+  run it.
 
 ### Changed
 

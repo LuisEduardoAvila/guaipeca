@@ -32,14 +32,20 @@ Sanitise before staging, not after review — a commit is already public once pu
 **Check before committing:**
 
 ```bash
-git diff --cached -- . | grep -E '^\+' \
-  | grep -nE '([0-9]{1,3}\.){3}[0-9]{1,3}|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z0-9-]+\.ts\.net' \
-  | grep -vE '100\.64\.0\.0/10|192\.168\.0\.0/16|172\.16\.0\.0/12|10\.0\.0\.0/8|127\.0\.0\.1|192\.168\.x(\.y)?|100\.x\.y\.z|host\.tailnet-name\.ts\.net|example\.(com|org|net)'
+python3 tools/check_sanitised.py
 ```
 
-It reads added lines only, so a sanitising commit does not fail on the lines it
-removes, and it skips the address classes and placeholders listed under "Keep".
-An empty result is the expected one. If it matches, fix the document rather than
+It reads added lines only from `git diff --cached`, so a sanitising commit
+does not fail on the lines it removes. Each match is checked against the
+allowlist individually, so a real value on the same line as a placeholder is
+still reported, and it skips the wildcard, broadcast and default-route forms
+(`0.0.0.0`, `255.255.255.255`, `0.0.0.0/0`), the class ranges listed under
+"Keep", loopback, and the placeholders. It prints one `path:line: match` per
+finding and exits 0 when clean, 1 when it found something. Bare hostnames and
+IPv6 literals are NOT detected and need manual review — the rule above still
+forbids them. A version that looks like a dotted quad is flagged and may carry
+`sanitize-ignore` on its line. The gate is advisory: no pre-commit hook runs
+it and CI does not run it. If it reports a match, fix the document rather than
 the check.
 
 ## Scope
