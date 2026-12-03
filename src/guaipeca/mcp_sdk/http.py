@@ -37,6 +37,11 @@ Security notes
   :func:`_guard_asgi` re-applies the same Bearer check as the custom routes
   before merging them; without it a token-protected server would expose
   ``/sse`` and ``/messages`` unauthenticated.
+* Host validation applies to every route through one outer
+  :class:`_HostMiddleware` that reuses the SDK's own matcher: without it the
+  SDK would guard only the routes it builds itself, and the custom routes
+  would answer any Host header (issue #59). The Origin arm stays with
+  :class:`_CorsMiddleware`.
 """
 
 from __future__ import annotations
@@ -44,8 +49,10 @@ from __future__ import annotations
 import asyncio
 import errno
 import hmac
+import ipaddress
 import logging
 import mimetypes
+import socket
 import sys
 import urllib.parse
 from pathlib import Path
@@ -53,7 +60,8 @@ from typing import TYPE_CHECKING, Any
 
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
@@ -77,7 +85,10 @@ __all__ = [
     # Private by naming convention, listed here because the test suite imports
     # them directly to exercise the Bearer comparison in isolation (#43).
     "_check_bearer",
+    "_interface_host_candidates",
+    "_is_wildcard_bind",
     "_security_settings",
+    "_validate_allowed_hosts",
     "build_app",
     "serve",
 ]
@@ -154,6 +165,132 @@ def _allowed_origin_patterns(allowed_origins: list[str] | None) -> list[str]:
     return patterns
 
 
+def _validate_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
+    """Normalise ``server.allowed_hosts`` and refuse entries that could never match.
+
+    An entry is an exact Host header value: host and port only. A scheme
+    would never match (the Host header carries none), and the SDK's matcher
+    understands exactly one wildcard — a trailing ``:*`` matching any port —
+    so any other ``*`` is a silent misconfiguration and is refused at
+    startup, the way :func:`_allowed_origin_patterns` refuses a ``*`` origin
+    (#37). Entries are stripped; one that is empty after stripping is named
+    and skipped (#79 precedent). There is no case-folding: the SDK compares
+    the exact header bytes.
+
+    Returns:
+        The cleaned entries; an empty list when nothing is allowed.
+
+    Raises:
+        ValueError: when an entry carries a scheme or a ``*`` that is not a
+            trailing ``:*``, naming the key and the entry.
+    """
+    if not allowed_hosts:
+        return []
+    entries: list[str] = []
+    for entry in allowed_hosts:
+        stripped = entry.strip()
+        if not stripped:
+            logger.warning(f"ignoring empty server.allowed_hosts entry {entry!r}")
+            continue
+        if "://" in stripped:
+            raise ValueError(
+                f"server.allowed_hosts entry {entry!r} carries a scheme. Host "
+                f"entries are exact Host header values (host and port only, "
+                f"no scheme); the scheme would never match."
+            )
+        if stripped.endswith(":*"):
+            base = stripped[:-2]
+            if not base or "*" in base:
+                raise ValueError(
+                    f"server.allowed_hosts entry {entry!r} is not a valid "
+                    f"'<host>:*' wildcard: the part before ':*' must be a "
+                    f"plain host."
+                )
+        elif "*" in stripped:
+            raise ValueError(
+                f"server.allowed_hosts entry {entry!r} contains '*'. The "
+                f"matcher understands only a trailing ':*' wildcard (any "
+                f"port); list each host explicitly, with a port when it is "
+                f"not the default."
+            )
+        entries.append(stripped)
+    return entries
+
+
+def _is_wildcard_bind(host: str) -> bool:
+    """Whether ``host`` is an unspecified-address wildcard bind (``0.0.0.0``/``::``).
+
+    ``ipaddress`` says it precisely: ``is_unspecified`` is True for
+    ``0.0.0.0`` and ``::`` and False for ``::1``, which the old
+    ``startswith("::")`` prefix test wrongly treated as a wildcard (issue
+    #59). A hostname is not a wildcard: it binds whatever it resolves to.
+    """
+    try:
+        return ipaddress.ip_address(host.strip()).is_unspecified
+    except ValueError:
+        return False
+
+
+def _interface_host_candidates() -> list[str]:
+    """The host's own IP addresses, as Host-header candidates (issue #59).
+
+    A wildcard bind has no Host form of its own, so the allowlist must name
+    the addresses a client actually connects to. stdlib
+    ``socket.getaddrinfo(socket.gethostname(), None)`` covers the primary
+    names; psutil, when importable (precedent: ``embedding.py``), covers the
+    interfaces it enumerates.
+
+    Best effort: enumeration can fail in a stripped-down container, and a
+    startup failure here would break a deployment whose config is otherwise
+    valid — so whatever is found is returned and nothing is raised. Only
+    parseable addresses survive (``getaddrinfo`` can report junk families),
+    an IPv6 ``%zone`` suffix is stripped (the Host header never carries
+    one), and the result is de-duplicated in order.
+    """
+    candidates: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            candidates.append(info[4][0])
+    except Exception as exc:
+        # Exception, not (OSError, gaierror): enumeration is best effort and
+        # must never abort startup (the design gate says derive-and-warn, not
+        # refuse). Review found two escapes from the narrower tuple:
+        # UnicodeError for an over-length hostname label, and psutil.Error
+        # (a sibling of OSError, not a subclass).
+        logger.warning(
+            "could not enumerate this host's addresses for the wildcard-bind "
+            "Host allowlist (%s); if clients connect through an address not "
+            "listed here, add it to server.allowed_hosts",
+            type(exc).__name__,
+        )
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+    if psutil is not None:
+        try:
+            for addresses in psutil.net_if_addrs().values():
+                for address in addresses:
+                    if address.family in (socket.AF_INET, socket.AF_INET6) and address.address:
+                        candidates.append(address.address)
+        except Exception as exc:
+            logger.warning(
+                "could not enumerate network interfaces via psutil (%s); "
+                "falling back to the addresses already found",
+                type(exc).__name__,
+            )
+    parseable: list[str] = []
+    for candidate in candidates:
+        clean = candidate.split("%", 1)[0]
+        try:
+            ipaddress.ip_address(clean)
+        except ValueError:
+            continue
+        if clean not in parseable:
+            parseable.append(clean)
+    return parseable
+
+
 # #77: a serialised origin is scheme://host[:port]; a browser emits at most a
 # few hundred bytes, so 2048 is a generous cap for anything legitimate.
 _MAX_ORIGIN_BYTES = 2048
@@ -189,18 +326,44 @@ def _matched_origin(origin: str, allowed_origins: list[str] | None) -> str | Non
     return None
 
 
-def _allowed_host_patterns(host: str, allowed_origins: list[str] | None) -> list[str]:
+def _allowed_host_patterns(
+    host: str,
+    allowed_origins: list[str] | None,
+    allowed_hosts: list[str] | None = None,
+    interface_hosts: list[str] | None = None,
+) -> list[str]:
     """Host-header patterns paired with :func:`_allowed_origin_patterns`.
 
     The Host header names the address the client connected to, so with the
-    loopback default it must be loopback *plus the bind host* (``0.0.0.0`` and
-    friends have no Host form of their own). An explicit origin allowlist
-    means the operator fronts the server with a real hostname, so that
-    hostname's hosts are allowed alongside loopback.
+    loopback default it must be loopback *plus the bind host*. A wildcard
+    bind (``0.0.0.0``/``::``) has no Host form of its own: it takes the
+    host's own interface addresses, or an explicit ``allowed_hosts`` list,
+    which replaces the derived set (issue #59 — loopback-only on a wildcard
+    bind 421'd every LAN/tailnet client while the custom routes stayed open).
+    An explicit origin allowlist means the operator fronts the server with a
+    real hostname, so that hostname's hosts are allowed alongside loopback.
     """
     patterns = list(_LOOPBACK_HOST_PATTERNS)
     bind = (host or "").strip()
-    if bind and not bind.startswith(("0.0.0.0", "::")) and bind not in {
+    if _is_wildcard_bind(bind):
+        # 0.0.0.0 / :: : clients address this host's real interfaces. An
+        # explicit list is the operator's word and replaces the derived set;
+        # an empty one reads as "derive" (the allowed_origins precedent).
+        if allowed_hosts:
+            patterns.extend(allowed_hosts)
+        else:
+            # build_app enumerates once and passes the result in, so the
+            # warning it logs cannot disagree with the enforced list.
+            for address in (
+                interface_hosts if interface_hosts is not None else _interface_host_candidates()
+            ):
+                if ":" in address:
+                    patterns.append(f"[{address}]")
+                    patterns.append(f"[{address}]:*")
+                else:
+                    patterns.append(address)
+                    patterns.append(f"{address}:*")
+    elif bind and bind not in {
         "localhost",
         "127.0.0.1",
         "[::1]",
@@ -208,6 +371,10 @@ def _allowed_host_patterns(host: str, allowed_origins: list[str] | None) -> list
         # Non-wildcard bind (a LAN address): clients address it directly.
         patterns.append(bind)
         patterns.append(f"{bind}:*")
+    if allowed_hosts and not _is_wildcard_bind(bind):
+        # A specific bind already allows its own address; explicit entries
+        # add the names a proxy or published address presents.
+        patterns.extend(allowed_hosts)
     if allowed_origins:
         for origin in allowed_origins:
             try:
@@ -222,13 +389,18 @@ def _allowed_host_patterns(host: str, allowed_origins: list[str] | None) -> list
 
 
 def _security_settings(
-    host: str, allowed_origins: list[str] | None
+    host: str,
+    allowed_origins: list[str] | None,
+    allowed_hosts: list[str] | None = None,
+    interface_hosts: list[str] | None = None,
 ) -> TransportSecuritySettings:
     """Build the DNS-rebinding settings from the existing origin policy."""
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_origins=_allowed_origin_patterns(allowed_origins),
-        allowed_hosts=_allowed_host_patterns(host, allowed_origins),
+        allowed_hosts=_allowed_host_patterns(
+            host, allowed_origins, allowed_hosts, interface_hosts
+        ),
     )
 
 
@@ -513,6 +685,57 @@ class _CorsMiddleware:
         await self.app(scope, receive, send_with_cors)
 
 
+class _HostMiddleware:
+    """Answer 421 for a Host header the allowlist rejects, on every route.
+
+    The SDK applies its DNS-rebinding check only on the routes it builds
+    itself; the custom routes (``/health``, ``/tools``, ``/download``,
+    ``DELETE /documents``, the ``/mcp/`` redirect) would otherwise answer any
+    Host header (issue #59). This wraps the whole app once and reads the Host
+    exactly the way the SDK does (``Headers(scope).get("host")`` — the first
+    header, a missing one is a rejection), so every route gets its verdict
+    from the SDK's own matcher: there is no second implementation to drift
+    from.
+
+    Host only: the Origin arm stays in :class:`_CorsMiddleware` (403). A
+    rejected Host is answered before auth and before origin — the order
+    ``validate_request`` uses on ``/mcp`` — with a body byte-identical to the
+    SDK's, so a client cannot tell which layer answered.
+    """
+
+    def __init__(self, app: Any, security: TransportSecuritySettings) -> None:
+        self.app = app
+        self.security = security
+        # The matcher is a private SDK method. Check before binding, the
+        # _lowlevel_server pattern: an SDK rename must fail loudly at build
+        # time, not silently reopen the custom routes.
+        middleware = TransportSecurityMiddleware(security)
+        if not hasattr(middleware, "_validate_host"):
+            raise RuntimeError(
+                "TransportSecurityMiddleware no longer has '_validate_host', so "
+                "the SDK's matcher has been renamed or removed. Guaipeca's Host "
+                "allowlist would stop applying to the custom routes rather than "
+                "fail. Update _HostMiddleware() to use the SDK's new hook (see "
+                "issue #59); do not drop this check."
+            )
+        # Bound once at build time: the settings are fixed for the app's life.
+        self._validate_host = middleware._validate_host
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        # Keyword, not positional: the first constructor argument is a
+        # str->str mapping, and the scope is a third thing (see the SDK's
+        # own RequestBodyLimitMiddleware usage).
+        host = Headers(scope=scope).get("host")
+        if not self._validate_host(host):
+            # Byte-identical to the SDK's 421 on /mcp.
+            await Response("Invalid Host header", status_code=421)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 def _server_config(config: GuaipecaConfig) -> Any:
     """``config.server`` if present, else None.
 
@@ -529,8 +752,7 @@ def _build_sse_app(
     lowlevel_server: Any,
     *,
     max_body_size: int,
-    allowed_origins: list[str] | None,
-    host: str,
+    transport_security: TransportSecuritySettings,
 ) -> Any:
     """Build the legacy SSE Starlette app around an existing low-level server.
 
@@ -574,6 +796,9 @@ def _build_sse_app(
             "drop this check."
         )
     wrapper._lowlevel_server = lowlevel_server
+    # transport_security is always passed, so sse_app()'s host fallback (used
+    # only when it is None) never fires: one settings object per build_app,
+    # shared with the streamable app and the outer Host middleware.
     return wrapper.sse_app(
         sse_path="/sse",
         # "/messages/" with the trailing slash, deliberately. The SDK routes this
@@ -584,8 +809,7 @@ def _build_sse_app(
         # transport). The old hand-rolled server accepted both.
         message_path="/messages/",
         max_request_body_size=max_body_size,
-        transport_security=_security_settings(host, allowed_origins),
-        host=host,
+        transport_security=transport_security,
     )
 
 
@@ -647,8 +871,8 @@ def _guard_asgi(
 
 def _health(server_instance: GuaipecaMCPServer):
     async def _handler(request: Any) -> JSONResponse:
-        if not _check_bearer(request, getattr(_server_config(server_instance.config), "auth_token", None)):
-            return _unauthorized()
+        # The Bearer check is applied by _guard_asgi in build_app; the token
+        # is read there, once, so the handler never recomputes it.
         return JSONResponse({"status": "ok", "server": "guaipeca", "version": __version__})
 
     return _handler
@@ -656,9 +880,6 @@ def _health(server_instance: GuaipecaMCPServer):
 
 def _tools(server_instance: GuaipecaMCPServer):
     async def _handler(request: Any) -> JSONResponse:
-        auth_token = getattr(_server_config(server_instance.config), "auth_token", None)
-        if not _check_bearer(request, auth_token):
-            return _unauthorized()
         # Same list the SDK advertises: _tools_with_corpus_enum() is what
         # build_server()'s tools/list handler returns.
         return JSONResponse(
@@ -685,13 +906,11 @@ def _tools(server_instance: GuaipecaMCPServer):
     return _handler
 
 
-def _download(server_instance: GuaipecaMCPServer, auth_token: str | None):
+def _download(server_instance: GuaipecaMCPServer):
     """``GET /download/{corpus}/{filename}`` with the same checks and errors."""
 
     async def _handler(request: Any) -> Any:
-        if not _check_bearer(request, auth_token):
-            return _unauthorized()
-
+        # The Bearer check is applied by _guard_asgi in build_app (task 2.2).
         # Starlette decodes the path; ``:path`` keeps embedded slashes so the
         # traversal checks below see the same string the old handler did.
         corpus_name = request.path_params["corpus"]
@@ -726,13 +945,11 @@ def _download(server_instance: GuaipecaMCPServer, auth_token: str | None):
     return _handler
 
 
-def _delete_documents(server_instance: GuaipecaMCPServer, auth_token: str | None):
+def _delete_documents(server_instance: GuaipecaMCPServer):
     """``DELETE /documents?corpus=&filename=`` — delegates to ``_handle_delete``."""
 
     async def _handler(request: Any) -> JSONResponse:
-        if not _check_bearer(request, auth_token):
-            return _unauthorized()
-
+        # The Bearer check is applied by _guard_asgi in build_app (task 2.2).
         corpus_name = request.query_params.get("corpus")
         filename = request.query_params.get("filename")
         if not corpus_name or not filename:
@@ -840,8 +1057,9 @@ def build_app(
 ) -> Any:
     """Assemble the HTTP app: SDK Streamable HTTP plus Guaipeca's plain endpoints.
 
-    Returns the SDK app wrapped in :class:`_CorsMiddleware` (an ASGI callable),
-    so the annotation is ``Any`` rather than ``Starlette``.
+    Returns the SDK app wrapped in :class:`_CorsMiddleware` and
+    :class:`_HostMiddleware` (ASGI callables), so the annotation is ``Any``
+    rather than ``Starlette``.
 
     ``host`` is the bind address, used to refuse an unauthenticated public
     bind and to add its Host header form to the allowlist. Omitted, the
@@ -855,6 +1073,10 @@ def build_app(
     auth_token = getattr(server_config, "auth_token", None)
     max_body_size = getattr(server_config, "max_body_size", DEFAULT_MAX_BODY_SIZE)
     allowed_origins = getattr(server_config, "allowed_origins", None)
+    # Refuse an unmatchable entry (a scheme, a stray '*') before anything is
+    # built, so serve() turns it into the same Error:-line exit as the origin
+    # list (issue #59).
+    allowed_hosts = _validate_allowed_hosts(getattr(server_config, "allowed_hosts", None))
     bind_host = host or getattr(server_config, "host", "127.0.0.1")
 
     # Announce only if nobody has yet: cmd_serve checks before constructing the
@@ -865,6 +1087,38 @@ def build_app(
         bind_host, auth_token, announce=not _BIND_ANNOUNCED
     )
     globals()["_BIND_ANNOUNCED"] = True
+
+    # One settings object feeds the streamable app, the SSE app and (from
+    # here on) the outer Host middleware: /mcp, /sse, /messages and every
+    # custom route see the same allowlist (issue #59). Enumerate the
+    # interfaces once, so the enforced list and the warning cannot disagree.
+    wildcard_default = _is_wildcard_bind(bind_host) and not allowed_hosts
+    interface_hosts = _interface_host_candidates() if wildcard_default else None
+    security = _security_settings(
+        bind_host, allowed_origins, allowed_hosts, interface_hosts
+    )
+    # The effective allowlist, once per build_app: it is what every route
+    # matches a client's Host header against (issue #59).
+    logger.info(
+        "Host allowlist for DNS-rebinding protection: %s",
+        ", ".join(security.allowed_hosts),
+    )
+    if wildcard_default:
+        # The derived set is best effort and sees only this process's view of
+        # the machine: a published/NAT address or a proxy hostname is invisible
+        # here (a bridge-mode container sees only its internal addresses).
+        # Name what was derived and the escape hatch; never refuse to start —
+        # the documented container shape publishes on 127.0.0.1 while binding
+        # 0.0.0.0 inside.
+        derived = ", ".join(f"[{a}]" if ":" in a else a for a in (interface_hosts or []))
+        logger.warning(
+            "wildcard bind %r: Host allowlist derived from this host's own "
+            "addresses (%s). A published/NAT address or a proxy hostname is "
+            "invisible from inside the process, so if clients connect through "
+            "one it must be listed in server.allowed_hosts.",
+            bind_host,
+            derived or "none found",
+        )
 
     srv = build_server(server_instance)
 
@@ -877,11 +1131,18 @@ def build_app(
         Route("/mcp/", _mcp_trailing_slash, methods=["GET", "POST", "DELETE"]),
         Route(
             "/download/{corpus}/{filename:path}",
-            _download(server_instance, auth_token),
+            _download(server_instance),
             methods=["GET"],
         ),
-        Route("/documents", _delete_documents(server_instance, auth_token), methods=["DELETE"]),
+        Route("/documents", _delete_documents(server_instance), methods=["DELETE"]),
     ]
+    # The same one wrapper the SSE routes get below: build_app reads the token
+    # once, so a later change to config.server.auth_token cannot change what a
+    # built app accepts. /mcp/ stays unwrapped: a 308 redirect with no data of
+    # its own, and /mcp is the SDK's guarded route.
+    for route in custom_routes:
+        if route.path != "/mcp/":
+            route.app = _guard_asgi(route.app, auth_token)
 
     kwargs: dict[str, Any] = {
         "streamable_http_path": "/mcp",
@@ -889,7 +1150,7 @@ def build_app(
         # Response mode is deliberately not changed in this phase.
         "json_response": True,
         "max_request_body_size": max_body_size,
-        "transport_security": _security_settings(bind_host, allowed_origins),
+        "transport_security": security,
         "custom_starlette_routes": custom_routes,
     }
     if auth_token:
@@ -922,8 +1183,7 @@ def build_app(
     sse_app = _build_sse_app(
         srv,
         max_body_size=max_body_size,
-        allowed_origins=allowed_origins,
-        host=bind_host,
+        transport_security=security,
     )
     # Wrapped, not mounted: Mount strips the matched prefix from
     # ``scope["path"]``, so the SDK's inner routes (which expect the absolute
@@ -939,7 +1199,9 @@ def build_app(
         route.app = _guard_asgi(route.app, auth_token, deprecation_headers=is_stream)
         app.routes.append(route)
 
-    return _CorsMiddleware(app, auth_token, allowed_origins)
+    # _HostMiddleware outside _CorsMiddleware: a rejected Host is 421 before
+    # auth and before the origin policy (issue #59).
+    return _HostMiddleware(_CorsMiddleware(app, auth_token, allowed_origins), security)
 
 
 # ---- uvicorn run loop -------------------------------------------------------

@@ -106,7 +106,7 @@ ports:
   - "100.x.y.z:8090:8090"   # publish on this host's tailnet address only
 ```
 
-Inside a bridge-mode container, `server.host: 0.0.0.0` means "the container's own interfaces" — it is not host exposure, and binding it to the host's tailnet address does not work without host networking. The exposure decision is therefore entirely in the port mapping, and the token is still required because the container sees a non-loopback bind.
+Inside a bridge-mode container, `server.host: 0.0.0.0` means "the container's own interfaces" — it is not host exposure, and binding it to the host's tailnet address does not work without host networking. The exposure decision is therefore entirely in the port mapping, and the token is still required because the container sees a non-loopback bind. The same invisibility applies to Host validation: the allowlist on a wildcard bind is derived from the container's own interfaces, so a client that arrives through the published address needs it listed in `server.allowed_hosts` (a config-file key — adding it means editing the file).
 
 **Startup ordering (bare metal):** `tailscale0` may not have an address when the service starts. Binding to an address that does not exist yet fails, and should fail loudly rather than fall back to `0.0.0.0`. The systemd fix is `ExecStartPre=` waiting for the interface; in a container, the port binding simply fails and the container restarts, which is the equivalent loud failure.
 
@@ -114,7 +114,11 @@ Inside a bridge-mode container, `server.host: 0.0.0.0` means "the container's ow
 
 The UI from [#87](https://github.com/LuisEduardoAvila/guaipeca/issues/87) is the first browser client, so this matters more than it does for CLI/MCP clients. A browser at `http://host.tailnet-name.ts.net:8090` sends that Origin, and `server.allowed_origins` must contain it exactly (scheme, host, port). The `#37` rule applies: no wildcards, list each origin explicitly.
 
-### 4. Tailnet ACLs (deployment, not code)
+### 4. Host validation (every route)
+
+The `421` Host check now covers every route, not just the SDK's own: `POST /mcp`, the SSE routes, and the custom routes (`/health`, `/tools`, `/download`, `DELETE /documents`) all pass through one middleware that applies the SDK's own matcher, before auth and before origin. The default allowlist is loopback plus the bind host; on a wildcard bind the host's own interface addresses are derived instead of a loopback-only list (and logged at startup). An explicit `server.allowed_hosts` list is the escape hatch for what the process cannot see — a reverse-proxy hostname, a container's published address — with only a trailing `:*` wildcard. This does not change the bind policy: `_check_bind_exposure()` is unchanged.
+
+### 5. Tailnet ACLs (deployment, not code)
 
 Encrypted transport says the packets are private. It does not say which devices may reach the port. That is Tailscale ACLs, and they live outside this repository:
 

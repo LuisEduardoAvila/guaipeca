@@ -46,9 +46,18 @@ Bare metal / systemd binds the address directly instead:
 ```yaml
 server:
   host: 100.x.y.z            # this host's tailscale0 address
+  allowed_hosts:
+    - name.tailnet.ts.net:*  # the tailnet DNS name, if clients use it
   allowed_origins:
     - http://name.tailnet.ts.net:8090   # browser clients: exact origin, no wildcards
 ```
+
+Every route answers `421` to a `Host` header that is not in the allowlist,
+and loopback plus the bind address are always allowed. A published address
+(the `100.x.y.z:8090` port mapping above) and a reverse-proxy hostname are
+invisible from inside the process, so they must be listed in
+`server.allowed_hosts`. That key lives in the config file — there is no
+environment variable — so adding it means editing the file.
 
 ## Not supported
 

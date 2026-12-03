@@ -831,7 +831,9 @@ def test_non_ascii_bearer_token_is_401_not_500():
             "query_string": b"",
             "root_path": "",
             "scheme": "http",
-            "headers": [(b"authorization", auth_value)],
+            # Loopback Host: the outer Host middleware (#59) rejects a missing
+            # Host before the Bearer check these tests exist to exercise.
+            "headers": [(b"authorization", auth_value), (b"host", b"127.0.0.1:8090")],
             "server": ("127.0.0.1", 8090),
             "client": ("127.0.0.1", 12345),
         }
@@ -928,7 +930,9 @@ def test_non_ascii_bearer_with_non_ascii_secret_is_200():
             "query_string": b"",
             "root_path": "",
             "scheme": "http",
-            "headers": [(b"authorization", auth_value)],
+            # Loopback Host: the outer Host middleware (#59) rejects a missing
+            # Host before the Bearer check these tests exist to exercise.
+            "headers": [(b"authorization", auth_value), (b"host", b"127.0.0.1:8090")],
             "server": ("127.0.0.1", 8090),
             "client": ("127.0.0.1", 12345),
         }

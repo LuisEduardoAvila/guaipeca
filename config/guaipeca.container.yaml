@@ -66,6 +66,11 @@ server:
   #   GUAIPECA_AUTH_TOKEN=<your-token> docker compose up -d
   # or set it in a .env file next to docker-compose.yml. The environment value
   # takes precedence over this key, so there is no need to add one here.
+  # allowed_hosts:                   # Optional: a published or reverse-proxied
+  #   # address is invisible from inside the container (this 0.0.0.0 bind sees
+  #   # only the container's own interfaces), so list the address clients use
+  #   # exactly, or its requests are rejected with 421:
+  #   - 100.x.y.z:8090               # e.g. this host's tailnet address as published
 
 # Upload configuration (MCP file ingestion)
 upload:
