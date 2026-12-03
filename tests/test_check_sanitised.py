@@ -365,15 +365,64 @@ def test_cli_reports_a_renamed_path_with_a_private_name(repo: Path):
     assert proc.stdout == "docs/" + REAL_IP + ".md:0: " + REAL_IP + "\n"
 
 
-def test_cli_diff_shape_is_pinned_against_repo_config(repo: Path):
+def test_cli_diff_shape_is_pinned_against_repo_config(
+    repo: Path, monkeypatch, capsys
+):
+    # The hostile repo config alone cannot prove the pin: the parser
+    # tolerates an unprefixed "+++ " line, so the same findings print with
+    # or without the -c flags. Spy on subprocess.run to assert the flags
+    # are on the command line; remove one from the tool and this fails.
     _git(repo, "config", "diff.noprefix", "true")
     _git(repo, "config", "diff.mnemonicPrefix", "true")
     (repo / "docs").mkdir()
     (repo / "docs" / "x.md").write_text("server is " + REAL_IP + "\n")
     _git(repo, "add", "docs/x.md")
+    argvs: list[list[str]] = []
+    real_run = subprocess.run
+
+    def spy(cmd, *args, **kwargs):
+        argvs.append(list(cmd))
+        kwargs = dict(kwargs, cwd=repo)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(cs.subprocess, "run", spy)
+    rc = cs.main()
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert out == "docs/x.md:1: " + REAL_IP + "\n"
+    diff_cmd = next(a for a in argvs if "diff" in a and "--name-only" not in a)
+    names_cmd = next(a for a in argvs if "--name-only" in a)
+    assert "core.quotePath=false" in diff_cmd
+    assert "diff.noprefix=false" in diff_cmd
+    assert "diff.mnemonicPrefix=false" in diff_cmd
+    assert "core.quotePath=false" in names_cmd
+
+
+def test_cli_reads_cr_line_endings_end_to_end(repo: Path):
+    # Git prints the added line with the raw CR byte still in it; a
+    # universal-newline text decode would turn that CR into LF, drop the
+    # added line's leading "+" and lose the finding. The gate reads git's
+    # output as bytes, so the CR survives to the scanner.
+    (repo / "docs").mkdir()
+    ip = "192.168." + "42.7"
+    (repo / "docs" / "cr.md").write_bytes(b"clean\rserver " + ip.encode() + b"\n")
+    _git(repo, "add", "docs/cr.md")
     proc = _run_gate(repo)
     assert proc.returncode == 1
-    assert proc.stdout == "docs/x.md:1: " + REAL_IP + "\n"
+    assert proc.stdout == "docs/cr.md:1: " + ip + "\n"
+
+
+def test_cli_reads_cr_only_file_end_to_end(repo: Path):
+    # A file whose lines are separated by CR only, with no LF at all: the
+    # whole added line is one physical line containing a raw CR, followed
+    # by the "\ No newline at end of file" marker.
+    (repo / "docs").mkdir()
+    ip = "192.168." + "42.7"
+    (repo / "docs" / "cr2.md").write_bytes(b"clean\rserver " + ip.encode())
+    _git(repo, "add", "docs/cr2.md")
+    proc = _run_gate(repo)
+    assert proc.returncode == 1
+    assert proc.stdout == "docs/cr2.md:1: " + ip + "\n"
 
 
 def test_cli_outside_a_repository_exits_two(tmp_path: Path):

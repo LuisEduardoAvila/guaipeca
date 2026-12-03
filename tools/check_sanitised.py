@@ -233,15 +233,20 @@ def main() -> int:
         "--no-ext-diff",
         "--no-textconv",
     ]
+    # Read git's output as bytes: a text-mode (universal-newline) decode
+    # would turn a lone CR inside an added line into LF, dropping the line's
+    # leading "+" from the parser's point of view. Decode with
+    # surrogateescape so no byte sequence can raise or be mangled.
     try:
-        proc = subprocess.run(
-            cmd, check=False, capture_output=True, text=True, errors="replace"
-        )
+        proc = subprocess.run(cmd, check=False, capture_output=True)
     except OSError as exc:
         print(f"check_sanitised: cannot run git: {exc}", file=sys.stderr)
         return 2
     if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip()
+        detail = (
+            proc.stderr.decode("utf-8", errors="replace").strip()
+            or proc.stdout.decode("utf-8", errors="replace").strip()
+        )
         print(f"check_sanitised: git could not read the index: {detail}", file=sys.stderr)
         return 2
     names_cmd = [
@@ -255,17 +260,20 @@ def main() -> int:
         "--diff-filter=ACMRT",
     ]
     try:
-        names_proc = subprocess.run(
-            names_cmd, check=False, capture_output=True, text=True, errors="replace"
-        )
+        names_proc = subprocess.run(names_cmd, check=False, capture_output=True)
     except OSError as exc:
         print(f"check_sanitised: cannot run git: {exc}", file=sys.stderr)
         return 2
     if names_proc.returncode != 0:
-        detail = names_proc.stderr.strip() or names_proc.stdout.strip()
+        detail = (
+            names_proc.stderr.decode("utf-8", errors="replace").strip()
+            or names_proc.stdout.decode("utf-8", errors="replace").strip()
+        )
         print(f"check_sanitised: git could not read the index: {detail}", file=sys.stderr)
         return 2
-    findings = scan_paths(names_proc.stdout) + scan_diff(proc.stdout)
+    diff_text = proc.stdout.decode("utf-8", errors="surrogateescape")
+    names_text = names_proc.stdout.decode("utf-8", errors="surrogateescape")
+    findings = scan_paths(names_text) + scan_diff(diff_text)
     for path, line_no, candidate in findings:
         print(f"{path}:{line_no}: {candidate}")
     return 1 if findings else 0
