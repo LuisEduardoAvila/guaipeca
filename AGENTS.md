@@ -49,8 +49,11 @@ cannot read the index. Bare hostnames and
 IPv6 literals are NOT detected and need manual review — the rule above still
 forbids them. A version that looks like a dotted quad is flagged and may carry
 a trailing `# sanitize-ignore` comment on its line (`// sanitize-ignore` and
-`<!-- sanitize-ignore ... -->` work too); the bare word is not an escape. The
-gate is advisory: no pre-commit hook runs it and CI
+`<!-- sanitize-ignore ... -->` work too); the bare word is not an escape.
+The escape suppresses only that non-private, version-like quad — never a
+private-range IPv4 (10/8, 172.16/12, 192.168/16, 100.64/10), a `/home/<name>`
+or `/Users/<name>` path, or a `*.ts.net` name, which are reported regardless.
+The gate is advisory: no pre-commit hook runs it and CI
 does not run it. If it reports a match, fix the document rather than the check.
 
 ## Scope

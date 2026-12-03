@@ -99,23 +99,45 @@ def _allowed_ip(candidate: str, ip: str) -> bool:
     return prefix == "32" and base in _ALLOWED_IPS
 
 
+def _private_ipv4(ip: str) -> bool:
+    """Whether a dotted quad sits in a private range the escape must not cover.
+
+    10/8, 172.16/12, 192.168/16 and 100.64/10 are the ranges a home or lab
+    machine actually occupies. Loopback (127/8) is already allowlisted, so it
+    never reaches this check; the RFC 5737 documentation blocks are public
+    and stay escapable like any version-like quad.
+    """
+    a, b, _, _ = (int(octet) for octet in ip.split("."))
+    return (
+        a == 10
+        or (a == 172 and 16 <= b <= 31)
+        or (a == 192 and b == 168)
+        or (a == 100 and 64 <= b <= 127)
+    )
+
+
 def scan_line(line: str) -> list[str]:
     """Return the private values in one line of text, in line order.
 
-    A line ending in a trailing comment that carries the escape
-    (``# sanitize-ignore``, ``// sanitize-ignore`` or
-    ``<!-- sanitize-ignore ... -->``) is skipped: the escape for a
-    deliberate version number or an intentional example, never for a real
-    value. The bare word anywhere else in the line is not an escape.
+    A trailing comment carrying the escape (``# sanitize-ignore``,
+    ``// sanitize-ignore`` or ``<!-- sanitize-ignore ... -->``) suppresses
+    a finding only for a non-private, version-like dotted quad: the gate
+    cannot tell such a quad from a real address, and that is the escape's
+    only use. It never suppresses a private-range IPv4 address (10/8,
+    172.16/12, 192.168/16, 100.64/10), a ``/home/<name>`` or
+    ``/Users/<name>`` path, or a ``*.ts.net`` name — those are reported
+    regardless. The bare word anywhere else in the line is not an escape.
     """
-    if _IGNORE_RE.search(line):
-        return []
+    escaped = _IGNORE_RE.search(line) is not None
     hits: list[tuple[int, str]] = []
     for m in _IPV4_RE.finditer(line):
         ip = m.group(1)
         candidate = ip + (m.group(2) or "")
-        if _valid_ipv4(ip) and not _allowed_ip(candidate, ip):
-            hits.append((m.start(), candidate))
+        if not _valid_ipv4(ip) or _allowed_ip(candidate, ip):
+            continue
+        if escaped and not _private_ipv4(ip):
+            continue
+        hits.append((m.start(), candidate))
     for m in _HOME_RE.finditer(line):
         name = m.group(1).rsplit("/", 1)[-1]
         if name not in _ALLOWED_HOME_NAMES:

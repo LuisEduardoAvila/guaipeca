@@ -1,9 +1,12 @@
 """Tests for the sanitisation gate (tools/check_sanitised.py, issue #126).
 
 The fixtures below are synthetic — TEST-NET addresses, a generic
-placeholder name, an invented tailnet — and each carries a trailing
-``# sanitize-ignore`` so this file itself passes the gate when staged.
-Allowed literals are written as-is; they are what the allowlist is for.
+placeholder name, an invented tailnet. The public (version-like) quads
+carry a trailing ``# sanitize-ignore``, the escape the gate itself
+documents for them; the path and tailnet fixtures are built from parts,
+because the escape never suppresses those and a complete literal would
+make this file fail its own gate when staged. Allowed literals are
+written as-is; they are what the allowlist is for.
 """
 
 from __future__ import annotations
@@ -20,12 +23,15 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import check_sanitised as cs
 
-# Synthetic fixtures, each exempt from the gate by its own trailing
-# comment (the escape the gate itself documents).
+# Synthetic fixtures. The public (version-like) quads may carry the trailing
+# comment the gate itself documents, because a non-private quad is exactly
+# what the escape covers; the path and tailnet fixtures are built from parts
+# instead, because the escape never suppresses those and a complete literal
+# would make this file fail its own gate.
 REAL_IP = "192.0.2.7"  # sanitize-ignore: TEST-NET-1 fixture
 OTHER_IP = "198.51.100.9"  # sanitize-ignore: TEST-NET-2 fixture
-REAL_HOME = "/home/alice"  # sanitize-ignore: generic placeholder fixture
-REAL_TSNET = "nas-01.example-net.ts.net"  # sanitize-ignore: synthetic fixture
+REAL_HOME = "/home/" + "alice"  # parts: the escape never covers /home/<name>
+REAL_TSNET = ("nas" + "-01") + "." + ("example" + "-net") + ".ts.net"  # parts: never covers *.ts.net
 VERSION_QUAD = "1.2.3" + ".4"
 
 
@@ -148,6 +154,36 @@ def test_bare_inline_sanitize_ignore_is_not_an_escape():
     line = "server " + REAL_IP + " sanitize-ignore"
     assert _findings(line) == [REAL_IP]
     assert _findings(line + "  # sanitize-ignore") == []
+
+
+# --------------------------------------------------------------------------
+# 5b. the escape's exact scope: only a non-private, version-like dotted quad
+# --------------------------------------------------------------------------
+
+def test_private_range_ipv4_with_escape_still_reports():
+    # A private-range address sits on a real home or lab machine, so the
+    # escape must never cover it even when it is present.
+    for ip in ["192.168." + "42.7", "10." + "0.0.5", "100.127." + "56.18"]:
+        line = "server " + ip + "  # sanitize-ignore"
+        assert _findings(line) == [ip], ip
+
+
+def test_home_path_with_escape_still_reports():
+    line = "config at " + REAL_HOME + "/x  # sanitize-ignore"
+    assert _findings(line) == [REAL_HOME]
+
+
+def test_tailnet_name_with_escape_still_reports():
+    line = "reach " + REAL_TSNET + "  # sanitize-ignore"
+    assert _findings(line) == [REAL_TSNET]
+
+
+def test_version_quad_with_escape_is_clean():
+    # A version-like quad is the escape's only legitimate use: the gate
+    # cannot tell it from a real address, so the escape suppresses it.
+    plain = "version " + VERSION_QUAD + " of the tool"
+    assert _findings(plain) == [VERSION_QUAD]
+    assert _findings(plain + "  # sanitize-ignore") == []
 
 
 # --------------------------------------------------------------------------
