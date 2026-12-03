@@ -261,6 +261,36 @@
         "type": "object"
       },
       "name": "uploads_prune"
+    },
+    {
+      "description": "Adopt pre-existing corpus files into the upload manifest so they become server-managed: uploads-status stops reporting them as orphans, and upload-over/delete work without upload.replace. source='index' reuses the corpus's file_hashes.json (only files the indexer read; drifted files are reported, not adopted); source='all' hashes every allowed-extension file in the corpus directory and lists unindexed files. Dry run by default - pass apply=true to write the manifest. Existing entries are never overwritten.",
+      "inputSchema": {
+        "properties": {
+          "apply": {
+            "default": false,
+            "description": "If true, write the adopted entries. Default: false (dry run).",
+            "type": "boolean"
+          },
+          "corpus": {
+            "description": "Single corpus name (not a list); must be in upload.allow.",
+            "type": "string"
+          },
+          "source": {
+            "description": "'index' seeds from file_hashes.json and reuses its hashes; 'all' hashes every allowed file in the corpus dir.",
+            "enum": [
+              "index",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "corpus",
+          "source"
+        ],
+        "type": "object"
+      },
+      "name": "uploads_adopt"
     }
   ]
 }

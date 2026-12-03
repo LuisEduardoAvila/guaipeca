@@ -22,7 +22,7 @@ Proven on a Raspberry Pi 5 (8GB RAM, ARM64) alongside other services. If it runs
 ## Features
 
 - **Multi-corpus** — define multiple document folders, each with its own weight and topic label
-- **MCP-native** — exposes `search`, `get_chunk`, `get_document`, `list_documents`, `index`, `status`, `list_folders`, `upload`, `delete`, and `get_toc` tools via MCP
+- **MCP-native** — exposes 13 tools: `search`, `get_chunk`, `get_document`, `list_documents`, `index`, `status`, `list_folders`, `upload`, `delete`, `get_toc`, `uploads_status`, `uploads_prune`, and `uploads_adopt`, via MCP
 - **Multi-transport** — stdio (for local LLM integration) + Streamable HTTP (`POST /mcp`) for remote/network access. One endpoint serves both the handshake (2025-11-25 and earlier) and stateless (2026-07-28) protocol eras.
 - **Hybrid search** — optional BM25 sparse keyword search fused with FAISS dense vectors via Reciprocal Rank Fusion (RRF)
 - **Any document format** — pymupdf (PDFs with font-based heading detection + line-wrap stitching) + markitdown (DOCX, PPTX, XLSX, HTML → markdown)
@@ -403,6 +403,12 @@ Remove stale upload-manifest entries (entries whose file no longer exists on dis
 uploads_prune(corpus="epm-docs", apply=false)
 ```
 
+### uploads_adopt
+Adopt pre-existing corpus files into the upload manifest so the server manages them: `uploads-status` stops reporting them as orphans, and upload-over/delete work without `upload.replace`. `source="index"` reuses the corpus's `file_hashes.json` — only files the indexer actually read are adopted, and a file that changed since indexing is reported as drifted and not adopted. `source="all"` hashes every allowed-extension file in the corpus directory and lists files the index never read (they stay unsearchable until the next `guaipeca index`). Dry run by default; pass `apply=true` to write. Existing manifest entries are never overwritten. Only flat files in the corpus root are addressable: `source="index"` reports nested and outside index keys as skipped, while `source="all"` only looks at the corpus root by design. `apply` must be a boolean; any other value is an error rather than a permission to write.
+```
+uploads_adopt(corpus="epm-docs", source="index", apply=false)
+```
+
 ### ToC-Aware Search Features
 
 Guaipeca supports three STAIR-inspired features that leverage document structure:
@@ -434,6 +440,7 @@ guaipeca upload --corpus C <file>      # Upload a file and index it (empty or wh
 guaipeca delete --corpus C <filename>  # Delete a file and re-index
 guaipeca uploads-status --corpus C [--json]  # Show upload manifest status
 guaipeca uploads-prune --corpus C [--apply] [--json]  # Prune stale manifest entries
+guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply] [--json]  # Adopt pre-existing files
 guaipeca serve [--transport both] [--port 8090]  # Start MCP server
 ```
 
@@ -441,8 +448,8 @@ The CLI mirrors the MCP tools one-for-one (except `serve`, which is
 CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
-commands — `search`, `status`, `index`, `uploads-status`, and `uploads-prune`
-— print human-readable text by
+commands — `search`, `status`, `index`, `uploads-status`, `uploads-prune`, and
+`uploads-adopt` — print human-readable text by
 default and accept `--json` to print the same JSON payload instead. On an
 error payload they exit 1, write to stderr, and leave stdout empty, so the
 output is safe to pipe into `jq`. For `index` that covers a corpus that could

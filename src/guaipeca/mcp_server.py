@@ -1,6 +1,6 @@
 """MCP server for Guaipeca.
 
-Exposes twelve tools via Model Context Protocol:
+Exposes thirteen tools via Model Context Protocol:
 - search: semantic search across corpora (returns summary + location)
 - get_chunk: retrieve full chunk text by chunk_id
 - get_document: retrieve full document text by corpus and source_path
@@ -13,6 +13,8 @@ Exposes twelve tools via Model Context Protocol:
 - get_toc: get table of contents for a corpus or document
 - uploads_status: show the upload-manifest state of a corpus
 - uploads_prune: remove stale upload-manifest entries (dry run by default)
+- uploads_adopt: adopt pre-existing corpus files into the upload manifest
+  (dry run by default)
 
 Transports (both owned by the MCP SDK):
 - stdio: MCP over stdin/stdout via the SDK's stdio transport
@@ -40,6 +42,7 @@ from .converter import Converter
 from .embedding import EmbeddingService
 from .search import MAX_SECTION_FILTER_LENGTH, Searcher
 from .uploads import (
+    adopt_uploads,
     delete_upload,
     list_upload_folders,
     manifest_status,
@@ -432,6 +435,43 @@ TOOLS = [
             "required": ["corpus"],
         },
     },
+    {
+        "name": "uploads_adopt",
+        "description": (
+            "Adopt pre-existing corpus files into the upload manifest so they "
+            "become server-managed: uploads-status stops reporting them as "
+            "orphans, and upload-over/delete work without upload.replace. "
+            "source='index' reuses the corpus's file_hashes.json (only files "
+            "the indexer read; drifted files are reported, not adopted); "
+            "source='all' hashes every allowed-extension file in the corpus "
+            "directory and lists unindexed files. Dry run by default - pass "
+            "apply=true to write the manifest. Existing entries are never "
+            "overwritten."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "corpus": {
+                    "type": "string",
+                    "description": "Single corpus name (not a list); must be in upload.allow.",
+                },
+                "source": {
+                    "type": "string",
+                    "enum": ["index", "all"],
+                    "description": (
+                        "'index' seeds from file_hashes.json and reuses its "
+                        "hashes; 'all' hashes every allowed file in the corpus dir."
+                    ),
+                },
+                "apply": {
+                    "type": "boolean",
+                    "description": "If true, write the adopted entries. Default: false (dry run).",
+                    "default": False,
+                },
+            },
+            "required": ["corpus", "source"],
+        },
+    },
 ]
 
 # Upper bound on a search's corpora list. Mirrors the maxItems in the search
@@ -751,6 +791,24 @@ class GuaipecaMCPServer:
                 corpus = arguments.get("corpus", "")
                 apply = arguments.get("apply", False)
                 result = prune_orphans(self.config, corpus, apply=apply)
+                if result.get("error"):
+                    return self._error_result(result["error"])
+                return self._result_to_mcp(result)
+
+            elif tool_name == "uploads_adopt":
+                corpus = arguments.get("corpus", "")
+                source = arguments.get("source", "")
+                apply = arguments.get("apply", False)
+                # The SDK does not validate against inputSchema, so a client
+                # sending apply="false" must be rejected here: the string is
+                # truthy and would write a manifest the caller asked only to
+                # preview. adopt_uploads enforces the same rule for callers
+                # that bypass this adapter.
+                if not isinstance(apply, bool):
+                    return self._error_result(
+                        f"apply must be a boolean, got {type(apply).__name__}"
+                    )
+                result = adopt_uploads(self.config, corpus, source, apply=apply)
                 if result.get("error"):
                     return self._error_result(result["error"])
                 return self._result_to_mcp(result)

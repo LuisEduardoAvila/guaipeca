@@ -34,7 +34,7 @@ Indexer (index.py)                   Searcher (search.py)
        │
   ▼
 MCP Server (mcp_server.py)
-  ├─ 10 tools: search, get_chunk, get_document, list_documents, index, status, list_folders, upload, delete, get_toc
+  ├─ 13 tools: search, get_chunk, get_document, list_documents, index, status, list_folders, upload, delete, get_toc, uploads_status, uploads_prune, uploads_adopt
   ├─ stdio transport (mcp SDK stdio_server)
   ├─ Streamable HTTP transport (mcp SDK, served by uvicorn)
   ├─ Bearer token auth (optional on loopback, required otherwise)
@@ -238,7 +238,7 @@ Location: `mcp_server.py`
 
 ### Tools
 
-Ten tools are exposed:
+Thirteen tools are exposed:
 
 | Tool | Purpose |
 |------|---------|
@@ -252,6 +252,9 @@ Ten tools are exposed:
 | `upload` | Upload a base64-encoded file to a corpus |
 | `get_toc` | Get the table of contents for a corpus or a specific document |
 | `delete` | Delete a file from an upload-enabled corpus (triggers incremental reindex) |
+| `uploads_status` | Show the upload manifest's tracked, drifted, orphan and missing files |
+| `uploads_prune` | Remove stale manifest entries (dry run by default) |
+| `uploads_adopt` | Adopt pre-existing corpus files into the manifest (dry run by default) |
 
 ### Transports
 
