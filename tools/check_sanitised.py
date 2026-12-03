@@ -21,9 +21,10 @@ import subprocess
 import sys
 
 # Dotted quad with an optional /prefix; octets are validated 0-255. The
-# boundaries reject a longer dotted string such as 1.2.3.4.5.
+# boundaries reject a fifth numeric component (a longer dotted version),
+# while still matching a filename suffix after the address.
 _IPV4_RE = re.compile(
-    r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,3})?(?![\w.])"
+    r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,3})?(?!\w|\.\d)"
 )
 # The slash must not follow a word character or a dot, so a URL such as
 # https://example.com/home/x is not a path hit.
@@ -124,6 +125,10 @@ def scan_diff(diff_text: str) -> list[tuple[str, int, str]]:
                 target = raw[4:].removeprefix("b/").rstrip("\t")
                 if target != "/dev/null":
                     path, has_path = target, True
+                    # The old pipeline also saw the +++ path, so a private
+                    # value in a new filename must still be reported.
+                    for candidate in scan_line(target):
+                        findings.append((target, 0, candidate))
             elif raw.startswith("@@"):
                 m = _HUNK_RE.match(raw)
                 if m:

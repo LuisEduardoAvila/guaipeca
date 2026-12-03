@@ -176,6 +176,18 @@ def test_new_file_block_reports_under_its_path():
     assert cs.scan_diff(diff) == [("docs/new.md", 1, REAL_IP)]
 
 
+def test_private_value_in_a_new_path_reports():
+    diff = (
+        "diff --git a/docs/" + REAL_IP + ".md b/docs/" + REAL_IP + ".md\n"
+        "new file mode 100644\n"
+        "--- /dev/null\n"
+        "+++ b/docs/" + REAL_IP + ".md\n"
+        "@@ -0,0 +1 @@\n"
+        "+clean content\n"
+    )
+    assert cs.scan_diff(diff) == [("docs/" + REAL_IP + ".md", 0, REAL_IP)]
+
+
 def test_path_with_space_strips_the_git_tab():
     diff = (
         "diff --git a/docs/my notes.md b/docs/my notes.md\n"
