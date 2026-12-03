@@ -740,6 +740,63 @@ def _load_index_hashes(config: GuaipecaConfig, corpus_name: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _address_index_key(
+    corpus_path: Path, corpus_resolved: Path, key: str
+) -> tuple[Path | None, str | None, str | None]:
+    """Map one ``file_hashes.json`` key to the file the upload API addresses.
+
+    Returns ``(resolved, name, skip)``. On success ``skip`` is None; ``name``
+    is the flat corpus-root filename the API will open and ``resolved`` is its
+    target. Otherwise ``skip`` is ``non_absolute``, ``missing``, ``outside`` or
+    ``nested``.
+
+    When ``corpus.path`` is relative the indexer records keys relative to the
+    process CWD, but those keys begin with the configured corpus path. Strip
+    that prefix instead of resolving against today's CWD, which may differ.
+    """
+    key_path = Path(key)
+    if key_path.is_absolute():
+        try:
+            resolved = key_path.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None, None, "missing"
+        if not resolved.is_relative_to(corpus_resolved):
+            return None, None, "outside"
+        if resolved.parent != corpus_resolved:
+            return None, None, "nested"
+        name = key_path.name
+        try:
+            # A symlink in a subdirectory can resolve into the root, but the
+            # API addresses corpus/<name>; adopt only when they are the same.
+            addressed = (corpus_resolved / name).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None, None, "missing"
+        if addressed != resolved:
+            return None, None, "nested"
+        return resolved, name, None
+
+    if corpus_path.is_absolute():
+        # An absolute corpus.path should have produced absolute keys.
+        return None, None, "non_absolute"
+    try:
+        if corpus_path in (Path(""), Path(".")):
+            relative = key_path
+        else:
+            relative = key_path.relative_to(corpus_path)
+    except ValueError:
+        return None, None, "non_absolute"
+    if len(relative.parts) != 1:
+        return None, None, "nested"
+    name = relative.name
+    try:
+        resolved = (corpus_resolved / name).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None, None, "missing"
+    if not resolved.is_relative_to(corpus_resolved):
+        return None, None, "outside"
+    return resolved, name, None
+
+
 def adopt_uploads(
     config: GuaipecaConfig,
     corpus_name: str,
@@ -797,6 +854,8 @@ def adopt_uploads(
         corpus_resolved = corpus_path.resolve()
     except (OSError, RuntimeError, ValueError) as e:
         return {"error": f"Cannot resolve corpus path: {e}"}
+    if not corpus_path.is_dir():
+        return {"error": f"Corpus directory not found: {corpus_path}"}
 
     manifest = _read_manifest(corpus_path)
 
@@ -831,35 +890,25 @@ def adopt_uploads(
             if not isinstance(key, str) or not isinstance(recorded, str):
                 skipped_missing.append(str(key))
                 continue
-            key_path = Path(key)
-            if not key_path.is_absolute():
-                # Relative keys depend on the process CWD, so the same index
-                # means different files from different directories. Refuse to
-                # guess.
+            resolved, name, skip = _address_index_key(
+                corpus_path, corpus_resolved, key
+            )
+            if skip == "non_absolute":
                 skipped_non_absolute.append(key)
                 continue
-            try:
-                resolved = key_path.resolve()
-            except (OSError, RuntimeError, ValueError):
+            if skip == "missing":
                 skipped_missing.append(key)
                 continue
-            if not resolved.is_relative_to(corpus_resolved):
-                skipped_outside.append(key)
+            if skip == "outside":
+                # Do not echo absolute server paths (e.g. /etc/shadow) to an
+                # MCP caller; the basename is enough to act on.
+                skipped_outside.append(Path(key).name)
                 continue
-            if resolved.parent != corpus_resolved:
+            if skip == "nested":
                 skipped_nested.append(key)
                 continue
-            name = key_path.name
-            try:
-                # A symlink in a subdirectory can resolve into the root, but
-                # the API addresses files as corpus/<name>. Adopt the key only
-                # when that addressed path is the file the indexer read.
-                addressed = (corpus_resolved / name).resolve()
-            except (OSError, RuntimeError, ValueError):
-                skipped_missing.append(name)
-                continue
-            if addressed != resolved:
-                skipped_nested.append(key)
+            if resolved is None or name is None:
+                skipped_missing.append(key)
                 continue
             if name.startswith(".") or _is_reserved_name(name):
                 skipped_reserved.append(name)
@@ -869,7 +918,7 @@ def adopt_uploads(
                 # delete_upload validate that name's extension. Checking the
                 # resolved target instead would adopt a `note.csv` symlink to
                 # an allowed `.md` and then refuse to delete it.
-                if key_path.suffix.lower() not in config.upload.allowed_extensions:
+                if Path(name).suffix.lower() not in config.upload.allowed_extensions:
                     skipped_extension.append(name)
                     continue
                 if not resolved.is_file():
@@ -894,28 +943,13 @@ def adopt_uploads(
             for key in index_hashes:
                 if not isinstance(key, str):
                     continue
-                key_path = Path(key)
-                if not key_path.is_absolute():
-                    # Same ambiguity as the --from-index branch: a relative
-                    # key resolves against the CWD, so it cannot tell us that
-                    # this file is indexed. Report it instead of calling the
-                    # file unindexed on a guess.
+                _, name, skip = _address_index_key(
+                    corpus_path, corpus_resolved, key
+                )
+                if skip is None and name is not None:
+                    index_names.add(name)
+                elif skip == "non_absolute":
                     skipped_non_absolute.append(key)
-                    continue
-                try:
-                    resolved = key_path.resolve()
-                except (OSError, RuntimeError, ValueError):
-                    continue
-                if resolved.parent != corpus_resolved:
-                    continue
-                name = key_path.name
-                try:
-                    addressed = (corpus_resolved / name).resolve()
-                except (OSError, RuntimeError, ValueError):
-                    continue
-                if addressed != resolved:
-                    continue
-                index_names.add(name)
         for name, path in _iter_manageable_documents(
             corpus_path, config.upload.allowed_extensions
         ):
@@ -924,7 +958,7 @@ def adopt_uploads(
                     "sha256": _sha256_file(path),
                     "size_bytes": path.stat().st_size,
                 }
-            except (OSError, ValueError):
+            except (OSError, RuntimeError, ValueError):
                 skipped_missing.append(name)
                 continue
             if name not in index_names:
@@ -932,9 +966,10 @@ def adopt_uploads(
 
     if skipped_non_absolute:
         notes.append(
-            "Some index keys are relative because corpus.path is relative. "
-            "Make corpus.path absolute and re-run 'guaipeca index'; adoption "
-            "will not guess which directory a relative key was recorded from."
+            "Some index keys could not be matched to corpus.path. Relative "
+            "keys are matched against the configured corpus.path; if that "
+            "does not line up, make corpus.path absolute and re-run "
+            "'guaipeca index'."
         )
 
     # An existing entry wins: adoption must not rewrite a hash the server

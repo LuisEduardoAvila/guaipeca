@@ -26,9 +26,6 @@ tests/INTEGRATION_TEST_REPORT.md
 data/
 ~/.guaipeca/
 
-# Review harness scaffolding (local only; reports must not enter a PR)
-review-84/
-
 # IDE
 .vscode/
 .idea/

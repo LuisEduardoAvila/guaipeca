@@ -49,6 +49,27 @@ def _config(tmp_path, allowed_extensions=(".md", ".txt")) -> GuaipecaConfig:
     )
 
 
+def _relative_config(tmp_path) -> GuaipecaConfig:
+    """Config whose corpus.path is relative, as the repo's own fixtures use."""
+    corpus_dir = tmp_path / "corpus"
+    corpus_dir.mkdir(exist_ok=True)
+    return GuaipecaConfig(
+        corpora=[
+            CorpusConfig(
+                name="uploads",
+                path="corpus",
+                extensions=[".md", ".txt"],
+            )
+        ],
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        upload=UploadConfig(
+            allow=["uploads"],
+            allowed_extensions=[".md", ".txt"],
+            max_file_size=1024,
+        ),
+    )
+
+
 def _write_index(config: GuaipecaConfig, mapping: dict[str, str]) -> None:
     d = config.data_dir / "uploads"
     d.mkdir(parents=True, exist_ok=True)
@@ -220,7 +241,7 @@ def test_index_key_outside_corpus_is_reported_not_adopted(tmp_path):
     result = adopt_uploads(config, "uploads", "index", apply=True)
 
     assert result["adopted"] == []
-    assert result["skipped_outside"] == [str(outside)]
+    assert result["skipped_outside"] == [outside.name]
     assert _manifest(corpus) == {}
 
 
@@ -250,6 +271,57 @@ def test_relative_index_key_is_reported_not_adopted(tmp_path):
     assert result["adopted"] == []
     assert result["skipped_non_absolute"] == ["corpus/a.md"]
     assert _manifest(corpus) == {}
+
+
+def test_relative_corpus_path_index_key_is_adopted(tmp_path, monkeypatch):
+    """A relative corpus.path must not make every index key unmatchable."""
+    monkeypatch.chdir(tmp_path)
+    config = _relative_config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"corpus/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == ["a.md"]
+    assert result["skipped_non_absolute"] == []
+    assert _manifest(corpus)["a.md"]["sha256"] == _sha(b"hello")
+
+
+def test_relative_corpus_path_all_does_not_report_indexed_file(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    config = _relative_config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"corpus/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert result["unindexed"] == []
+    assert result["skipped_non_absolute"] == []
+
+
+def test_relative_key_under_another_path_is_reported(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = _relative_config(tmp_path)
+    (tmp_path / "corpus" / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"elsewhere/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert result["would_adopt"] == []
+    assert result["skipped_non_absolute"] == ["elsewhere/a.md"]
+
+
+def test_missing_corpus_directory_is_an_error(tmp_path):
+    config = _config(tmp_path)
+    (tmp_path / "corpus").rmdir()
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert "Corpus directory not found" in result["error"]
 
 
 def test_missing_index_file_errors(tmp_path):
