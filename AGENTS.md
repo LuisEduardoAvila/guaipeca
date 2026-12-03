@@ -36,18 +36,22 @@ python3 tools/check_sanitised.py
 ```
 
 It reads added lines only from `git diff --cached`, so a sanitising commit
-does not fail on the lines it removes. Each match is checked against the
-allowlist individually, so a real value on the same line as a placeholder is
+does not fail on the lines it removes. **Stage the change first:**
+`git commit -a` or `git commit <path>` can publish content the gate never
+saw. Each match is checked against the allowlist
+individually, so a real value on the same line as a placeholder is
 still reported, and it skips the wildcard, broadcast and default-route forms
 (`0.0.0.0`, `255.255.255.255`, `0.0.0.0/0`), the class ranges listed under
-"Keep", loopback, and the placeholders. It prints one `path:line: match` per
+"Keep", loopback (`127.0.0.0/8`), and the placeholders. Changed filenames are
+scanned too and reported at line 0. It prints one `path:line: match` per
 finding and exits 0 when clean, 1 when it found something, and 2 when git
 cannot read the index. Bare hostnames and
 IPv6 literals are NOT detected and need manual review — the rule above still
 forbids them. A version that looks like a dotted quad is flagged and may carry
-`sanitize-ignore` on its line. The gate is advisory: no pre-commit hook runs
-it and CI does not run it. If it reports a match, fix the document rather than
-the check.
+a trailing `# sanitize-ignore` comment on its line (`// sanitize-ignore` and
+`<!-- sanitize-ignore ... -->` work too); the bare word is not an escape. The
+gate is advisory: no pre-commit hook runs it and CI
+does not run it. If it reports a match, fix the document rather than the check.
 
 ## Scope
 

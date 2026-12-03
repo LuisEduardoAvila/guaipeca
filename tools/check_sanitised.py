@@ -7,6 +7,12 @@ reports any value that looks private: a real IPv4 address, a personal
 name. Each candidate is checked against the allowlist individually, so a
 real value on the same line as a placeholder is still reported.
 
+Changed filenames are scanned too (via ``--name-only -z``); a private
+value in a new or renamed filename is reported at line 0. The diff is
+read with a fixed shape (``diff.noprefix=false``,
+``diff.mnemonicPrefix=false``, ``--no-textconv``), so a repository-local
+``diff.*`` setting cannot rename the paths the gate sees.
+
 The gate is ADVISORY: no pre-commit hook runs it and CI does not run it.
 Run it before committing; fix the document rather than the check.
 
@@ -21,18 +27,24 @@ import subprocess
 import sys
 
 # Dotted quad with an optional /prefix; octets are validated 0-255. The
-# boundaries reject a fifth numeric component (a longer dotted version),
-# while still matching a filename suffix after the address.
+# boundaries reject a preceding digit or ``digit.`` (a longer dotted
+# version), so ``1.2.3.4.5`` does not match its four-part prefix, while a
+# quad preceded by ``x`` or ``...`` still does.
 _IPV4_RE = re.compile(
-    r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,3})?(?!\w|\.\d)"
+    r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,3})?(?!\w|\.\d)"
 )
 # The slash must not follow a word character or a dot, so a URL such as
 # https://example.com/home/x is not a path hit.
 _HOME_RE = re.compile(r"(?<![\w.])(/(?:home|Users)/[A-Za-z0-9._-]+)")
-# Any dotted name under the Tailscale domain.
-_TSNET_RE = re.compile(r"\b([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.ts\.net)\b")
+# Any dotted name under the Tailscale domain, case-insensitive.
+_TSNET_RE = re.compile(
+    r"\b([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.ts\.net)\b", re.IGNORECASE
+)
 # New-file start line of a hunk header: @@ -a[,b] +c[,d] @@
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# The escape is a trailing comment, not a bare word: ``# sanitize-ignore``,
+# ``// sanitize-ignore`` or ``<!-- sanitize-ignore ... -->``.
+_IGNORE_RE = re.compile(r"(?:#|//|<!--)\s*sanitize-ignore\b[^\n]*$")
 
 # Exact literal strings that are not private. Compared per match, never
 # per line: no network membership, so 0.0.0.0/0 does not allow every
@@ -47,9 +59,6 @@ _ALLOWED_IPS = {
     "172.16.0.0/12",
     "192.168.0.0/16",
     "100.64.0.0/10",
-    "192.168.x",
-    "192.168.x.y",
-    "100.x.y.z",
 }
 # Allowed <name> for /home/<name> and /Users/<name>.
 _ALLOWED_HOME_NAMES = {
@@ -62,7 +71,7 @@ _ALLOWED_HOME_NAMES = {
     "username",
     "name",
 }
-# Tailscale template forms, verbatim.
+# Tailscale template forms, verbatim (compared lower-cased).
 _ALLOWED_TSNET = {
     "host.tailnet-name.ts.net",
     "tailnet-name.ts.net",
@@ -75,28 +84,62 @@ def _valid_ipv4(ip: str) -> bool:
     return all(0 <= int(octet) <= 255 for octet in ip.split("."))
 
 
+def _allowed_ip(candidate: str, ip: str) -> bool:
+    """Whether a matched dotted quad is an allowed literal.
+
+    An exact allowlist literal is allowed, a ``/32`` of an allowed
+    literal names the same single host, and all of loopback (127/8) is
+    local. Nothing else — no network membership.
+    """
+    if candidate in _ALLOWED_IPS:
+        return True
+    if ip.startswith("127."):
+        return True
+    base, _, prefix = candidate.partition("/")
+    return prefix == "32" and base in _ALLOWED_IPS
+
+
 def scan_line(line: str) -> list[str]:
     """Return the private values in one line of text, in line order.
 
-    A line containing ``sanitize-ignore`` is skipped: the escape for a
+    A line ending in a trailing comment that carries the escape
+    (``# sanitize-ignore``, ``// sanitize-ignore`` or
+    ``<!-- sanitize-ignore ... -->``) is skipped: the escape for a
     deliberate version number or an intentional example, never for a real
-    value.
+    value. The bare word anywhere else in the line is not an escape.
     """
-    if "sanitize-ignore" in line:
+    if _IGNORE_RE.search(line):
         return []
     hits: list[tuple[int, str]] = []
     for m in _IPV4_RE.finditer(line):
-        candidate = m.group(1) + (m.group(2) or "")
-        if _valid_ipv4(m.group(1)) and candidate not in _ALLOWED_IPS:
+        ip = m.group(1)
+        candidate = ip + (m.group(2) or "")
+        if _valid_ipv4(ip) and not _allowed_ip(candidate, ip):
             hits.append((m.start(), candidate))
     for m in _HOME_RE.finditer(line):
         name = m.group(1).rsplit("/", 1)[-1]
         if name not in _ALLOWED_HOME_NAMES:
             hits.append((m.start(), m.group(1)))
     for m in _TSNET_RE.finditer(line):
-        if m.group(1) not in _ALLOWED_TSNET:
+        if m.group(1).lower() not in _ALLOWED_TSNET:
             hits.append((m.start(), m.group(1)))
     return [candidate for _, candidate in sorted(hits)]
+
+
+def scan_paths(names: str) -> list[tuple[str, int, str]]:
+    """Scan NUL-separated changed filenames; report at line 0.
+
+    ``names`` is the output of ``git diff --cached --name-only -z``;
+    every name that carries a private value is reported as
+    ``(path, 0, match)``.
+    """
+    findings: list[tuple[str, int, str]] = []
+    for path in names.split("\0"):
+        if not path:
+            continue
+        for candidate in scan_line(path):
+            findings.append((path, 0, candidate))
+    return findings
 
 
 def scan_diff(diff_text: str) -> list[tuple[str, int, str]]:
@@ -105,18 +148,24 @@ def scan_diff(diff_text: str) -> list[tuple[str, int, str]]:
     The path comes from the block's ``+++ b/<path>`` line (the ``b/``
     prefix and the trailing tab git adds for paths with spaces are
     stripped; ``/dev/null`` means the file is deleted and carries no
-    path). After a block's first ``@@`` header, every line is content:
-    ``+`` lines are added text (exactly one leading ``+`` stripped), so a
-    content line that renders as ``+++ ...`` inside a hunk is still
-    scanned, and each new ``@@`` header restarts the line count from its
-    ``+c,d`` side.
+    path) and is used only for content attribution. Filenames are
+    scanned separately by :func:`scan_paths`. After a block's first
+    ``@@`` header, every line is content: ``+`` lines are added text
+    (exactly one leading ``+`` stripped), so a content line that renders
+    as ``+++ ...`` inside a hunk is still scanned, and each new ``@@``
+    header restarts the line count from its ``+c,d`` side.
+
+    The text is split on ``\\n`` only: ``splitlines()`` would also break
+    at CR, VT, FF, NEL and the Unicode line separators, silently dropping
+    any added line that ends in one of them.
     """
     findings: list[tuple[str, int, str]] = []
     path = ""
     has_path = False
     in_hunk = False
     new_line = 0
-    for raw in diff_text.splitlines():
+    for raw in diff_text.split("\n"):
+        raw = raw.removesuffix("\r")
         if raw.startswith("diff --git"):
             path, has_path, in_hunk, new_line = "", False, False, 0
             continue
@@ -125,10 +174,6 @@ def scan_diff(diff_text: str) -> list[tuple[str, int, str]]:
                 target = raw[4:].removeprefix("b/").rstrip("\t")
                 if target != "/dev/null":
                     path, has_path = target, True
-                    # The old pipeline also saw the +++ path, so a private
-                    # value in a new filename must still be reported.
-                    for candidate in scan_line(target):
-                        findings.append((target, 0, candidate))
             elif raw.startswith("@@"):
                 m = _HUNK_RE.match(raw)
                 if m:
@@ -155,11 +200,16 @@ def main() -> int:
         "git",
         "-c",
         "core.quotePath=false",
+        "-c",
+        "diff.noprefix=false",
+        "-c",
+        "diff.mnemonicPrefix=false",
         "diff",
         "--cached",
         "-U0",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
     ]
     try:
         proc = subprocess.run(
@@ -172,7 +222,28 @@ def main() -> int:
         detail = proc.stderr.strip() or proc.stdout.strip()
         print(f"check_sanitised: git could not read the index: {detail}", file=sys.stderr)
         return 2
-    findings = scan_diff(proc.stdout)
+    names_cmd = [
+        "git",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--diff-filter=ACMRT",
+    ]
+    try:
+        names_proc = subprocess.run(
+            names_cmd, check=False, capture_output=True, text=True, errors="replace"
+        )
+    except OSError as exc:
+        print(f"check_sanitised: cannot run git: {exc}", file=sys.stderr)
+        return 2
+    if names_proc.returncode != 0:
+        detail = names_proc.stderr.strip() or names_proc.stdout.strip()
+        print(f"check_sanitised: git could not read the index: {detail}", file=sys.stderr)
+        return 2
+    findings = scan_paths(names_proc.stdout) + scan_diff(proc.stdout)
     for path, line_no, candidate in findings:
         print(f"{path}:{line_no}: {candidate}")
     return 1 if findings else 0

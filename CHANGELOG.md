@@ -48,10 +48,14 @@ Notable changes to Guaipeca. Format loosely follows
   `path:line: match` per finding and exits 0 clean, 1 on findings. The
   wildcard, broadcast and default-route forms (`0.0.0.0`, `255.255.255.255`,
   `0.0.0.0/0`), the class ranges, loopback and the documented placeholders are
-  allowed, and a line may carry `sanitize-ignore` for a deliberate
-  version-like dotted quad. Bare hostnames and IPv6 literals are not detected
-  and need manual review. Advisory: no pre-commit hook runs it and CI does not
-  run it.
+  allowed, and a line may carry a trailing `# sanitize-ignore` comment for a
+  deliberate version-like dotted quad. Changed filenames are scanned as well
+  and reported at line 0, so a private value in a new or renamed filename is
+  caught. Stage the change first: `git commit -a` or `git commit <path>` can
+  publish content the gate never saw. It exits 0 clean, 1 on findings and 2
+  when git cannot read the index. Bare hostnames and IPv6 literals are not
+  detected and need manual review. Advisory: no pre-commit hook runs it and
+  CI does not run it.
 
 ### Changed
 

@@ -1,7 +1,8 @@
 """Tests for the sanitisation gate (tools/check_sanitised.py, issue #126).
 
-Real-looking values are built at runtime (e.g. ".".join([...]) and
-"/home/" + name) so this test file does not trip the gate when staged.
+The fixtures below are synthetic — TEST-NET addresses, a generic
+placeholder name, an invented tailnet — and each carries a trailing
+``# sanitize-ignore`` so this file itself passes the gate when staged.
 Allowed literals are written as-is; they are what the allowlist is for.
 """
 
@@ -19,11 +20,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import check_sanitised as cs
 
-# Real-looking values, assembled at runtime so this file stays gate-clean.
-REAL_IP = ".".join(["192", "168", "42", "7"])  # noqa: FLY002
-VERSION_QUAD = ".".join(["1", "2", "3", "4"])  # noqa: FLY002
-REAL_HOME = "/home/" + ("lu" + "is")
-REAL_TSNET = ("gan" + "dalf") + "." + ("my" + "-net") + ".ts.net"
+# Synthetic fixtures, each exempt from the gate by its own trailing
+# comment (the escape the gate itself documents).
+REAL_IP = "192.0.2.7"  # sanitize-ignore: TEST-NET-1 fixture
+OTHER_IP = "198.51.100.9"  # sanitize-ignore: TEST-NET-2 fixture
+REAL_HOME = "/home/alice"  # sanitize-ignore: generic placeholder fixture
+REAL_TSNET = "nas-01.example-net.ts.net"  # sanitize-ignore: synthetic fixture
+VERSION_QUAD = "1.2.3" + ".4"
 
 
 def _findings(line: str) -> list[str]:
@@ -37,11 +40,6 @@ def _findings(line: str) -> list[str]:
 def test_allowlisted_ips_and_placeholders_are_clean():
     line = "0.0.0.0 0.0.0.0/0 255.255.255.255 127.0.0.0/8 10.0.0.0/8 192.168.x 100.x.y.z"
     assert _findings(line) == []
-
-
-def test_allowlisted_home_and_users_names_are_clean():
-    assert _findings("bind to 127.0.0.1, store in /home/example/x") == []
-    assert _findings("copy to /Users/Shared/x") == []
 
 
 def test_allowlisted_tailnet_forms_are_clean():
@@ -64,9 +62,8 @@ def test_real_ip_beside_allowed_values_still_reports():
 
 
 def test_two_real_ips_on_one_line_report_each():
-    other = ".".join(["100", "64", "11", "9"])  # noqa: FLY002
-    line = "from " + REAL_IP + " to " + other
-    assert _findings(line) == [REAL_IP, other]
+    line = "from " + REAL_IP + " to " + OTHER_IP
+    assert _findings(line) == [REAL_IP, OTHER_IP]
 
 
 # --------------------------------------------------------------------------
@@ -110,16 +107,25 @@ def test_real_tailnet_name_reports():
     assert _findings("reach " + REAL_TSNET) == [REAL_TSNET]
 
 
+def test_tailnet_match_is_case_insensitive():
+    assert _findings("reach " + REAL_TSNET.upper()) == [REAL_TSNET.upper()]
+
+
 def test_longer_dotted_string_is_not_a_quad():
     # A five-part dotted version is not an IPv4 address; the boundary check
     # must not report its four-part prefix.
     assert _findings("build " + VERSION_QUAD + ".5") == []
 
 
+def test_quad_preceded_by_word_or_dots_reports():
+    assert _findings("x" + REAL_IP) == [REAL_IP]
+    assert _findings("..." + REAL_IP) == [REAL_IP]
+
+
 def test_bare_hostname_line_is_not_detected():
     # Documented limitation: only *.ts.net names are candidates, so a bare
     # hostname passes the gate and needs manual review.
-    assert _findings("connect to gandalf over the tailnet") == []
+    assert _findings("connect to machine over the tailnet") == []
 
 
 # --------------------------------------------------------------------------
@@ -130,14 +136,34 @@ def test_version_like_quad_reports():
     assert _findings("version " + VERSION_QUAD + " of the tool") == [VERSION_QUAD]
 
 
-def test_sanitize_ignore_skips_the_line():
+def test_sanitize_ignore_comment_skips_the_line():
     plain = "version " + VERSION_QUAD + " of the tool"
     assert _findings(plain) == [VERSION_QUAD]
     assert _findings(plain + "  # sanitize-ignore") == []
 
 
+def test_bare_inline_sanitize_ignore_is_not_an_escape():
+    # The escape is a trailing comment; the bare word anywhere else does
+    # not suppress the finding.
+    line = "server " + REAL_IP + " sanitize-ignore"
+    assert _findings(line) == [REAL_IP]
+    assert _findings(line + "  # sanitize-ignore") == []
+
+
 # --------------------------------------------------------------------------
-# 6. diff parser: headers, line numbers, paths
+# 6. loopback and /32 of an allowed literal
+# --------------------------------------------------------------------------
+
+def test_loopback_and_host_forms_of_allowed_literals_are_clean():
+    assert _findings("local 127.0.0.2 and 127.0.0.1/32 and 255.255.255.255/32") == []
+
+
+def test_host_of_a_real_ip_is_not_allowed():
+    assert _findings("host " + REAL_IP + "/32") == [REAL_IP + "/32"]
+
+
+# --------------------------------------------------------------------------
+# 7. diff parser: headers, line numbers, paths
 # --------------------------------------------------------------------------
 
 def test_fake_header_inside_hunk_is_content():
@@ -151,7 +177,7 @@ def test_fake_header_inside_hunk_is_content():
         # An added line whose text starts with "++ " renders as "+++ ..."
         # here, the exact shape a prefix-only parser mistakes for a header.
         "+++ b/fake-header " + REAL_IP + "\n"
-        "@@ -2 +2 @@\n"
+        "@@ -2 +3 @@\n"
         "-old two\n"
         "+line two has " + REAL_IP + "\n"
     )
@@ -159,8 +185,22 @@ def test_fake_header_inside_hunk_is_content():
     assert findings == [
         ("docs/x.md", 1, REAL_IP),
         ("docs/x.md", 2, REAL_IP),
-        ("docs/x.md", 2, REAL_IP),
+        ("docs/x.md", 3, REAL_IP),
     ]
+
+
+def test_added_line_ending_in_an_exotic_line_ending_is_scanned():
+    # splitlines() breaks at these characters, dropping the tail fragment
+    # from both the scan and the line count; the parser splits on "\n" only.
+    for sep in ["\u2028", "\x0c", "\x85", "\r"]:
+        diff = (
+            "diff --git a/docs/x.md b/docs/x.md\n"
+            "--- a/docs/x.md\n"
+            "+++ b/docs/x.md\n"
+            "@@ -1 +1 @@\n"
+            "+note" + sep + "server " + REAL_IP + "\n"
+        )
+        assert cs.scan_diff(diff) == [("docs/x.md", 1, REAL_IP)], repr(sep)
 
 
 def test_new_file_block_reports_under_its_path():
@@ -176,16 +216,9 @@ def test_new_file_block_reports_under_its_path():
     assert cs.scan_diff(diff) == [("docs/new.md", 1, REAL_IP)]
 
 
-def test_private_value_in_a_new_path_reports():
-    diff = (
-        "diff --git a/docs/" + REAL_IP + ".md b/docs/" + REAL_IP + ".md\n"
-        "new file mode 100644\n"
-        "--- /dev/null\n"
-        "+++ b/docs/" + REAL_IP + ".md\n"
-        "@@ -0,0 +1 @@\n"
-        "+clean content\n"
-    )
-    assert cs.scan_diff(diff) == [("docs/" + REAL_IP + ".md", 0, REAL_IP)]
+def test_scan_paths_reports_changed_filenames_at_line_zero():
+    names = "docs/ok.md\0" + "docs/" + REAL_IP + ".md\0"
+    assert cs.scan_paths(names) == [("docs/" + REAL_IP + ".md", 0, REAL_IP)]
 
 
 def test_path_with_space_strips_the_git_tab():
@@ -226,13 +259,23 @@ def test_clean_diff_reports_nothing():
 
 
 # --------------------------------------------------------------------------
-# 7. CLI end-to-end in a temporary repository
+# 8. CLI end-to-end in a temporary repository
 # --------------------------------------------------------------------------
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args],
         cwd=repo,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _run_gate(cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "check_sanitised.py")],
+        cwd=cwd,
         check=False,
         capture_output=True,
         text=True,
@@ -251,13 +294,7 @@ def test_cli_reports_staged_real_value(repo: Path):
     (repo / "docs").mkdir()
     (repo / "docs" / "x.md").write_text("server is " + REAL_IP + "\n")
     _git(repo, "add", "docs/x.md")
-    proc = subprocess.run(
-        [sys.executable, str(ROOT / "tools" / "check_sanitised.py")],
-        cwd=repo,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    proc = _run_gate(repo)
     assert proc.returncode == 1
     assert proc.stdout == "docs/x.md:1: " + REAL_IP + "\n"
 
@@ -266,13 +303,7 @@ def test_cli_clean_repo_exits_zero(repo: Path):
     (repo / "docs").mkdir()
     (repo / "docs" / "x.md").write_text("server is 127.0.0.1\n")
     _git(repo, "add", "docs/x.md")
-    proc = subprocess.run(
-        [sys.executable, str(ROOT / "tools" / "check_sanitised.py")],
-        cwd=repo,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    proc = _run_gate(repo)
     assert proc.returncode == 0
     assert proc.stdout == ""
 
@@ -283,12 +314,34 @@ def test_cli_ignores_unstaged_values(repo: Path):
     clean.write_text("clean first\n")
     _git(repo, "add", "docs/x.md")
     clean.write_text("clean first\nnow " + REAL_IP + "\n")
-    proc = subprocess.run(
-        [sys.executable, str(ROOT / "tools" / "check_sanitised.py")],
-        cwd=repo,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    proc = _run_gate(repo)
     assert proc.returncode == 0
     assert proc.stdout == ""
+
+
+def test_cli_reports_a_renamed_path_with_a_private_name(repo: Path):
+    (repo / "docs").mkdir()
+    (repo / "docs" / "plain.md").write_text("nothing private here\n")
+    _git(repo, "add", "docs/plain.md")
+    _git(repo, "mv", "docs/plain.md", "docs/" + REAL_IP + ".md")
+    proc = _run_gate(repo)
+    assert proc.returncode == 1
+    assert proc.stdout == "docs/" + REAL_IP + ".md:0: " + REAL_IP + "\n"
+
+
+def test_cli_diff_shape_is_pinned_against_repo_config(repo: Path):
+    _git(repo, "config", "diff.noprefix", "true")
+    _git(repo, "config", "diff.mnemonicPrefix", "true")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "x.md").write_text("server is " + REAL_IP + "\n")
+    _git(repo, "add", "docs/x.md")
+    proc = _run_gate(repo)
+    assert proc.returncode == 1
+    assert proc.stdout == "docs/x.md:1: " + REAL_IP + "\n"
+
+
+def test_cli_outside_a_repository_exits_two(tmp_path: Path):
+    (tmp_path / "loose.md").write_text("nothing to stage\n")
+    proc = _run_gate(tmp_path)
+    assert proc.returncode == 2
+    assert "check_sanitised" in proc.stderr
