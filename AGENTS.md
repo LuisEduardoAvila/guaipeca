@@ -41,7 +41,8 @@ allowlist individually, so a real value on the same line as a placeholder is
 still reported, and it skips the wildcard, broadcast and default-route forms
 (`0.0.0.0`, `255.255.255.255`, `0.0.0.0/0`), the class ranges listed under
 "Keep", loopback, and the placeholders. It prints one `path:line: match` per
-finding and exits 0 when clean, 1 when it found something. Bare hostnames and
+finding and exits 0 when clean, 1 when it found something, and 2 when git
+cannot read the index. Bare hostnames and
 IPv6 literals are NOT detected and need manual review — the rule above still
 forbids them. A version that looks like a dotted quad is flagged and may carry
 `sanitize-ignore` on its line. The gate is advisory: no pre-commit hook runs

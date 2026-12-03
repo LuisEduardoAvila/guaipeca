@@ -101,6 +101,21 @@ def test_url_containing_home_segment_is_not_a_path_hit():
     assert _findings("fetch https://example.com/home/x/page") == []
 
 
+def test_real_users_path_reports():
+    real_users = "/Users/" + ("bo" + "b")
+    assert _findings("read " + real_users + "/x") == [real_users]
+
+
+def test_real_tailnet_name_reports():
+    assert _findings("reach " + REAL_TSNET) == [REAL_TSNET]
+
+
+def test_longer_dotted_string_is_not_a_quad():
+    # A five-part dotted version is not an IPv4 address; the boundary check
+    # must not report its four-part prefix.
+    assert _findings("build " + VERSION_QUAD + ".5") == []
+
+
 def test_bare_hostname_line_is_not_detected():
     # Documented limitation: only *.ts.net names are candidates, so a bare
     # hostname passes the gate and needs manual review.
@@ -133,7 +148,9 @@ def test_fake_header_inside_hunk_is_content():
         "@@ -1 +1,2 @@\n"
         "-old one\n"
         "+line one has " + REAL_IP + "\n"
-        "++ b/fake-header " + REAL_IP + "\n"
+        # An added line whose text starts with "++ " renders as "+++ ..."
+        # here, the exact shape a prefix-only parser mistakes for a header.
+        "+++ b/fake-header " + REAL_IP + "\n"
         "@@ -2 +2 @@\n"
         "-old two\n"
         "+line two has " + REAL_IP + "\n"

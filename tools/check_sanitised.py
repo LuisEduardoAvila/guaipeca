@@ -20,8 +20,11 @@ import re
 import subprocess
 import sys
 
-# Dotted quad with an optional /prefix; octets are validated 0-255.
-_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,3})?\b")
+# Dotted quad with an optional /prefix; octets are validated 0-255. The
+# boundaries reject a longer dotted string such as 1.2.3.4.5.
+_IPV4_RE = re.compile(
+    r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(/\d{1,3})?(?![\w.])"
+)
 # The slash must not follow a word character or a dot, so a URL such as
 # https://example.com/home/x is not a path hit.
 _HOME_RE = re.compile(r"(?<![\w.])(/(?:home|Users)/[A-Za-z0-9._-]+)")
@@ -154,7 +157,9 @@ def main() -> int:
         "--no-ext-diff",
     ]
     try:
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        proc = subprocess.run(
+            cmd, check=False, capture_output=True, text=True, errors="replace"
+        )
     except OSError as exc:
         print(f"check_sanitised: cannot run git: {exc}", file=sys.stderr)
         return 2
