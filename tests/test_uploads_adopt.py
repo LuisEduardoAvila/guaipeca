@@ -1,0 +1,293 @@
+"""Acceptance tests for issue #84: adopt pre-existing corpus files.
+
+The upload manifest only tracks files the server wrote, so on an existing
+deployment every pre-existing file is foreign: ``uploads-status`` calls it an
+orphan, and neither upload-over nor delete will touch it. ``uploads-adopt``
+seeds the manifest from the index (``file_hashes.json``) or from a hash of the
+corpus directory, dry-run by default.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+
+from guaipeca.config import (
+    CorpusConfig,
+    GuaipecaConfig,
+    IndexingConfig,
+    UploadConfig,
+)
+from guaipeca.uploads import (
+    adopt_uploads,
+    delete_upload,
+    manifest_status,
+    save_upload,
+)
+
+MANIFEST = "uploaded.json"
+
+
+def _config(tmp_path, allowed_extensions=(".md", ".txt")) -> GuaipecaConfig:
+    corpus_dir = tmp_path / "corpus"
+    corpus_dir.mkdir(exist_ok=True)
+    return GuaipecaConfig(
+        corpora=[
+            CorpusConfig(
+                name="uploads",
+                path=str(corpus_dir),
+                extensions=list(allowed_extensions),
+            )
+        ],
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        upload=UploadConfig(
+            allow=["uploads"],
+            allowed_extensions=list(allowed_extensions),
+            max_file_size=1024,
+        ),
+    )
+
+
+def _write_index(config: GuaipecaConfig, mapping: dict[str, str]) -> None:
+    d = config.data_dir / "uploads"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "file_hashes.json").write_text(json.dumps(mapping), encoding="utf-8")
+
+
+def _sha(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _manifest(corpus_dir) -> dict:
+    path = corpus_dir / MANIFEST
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_from_index_dry_run_reports_without_writing(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert result["dry_run"] is True
+    assert result["would_adopt"] == ["a.md"]
+    assert result["adopted"] == []
+    assert _manifest(corpus) == {}
+    assert manifest_status(config, "uploads")["orphan_files"] == ["a.md"]
+
+
+def test_from_index_apply_adopts_and_status_reports_zero_orphans(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == ["a.md"]
+    assert result["dry_run"] is False
+    entry = _manifest(corpus)["a.md"]
+    assert entry["sha256"] == _sha(b"hello")
+    assert entry["size_bytes"] == 5
+    assert manifest_status(config, "uploads")["orphan_files"] == []
+
+
+def test_adopted_file_can_be_deleted_without_replace(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+
+    refused = delete_upload(config, "uploads", "a.md", do_index=False)
+    assert "error" in refused
+
+    adopt_uploads(config, "uploads", "index", apply=True)
+    deleted = delete_upload(config, "uploads", "a.md", do_index=False)
+
+    assert deleted.get("deleted") is True
+    assert not (corpus / "a.md").exists()
+    assert "a.md" not in _manifest(corpus)
+
+
+def test_adopted_file_can_be_uploaded_over_without_replace(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+
+    refused = save_upload(config, "uploads", "a.md", b"new", do_index=False)
+    assert "error" in refused
+
+    adopt_uploads(config, "uploads", "index", apply=True)
+    saved = save_upload(config, "uploads", "a.md", b"new", do_index=False)
+
+    assert saved.get("saved") is True
+    assert _manifest(corpus)["a.md"]["sha256"] == _sha(b"new")
+
+
+def test_all_adopts_an_unindexed_file_and_reports_it(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "indexed.md").write_text("indexed", encoding="utf-8")
+    (corpus / "added-later.md").write_text("later", encoding="utf-8")
+    _write_index(config, {str(corpus / "indexed.md"): _sha(b"indexed")})
+
+    result = adopt_uploads(config, "uploads", "all", apply=True)
+
+    assert result["adopted"] == ["added-later.md", "indexed.md"]
+    assert result["unindexed"] == ["added-later.md"]
+    assert _manifest(corpus)["added-later.md"]["sha256"] == _sha(b"later")
+
+
+def test_drifted_file_is_reported_not_adopted(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("changed on disk", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"old content")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == []
+    assert [d["filename"] for d in result["skipped_drifted"]] == ["a.md"]
+    assert "a.md" not in _manifest(corpus)
+
+
+def test_existing_manifest_entry_is_not_overwritten(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    (corpus / MANIFEST).write_text(
+        json.dumps({"a.md": {"sha256": "0" * 64, "size_bytes": 5}}),
+        encoding="utf-8",
+    )
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == []
+    assert result["skipped_existing"] == ["a.md"]
+    assert _manifest(corpus)["a.md"]["sha256"] == "0" * 64
+
+
+def test_from_index_skips_dotfiles_reserved_and_disallowed(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    files = {
+        "keep.md": b"keep",
+        ".hidden.md": b"hidden",
+        ".guaipeca-note.md": b"reserved",
+        "note.csv": b"csv",
+    }
+    for name, content in files.items():
+        (corpus / name).write_bytes(content)
+    _write_index(config, {str(corpus / name): _sha(c) for name, c in files.items()})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == ["keep.md"]
+    assert set(result["skipped_reserved"]) == {".hidden.md", ".guaipeca-note.md"}
+    assert result["skipped_extension"] == ["note.csv"]
+
+
+def test_all_skips_dotfiles_reserved_and_disallowed(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    for name, content in {
+        "keep.md": b"keep",
+        ".hidden.md": b"hidden",
+        ".guaipeca-note.md": b"reserved",
+        "note.csv": b"csv",
+    }.items():
+        (corpus / name).write_bytes(content)
+
+    result = adopt_uploads(config, "uploads", "all", apply=True)
+
+    assert result["adopted"] == ["keep.md"]
+
+
+def test_index_key_outside_corpus_is_reported_not_adopted(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside", encoding="utf-8")
+    _write_index(config, {str(outside): _sha(b"outside")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == []
+    assert result["skipped_outside"] == [str(outside)]
+    assert _manifest(corpus) == {}
+
+
+def test_index_key_in_subdirectory_is_reported_not_adopted(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "sub").mkdir()
+    nested = corpus / "sub" / "nested.md"
+    nested.write_text("nested", encoding="utf-8")
+    _write_index(config, {str(nested): _sha(b"nested")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == []
+    assert result["skipped_nested"] == [str(nested)]
+    assert _manifest(corpus) == {}
+
+
+def test_relative_index_key_is_reported_not_adopted(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"corpus/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == []
+    assert result["skipped_non_absolute"] == ["corpus/a.md"]
+    assert _manifest(corpus) == {}
+
+
+def test_missing_index_file_errors(tmp_path):
+    config = _config(tmp_path)
+    (tmp_path / "corpus" / "a.md").write_text("hello", encoding="utf-8")
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert "No index hashes" in result["error"]
+
+
+def test_invalid_source_errors(tmp_path):
+    config = _config(tmp_path)
+
+    result = adopt_uploads(config, "uploads", "bogus", apply=False)
+
+    assert "Invalid source" in result["error"]
+
+
+def test_corpus_must_be_in_upload_allow(tmp_path):
+    config = _config(tmp_path)
+
+    result = adopt_uploads(config, "other", "all", apply=False)
+
+    assert "does not accept uploads" in result["error"]
+
+
+def test_escaping_symlink_is_not_an_orphan_and_not_adopted(tmp_path):
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside", encoding="utf-8")
+    os.symlink(outside, corpus / "link.md")
+
+    # status and adoption must agree: a file the API cannot address is not an
+    # orphan waiting to be adopted.
+    assert manifest_status(config, "uploads")["orphan_files"] == []
+    result = adopt_uploads(config, "uploads", "all", apply=True)
+
+    assert result["adopted"] == []
+    assert _manifest(corpus) == {}

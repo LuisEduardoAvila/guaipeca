@@ -14,6 +14,8 @@ Commands:
   guaipeca delete --corpus C <filename>  Delete a file and re-index
   guaipeca uploads-status --corpus C [--json]  Show upload manifest status
   guaipeca uploads-prune --corpus C [--apply] [--json]  Prune stale manifest entries
+  guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply] [--json]
+                                       Adopt pre-existing files into the manifest
   guaipeca --check-model              Check/download embedding model
 
 The MCP server exposes the same read/write capabilities as tools; the CLI
@@ -105,6 +107,7 @@ MCP_TOOL_TO_CLI = {
     "delete": "delete",
     "uploads_status": "uploads-status",
     "uploads_prune": "uploads-prune",
+    "uploads_adopt": "uploads-adopt",
 }
 
 # Maps every property of the MCP ``search`` inputSchema to the argparse dest it
@@ -671,6 +674,64 @@ def cmd_uploads_prune(args):
     print()
 
 
+def cmd_uploads_adopt(args):
+    """Adopt pre-existing corpus files into the manifest (mirrors MCP uploads_adopt)."""
+    from .uploads import adopt_uploads
+
+    config = _load_config(args.config)
+    source = "index" if args.from_index else "all"
+
+    result = adopt_uploads(config, args.corpus, source, apply=args.apply)
+    if args.json:
+        _emit(result)
+        return
+
+    if "error" in result:
+        print(f"Error: {result['error']}", file=sys.stderr)
+        sys.exit(1)
+
+    mode = "dry run" if result["dry_run"] else "applied"
+    print(
+        f"\nAdopt pre-existing files: corpus '{result['corpus']}' "
+        f"(source: {result['source']}, {mode})"
+    )
+    if result["dry_run"]:
+        names = result["would_adopt"]
+        print(f"  Would adopt: {len(names)}")
+    else:
+        names = result["adopted"]
+        print(f"  Adopted: {len(names)}")
+    for name in names:
+        print(f"    - {name}")
+
+    checks = [
+        ("skipped_existing", "Already tracked (not overwritten)"),
+        ("skipped_drifted", "Drifted since indexing (not adopted)"),
+        ("skipped_changed", "Changed during adoption (not adopted)"),
+        ("skipped_missing", "Missing on disk"),
+        ("skipped_outside", "Outside the corpus directory"),
+        ("skipped_nested", "In a subdirectory (not addressable)"),
+        ("skipped_non_absolute", "Index key is not absolute"),
+        ("skipped_reserved", "Reserved names"),
+        ("skipped_extension", "Extension not allowed"),
+        ("unindexed", "Unindexed (run 'guaipeca index' to make searchable)"),
+    ]
+    for key, label in checks:
+        items = result[key]
+        if not items:
+            continue
+        print(f"  {label}: {len(items)}")
+        for item in items:
+            if isinstance(item, dict):
+                print(
+                    f"    - {item['filename']} "
+                    f"(expected {item['expected']}, found {item['actual']})"
+                )
+            else:
+                print(f"    - {item}")
+    print()
+
+
 def cmd_check_model(args):
     """Check if the embedding model is cached locally, download if needed."""
     config = _load_config(args.config)
@@ -884,6 +945,37 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Print the result as JSON instead of text"
     )
     p_uploads_prune.set_defaults(func=cmd_uploads_prune)
+
+    # uploads-adopt
+    p_uploads_adopt = subparsers.add_parser(
+        "uploads-adopt",
+        help=(
+            "Adopt pre-existing corpus files into the upload manifest "
+            "(dry run without --apply)"
+        ),
+    )
+    p_uploads_adopt.add_argument("--corpus", required=True, help="Corpus name")
+    adopt_source = p_uploads_adopt.add_mutually_exclusive_group(required=True)
+    adopt_source.add_argument(
+        "--from-index",
+        action="store_true",
+        help="Seed from the corpus's file_hashes.json (only files the indexer read)",
+    )
+    adopt_source.add_argument(
+        "--all",
+        dest="all_files",
+        action="store_true",
+        help="Hash every allowed-extension file in the corpus directory",
+    )
+    p_uploads_adopt.add_argument(
+        "--apply",
+        action="store_true",
+        help="Actually write the manifest entries (default: dry run)",
+    )
+    p_uploads_adopt.add_argument(
+        "--json", action="store_true", help="Print the result as JSON instead of text"
+    )
+    p_uploads_adopt.set_defaults(func=cmd_uploads_adopt)
 
     return parser
 

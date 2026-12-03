@@ -196,6 +196,50 @@ def _sha256_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+
+def _is_manageable_file(corpus_path: Path, candidate: Path) -> bool:
+    """True when ``candidate`` is a regular file directly inside the corpus.
+
+    The API addresses files by basename in the corpus root, so adoption,
+    status and delete must agree on what is reachable. Flat-only and
+    symlink-safe: a symlink that resolves outside the corpus has a different
+    parent and is not manageable. Sharing this one predicate is what stops
+    ``uploads-status`` from calling a file an orphan that ``uploads-adopt``
+    and ``delete`` would refuse.
+    """
+    try:
+        if not candidate.is_file():
+            return False
+        return candidate.resolve().parent == corpus_path.resolve()
+    except (OSError, ValueError):
+        return False
+
+
+def _iter_manageable_documents(corpus_path: Path, allowed_extensions: list[str]):
+    """Yield ``(name, path)`` for adoptable files directly in the corpus.
+
+    Applies the same skip rules as ``manifest_status``: reserved names,
+    dotfiles, disallowed extensions, and anything the containment predicate
+    rejects. ``--all`` and the orphan scan use this one loop so they cannot
+    drift apart.
+    """
+    try:
+        children = sorted(corpus_path.iterdir(), key=lambda p: p.name)
+    except (OSError, ValueError):
+        return
+    for child in children:
+        name = child.name
+        if name.startswith(".") or _is_reserved_name(name):
+            continue
+        try:
+            if child.suffix.lower() not in allowed_extensions:
+                continue
+        except (OSError, ValueError):
+            continue
+        if not _is_manageable_file(corpus_path, child):
+            continue
+        yield name, child
+
 def list_upload_folders(config: GuaipecaConfig) -> dict:
     """List corpora that accept file uploads.
 
@@ -601,21 +645,13 @@ def manifest_status(config: GuaipecaConfig, corpus_name: str) -> dict:
         if expected != actual:
             drifted.append({"filename": filename, "expected": expected, "actual": actual})
 
-    orphan_files = []
-    if corpus_path.is_dir():
-        for child in corpus_path.iterdir():
-            name = child.name
-            if not child.is_file():
-                continue
-            if name in manifest:
-                continue
-            # Reserved names (manifest, .guaipeca*, *.tmp) and dotfiles are
-            # infrastructure, not orphaned documents.
-            if _is_reserved_name(name) or name.startswith("."):
-                continue
-            if child.suffix.lower() not in config.upload.allowed_extensions:
-                continue
-            orphan_files.append(name)
+    orphan_files = [
+        name
+        for name, _child in _iter_manageable_documents(
+            corpus_path, config.upload.allowed_extensions
+        )
+        if name not in manifest
+    ]
 
     return {
         "corpus": corpus_name,
@@ -681,3 +717,235 @@ def prune_orphans(config: GuaipecaConfig, corpus_name: str, apply: bool) -> dict
         "would_remove": would_remove,
         "removed": removed,
     }
+
+
+def _load_index_hashes(config: GuaipecaConfig, corpus_name: str) -> dict | None:
+    """Read a corpus's ``file_hashes.json``, or None when it is absent.
+
+    The keys are source-file paths recorded by the indexer and the values are
+    SHA256 digests of the source bytes, which is the same function the upload
+    manifest uses. A corrupt file is reported as absent so adoption refuses
+    instead of guessing.
+    """
+    path = config.data_dir / corpus_name / "file_hashes.json"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def adopt_uploads(
+    config: GuaipecaConfig,
+    corpus_name: str,
+    source: str,
+    apply: bool,
+) -> dict:
+    """Record pre-existing corpus files in the upload manifest.
+
+    The manifest only tracks files the server wrote, so on an existing
+    deployment every file that predates it is foreign: ``uploads-status``
+    reports them as orphans, and neither ``upload`` (overwrite) nor ``delete``
+    will touch them. Adoption seeds the manifest so those files become
+    ordinary server-managed documents.
+
+    Sources:
+        ``index``: reuse the path and SHA256 in the corpus's
+            ``file_hashes.json``. Only files the indexer actually read are
+            adopted, and the recorded hash is reused. A file that changed
+            since indexing is reported as drifted and is not adopted.
+        ``all``: hash every allowed-extension file directly inside the corpus
+            directory. Files the indexer never read are adopted too and are
+            listed as ``unindexed``; they stay unsearchable until the next
+            ``guaipeca index``.
+
+    Dry run by default: ``apply`` false reports what would be adopted and
+    writes nothing. Adoption grants write authority over a file, so it must
+    never happen by accident. Existing manifest entries are never rewritten
+    (that would silently bless a changed file); they are reported as skipped.
+
+    Only corpora in ``upload.allow`` are adopted, only flat files in the
+    corpus root are addressable by the API, and nothing outside the corpus
+    directory is ever written.
+    """
+    if corpus_name not in config.upload.allow:
+        return {"error": f"Corpus '{corpus_name}' does not accept uploads"}
+
+    corpus = config.get_corpus(corpus_name)
+    if corpus is None:
+        return {"error": f"Corpus not found: {corpus_name}"}
+
+    if source not in ("index", "all"):
+        return {"error": f"Invalid source '{source}': use 'index' or 'all'"}
+
+    corpus_path = Path(corpus.path)
+    try:
+        corpus_resolved = corpus_path.resolve()
+    except OSError as e:
+        return {"error": f"Cannot resolve corpus path: {e}"}
+
+    manifest = _read_manifest(corpus_path)
+
+    # name -> {"sha256": <hex>, "size_bytes": <int>} as scanned. Re-hashed
+    # under the manifest lock before any write, so a file changed mid-run is
+    # not blessed with the hash read during the scan.
+    candidates: dict[str, dict] = {}
+    skipped_existing: list[str] = []
+    skipped_drifted: list[dict] = []
+    skipped_missing: list[str] = []
+    skipped_outside: list[str] = []
+    skipped_nested: list[str] = []
+    skipped_non_absolute: list[str] = []
+    skipped_reserved: list[str] = []
+    skipped_extension: list[str] = []
+    skipped_changed: list[dict] = []
+    unindexed: list[str] = []
+    index_available = False
+
+    if source == "index":
+        index_hashes = _load_index_hashes(config, corpus_name)
+        if index_hashes is None:
+            return {
+                "error": (
+                    f"No index hashes found for corpus '{corpus_name}'; run "
+                    f"'guaipeca index' first, or use --all"
+                )
+            }
+        index_available = True
+        for key, recorded in index_hashes.items():
+            if not isinstance(key, str) or not isinstance(recorded, str):
+                skipped_missing.append(str(key))
+                continue
+            key_path = Path(key)
+            if not key_path.is_absolute():
+                # Relative keys depend on the process CWD, so the same index
+                # means different files from different directories. Refuse to
+                # guess.
+                skipped_non_absolute.append(key)
+                continue
+            try:
+                resolved = key_path.resolve()
+            except (OSError, ValueError):
+                skipped_missing.append(key)
+                continue
+            if not resolved.is_relative_to(corpus_resolved):
+                skipped_outside.append(key)
+                continue
+            if resolved.parent != corpus_resolved:
+                skipped_nested.append(key)
+                continue
+            name = key_path.name
+            if name.startswith(".") or _is_reserved_name(name):
+                skipped_reserved.append(name)
+                continue
+            try:
+                if resolved.suffix.lower() not in config.upload.allowed_extensions:
+                    skipped_extension.append(name)
+                    continue
+                if not resolved.is_file():
+                    skipped_missing.append(name)
+                    continue
+                actual = _sha256_file(resolved)
+                size_bytes = resolved.stat().st_size
+            except (OSError, ValueError):
+                skipped_missing.append(name)
+                continue
+            if actual != recorded:
+                skipped_drifted.append(
+                    {"filename": name, "expected": recorded, "actual": actual}
+                )
+                continue
+            candidates[name] = {"sha256": actual, "size_bytes": size_bytes}
+    else:  # source == "all"
+        index_hashes = _load_index_hashes(config, corpus_name)
+        index_names: set[str] = set()
+        index_available = index_hashes is not None
+        if index_hashes is not None:
+            for key in index_hashes:
+                if isinstance(key, str) and Path(key).is_absolute():
+                    try:
+                        resolved = Path(key).resolve()
+                    except (OSError, ValueError):
+                        continue
+                    if resolved.parent == corpus_resolved:
+                        index_names.add(Path(key).name)
+        for name, path in _iter_manageable_documents(
+            corpus_path, config.upload.allowed_extensions
+        ):
+            try:
+                candidates[name] = {
+                    "sha256": _sha256_file(path),
+                    "size_bytes": path.stat().st_size,
+                }
+            except (OSError, ValueError):
+                skipped_missing.append(name)
+                continue
+            if name not in index_names:
+                unindexed.append(name)
+
+    # An existing entry wins: adoption must not rewrite a hash the server
+    # already recorded, which would silently bless a changed file.
+    for name in sorted(candidates):
+        if name in manifest:
+            skipped_existing.append(name)
+            del candidates[name]
+
+    would_adopt = sorted(candidates)
+    adopted: list[str] = []
+
+    if apply and candidates:
+        try:
+            with _manifest_lock(corpus_path):
+                fresh = _read_manifest(corpus_path)
+                for name in would_adopt:
+                    if name in fresh:
+                        skipped_existing.append(name)
+                        continue
+                    path = corpus_path / name
+                    if not _is_manageable_file(corpus_path, path):
+                        skipped_missing.append(name)
+                        continue
+                    try:
+                        actual = _sha256_file(path)
+                        size_bytes = path.stat().st_size
+                    except (OSError, ValueError):
+                        skipped_missing.append(name)
+                        continue
+                    expected = candidates[name]["sha256"]
+                    if actual != expected:
+                        skipped_changed.append(
+                            {
+                                "filename": name,
+                                "expected": expected,
+                                "actual": actual,
+                            }
+                        )
+                        continue
+                    fresh[name] = {"sha256": actual, "size_bytes": size_bytes}
+                    adopted.append(name)
+                if adopted:
+                    _write_manifest(corpus_path, fresh)
+        except OSError as e:
+            logger.error(f"Failed to write upload manifest in {corpus_path}: {e}")
+            return {"error": f"Failed to adopt into upload manifest: {e}"}
+
+    return {
+        "corpus": corpus_name,
+        "source": source,
+        "index_available": index_available,
+        "dry_run": not apply,
+        "would_adopt": would_adopt,
+        "adopted": sorted(adopted),
+        "skipped_existing": sorted(skipped_existing),
+        "skipped_drifted": skipped_drifted,
+        "skipped_missing": sorted(skipped_missing),
+        "skipped_outside": sorted(skipped_outside),
+        "skipped_nested": sorted(skipped_nested),
+        "skipped_non_absolute": sorted(skipped_non_absolute),
+        "skipped_reserved": sorted(skipped_reserved),
+        "skipped_extension": sorted(skipped_extension),
+        "skipped_changed": skipped_changed,
+        "unindexed": sorted(unindexed),
+    }
+

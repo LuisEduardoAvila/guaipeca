@@ -29,6 +29,16 @@ Notable changes to Guaipeca. Format loosely follows
   case-sensitive; only a trailing `:*` wildcard is allowed, and it requires
   a port, so a portless `Host` needs its own entry. Any other `*`, or an
   entry carrying a scheme, is refused at startup.
+- **`uploads-adopt` adopts pre-existing files into the upload manifest.**
+  `guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply]` (MCP
+  `uploads_adopt(corpus, source, apply=false)`) seeds the manifest with files
+  that predate it, so `uploads-status` stops reporting them as orphans and
+  upload-over/delete work without `upload.replace`. `--from-index` reuses
+  `file_hashes.json` and reports (does not adopt) a file that changed since
+  indexing; `--all` hashes every allowed-extension file in the corpus
+  directory and lists files the index never read. Dry run by default, and
+  existing entries are never overwritten. Only flat files in the corpus root
+  are adopted; nested, outside and non-absolute index keys are reported.
 
 ### Changed
 
