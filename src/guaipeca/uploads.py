@@ -752,7 +752,9 @@ def _address_index_key(
 
     When ``corpus.path`` is relative the indexer records keys relative to the
     process CWD, but those keys begin with the configured corpus path. Strip
-    that prefix instead of resolving against today's CWD, which may differ.
+    that prefix so the key is matched to the configured corpus rather than to
+    whatever directory adoption happens to run from. The corpus path itself
+    still resolves against the adoption process's CWD.
     """
     key_path = Path(key)
     if key_path.is_absolute():
@@ -794,7 +796,21 @@ def _address_index_key(
         return None, None, "missing"
     if not resolved.is_relative_to(corpus_resolved):
         return None, None, "outside"
+    if resolved.parent != corpus_resolved:
+        # A root symlink can point into a subdirectory; the absolute branch
+        # rejects that because the API would open corpus/<name>, not the
+        # nested target.
+        return None, None, "nested"
     return resolved, name, None
+
+
+def _display_path(corpus_path: Path, key: str) -> str:
+    """A skip-report path that never echoes an absolute server path."""
+    path = Path(key)
+    try:
+        return str(path.relative_to(corpus_path))
+    except ValueError:
+        return path.name
 
 
 def adopt_uploads(
@@ -855,7 +871,7 @@ def adopt_uploads(
     except (OSError, RuntimeError, ValueError) as e:
         return {"error": f"Cannot resolve corpus path: {e}"}
     if not corpus_path.is_dir():
-        return {"error": f"Corpus directory not found: {corpus_path}"}
+        return {"error": f"Corpus directory not found or unreadable: '{corpus_name}'"}
 
     manifest = _read_manifest(corpus_path)
 
@@ -901,11 +917,11 @@ def adopt_uploads(
                 continue
             if skip == "outside":
                 # Do not echo absolute server paths (e.g. /etc/shadow) to an
-                # MCP caller; the basename is enough to act on.
-                skipped_outside.append(Path(key).name)
+                # MCP caller; a corpus-relative path or basename is enough.
+                skipped_outside.append(_display_path(corpus_path, key))
                 continue
             if skip == "nested":
-                skipped_nested.append(key)
+                skipped_nested.append(_display_path(corpus_path, key))
                 continue
             if resolved is None or name is None:
                 skipped_missing.append(key)

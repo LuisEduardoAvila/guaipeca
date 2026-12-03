@@ -1,5 +1,0 @@
-
-YOUR TASK
-Review the change described above. Work only inside /tmp/opencode/guaipeca-84b. Do not edit, commit, push, or revert anything, and do not open/comment on a PR or issue. Verify every claim against the code or a command you ran. Each finding needs file:line and the evidence. Use the severity and output format from your role file.
-
-As your last action, write your full answer to /tmp/opencode/guaipeca-84b/review-84/r1/<ARM>.md (replace <ARM> with your role slug given by the caller) and reply with the same block.

@@ -256,7 +256,7 @@ def test_index_key_in_subdirectory_is_reported_not_adopted(tmp_path):
     result = adopt_uploads(config, "uploads", "index", apply=True)
 
     assert result["adopted"] == []
-    assert result["skipped_nested"] == [str(nested)]
+    assert result["skipped_nested"] == ["sub/nested.md"]
     assert _manifest(corpus) == {}
 
 
@@ -544,7 +544,24 @@ def test_subdirectory_symlink_into_root_is_nested_not_adopted(tmp_path):
     result = adopt_uploads(config, "uploads", "index", apply=True)
 
     assert result["would_adopt"] == []
-    assert result["skipped_nested"] == [str(corpus / "sub" / "link.md")]
+    assert result["skipped_nested"] == ["sub/link.md"]
+    assert _manifest(corpus) == {}
+
+
+def test_root_symlink_to_nested_file_is_nested_not_adopted(tmp_path, monkeypatch):
+    """A relative root link into a subdirectory must not be dry-run-adopted."""
+    monkeypatch.chdir(tmp_path)
+    config = _relative_config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "sub").mkdir()
+    (corpus / "sub" / "target.md").write_text("hello", encoding="utf-8")
+    os.symlink(corpus / "sub" / "target.md", corpus / "link.md")
+    _write_index(config, {"corpus/link.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["would_adopt"] == []
+    assert result["skipped_nested"] == ["link.md"]
     assert _manifest(corpus) == {}
 
 
