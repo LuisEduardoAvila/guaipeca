@@ -16,6 +16,8 @@ Commands:
   guaipeca uploads-prune --corpus C [--apply] [--json]  Prune stale manifest entries
   guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply] [--json]
                                        Adopt pre-existing files into the manifest
+  guaipeca config set <section.key> <value> [--dry-run]
+                                        Replace the value of an existing config key
   guaipeca --check-model              Check/download embedding model
 
 The MCP server exposes the same read/write capabilities as tools; the CLI
@@ -32,8 +34,11 @@ import os
 import sys
 from pathlib import Path
 
+import yaml
+
 from . import __version__
 from .config import GuaipecaConfig
+from .config_editor import write_config_value
 
 DEFAULT_CONFIG_PATHS = [
     "~/.guaipeca/guaipeca.yaml",
@@ -782,6 +787,87 @@ def _download_model(embedder):
         sys.exit(1)
 
 
+def _parse_config_value(raw: str):
+    """Parse a ``config set`` value string into the Python value to write.
+
+    Values are YAML scalars: ``9999`` is an int, ``1.5`` a float, ``true`` a
+    bool, ``null``/``~`` None, and a quoted form stays a str — quote a value
+    to force a string when YAML would otherwise read it as something else.
+    The empty string is the empty string, never None (so
+    ``set server.auth_token ''`` reaches the loader guard that refuses an
+    empty token). Text carrying a real newline, carriage return, or the
+    Unicode line separators U+2028/U+2029 is passed through as str so the
+    editor refuses it with its one-line message. Mappings and sequences are
+    passed through too; the editor already refuses composite values.
+
+    A YAML parse failure becomes a fixed-text ValueError: parser text can
+    quote a file value back, so it never reaches a refusal message.
+    """
+    if raw == "":
+        return ""
+    if any(ch in raw for ch in ("\n", "\r", "\u2028", "\u2029")):
+        return raw
+    try:
+        return yaml.safe_load(raw)
+    except (yaml.YAMLError, RecursionError):
+        raise ValueError("value is not a valid YAML scalar") from None
+
+
+def cmd_config_set(args):
+    """Replace the value of an existing config key (issue #129).
+
+    Replacement-only: the editor refuses an absent key, and the one
+    whitelisted insertion is the commented ``# auth_token:`` sample line.
+    The path is resolved with :func:`_find_config` and NOT strict-loaded
+    first: ``set`` exists to repair files a strict load would refuse.
+    """
+    raw_key = args.key
+    section, sep, key = raw_key.partition(".")
+    if not sep or not section or not key:
+        print(f"Error: key must be section.key, got: {raw_key}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        value = _parse_config_value(args.value)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    path = _find_config(args.config)
+    # server.auth_token is the one target whose value may never appear in
+    # output: neither the rendered value nor a diff (old or new) is printed,
+    # on a real write or a dry run.
+    is_token = section == "server" and key == "auth_token"
+    try:
+        result = write_config_value(path, section, key, value, dry_run=args.dry_run)
+    except ValueError as e:
+        # One line, no traceback: the editor keeps file text (a token) out
+        # of its own messages and converts write-side OSError to ValueError.
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.dry_run:
+        if is_token:
+            # Value-free preview: the diff could carry the old or new token,
+            # so only the shape is shown. The edit was still proven by
+            # write_config_value before its diff was discarded.
+            print(f"--- {path}")
+            print(f"+++ {path}")
+            print("@@ server.auth_token @@")
+            print("-  (current value hidden)")
+            print("+  (set, value hidden)")
+        else:
+            # The diff already ends with a newline; write it unchanged.
+            sys.stdout.write(result)
+        return
+
+    if is_token and value is not None:
+        print(f"{section}.{key} = (set, value hidden)")
+    elif value is None:
+        print(f"{section}.{key} = null")
+    else:
+        print(f"{section}.{key} = {result}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level argument parser.
 
@@ -981,6 +1067,34 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Print the result as JSON instead of text"
     )
     p_uploads_adopt.set_defaults(func=cmd_uploads_adopt)
+
+    # config (issue #129): the replacement-only value editor. `config
+    # validate` and `config get` belong to #71 and are deliberately absent;
+    # only `set` is wired here.
+    p_config = subparsers.add_parser("config", help="Edit configuration values")
+    config_subparsers = p_config.add_subparsers(
+        dest="config_command", help="Config subcommand to run"
+    )
+    # `guaipeca config` alone must print usage and exit non-zero, not fall
+    # through with nothing to do.
+    config_subparsers.required = True
+    p_config_set = config_subparsers.add_parser(
+        "set", help="Replace the value of an existing config key"
+    )
+    p_config_set.add_argument(
+        "key", help="Dotted section.key to replace (the key must already exist)"
+    )
+    p_config_set.add_argument(
+        "value",
+        help="New value (a YAML scalar; quote it to force a string, "
+        "null/~ writes null)",
+    )
+    p_config_set.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the diff the write would make, without writing",
+    )
+    p_config_set.set_defaults(func=cmd_config_set)
 
     return parser
 
