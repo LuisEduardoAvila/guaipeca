@@ -195,13 +195,13 @@ def test_live_dispatch_still_works_after_deletion(server):
 def test_quoted_path_from_oserror_is_sanitised(server):
     """J1: CPython renders OSError filenames with repr(), so the path is quoted."""
     def boom(*a, **k):
-        raise FileNotFoundError(2, "No such file or directory", "/home/luis/corpus/secret.md")
+        raise FileNotFoundError(2, "No such file or directory", "/home/example/corpus/secret.md")
 
     server.searcher.search = boom
     result = _call(server, "search", query="alpha")
     text = json.dumps(result)
 
-    assert "/home/luis" not in text, f"quoted absolute path leaked: {text}"
+    assert "/home/example" not in text, f"quoted absolute path leaked: {text}"
 
 
 def test_quoted_path_shapes_are_all_sanitised():

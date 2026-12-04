@@ -39,6 +39,28 @@ Notable changes to Guaipeca. Format loosely follows
   directory and lists files the index never read. Dry run by default, and
   existing entries are never overwritten. Only flat files in the corpus root
   are adopted; nested, outside and non-absolute index keys are reported.
+- **Sanitisation gate for the staged diff (`tools/check_sanitised.py`).**
+  `python3 tools/check_sanitised.py` scans the lines a commit would add
+  (`git diff --cached`) for real IP addresses, personal `/home/<name>` and
+  `/Users/<name>` paths, and `*.ts.net` names. Each match is checked against
+  the allowlist individually — no whole-line fail-open — so a real value on
+  the same line as a placeholder is still reported; it prints one
+  `path:line: match` per finding and exits 0 clean, 1 on findings. The
+  wildcard, broadcast and default-route forms (`0.0.0.0`, `255.255.255.255`,
+  `0.0.0.0/0`), the class ranges, loopback and the documented placeholders are
+  allowed, and a line may carry a trailing `# sanitize-ignore` comment
+  (`// sanitize-ignore` and `<!-- sanitize-ignore ... -->` work too), which
+  suppresses only a non-private, version-like dotted quad — never a
+  private-range IPv4 (10/8, 172.16/12, 192.168/16, 100.64/10), a
+  `/home/<name>` or `/Users/<name>` path, or a `*.ts.net` name. Changed
+  filenames are scanned as well
+  and reported at line 0, so a private value in a new or renamed filename is
+  caught. Stage the change first: `git commit -a` or `git commit <path>` can
+  publish content the gate never saw. It exits 0 clean, 1 on findings and 2
+  when git cannot read the index. Bare hostnames and IPv6 literals are not
+  detected and need manual review, and binary content and non-ASCII
+  `/home/<name>` names are not covered by the gate. Advisory: no pre-commit
+  hook runs it and CI does not run it.
 
 ### Changed
 
