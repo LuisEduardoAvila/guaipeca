@@ -29,7 +29,8 @@ _PROCESS_FILE_LOCK = threading.Lock()
 
 
 @contextmanager
-def file_lock(lock_path: str | os.PathLike, *, raise_on_open_error: bool):
+def file_lock(lock_path: str | os.PathLike, *, raise_on_open_error: bool,
+              no_follow: bool = False):
     """Hold an exclusive cross-process advisory lock on ``lock_path``.
 
     The lock file is opened ``"a+b"`` (never ``"w"``): truncating a held lock
@@ -46,9 +47,23 @@ def file_lock(lock_path: str | os.PathLike, *, raise_on_open_error: bool):
     the ``OSError`` so the caller can turn it into one clean Error line;
     ``False`` logs a warning and proceeds under the in-process lock only (the
     manifest's historical behaviour).
+
+    ``no_follow`` opens the lock file with ``O_NOFOLLOW`` where the platform
+    provides it: a planted symlink where the lock file should be is refused
+    with ``OSError`` instead of being followed to whatever it points at.
+    Without the flag, or without the constant (Windows), the historical
+    ``"a+b"`` open is used.
     """
     try:
-        fd = open(lock_path, "a+b")
+        if no_follow and hasattr(os, "O_NOFOLLOW"):
+            fd = os.fdopen(
+                os.open(lock_path,
+                        os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                        0o666),
+                "a+b",
+            )
+        else:
+            fd = open(lock_path, "a+b")
     except OSError as e:
         if raise_on_open_error:
             raise

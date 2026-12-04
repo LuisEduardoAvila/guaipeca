@@ -652,11 +652,15 @@ def write_config_value(
     """
     real = os.path.realpath(path)
     try:
+        # A FIFO or device would block the read (or the lock open) with no
+        # error: the target must be a regular file, full stop.
+        if not stat_module.S_ISREG(os.stat(real).st_mode):
+            raise ValueError(f"{real}: is not a regular file")
         if dry_run:
             return _dry_run(real, section, key, value)
         target_dir = os.path.dirname(real) or "."
         lock_path = os.path.join(target_dir, CONFIG_LOCK_FILENAME)
-        with file_lock(lock_path, raise_on_open_error=True):
+        with file_lock(lock_path, raise_on_open_error=True, no_follow=True):
             return _apply(real, target_dir, section, key, value)
     except OSError as e:
         # Lock open, stage, chmod or replace failed: one clean line anchored

@@ -592,6 +592,34 @@ def test_read_only_dir_is_one_clean_line(tmp_path):
     assert p.read_bytes() == before
 
 
+def test_planted_symlink_lock_is_refused(tmp_path):
+    # O_NOFOLLOW on the lock open: a symlink planted where the lock file
+    # belongs is refused with one clean line, not followed to its target
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    victim = tmp_path / "victim.yaml"
+    victim.write_text("untouched\n", encoding="utf-8")
+    os.symlink(victim, tmp_path / ".guaipeca-config.lock")
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "port", 9000)
+    msg = str(ei.value)
+    assert msg.count("\n") == 0
+    assert str(p) in msg
+    assert p.read_bytes() == before
+    assert victim.read_text() == "untouched\n"  # the link target was never opened
+
+
+def test_fifo_target_is_refused(tmp_path):
+    # A FIFO is not a regular file: refusing it keeps the lock-and-read path
+    # from blocking on an open that never returns
+    p = tmp_path / "c.yaml"
+    os.mkfifo(p)
+    with pytest.raises(ValueError, match="not a regular file"):
+        write_config_value(str(p), "server", "port", 9000)
+    with pytest.raises(ValueError, match="not a regular file"):
+        write_config_value(str(p), "server", "port", 9000, dry_run=True)
+
+
 def test_symlinked_path_edits_the_real_file(tmp_path):
     real = tmp_path / "real.yaml"
     real.write_text("server:\n  port: 8090\n", encoding="utf-8")
