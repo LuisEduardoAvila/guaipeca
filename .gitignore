@@ -26,6 +26,11 @@ tests/INTEGRATION_TEST_REPORT.md
 data/
 ~/.guaipeca/
 
+# config set: the advisory lock and staging temp are created next to the
+# target file at edit time
+.guaipeca-config.lock
+.guaipeca-set-*
+
 # IDE
 .vscode/
 .idea/

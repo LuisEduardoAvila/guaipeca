@@ -50,9 +50,6 @@ CONFIG_LOCK_FILENAME = ".guaipeca-config.lock"
 _SAMPLE_SECTION = "server"
 _SAMPLE_KEY = "auth_token"
 
-# The one tagged scalar the loader knows how to build: a real date.
-_DATE_TAG = "tag:yaml.org,2002:timestamp"
-
 # A block-scalar header: | or >, an optional chomping/indentation indicator in
 # either order, an optional whitespace-separated comment.
 _BLOCK_HEADER_RE = re.compile(r"^[|>][0-9+-]*[ \t]+(#[^\r\n]*)$")
