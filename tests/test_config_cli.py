@@ -201,3 +201,65 @@ def test_config_without_subcommand_prints_usage(cfg):
     assert r.returncode != 0
     assert "usage" in r.stderr.lower()
     assert "Traceback" not in r.stderr
+
+
+def test_multiline_quoted_scalar_hides_no_key(tmp_path):
+    """The issue's fixture: a multi-line quoted scalar hides ``port``.
+
+    ``server.port`` is not a key here - ``port: 9999`` sits inside the
+    quoted string - so the set must refuse and leave every byte untouched
+    (the prototype rewrote text inside the multi-line quoted scalar).
+    """
+    p = tmp_path / "guaipeca.yaml"
+    p.write_text(
+        "server:\n"
+        "  allowed_origins:\n"
+        '    - "a\n'
+        "  port: 9999\n"
+        '  b"\n'
+    )
+    before = p.read_bytes()
+    r = _run_cli("--config", str(p), "config", "set", "server.port", "8090")
+    _one_error_line(r)
+    assert p.read_bytes() == before
+
+
+def test_two_concurrent_sets_both_survive(tmp_path):
+    """Two real processes racing on different keys: no lost update.
+
+    Both processes start before either is waited on, so their
+    read-modify-write windows overlap; the advisory lock must serialise
+    them so both values land.
+    """
+    p = tmp_path / "guaipeca.yaml"
+    p.write_bytes(SAMPLE_CONFIG.read_bytes())
+    env = dict(os.environ)
+    src = str(PROJECT_ROOT / "src")
+    inherited = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{inherited}" if inherited else src
+
+    def _spawn(*args: str) -> subprocess.Popen:
+        return subprocess.Popen(
+            [sys.executable, "-m", "guaipeca", "--config", str(p), "config", "set", *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+
+    # Start both before waiting on either, so the windows overlap.
+    proc_a = _spawn("server.port", "9091")
+    proc_b = _spawn("embedding.dimensions", "256")
+    _out_a, err_a = proc_a.communicate(timeout=120)
+    _out_b, err_b = proc_b.communicate(timeout=120)
+    assert proc_a.returncode == 0, err_a
+    assert proc_b.returncode == 0, err_b
+
+    data = _load(p)
+    assert data["server"]["port"] == 9091
+    assert data["embedding"]["dimensions"] == 256
+
+    # No temp file left beside the config; the lock file itself is
+    # expected to remain after a real write.
+    leftovers = [q.name for q in tmp_path.iterdir() if q.name.startswith(".guaipeca-set-")]
+    assert leftovers == []
