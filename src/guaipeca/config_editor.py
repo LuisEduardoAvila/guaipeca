@@ -1,0 +1,670 @@
+"""Compose-span editor for the ``guaipeca config set`` command family.
+
+``config set`` edits one ``section.key`` in a YAML config in place while
+preserving every byte the edit does not target: comments, key order, the
+quoting of other values, indentation, a BOM, LF versus CRLF, and whether the
+file ends with a newline.
+
+The edit is located with :func:`yaml.compose`, not line regexes. Keys are
+compared by their decoded value, so ``port``, ``"port"``, ``'port'``,
+``"p\\u006frt"`` and an explicit ``? port`` all resolve to the same key, and a
+section may be a block or a flow mapping. Only the target value node's
+``start_mark..end_mark`` span is rewritten; everything else is carried
+through verbatim. A block scalar is replaced as one header-plus-body unit,
+keeping the span's exact trailing terminator and any comment its header
+carried.
+
+The write is atomic and guarded by an advisory lock across the whole
+read-modify-write: the file is staged in the target's directory, proven
+(structurally unchanged outside the target, strict-loaded as written, and
+cleared of the four value-shape defects serve would trip on), and only then
+swapped in with :func:`os.replace`. A refused write leaves the original
+byte-identical and leaves no temp file behind.
+
+The public surface is deliberately small: :func:`read_config_for_edit`,
+:func:`set_value_in_text` (pure text to text) and
+:func:`write_config_value`.
+"""
+
+from __future__ import annotations
+
+import difflib
+import math
+import os
+import re
+import stat as stat_module
+import tempfile
+
+import yaml
+from yaml import MappingNode, ScalarNode, SequenceNode
+
+from .config import GuaipecaConfig
+from .file_lock import file_lock
+
+# Advisory lock guarding the config read-modify-write, one per target dir.
+CONFIG_LOCK_FILENAME = ".guaipeca-config.lock"
+
+# The single insertion path: the commented auth_token sample line that ships in
+# the config template and the README. Absent keys are otherwise a refusal.
+_SAMPLE_SECTION = "server"
+_SAMPLE_KEY = "auth_token"
+
+# The one tagged scalar the loader knows how to build: a real date.
+_DATE_TAG = "tag:yaml.org,2002:timestamp"
+
+# A block-scalar header: | or >, an optional chomping/indentation indicator in
+# either order, an optional whitespace-separated comment.
+_BLOCK_HEADER_RE = re.compile(r"^[|>][0-9+-]*[ \t]+(#[^\r\n]*)$")
+
+
+def _fmt(path: str, line: int, reason: str) -> str:
+    """One line, ``path:line reason`` - the shape every content refusal uses."""
+    return f"{path}:{line} {reason}"
+
+
+def _render_for_file(value: object, *, in_flow: bool = False) -> str:
+    """Render an already-typed Python value for writing into the config file.
+
+    ``None`` -> ``null``; booleans -> ``true``/``false``; ints and finite
+    floats -> their decimal form; strings bare when the plain form round-trips
+    through a YAML parse and carries no newline, otherwise quoted via
+    :func:`yaml.safe_dump`. The empty string is ``""`` (double-quoted), never
+    ``null``. In a flow context every string is quoted, because a bare string
+    there can inject a key on a comma or terminate the flow with ``...``.
+
+    Newline strings, dates, mappings, lists, bytes and non-finite floats are
+    refused with one Error line; rejecting newlines keeps the next ``set``
+    addressable.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):  # before int: bool is an int subclass
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value):
+            raise ValueError("value is not a finite number")
+        return repr(value)
+    if isinstance(value, str):
+        if "\n" in value or "\r" in value:
+            raise ValueError("value contains a newline; config set writes one line at a time")
+        if value == "":
+            return '""'
+        if in_flow:
+            return yaml.safe_dump(value, default_style='"', default_flow_style=True,
+                                  width=10**6).strip()
+        try:
+            if yaml.safe_load(value) == value:
+                return value
+        except yaml.YAMLError:
+            pass
+        return yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+    if isinstance(value, (list, dict, bytes, bytearray)):
+        kind = "a list" if isinstance(value, list) else (
+            "a mapping" if isinstance(value, dict) else f"a {type(value).__name__}"
+        )
+        raise ValueError(f"value is {kind}; config set writes one scalar at a time")
+    raise ValueError(f"value of type {type(value).__name__} cannot be set")
+
+
+def _read_bytes(path: str) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise ValueError(f"Cannot read config file {path}: {e}") from e
+
+
+def read_config_for_edit(path: str) -> tuple[str, str]:
+    """Read a config for editing, returning ``(text, encoding)``.
+
+    The gate is lenient: the file must be parseable by :func:`yaml.safe_load`
+    to a non-empty mapping, not serveable. A file whose values a strict load
+    refuses - a string port is the case ``set`` exists for - is exactly what
+    ``set`` repairs, so a strict gate here would refuse the very repair it is
+    for. The strict load still runs after the edit, on the staged result.
+
+    The encoding is the one to WRITE back with, detected from the bytes: a BOM
+    selects ``utf-8-sig`` (and is preserved), a BOM-less file is tried as
+    ``utf-8`` then ``cp1252`` (a BOM-less UTF-8 file therefore stays BOM-less -
+    never re-read through ``utf-8-sig``, which would inject a BOM).
+    """
+    raw = _read_bytes(path)
+    if raw.startswith(b"\xef\xbb\xbf"):
+        text, encoding = raw.decode("utf-8-sig"), "utf-8-sig"
+    else:
+        text = None
+        for encoding in ("utf-8", "cp1252"):
+            try:
+                text = raw.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        if text is None:
+            raise ValueError(f"Cannot decode config file {path}")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise ValueError(f"Config file {path} is not valid YAML: {e}") from e
+    if not data:
+        raise ValueError(f"Empty config file: {path}")
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"Top-level config must be a mapping of sections, got a {type(data).__name__}"
+        )
+    return text, encoding
+
+
+def _count_identities(root: yaml.Node) -> dict[int, int]:
+    """How many times each node object is reached, across the whole tree.
+
+    A node reached at more than one path is an anchor the file aliases, so
+    rewriting its span would leave a dangling ``*alias``.
+    """
+    counts: dict[int, int] = {}
+
+    def walk(node: yaml.Node) -> None:
+        counts[id(node)] = counts.get(id(node), 0) + 1
+        if isinstance(node, MappingNode):
+            for k, v in node.value:
+                walk(k)
+                walk(v)
+        elif isinstance(node, SequenceNode):
+            for item in node.value:
+                walk(item)
+
+    walk(root)
+    return counts
+
+
+def _block_header_comment(span: str) -> str | None:
+    """The comment on a block-scalar header (``| # note``), else None."""
+    header_line = span.split("\n", 1)[0]
+    if "\r" in header_line:
+        header_line = header_line.split("\r", 1)[0]
+    m = _BLOCK_HEADER_RE.match(header_line)
+    return m.group(1) if m else None
+
+
+def _replace_span(text: str, value_node: yaml.Node, rendered: str) -> str:
+    """Return *text* with the target value node's span replaced by *rendered*.
+
+    A block scalar is a special unit: its span runs from the ``|``/``>`` header
+    through the body, and it already carries the body's final line terminator,
+    which is re-emitted so the next key stays on its own line. A comment the
+    header carried is re-emitted before that terminator, never after it and
+    never without a separator. Every other node type is replaced token-for-
+    token; an empty (null) span gets a leading space so the colon keeps its
+    separator (``a:`` -> ``a: value``, never ``a:value``).
+    """
+    start = value_node.start_mark.index
+    end = value_node.end_mark.index
+    span = text[start:end]
+    if isinstance(value_node, ScalarNode) and value_node.style in ("|", ">"):
+        if span.endswith("\r\n"):
+            terminator = "\r\n"
+        elif span.endswith("\n"):
+            terminator = "\n"
+        else:
+            terminator = ""
+        replacement = rendered
+        comment = _block_header_comment(span)
+        if comment:
+            replacement = f"{rendered} {comment}"
+        replacement = f"{replacement}{terminator}"
+    else:
+        replacement = f" {rendered}" if start == end else rendered
+    return text[:start] + replacement + text[end:]
+
+
+def _sample_line(
+    text: str,
+    section_lines: tuple[int, int],
+    key: str,
+    rendered: str,
+) -> tuple[int, int, str] | None:
+    """Rewrite the commented sample line for an absent *key*, or None.
+
+    The line must sit inside the section's line span and read ``<indent>#<ws>
+    <key>: <placeholder>[<ws>#<trailing comment>]``. The leading comment
+    marker and its following whitespace are dropped (uncommenting in place),
+    the placeholder is replaced by *rendered*, and the indentation and the
+    trailing comment are preserved. Nothing is appended. Returns
+    ``(line index, new line without terminator, terminator)``.
+    """
+    first, last = section_lines
+    lines = text.splitlines(keepends=True)
+    pattern = re.compile(rf"^([ \t]*)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
+    for i in range(first, min(last + 1, len(lines))):
+        line = lines[i]
+        m = pattern.match(line)
+        if m is None:
+            continue
+        indent, tail = m.group(1), m.group(2)
+        # Everything after "key:" is the placeholder plus, optionally, a
+        # trailing comment. The placeholder itself may be quoted (the README
+        # sample is), so find the comment start quote-aware, and extend it
+        # left over its separating whitespace so that is carried through.
+        cut = _comment_start(tail)
+        if cut != -1:
+            while cut > 0 and tail[cut - 1] in " \t":
+                cut -= 1
+        trailing = tail[cut:] if cut != -1 else ""
+        new_line = f"{indent}{key}: {rendered}{trailing}"
+        ending = line[len(line.rstrip("\r\n")):]
+        return i, new_line, ending
+    return None
+
+
+def _comment_start(text: str) -> int:
+    """Index of the ``#`` that starts a YAML comment in *text*, else -1.
+
+    A comment starts at a ``#`` at the start of the text or preceded by
+    whitespace, outside single/double quotes.
+    """
+    quote: str | None = None
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or text[i - 1] in " \t"):
+            return i
+    return -1
+
+
+def set_value_in_text(
+    text: str,
+    section: str,
+    key: str,
+    value: object,
+    path: str = "<file>",
+) -> tuple[str, str, tuple[int, int]]:
+    """Return ``(new_text, rendered, (start, end))`` for ``section.key = value``.
+
+    Pure: the original text in, the edited text out, with the rendered value
+    and the byte span it replaced (in the original text; for the sample-line
+    insertion, the span of the rewritten line in the new text). *path* only
+    appears in the refusal messages. Every refusal the text itself triggers
+    raises ValueError on one line naming ``path:line`` and the reason: an
+    absent section or key (except the commented auth_token sample line), a
+    decoded duplicate of either, a section that is not a mapping, a target
+    that holds a block mapping or block sequence, a target shared by an anchor
+    or alias, or a value that cannot be rendered.
+    """
+    try:
+        root = yaml.compose(text)
+    except yaml.YAMLError as e:
+        line = _error_line(text, e)
+        raise ValueError(_fmt(path, line, "is not valid YAML")) from e
+    if not isinstance(root, MappingNode) or not root.value:
+        raise ValueError(_fmt(path, 1, "top-level config must be a non-empty mapping"))
+
+    section_pairs = [(k, v) for (k, v) in root.value if k.value == section]
+    if len(section_pairs) > 1:
+        line = section_pairs[0][0].start_mark.line + 1
+        raise ValueError(
+            _fmt(path, line, f"duplicate {section} section; the loader keeps only the last one"))
+    if not section_pairs:
+        raise ValueError(
+            _fmt(path, 1, f"{section} section not found; config set does not insert sections"))
+    section_key_node, section_val_node = section_pairs[0]
+    if not isinstance(section_val_node, MappingNode):
+        line = section_key_node.start_mark.line + 1
+        raise ValueError(_fmt(path, line,
+                              f"{section} must be a mapping, not a {type(section_val_node).__name__}"))
+
+    target_pairs = [(k, v) for (k, v) in section_val_node.value if k.value == key]
+    if len(target_pairs) > 1:
+        line = target_pairs[0][0].start_mark.line + 1
+        raise ValueError(_fmt(path, line,
+                              f"duplicate {section}.{key}; the loader keeps only the last one"))
+
+    if not target_pairs:
+        if section == _SAMPLE_SECTION and key == _SAMPLE_KEY:
+            # The sample line is a comment, so it is outside the composed
+            # value's line extent: the section's FILE extent runs from the
+            # section key to the line before the next top-level key (or EOF),
+            # which is where a commented sample may sit.
+            sidx = next(i for i, (k, _) in enumerate(root.value) if k.value == section)
+            first = section_key_node.start_mark.line
+            if sidx + 1 < len(root.value):
+                last = root.value[sidx + 1][0].start_mark.line - 1
+            else:
+                last = len(text.splitlines(keepends=True)) - 1
+            rendered = _render_for_file(value)
+            hit = _sample_line(text, (first, last), key, rendered)
+            if hit is not None:
+                idx, new_line, ending = hit
+                lines = text.splitlines(keepends=True)
+                lines[idx] = new_line + ending
+                start = sum(len(l) for l in lines[:idx])
+                return "".join(lines), rendered, (start, start + len(new_line) + len(ending))
+        line = section_key_node.start_mark.line + 1
+        raise ValueError(_fmt(path, line,
+                              f"{section}.{key} not found; config set does not insert keys"))
+
+    target_key_node, value_node = target_pairs[0]
+    line = target_key_node.start_mark.line + 1
+    if isinstance(value_node, MappingNode) and text[value_node.start_mark.index] != "{":
+        raise ValueError(
+            _fmt(path, line, f"{section}.{key} holds a block mapping; edit the file directly"))
+    if isinstance(value_node, SequenceNode) and text[value_node.start_mark.index] != "[":
+        raise ValueError(
+            _fmt(path, line, f"{section}.{key} holds a block sequence; edit the file directly"))
+
+    if _count_identities(root).get(id(value_node), 0) > 1:
+        raise ValueError(_fmt(path, line,
+                              f"{section}.{key} is shared by an anchor or alias; config set cannot "
+                              "rewrite a node the file reaches at more than one path"))
+
+    parent_is_flow = text[section_val_node.start_mark.index] == "{"
+    rendered = _render_for_file(value, in_flow=parent_is_flow)
+    new_text = _replace_span(text, value_node, rendered)
+    return new_text, rendered, (value_node.start_mark.index, value_node.end_mark.index)
+
+
+def _error_line(text: str, e: yaml.YAMLError) -> int:
+    """The 1-based line a YAML parse error points at, else 1."""
+    mark = getattr(e, "problem_mark", None) or getattr(e, "context_mark", None)
+    return (mark.line + 1) if mark is not None else 1
+
+
+def _one_line(message: str) -> str:
+    """Collapse *message* to one line: the Error contract is a single line."""
+    return " ".join(message.split())
+
+
+def _prove_section(
+    ov: MappingNode,
+    nv: MappingNode,
+    key: str,
+    section: str,
+    path: str,
+    section_key_node: yaml.Node,
+) -> None:
+    """Prove the new section differs from the old only in the target key.
+
+    Two modes, decided by whether the key composes in the original:
+
+    - **Replace.** The key is present in both; it keeps its index, its key
+      node is unchanged, and every other pair is type/tag/value-identical.
+    - **Insert** (the commented sample line). The key is absent from the
+      original and present exactly once in the new; the new pairs with that
+      one removed match the original pairs one for one, in order.
+    """
+    orig_idx = [i for i, (k, _) in enumerate(ov.value) if k.value == key]
+    new_idx = [i for i, (k, _) in enumerate(nv.value) if k.value == key]
+    if len(orig_idx) == 1:
+        if len(new_idx) != 1 or new_idx[0] != orig_idx[0] or len(nv.value) != len(ov.value):
+            raise ValueError(_fmt(path, section_key_node.start_mark.line + 1,
+                                  f"the edit would change the {section} section structure"))
+        t = orig_idx[0]
+        for i, ((ak, av), (bk, bv)) in enumerate(zip(ov.value, nv.value)):
+            if i == t:
+                if not _same_node(ak, bk):
+                    raise ValueError(_fmt(path, ak.start_mark.line + 1,
+                                          f"the edit would change the {section}.{key} key"))
+                continue  # the value itself: the one allowed change
+            if not (_same_node(ak, bk) and _same_node(av, bv)):
+                raise ValueError(_fmt(path, ak.start_mark.line + 1,
+                                      f"the edit would change {section}.{ak.value} "
+                                      f"outside {section}.{key}"))
+        return
+    if len(orig_idx) != 0 or len(new_idx) != 1:
+        raise ValueError(_fmt(path, section_key_node.start_mark.line + 1,
+                              f"the edit would change the {section} section structure"))
+    t = new_idx[0]
+    reduced = [pair for i, pair in enumerate(nv.value) if i != t]
+    if (len(reduced) != len(ov.value)
+            or not all(_same_node(ak, bk) and _same_node(av, bv)
+                       for (ak, av), (bk, bv) in zip(ov.value, reduced))):
+        raise ValueError(_fmt(path, section_key_node.start_mark.line + 1,
+                              f"the edit would change the {section} section "
+                              f"outside {section}.{key}"))
+
+
+def _same_node(a: yaml.Node, b: yaml.Node) -> bool:
+    """Whether two composed nodes are identical in type, tag and value.
+
+    Recursive, in order: a mapping pair list and a sequence item list must
+    match element for element. Aliases compose to the anchor node object, so
+    a shared node compares against itself and needs no special case.
+    """
+    if type(a) is not type(b) or a.tag != b.tag:
+        return False
+    if isinstance(a, ScalarNode):
+        return a.value == b.value
+    if isinstance(a, MappingNode):
+        if len(a.value) != len(b.value):
+            return False
+        return all(_same_node(ak, bk) and _same_node(av, bv)
+                   for (ak, av), (bk, bv) in zip(a.value, b.value))
+    if isinstance(a, SequenceNode):
+        if len(a.value) != len(b.value):
+            return False
+        return all(_same_node(x, y) for x, y in zip(a.value, b.value))
+    return True
+
+
+def _string_node(node: yaml.Node) -> bool:
+    """Whether a composed node is a plain or quoted scalar (decoded: a string)."""
+    return isinstance(node, ScalarNode) and node.style in (None, "'", '"')
+
+
+def _section_map(root: MappingNode, name: str) -> MappingNode | None:
+    for k, v in root.value:
+        if k.value == name and isinstance(v, MappingNode):
+            return v
+    return None
+
+
+def _field_node(section: MappingNode | None, name: str) -> yaml.Node | None:
+    if section is None:
+        return None
+    for k, v in section.value:
+        if k.value == name:
+            return v
+    return None
+
+
+def _prove_result(
+    original_text: str,
+    new_text: str,
+    section: str,
+    key: str,
+    staged_path: str,
+    path: str,
+) -> None:
+    """Prove the staged edit before it may replace the original.
+
+    Four gates, each a refusal on one line anchored to *path*:
+
+    1. **Structural.** Compose both texts; every node outside the target
+       ``section.key`` value must be identical in type, tag, value and order.
+    2. **Shape.** The four weakly-typed fields serve depends on must hold a
+       shape it accepts in the composed result: a plain/quoted scalar (a
+       string) for ``server.host``, ``embedding.cache_dir`` and
+       ``indexing.data_dir``; a sequence of such scalars for
+       ``upload.allowed_extensions``. A missing section or key is fine: the
+       loader fills a default.
+    3. **Strict load.** The staged file must load as a ``GuaipecaConfig``
+       with the environment token override off - the file as written, not the
+       calling shell.
+    4. **Serve guards.** When the staged transport opens a socket, the three
+       pre-construction guards ``serve`` runs (bind exposure, origin and host
+       allowlists) must pass on it.
+    """
+    try:
+        orig_root = yaml.compose(original_text)
+        new_root = yaml.compose(new_text)
+    except yaml.YAMLError as e:
+        raise ValueError(
+            _fmt(path, _error_line(new_text, e), "the edit would produce invalid YAML")) from e
+    if not isinstance(orig_root, MappingNode) or not isinstance(new_root, MappingNode):
+        raise ValueError(_fmt(path, 1, "the edit would change the top-level structure"))
+    if len(orig_root.value) != len(new_root.value):
+        raise ValueError(_fmt(path, 1, "the edit would add or remove top-level keys"))
+    s = next((i for i, (k, _) in enumerate(orig_root.value) if k.value == section), None)
+    if s is None:
+        raise ValueError(_fmt(path, 1, f"the edit would remove the {section} section"))
+    for i, ((ok, ov), (nk, nv)) in enumerate(zip(orig_root.value, new_root.value)):
+        if i != s:
+            if not (_same_node(ok, nk) and _same_node(ov, nv)):
+                raise ValueError(_fmt(path, ok.start_mark.line + 1,
+                                      f"the edit would change {ok.value} outside {section}.{key}"))
+            continue
+        if (not _same_node(ok, nk) or not isinstance(ov, MappingNode)
+                or not isinstance(nv, MappingNode)):
+            raise ValueError(_fmt(path, ok.start_mark.line + 1,
+                                  f"the edit would change the {section} section"))
+        _prove_section(ov, nv, key, section, path, ok)
+
+    # Shape, judged on the composed result and its decoded form: the node
+    # must be a plain/quoted scalar (a block scalar, mapping or sequence
+    # here would crash serve), and the scalar must DECODE to a string
+    # (``host: 1`` composes to a scalar but decodes to an int). A missing
+    # section or key takes a loader default and is fine.
+    try:
+        decoded = yaml.safe_load(new_text)
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: is not valid YAML after the edit") from e
+    if not isinstance(decoded, dict):
+        raise ValueError(f"{path}: top-level config must be a mapping")
+
+    def decoded_field(section: str, key: str):
+        sec = decoded.get(section)
+        return sec.get(key) if isinstance(sec, dict) else None
+
+    for sec, fld in (("server", "host"), ("embedding", "cache_dir"),
+                     ("indexing", "data_dir")):
+        node = _field_node(_section_map(new_root, sec), fld)
+        if node is None:
+            continue
+        if not _string_node(node):
+            kind = ("a block scalar" if isinstance(node, ScalarNode)
+                    else "a mapping" if isinstance(node, MappingNode)
+                    else "a sequence")
+            raise ValueError(_fmt(path, node.start_mark.line + 1,
+                                  f"{sec}.{fld} must be a string, got {kind}; "
+                                  "the edit would leave serve unable to start"))
+        val = decoded_field(sec, fld)
+        if not isinstance(val, str):
+            raise ValueError(_fmt(path, node.start_mark.line + 1,
+                                  f"{sec}.{fld} must be a string, got a "
+                                  f"{type(val).__name__}; "
+                                  "the edit would leave serve unable to start"))
+    node = _field_node(_section_map(new_root, "upload"), "allowed_extensions")
+    if node is not None:
+        if (not isinstance(node, SequenceNode)
+                or not all(_string_node(item) for item in node.value)):
+            raise ValueError(_fmt(path, node.start_mark.line + 1,
+                                  "upload.allowed_extensions must be a sequence of strings; "
+                                  "the edit would leave serve unable to start"))
+        val = decoded_field("upload", "allowed_extensions")
+        if not isinstance(val, list) or not all(isinstance(e, str) for e in val):
+            raise ValueError(_fmt(path, node.start_mark.line + 1,
+                                  "upload.allowed_extensions must be a sequence of strings; "
+                                  "the edit would leave serve unable to start"))
+
+    try:
+        cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: is not valid YAML after the edit") from e
+    except ValueError as e:
+        raise ValueError(f"{path}: {_one_line(str(e))}") from e
+
+    if cfg.server.transport in ("http", "both"):
+        from .mcp_sdk.http import (
+            _allowed_origin_patterns,
+            _check_bind_exposure_and_announce,
+            _validate_allowed_hosts,
+        )
+        # announce=False: the editor is not starting a server, so the
+        # loopback-without-auth announcement would say something untrue; the
+        # refusal itself is identical.
+        try:
+            _check_bind_exposure_and_announce(
+                cfg.server.host, cfg.server.auth_token, announce=False)
+            _allowed_origin_patterns(cfg.server.allowed_origins)
+            _validate_allowed_hosts(cfg.server.allowed_hosts)
+        except ValueError as e:
+            raise ValueError(f"{path}: {_one_line(str(e))}") from e
+
+
+def write_config_value(
+    path: str,
+    section: str,
+    key: str,
+    value: object,
+    *,
+    dry_run: bool = False,
+) -> str:
+    """Stage, prove and atomically write ``section.key = value`` into *path*.
+
+    The whole read-modify-write happens under the advisory lock on
+    ``<target dir>/.guaipeca-config.lock`` (acquired before the first read and
+    held through :func:`os.replace`): the file is read, the edit computed, a
+    ``.guaipeca-set-*`` temp staged in the target's directory with the
+    original's encoding and mode, the staged result proven, and only then
+    swapped in. A refusal raises ValueError on one line, leaves the original
+    byte-identical and leaves no temp behind.
+
+    Returns the rendered value on a real write. With ``dry_run=True`` nothing
+    is replaced: the staged temp is deleted and the return value is the
+    unified diff the write would have made.
+
+    For ``server.auth_token`` no message may carry the value or a parser
+    snippet: a parse refusal of the original file is scrubbed to the bare
+    reason for that one target.
+    """
+    real = os.path.realpath(path)
+    target_dir = os.path.dirname(real) or "."
+    lock_path = os.path.join(target_dir, CONFIG_LOCK_FILENAME)
+    secret = (section, key) == (_SAMPLE_SECTION, _SAMPLE_KEY)
+    try:
+        with file_lock(lock_path, raise_on_open_error=True):
+            try:
+                text, encoding = read_config_for_edit(real)
+            except ValueError as e:
+                if secret and "not valid YAML" in str(e):
+                    # The read refusal quotes a parser snippet of the original
+                    # file, which can carry an existing token: restate it bare.
+                    raise ValueError(f"{real}: is not valid YAML") from e
+                raise
+            new_text, rendered, _span = set_value_in_text(
+                text, section, key, value, path=real)
+            try:
+                payload = new_text.encode(encoding)
+            except UnicodeEncodeError as e:
+                raise ValueError(
+                    f"{real}: the new value cannot be encoded in the file's "
+                    f"{encoding} encoding") from e
+
+            tmp: str | None = None
+            try:
+                fd, tmp = tempfile.mkstemp(prefix=".guaipeca-set-", dir=target_dir)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp, stat_module.S_IMODE(os.stat(real).st_mode))
+                _prove_result(text, new_text, section, key, tmp, real)
+                if dry_run:
+                    diff = "".join(difflib.unified_diff(
+                        text.splitlines(keepends=True),
+                        new_text.splitlines(keepends=True),
+                        fromfile=real, tofile=real))
+                    return diff
+                os.replace(tmp, real)
+                tmp = None
+                return rendered
+            finally:
+                if tmp is not None and os.path.exists(tmp):
+                    os.remove(tmp)
+    except OSError as e:
+        # Lock open, stage, chmod or replace failed: one clean line anchored
+        # to the config file, original left untouched.
+        raise ValueError(f"{real}: {e.strerror or e}") from e

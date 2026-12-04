@@ -1,0 +1,641 @@
+"""The compose-span editor for ``config set`` (issue #129, P1).
+
+``config set`` edits one ``section.key`` in a YAML config in place while
+preserving every byte the edit does not target. These tests are written
+against the desired behaviour of the P1 editor core:
+
+- location via ``yaml.compose`` (decoded key comparison, block and flow
+  sections, quoted/escaped/explicit keys), not line regexes;
+- replacement of only the target value node's span;
+- the render rules (null/bool/int/float/string, flow-context quoting);
+- block-scalar replacement as one header-plus-body unit;
+- the single insertion path (the commented ``server.auth_token`` sample
+  line) and the ``server.auth_token ''`` refusal;
+- the pre-write proof (structure outside the target, strict load of the
+  staged file, the four value-shape checks, the three serve guards);
+- the atomic locked write (staged temp, fsync, mode, ``os.replace``,
+  no temp left, original byte-identical on refusal) and ``dry_run``.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+import yaml
+
+from guaipeca.config import GuaipecaConfig
+from guaipeca.config_editor import (
+    read_config_for_edit,
+    set_value_in_text,
+    write_config_value,
+)
+
+TEMPLATE = (
+    "# MCP Server configuration\n"
+    "server:\n"
+    "  transport: both                # stdio | http | both\n"
+    "  port: 8090                     # HTTP port (if http or both)\n"
+    "  host: 127.0.0.1                # HTTP bind address\n"
+    "  # auth_token: <your-secret-token>  # Optional: set to require Bearer token auth on HTTP\n"
+    "  # allowed_hosts:                   # Optional: extra exact Host header values the\n"
+    "  #   # DNS-rebinding check accepts\n"
+    "upload:\n"
+    "  allow: [\"epm-docs\"]\n"
+)
+
+
+def _write(tmp_path, text: str, name: str = "c.yaml"):
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+# ---- location: compose, decoded keys, block and flow ---------------------
+
+
+def test_plain_scalar_replace_preserves_everything_around(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090  # the port\n  host: 127.0.0.1\n")
+    new_text, rendered, (start, end) = set_value_in_text(
+        open(p).read(), "server", "port", 9000)
+    assert new_text == "server:\n  port: 9000  # the port\n  host: 127.0.0.1\n"
+    assert rendered == "9000"
+    assert (start, end) == (16, 20)
+    # bytes outside the span are carried through verbatim
+    original = open(p).read()
+    assert new_text[:start] == original[:start]
+    assert new_text[end:] == original[end:]
+
+
+def test_quoted_and_escaped_keys_compare_by_decoded_value(tmp_path):
+    for text in ('server:\n  "port": 8090\n',
+                 "server:\n  'port': 8090\n",
+                 r'server: {port: 8090}',
+                 'server:\n  "p\\u006frt": 8090\n'):
+        new_text, _, _ = set_value_in_text(text, "server", "port", 1)
+        # the key line keeps its own quoting; the decoded value is what changed
+        assert yaml.safe_load(new_text) == {"server": {"port": 1}}
+
+
+def test_explicit_key_form(tmp_path):
+    text = "server:\n  ? \"port\"\n  : 8090\n"
+    new_text, _, _ = set_value_in_text(text, "server", "port", 9000)
+    assert new_text == 'server:\n  ? "port"\n  : 9000\n'
+
+
+def test_flow_section_mapping_and_flow_value_quoting(tmp_path):
+    new_text, rendered, _ = set_value_in_text(
+        "server: {port: 8090, host: 127.0.0.1}\n", "server", "port", "a b")
+    assert new_text == 'server: {port: "a b", host: 127.0.0.1}\n'
+    assert rendered == '"a b"'
+
+
+def test_section_below_column_zero_comment(tmp_path):
+    text = (
+        "# top comment\n"
+        "#\n"
+        "server:\n"
+        "  port: 8090\n"
+        "upload:\n"
+        "  allow: [a]\n"
+    )
+    new_text, _, _ = set_value_in_text(text, "server", "port", 1)
+    assert new_text.startswith("# top comment\n#\nserver:\n  port: 1\n")
+
+
+# ---- refusals on the text --------------------------------------------------
+
+
+def test_absent_section_refused():
+    with pytest.raises(ValueError, match="server section not found"):
+        set_value_in_text("a: 1\n", "server", "port", 3)
+
+
+def test_absent_key_refused():
+    with pytest.raises(ValueError, match="server.nope not found"):
+        set_value_in_text("server:\n  port: 1\n", "server", "nope", 3)
+
+
+def test_duplicate_section_refused_with_line():
+    with pytest.raises(ValueError, match=r":1 duplicate server section"):
+        set_value_in_text("server:\n  a: 1\nserver:\n  b: 2\n", "server", "a", 3)
+
+
+def test_duplicate_key_refused_with_line():
+    with pytest.raises(ValueError, match=r":2 duplicate server.port"):
+        set_value_in_text("server:\n  port: 1\n  port: 2\n", "server", "port", 3)
+
+
+def test_decoded_duplicate_keys_refused():
+    with pytest.raises(ValueError, match="duplicate server.port"):
+        set_value_in_text('server:\n  "port": 1\n  port: 2\n', "server", "port", 3)
+
+
+def test_section_not_a_mapping_refused():
+    with pytest.raises(ValueError, match="server must be a mapping"):
+        set_value_in_text("server: 5\n", "server", "port", 3)
+
+
+def test_block_mapping_target_refused():
+    with pytest.raises(ValueError, match="holds a block mapping"):
+        set_value_in_text("server:\n  x:\n    a: 1\n", "server", "x", 3)
+
+
+def test_block_sequence_target_refused():
+    with pytest.raises(ValueError, match="holds a block sequence"):
+        set_value_in_text("server:\n  x:\n    - 1\n", "server", "x", 3)
+
+
+def test_flow_mapping_target_replaced():
+    new_text, _, _ = set_value_in_text("server: {x: {a: 1}}\n", "server", "x", "v")
+    assert new_text == 'server: {x: "v"}\n'
+
+
+def test_alias_shared_target_refused():
+    with pytest.raises(ValueError, match="shared by an anchor or alias"):
+        set_value_in_text("server:\n  port: &p 1\n  host: *p\n", "server", "port", 3)
+
+
+def test_anchored_target_without_alias_is_editable(tmp_path):
+    text = "server:\n  port: &p 8090\n  other: 1\n"
+    new_text, _, _ = set_value_in_text(text, "server", "port", 9000)
+    assert new_text == "server:\n  port: 9000\n  other: 1\n"
+
+
+def test_anchor_on_non_target_node_preserved():
+    text = "server:\n  port: 8090\n  other: &x 5\n"
+    new_text, _, _ = set_value_in_text(text, "server", "port", 9000)
+    assert "other: &x 5" in new_text
+
+
+def test_tagged_non_target_node_preserved():
+    text = "server:\n  port: 8090\n  other: !!str 5\n"
+    new_text, _, _ = set_value_in_text(text, "server", "port", 9000)
+    assert "other: !!str 5" in new_text
+
+
+def test_invalid_yaml_refused():
+    with pytest.raises(ValueError, match="is not valid YAML"):
+        set_value_in_text("server:\n  port: [1\n", "server", "port", 3)
+
+
+def test_top_level_not_a_mapping_refused():
+    with pytest.raises(ValueError, match="non-empty mapping"):
+        set_value_in_text("- a\n- b\n", "server", "port", 3)
+
+
+# ---- rendering -------------------------------------------------------------
+
+
+def test_render_null_bool_int_float(tmp_path):
+    assert set_value_in_text("a:\n  k: 1\n", "a", "k", None)[0] == "a:\n  k: null\n"
+    assert set_value_in_text("a:\n  k: 1\n", "a", "k", True)[0] == "a:\n  k: true\n"
+    assert set_value_in_text("a:\n  k: 1\n", "a", "k", False)[0] == "a:\n  k: false\n"
+    assert set_value_in_text("a:\n  k: 1\n", "a", "k", 5)[0] == "a:\n  k: 5\n"
+    assert set_value_in_text("a:\n  k: 1\n", "a", "k", 0.5)[0] == "a:\n  k: 0.5\n"
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+def test_render_non_finite_float_refused(bad):
+    v = {"nan": float("nan"), "inf": float("inf"), "-inf": float("-inf")}[bad]
+    with pytest.raises(ValueError, match="finite"):
+        set_value_in_text("a:\n  k: 1\n", "a", "k", v)
+
+
+def test_render_string_bare_when_roundtrip_safe():
+    for value in ("plain word", "127.0.0.1", "tok-123"):
+        new_text, rendered, _ = set_value_in_text("a:\n  k: 1\n", "a", "k", value)
+        assert f"k: {value}\n" in new_text
+        assert rendered == value
+
+
+def test_render_string_quoted_when_meaning_would_change():
+    cases = {
+        "8080": "bare would decode to an int",
+        "yes": "YAML 1.1 boolean",
+        "a: b": "bare would decode to a mapping",
+        "# c": "bare would vanish into a comment",
+        "null": "bare would decode to None",
+    }
+    for value, why in cases.items():
+        new_text, rendered, _ = set_value_in_text("a:\n  k: 1\n", "a", "k", value)
+        # quoted (single or double), and the round-trip must be lossless
+        assert rendered[0] in "'\"", (why, value, rendered)
+        assert yaml.safe_load(rendered) == value, (why, value, rendered)
+        assert f"k: {rendered}\n" in new_text
+
+
+def test_render_empty_string_is_double_quoted_not_null():
+    new_text, rendered, _ = set_value_in_text("a:\n  k: 1\n", "a", "k", "")
+    assert rendered == '""'
+    assert new_text == 'a:\n  k: ""\n'
+
+
+def test_render_newline_string_refused():
+    with pytest.raises(ValueError, match="newline"):
+        set_value_in_text("a:\n  k: 1\n", "a", "k", "a\nb")
+
+
+@pytest.mark.parametrize("value", [[1], {"a": 1}, b"bytes"])
+def test_render_composite_values_refused(value):
+    with pytest.raises(ValueError):
+        set_value_in_text("a:\n  k: 1\n", "a", "k", value)
+
+
+def test_null_target_gets_leading_space_never_colon_glue(tmp_path):
+    new_text, _, (start, end) = set_value_in_text("a:\n  k:\nb: 1\n", "a", "k", "x")
+    assert start == end  # the null value had an empty span
+    assert new_text == "a:\n  k: x\nb: 1\n"
+
+
+# ---- block scalars ----------------------------------------------------------
+
+
+def test_block_scalar_replaced_as_one_unit(tmp_path):
+    text = "server:\n  note: |\n    l1\n    l2\n  port: 1\n"
+    new_text, _, (start, end) = set_value_in_text(text, "server", "note", "hello")
+    assert new_text == "server:\n  note: hello\n  port: 1\n"
+    assert text[start:end] == "|\n    l1\n    l2\n"  # header + body, incl. final newline
+
+
+def test_block_scalar_header_comment_reemitted_before_terminator():
+    text = "server:\n  note: | # keep\n    l1\n    l2\n  port: 1\n"
+    new_text, _, _ = set_value_in_text(text, "server", "note", "hello")
+    assert "note: hello # keep\n  port: 1\n" in new_text
+
+
+def test_folded_block_scalar_with_chomp_indicator():
+    text = "server:\n  note: >-\n    l1\n    l2\n  port: 1\n"
+    new_text, _, _ = set_value_in_text(text, "server", "note", "hello")
+    assert new_text == "server:\n  note: hello\n  port: 1\n"
+
+
+def test_crlf_block_scalar_keeps_crlf():
+    text = "server:\r\n  note: |\r\n    l1\r\n    l2\r\n  port: 1\r\n"
+    new_text, _, _ = set_value_in_text(text, "server", "note", "hello")
+    assert new_text == "server:\r\n  note: hello\r\n  port: 1\r\n"
+
+
+# ---- byte preservation -------------------------------------------------------
+
+
+def test_bom_preserved(tmp_path):
+    p = tmp_path / "bom.yaml"
+    p.write_bytes(b"\xef\xbb\xbfserver:\n  port: 8090\n")
+    assert write_config_value(str(p), "server", "port", 9000) == "9000"
+    out = p.read_bytes()
+    assert out.startswith(b"\xef\xbb\xbf")
+    assert out == b"\xef\xbb\xbfserver:\n  port: 9000\n"
+
+
+def test_bom_less_file_stays_bom_less(tmp_path):
+    p = tmp_path / "nb.yaml"
+    p.write_bytes(b"server:\n  port: 8090\n")
+    write_config_value(str(p), "server", "port", 9000)
+    assert not p.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_cp1252_file_roundtrips_its_own_bytes(tmp_path):
+    p = tmp_path / "cp.yaml"
+    # 0xE9 decodes as cp1252 (é), not UTF-8
+    p.write_bytes("server:\n  # note: caf\xe9\n  port: 8090\n".encode("cp1252"))
+    write_config_value(str(p), "server", "port", 9000)
+    assert p.read_bytes() == "server:\n  # note: caf\xe9\n  port: 9000\n".encode("cp1252")
+
+
+def test_value_not_encodable_in_file_encoding_refused(tmp_path):
+    p = tmp_path / "cp2.yaml"
+    # the 0xE9 byte makes the file non-UTF-8 (so cp1252 is detected); the
+    # value below is not in cp1252. transport stdio keeps the guards out.
+    p.write_bytes("server:\n  transport: stdio\n  # caf\xe9\n  host: x\n".encode("cp1252"))
+    before = p.read_bytes()
+    # ☃ is not in cp1252: the write is refused, original byte-identical
+    with pytest.raises(ValueError, match="cannot be encoded"):
+        write_config_value(str(p), "server", "host", "h\u2603st")
+    assert p.read_bytes() == before
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+
+
+def test_final_newline_state_preserved(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090")  # no trailing newline
+    write_config_value(str(p), "server", "port", 9000)
+    assert p.read_text() == "server:\n  port: 9000"
+
+    p2 = _write(tmp_path, "server:\n  port: 8090\n")
+    write_config_value(str(p2), "server", "port", 9000)
+    assert p2.read_text() == "server:\n  port: 9000\n"
+
+
+def test_trailing_comment_on_edited_line_preserved(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090 # main port\n")
+    write_config_value(str(p), "server", "port", 9000)
+    assert p.read_text() == "server:\n  port: 9000 # main port\n"
+
+
+# ---- the auth_token sample line (the one insertion path) --------------------
+
+
+def test_sample_line_uncommented_in_place(tmp_path):
+    p = _write(tmp_path, TEMPLATE)
+    rendered = write_config_value(str(p), "server", "auth_token", "s3cret")
+    assert rendered == "s3cret"
+    lines = p.read_text().splitlines()
+    assert lines[5] == "  auth_token: s3cret  # Optional: set to require Bearer token auth on HTTP"
+    # nothing appended: same number of lines, later lines untouched
+    assert len(lines) == len(TEMPLATE.splitlines())
+    assert lines[6] == "  # allowed_hosts:                   # Optional: extra exact Host header values the"
+    assert lines[-2] == "upload:"
+    assert lines[-1] == '  allow: ["epm-docs"]'
+
+
+def test_sample_line_quoted_placeholder_form(tmp_path):
+    p = _write(tmp_path,
+               "server:\n  port: 8090\n"
+               '  # auth_token: "your-secret-token"  # Required if host is not 127.0.0.1\n')
+    write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_text() == (
+        "server:\n  port: 8090\n"
+        "  auth_token: tok  # Required if host is not 127.0.0.1\n")
+
+
+def test_sample_line_missing_is_a_refusal(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="server.auth_token not found"):
+        write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_bytes() == before
+
+
+def test_sample_line_outside_section_not_used(tmp_path):
+    # A commented auth_token line that belongs to a DIFFERENT section must
+    # not be rewritten.
+    p = _write(tmp_path,
+               "server:\n  port: 8090\n"
+               "upload:\n  # auth_token: <your-secret-token>  # not server's\n")
+    with pytest.raises(ValueError, match="server.auth_token not found"):
+        write_config_value(str(p), "server", "auth_token", "tok")
+    assert "# auth_token" in p.read_text()
+
+
+def test_empty_auth_token_is_a_refusal_byte_identical(tmp_path):
+    p = _write(tmp_path, TEMPLATE)
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "auth_token", "")
+    msg = str(ei.value)
+    assert msg.count("\n") == 0  # one Error line
+    assert p.read_bytes() == before  # byte-identical
+
+
+def test_auth_token_message_never_carries_the_value(tmp_path):
+    secret = "s3cr3t-value-with-marker"
+    p = _write(tmp_path, TEMPLATE)
+    # a newline in the token is a render refusal: the message must not
+    # carry the value
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "auth_token", secret + "\n" + secret)
+    assert secret not in str(ei.value)
+
+
+# ---- the pre-write proof -----------------------------------------------------
+
+
+def test_proof_rejects_file_that_will_not_strict_load(tmp_path):
+    # an invalid pre-existing port: the staged result still fails the strict
+    # load, so no unrelated edit may go through
+    p = _write(tmp_path, "server:\n  transport: stdio\n  port: notanumber\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="server.port must be an integer"):
+        write_config_value(str(p), "server", "transport", "stdio")
+    assert p.read_bytes() == before
+
+
+def test_proof_env_token_does_not_mask_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUAIPECA_AUTH_TOKEN", "env-token")
+    p = _write(tmp_path, "server:\n  transport: http\n  host: 0.0.0.0\n  port: 9090\n")
+    before = p.read_bytes()
+    # the file as written has no token: the env var must not satisfy the guard
+    with pytest.raises(ValueError, match="refusing to serve an unauthenticated public bind"):
+        write_config_value(str(p), "server", "port", 9091)
+    assert p.read_bytes() == before
+
+
+def test_proof_guard_refuses_public_bind_without_token(tmp_path):
+    p = _write(tmp_path, "server:\n  transport: http\n  host: 0.0.0.0\n  port: 9090\n")
+    with pytest.raises(ValueError, match="refusing to serve an unauthenticated public bind"):
+        write_config_value(str(p), "server", "port", 9091)
+
+
+def test_proof_guard_refuses_wildcard_origin(tmp_path):
+    p = _write(tmp_path,
+               "server:\n  transport: http\n  host: 127.0.0.1\n  port: 9090\n"
+               "  allowed_origins: [\"http://x/*\"]\n")
+    with pytest.raises(ValueError, match=r"\*"):
+        write_config_value(str(p), "server", "port", 9091)
+
+
+def test_proof_guard_refuses_host_with_scheme(tmp_path):
+    p = _write(tmp_path,
+               "server:\n  transport: http\n  host: 127.0.0.1\n  port: 9090\n"
+               "  allowed_hosts: [\"https://x\"]\n")
+    with pytest.raises(ValueError, match="scheme"):
+        write_config_value(str(p), "server", "port", 9091)
+
+
+def test_proof_guard_passes_with_token_on_public_bind(tmp_path):
+    p = _write(tmp_path, TEMPLATE.replace(
+        "  transport: both                # stdio | http | both\n",
+        "  transport: http\n  host: 0.0.0.0\n"))
+    write_config_value(str(p), "server", "auth_token", "tok123")
+    assert write_config_value(str(p), "server", "port", 9091) == "9091"
+
+
+def test_proof_shape_host_must_be_string(tmp_path):
+    p = _write(tmp_path, "server:\n  transport: stdio\n  host: [\"0.0.0.0\"]\n")
+    with pytest.raises(ValueError, match="server.host must be a string"):
+        write_config_value(str(p), "server", "transport", "stdio")
+
+
+def test_proof_shape_cache_dir_must_be_string(tmp_path):
+    # the defect is on a key the edit does NOT touch: the staged result must
+    # still be refused
+    p = _write(tmp_path, "embedding:\n  cache_dir: 5\n  model: x\n")
+    with pytest.raises(ValueError, match="embedding.cache_dir must be a string"):
+        write_config_value(str(p), "embedding", "model", "y")
+
+
+def test_proof_shape_data_dir_must_be_string(tmp_path):
+    p = _write(tmp_path, "indexing:\n  data_dir: {a: 1}\n  max_file_size: 1\n")
+    with pytest.raises(ValueError, match="indexing.data_dir must be a string"):
+        write_config_value(str(p), "indexing", "max_file_size", 2)
+
+
+def test_proof_shape_allowed_extensions_must_be_sequence_of_strings(tmp_path):
+    p = _write(tmp_path, "upload:\n  allowed_extensions: pdf\n  auto_index: true\n")
+    with pytest.raises(ValueError, match="upload.allowed_extensions must be a sequence of strings"):
+        write_config_value(str(p), "upload", "auto_index", False)
+    p2 = _write(tmp_path, "upload:\n  allowed_extensions: [\".md\", 1]\n  auto_index: true\n")
+    with pytest.raises(ValueError, match="upload.allowed_extensions must be a sequence of strings"):
+        write_config_value(str(p2), "upload", "auto_index", False)
+
+
+# ---- atomic write, lock, dry-run ---------------------------------------------
+
+
+def test_write_preserves_file_mode(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    os.chmod(p, 0o640)
+    write_config_value(str(p), "server", "port", 9000)
+    assert (os.stat(p).st_mode & 0o777) == 0o640
+
+
+def test_no_temp_left_on_success_or_refusal(tmp_path):
+    p = _write(tmp_path, TEMPLATE)
+    write_config_value(str(p), "server", "port", 9000)
+    bad = [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+    assert bad == []
+    p2 = _write(tmp_path, "server:\n  port: 8090\n", name="d.yaml")
+    with pytest.raises(ValueError):
+        write_config_value(str(p2), "nope", "port", 1)
+    bad = [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+    assert bad == []
+
+
+def test_lock_file_created_in_target_dir(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    write_config_value(str(p), "server", "port", 9000)
+    assert (tmp_path / ".guaipeca-config.lock").exists()
+
+
+def test_read_only_dir_is_one_clean_line(tmp_path):
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    p = ro / "c.yaml"
+    p.write_text("server:\n  port: 8090\n", encoding="utf-8")
+    before = p.read_bytes()
+    os.chmod(ro, 0o555)
+    try:
+        with pytest.raises(ValueError) as ei:
+            write_config_value(str(p), "server", "port", 9000)
+        msg = str(ei.value)
+        assert msg.count("\n") == 0
+        assert str(p) in msg
+    finally:
+        os.chmod(ro, 0o755)
+    assert p.read_bytes() == before
+
+
+def test_symlinked_path_edits_the_real_file(tmp_path):
+    real = tmp_path / "real.yaml"
+    real.write_text("server:\n  port: 8090\n", encoding="utf-8")
+    link = tmp_path / "link.yaml"
+    os.symlink(real, link)
+    write_config_value(str(link), "server", "port", 9000)
+    assert real.read_text() == "server:\n  port: 9000\n"
+
+
+def test_dry_run_returns_diff_and_writes_nothing(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert p.read_bytes() == before
+    assert "-  port: 8090" in diff
+    assert "+  port: 9000" in diff
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+
+
+def test_dry_run_refusals_leave_no_temp(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError):
+        write_config_value(str(p), "server", "nope", 1, dry_run=True)
+    assert p.read_bytes() == before
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+
+
+def test_written_file_strict_loads_and_carries_value(tmp_path):
+    p = _write(tmp_path, TEMPLATE)
+    write_config_value(str(p), "server", "port", 9091)
+    cfg = GuaipecaConfig.from_yaml(str(p), apply_env_token=False)
+    assert cfg.server.port == 9091
+    assert cfg.server.auth_token is None  # the sample line is still commented
+
+
+def test_set_null_writes_null(tmp_path):
+    # a key the loader accepts as null (auth_token): absent/null disables
+    # auth, so this edit must go through and write a literal null
+    p = _write(tmp_path, "server:\n  transport: stdio\n  auth_token: tok\n")
+    assert write_config_value(str(p), "server", "auth_token", None) == "null"
+    assert p.read_text() == "server:\n  transport: stdio\n  auth_token: null\n"
+    cfg = GuaipecaConfig.from_yaml(str(p), apply_env_token=False)
+    assert cfg.server.auth_token is None
+
+
+def test_set_null_refused_where_loader_forbids_it(tmp_path):
+    # the proof's strict load catches a null the loader would reject:
+    # port has no null form, so the write is refused, not weakened
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="server.port must be an integer"):
+        write_config_value(str(p), "server", "port", None)
+    assert p.read_bytes() == before
+
+
+def test_non_token_key_accepts_empty_string(tmp_path):
+    # stdio: an empty host would trip the bind guard on the default
+    # "both" transport, which this test is not about
+    p = _write(tmp_path, "server:\n  transport: stdio\n  host: x\n")
+    write_config_value(str(p), "server", "host", "")
+    assert p.read_text() == 'server:\n  transport: stdio\n  host: ""\n'
+
+
+# ---- read_config_for_edit -----------------------------------------------------
+
+
+def test_read_config_for_edit_encodings(tmp_path):
+    p = tmp_path / "e.yaml"
+    p.write_bytes(b"\xef\xbb\xbfserver:\n  port: 1\n")
+    assert read_config_for_edit(str(p)) == ("server:\n  port: 1\n", "utf-8-sig")
+    p2 = tmp_path / "e2.yaml"
+    p2.write_bytes(b"server:\n  port: 1\n")
+    assert read_config_for_edit(str(p2)) == ("server:\n  port: 1\n", "utf-8")
+    p3 = tmp_path / "e3.yaml"
+    p3.write_bytes("server:\n  # caf\xe9\n".encode("cp1252"))
+    text, enc = read_config_for_edit(str(p3))
+    assert enc == "cp1252" and "café" in text
+
+
+def test_read_config_for_edit_refusals(tmp_path):
+    p = _write(tmp_path, "server: [1\n")
+    with pytest.raises(ValueError, match="not valid YAML"):
+        read_config_for_edit(str(p))
+    p2 = _write(tmp_path, "")
+    with pytest.raises(ValueError, match="Empty config file"):
+        read_config_for_edit(str(p2))
+    p3 = _write(tmp_path, "- a\n")
+    with pytest.raises(ValueError, match="mapping of sections"):
+        read_config_for_edit(str(p3))
+    with pytest.raises(ValueError, match="Cannot read config file"):
+        read_config_for_edit(str(tmp_path / "missing.yaml"))
+
+
+# ---- the shipped template -------------------------------------------------------
+
+
+def test_edit_the_shipped_config_template(tmp_path):
+    import pathlib
+    src = pathlib.Path(__file__).parent.parent / "config" / "guaipeca.yaml"
+    p = tmp_path / "guaipeca.yaml"
+    p.write_bytes(src.read_bytes())
+    before = p.read_bytes()
+    write_config_value(str(p), "server", "port", 9091)
+    write_config_value(str(p), "server", "auth_token", "s3cret-token")
+    text = p.read_text()
+    assert "  port: 9091" in text
+    assert "  auth_token: s3cret-token  # Optional: set to require Bearer token auth on HTTP" in text
+    # every other byte is the template's
+    assert text.count("\n") == before.decode().count("\n")
+    cfg = GuaipecaConfig.from_yaml(str(p), apply_env_token=False)
+    assert cfg.server.port == 9091
+    assert cfg.server.auth_token == "s3cret-token"
+    assert cfg.embedding.cache_dir  # untouched sections still load
