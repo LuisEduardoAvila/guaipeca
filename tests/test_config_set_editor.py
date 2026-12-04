@@ -611,6 +611,33 @@ def test_dry_run_returns_diff_and_writes_nothing(tmp_path):
     assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
 
 
+def test_dry_run_leaves_no_lock_file(tmp_path):
+    p = _write(tmp_path, "server:\n  port: 8090\n")
+    write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert not (tmp_path / ".guaipeca-config.lock").exists()
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+
+
+def test_dry_run_succeeds_in_read_only_dir(tmp_path):
+    # dry-run takes no lock and stages outside the target dir, so a
+    # read-only directory is not a refusal: the diff still comes back
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    p = ro / "c.yaml"
+    p.write_text("server:\n  port: 8090\n", encoding="utf-8")
+    before = p.read_bytes()
+    os.chmod(ro, 0o555)
+    try:
+        diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    finally:
+        os.chmod(ro, 0o755)
+    assert p.read_bytes() == before
+    assert "-  port: 8090" in diff
+    assert "+  port: 9000" in diff
+    assert not (ro / ".guaipeca-config.lock").exists()
+    assert not [f for f in os.listdir(ro) if f.startswith(".guaipeca-set-")]
+
+
 def test_dry_run_refusals_leave_no_temp(tmp_path):
     p = _write(tmp_path, "server:\n  port: 8090\n")
     before = p.read_bytes()

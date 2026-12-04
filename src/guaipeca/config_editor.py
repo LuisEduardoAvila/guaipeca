@@ -640,8 +640,10 @@ def write_config_value(
     swapped in. A refusal raises ValueError on one line, leaves the original
     byte-identical and leaves no temp behind.
 
-    Returns the rendered value on a real write. With ``dry_run=True`` nothing
-    is replaced: the staged temp is deleted and the return value is the
+    Returns the rendered value on a real write. With ``dry_run=True`` the
+    edit is proven but not applied: no lock is taken (nothing is written),
+    the proof temp is staged in the system temp dir and removed, the
+    target's directory is left untouched, and the return value is the
     unified diff the write would have made.
 
     No message may carry file text: parser errors are reported as a line
@@ -649,44 +651,69 @@ def write_config_value(
     cannot leak into a refusal for any target.
     """
     real = os.path.realpath(path)
-    target_dir = os.path.dirname(real) or "."
-    lock_path = os.path.join(target_dir, CONFIG_LOCK_FILENAME)
     try:
+        if dry_run:
+            return _dry_run(real, section, key, value)
+        target_dir = os.path.dirname(real) or "."
+        lock_path = os.path.join(target_dir, CONFIG_LOCK_FILENAME)
         with file_lock(lock_path, raise_on_open_error=True):
-            text, encoding = read_config_for_edit(real)
-            new_text, rendered, _span = set_value_in_text(
-                text, section, key, value, path=real)
-            try:
-                payload = new_text.encode(encoding)
-            except UnicodeEncodeError:
-                # from None: the codec error names the offending character,
-                # which for a token target is the value itself.
-                raise ValueError(
-                    f"{real}: the new value cannot be encoded in the file's "
-                    f"{encoding} encoding") from None
-
-            tmp: str | None = None
-            try:
-                fd, tmp = tempfile.mkstemp(prefix=".guaipeca-set-", dir=target_dir)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(payload)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.chmod(tmp, stat_module.S_IMODE(os.stat(real).st_mode))
-                _prove_result(text, new_text, section, key, value, tmp, real)
-                if dry_run:
-                    diff = "".join(difflib.unified_diff(
-                        text.splitlines(keepends=True),
-                        new_text.splitlines(keepends=True),
-                        fromfile=real, tofile=real))
-                    return diff
-                os.replace(tmp, real)
-                tmp = None
-                return rendered
-            finally:
-                if tmp is not None and os.path.exists(tmp):
-                    os.remove(tmp)
+            return _apply(real, target_dir, section, key, value)
     except OSError as e:
         # Lock open, stage, chmod or replace failed: one clean line anchored
         # to the config file, original left untouched.
         raise ValueError(f"{real}: {e.strerror or e}") from e
+
+
+def _read_and_render(real: str, section: str, key: str, value: object):
+    """Read the file, compute the edit, and the bytes to stage."""
+    text, encoding = read_config_for_edit(real)
+    new_text, rendered, _span = set_value_in_text(text, section, key, value, path=real)
+    try:
+        payload = new_text.encode(encoding)
+    except UnicodeEncodeError:
+        # from None: the codec error names the offending character,
+        # which for a token target is the value itself.
+        raise ValueError(
+            f"{real}: the new value cannot be encoded in the file's "
+            f"{encoding} encoding") from None
+    return text, new_text, rendered, payload
+
+
+def _dry_run(real: str, section: str, key: str, value: object) -> str:
+    """Prove the edit without touching the target's directory.
+
+    No lock - nothing is written, so there is nothing to serialise - and
+    the proof temp lives in the system temp dir, so a dry run succeeds in
+    a read-only directory and leaves no lock file or temp behind.
+    Returns the unified diff the write would have made.
+    """
+    text, new_text, _rendered, payload = _read_and_render(real, section, key, value)
+    fd, tmp = tempfile.mkstemp(prefix=".guaipeca-set-", dir=tempfile.gettempdir())
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+        _prove_result(text, new_text, section, key, value, tmp, real)
+    finally:
+        os.remove(tmp)
+    return "".join(difflib.unified_diff(
+        text.splitlines(keepends=True),
+        new_text.splitlines(keepends=True),
+        fromfile=real, tofile=real))
+
+
+def _apply(real: str, target_dir: str, section: str, key: str, value: object) -> str:
+    """Stage in the target's directory, prove, and swap in with os.replace."""
+    text, new_text, rendered, payload = _read_and_render(real, section, key, value)
+    fd, tmp = tempfile.mkstemp(prefix=".guaipeca-set-", dir=target_dir)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, stat_module.S_IMODE(os.stat(real).st_mode))
+        _prove_result(text, new_text, section, key, value, tmp, real)
+        os.replace(tmp, real)
+        return rendered
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
