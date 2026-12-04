@@ -243,6 +243,27 @@ def test_render_empty_string_is_double_quoted_not_null():
     assert new_text == 'a:\n  k: ""\n'
 
 
+def test_render_exponent_float_reads_back_as_float():
+    # PyYAML resolves a float only when it carries a decimal point;
+    # "1e+16" without one reads back as a string
+    for v in (1e16, 1e-7, -2.5e20):
+        _new_text, rendered, _ = set_value_in_text("a:\n  k: 5\n", "a", "k", v)
+        decoded = yaml.safe_load(rendered)
+        assert isinstance(decoded, float), (v, rendered)
+        assert decoded == v
+    _new_text, rendered, _ = set_value_in_text("a:\n  k: 5\n", "a", "k", 0.1)
+    assert rendered == "0.1"
+
+
+@pytest.mark.parametrize("v", [1e16, 1e-7, 0.1])
+def test_exponent_float_roundtrips_through_write(tmp_path, v):
+    p = _write(tmp_path, "embedding:\n  cache_ttl_seconds: 3600\n")
+    write_config_value(str(p), "embedding", "cache_ttl_seconds", v)
+    decoded = yaml.safe_load(p.read_text())["embedding"]["cache_ttl_seconds"]
+    assert isinstance(decoded, float)
+    assert decoded == v
+
+
 def test_render_newline_string_refused():
     with pytest.raises(ValueError, match="newline"):
         set_value_in_text("a:\n  k: 1\n", "a", "k", "a\nb")

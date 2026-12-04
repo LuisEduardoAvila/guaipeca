@@ -86,7 +86,13 @@ def _render_for_file(value: object, *, in_flow: bool = False) -> str:
     if isinstance(value, float):
         if math.isnan(value) or math.isinf(value):
             raise ValueError("value is not a finite number")
-        return repr(value)
+        text = repr(value)
+        # PyYAML's float resolver requires a decimal point; repr(1e16) is
+        # "1e+16", which would read back as a string. Give such forms a dot
+        # (1e+16 -> 1.0e+16); the value gate checks the result decodes.
+        if "e" in text and "." not in text:
+            text = text.replace("e", ".0e", 1)
+        return text
     if isinstance(value, str):
         if "\n" in value or "\r" in value:
             raise ValueError("value contains a newline; config set writes one line at a time")
