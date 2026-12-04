@@ -201,6 +201,21 @@ def test_dry_run_of_other_key_masks_flow_token(tmp_path):
     assert p.read_bytes() == before
 
 
+def test_dry_run_of_other_key_masks_duplicate_tokens(tmp_path):
+    """P0, duplicate-key shape: both values are masked, not just the first."""
+    p = tmp_path / "guaipeca.yaml"
+    p.write_text(
+        "server: {port: 8090, auth_token: FIRST-SECRET, auth_token: SECOND-SECRET}\n"
+    )
+    before = p.read_bytes()
+    r = _run_cli("--config", str(p), "config", "set", "server.port", "9999", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "FIRST-SECRET" not in r.stdout
+    assert "SECOND-SECRET" not in r.stdout
+    assert r.stdout.count("(hidden)") >= 2
+    assert p.read_bytes() == before
+
+
 def test_nel_value_refused_byte_identical(cfg):
     """U+0085 (NEL) is a YAML line break: refused like \n and \r, one line."""
     before = cfg.read_bytes()

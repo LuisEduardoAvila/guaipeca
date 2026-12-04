@@ -1006,6 +1006,27 @@ def test_dry_run_masks_token_in_flow_mapping(tmp_path):
     assert p.read_bytes() == before
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "server:\n  port: 8090\n  auth_token: FIRST-SECRET\n  auth_token: SECOND-SECRET\n",
+        "server: {port: 8090, auth_token: FIRST-SECRET, auth_token: SECOND-SECRET}\n",
+    ],
+)
+def test_dry_run_masks_duplicate_tokens(tmp_path, text):
+    # PyYAML composes both keys and loads last-wins; every value must be
+    # masked, not just the first one _field_node would return.
+    p = _write(tmp_path, text)
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "FIRST-SECRET" not in diff
+    assert "SECOND-SECRET" not in diff
+    # A flow diff repeats both masks on the - and + lines, so count at least.
+    assert diff.count("(hidden)") >= 2
+    assert "9000" in diff
+    assert p.read_bytes() == before
+
+
 def test_dry_run_refusals_leave_no_temp(tmp_path):
     p = _write(tmp_path, "server:\n  port: 8090\n")
     before = p.read_bytes()

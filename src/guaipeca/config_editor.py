@@ -865,8 +865,10 @@ def _mask_token_for_display(text: str) -> str:
     payload keep the true text. Each text is composed independently, so an
     offset shift from the edit cannot misplace the mask. A text with no
     ``server.auth_token`` scalar value - or one that does not compose - is
-    returned unchanged; a null or empty value carries nothing to hide. A
-    block-scalar span may carry newlines: collapsing it into the mask is
+    returned unchanged; a missing or empty value carries nothing to hide.
+    Every matching key is masked, including a duplicate key PyYAML would
+    otherwise load last-wins, in back-to-front order so offsets stay valid.
+    A block-scalar span may carry newlines: collapsing it into the mask is
     acceptable, the mask text is display-only.
     """
     try:
@@ -875,10 +877,19 @@ def _mask_token_for_display(text: str) -> str:
         return text
     if not isinstance(root, MappingNode):
         return text
-    node = _field_node(_section_map(root, "server"), "auth_token")
-    if not isinstance(node, ScalarNode) or node.value is None or node.value == "":
+    section = _section_map(root, "server")
+    if section is None:
         return text
-    return text[:node.start_mark.index] + "(hidden)" + text[node.end_mark.index:]
+    spans = {
+        (node.start_mark.index, node.end_mark.index)
+        for key_node, node in section.value
+        if key_node.value == "auth_token"
+        and isinstance(node, ScalarNode)
+        and node.value not in (None, "")
+    }
+    for start, end in sorted(spans, reverse=True):
+        text = text[:start] + "(hidden)" + text[end:]
+    return text
 
 
 def _dry_run(real: str, section: str, key: str, value: object) -> str:
