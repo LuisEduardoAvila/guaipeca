@@ -125,6 +125,10 @@ def test_key_without_dot_refused(cfg):
     lines = r.stderr.splitlines()
     assert len(lines) == 1, r.stderr
     assert lines[0].startswith("Error:")
+    # Pinned to the CLI's own refusal, not the editor's: removing the
+    # no-dot check would still exit 1 (the editor refuses the unknown
+    # section), and this assertion is what makes that control go red.
+    assert "section.key" in lines[0]
     assert "Traceback" not in r.stderr
     assert cfg.read_bytes() == before
 
