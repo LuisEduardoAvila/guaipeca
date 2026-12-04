@@ -855,10 +855,14 @@ def _dry_run(real: str, section: str, key: str, value: object) -> str:
         _prove_result(text, new_text, section, key, value, tmp, real)
     finally:
         os.remove(tmp)
-    return "".join(difflib.unified_diff(
-        text.splitlines(keepends=True),
-        new_text.splitlines(keepends=True),
-        fromfile=real, tofile=real))
+    diff = difflib.unified_diff(
+        text.splitlines(),
+        new_text.splitlines(),
+        fromfile=real, tofile=real, lineterm="")
+    # Every diff line gets its own terminator: splitlines() drops the file's
+    # final-newline state, and without this a file that lacked one glued the
+    # last "-" and "+" lines together ("-  port: 8090+  port: 9000").
+    return "".join(f"{line}\n" for line in diff)
 
 
 def _apply(real: str, target_dir: str, section: str, key: str, value: object) -> str:

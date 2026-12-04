@@ -909,6 +909,17 @@ def test_dry_run_returns_diff_and_writes_nothing(tmp_path):
     assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
 
 
+def test_dry_run_diff_separates_lines_without_final_newline(tmp_path):
+    # A file with no final newline used to glue the last "-" and "+" lines:
+    # "-  port: 8090+  port: 9000". Each diff line must end on its own.
+    p = _write(tmp_path, "server:\n  port: 8090")
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "-  port: 8090\n" in diff
+    assert "+  port: 9000\n" in diff
+    assert "8090+  port" not in diff
+    assert diff.endswith("\n")
+
+
 def test_dry_run_leaves_no_lock_file(tmp_path):
     p = _write(tmp_path, "server:\n  port: 8090\n")
     write_config_value(str(p), "server", "port", 9000, dry_run=True)
