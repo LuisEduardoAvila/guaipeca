@@ -146,7 +146,9 @@ def read_config_for_edit(path: str) -> tuple[str, str]:
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
-        raise ValueError(f"Config file {path} is not valid YAML: {e}") from e
+        # The parser's message carries a snippet of the file, which can hold
+        # a token: report the location, never the text, and chain nothing.
+        raise ValueError(f"{path}:{_error_line(e)} is not valid YAML") from None
     if not data:
         raise ValueError(f"Empty config file: {path}")
     if not isinstance(data, dict):
@@ -297,8 +299,10 @@ def set_value_in_text(
     try:
         root = yaml.compose(text)
     except yaml.YAMLError as e:
-        line = _error_line(text, e)
-        raise ValueError(_fmt(path, line, "is not valid YAML")) from e
+        line = _error_line(e)
+        # from None: the parser's message carries a snippet of the file,
+        # which can hold a token; the location is all the caller needs.
+        raise ValueError(_fmt(path, line, "is not valid YAML")) from None
     if not isinstance(root, MappingNode) or not root.value:
         raise ValueError(_fmt(path, 1, "top-level config must be a non-empty mapping"))
 
@@ -366,7 +370,7 @@ def set_value_in_text(
     return new_text, rendered, (value_node.start_mark.index, value_node.end_mark.index)
 
 
-def _error_line(text: str, e: yaml.YAMLError) -> int:
+def _error_line(e: yaml.YAMLError) -> int:
     """The 1-based line a YAML parse error points at, else 1."""
     mark = getattr(e, "problem_mark", None) or getattr(e, "context_mark", None)
     return (mark.line + 1) if mark is not None else 1
@@ -502,7 +506,7 @@ def _prove_result(
         new_root = yaml.compose(new_text)
     except yaml.YAMLError as e:
         raise ValueError(
-            _fmt(path, _error_line(new_text, e), "the edit would produce invalid YAML")) from e
+            _fmt(path, _error_line(e), "the edit would produce invalid YAML")) from None
     if not isinstance(orig_root, MappingNode) or not isinstance(new_root, MappingNode):
         raise ValueError(_fmt(path, 1, "the edit would change the top-level structure"))
     if len(orig_root.value) != len(new_root.value):
@@ -529,8 +533,8 @@ def _prove_result(
     # section or key takes a loader default and is fine.
     try:
         decoded = yaml.safe_load(new_text)
-    except yaml.YAMLError as e:
-        raise ValueError(f"{path}: is not valid YAML after the edit") from e
+    except yaml.YAMLError:
+        raise ValueError(f"{path}: is not valid YAML after the edit") from None
     if not isinstance(decoded, dict):
         raise ValueError(f"{path}: top-level config must be a mapping")
 
@@ -571,8 +575,8 @@ def _prove_result(
 
     try:
         cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
-    except yaml.YAMLError as e:
-        raise ValueError(f"{path}: is not valid YAML after the edit") from e
+    except yaml.YAMLError:
+        raise ValueError(f"{path}: is not valid YAML after the edit") from None
     except ValueError as e:
         raise ValueError(f"{path}: {_one_line(str(e))}") from e
 
@@ -616,32 +620,26 @@ def write_config_value(
     is replaced: the staged temp is deleted and the return value is the
     unified diff the write would have made.
 
-    For ``server.auth_token`` no message may carry the value or a parser
-    snippet: a parse refusal of the original file is scrubbed to the bare
-    reason for that one target.
+    No message may carry file text: parser errors are reported as a line
+    number only and never chained (``from None``), so a token in the file
+    cannot leak into a refusal for any target.
     """
     real = os.path.realpath(path)
     target_dir = os.path.dirname(real) or "."
     lock_path = os.path.join(target_dir, CONFIG_LOCK_FILENAME)
-    secret = (section, key) == (_SAMPLE_SECTION, _SAMPLE_KEY)
     try:
         with file_lock(lock_path, raise_on_open_error=True):
-            try:
-                text, encoding = read_config_for_edit(real)
-            except ValueError as e:
-                if secret and "not valid YAML" in str(e):
-                    # The read refusal quotes a parser snippet of the original
-                    # file, which can carry an existing token: restate it bare.
-                    raise ValueError(f"{real}: is not valid YAML") from e
-                raise
+            text, encoding = read_config_for_edit(real)
             new_text, rendered, _span = set_value_in_text(
                 text, section, key, value, path=real)
             try:
                 payload = new_text.encode(encoding)
-            except UnicodeEncodeError as e:
+            except UnicodeEncodeError:
+                # from None: the codec error names the offending character,
+                # which for a token target is the value itself.
                 raise ValueError(
                     f"{real}: the new value cannot be encoded in the file's "
-                    f"{encoding} encoding") from e
+                    f"{encoding} encoding") from None
 
             tmp: str | None = None
             try:

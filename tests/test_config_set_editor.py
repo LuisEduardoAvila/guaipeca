@@ -397,6 +397,32 @@ def test_auth_token_message_never_carries_the_value(tmp_path):
     assert secret not in str(ei.value)
 
 
+def test_parse_refusal_never_carries_file_text(tmp_path):
+    # The file is invalid YAML (an unterminated quoted scalar) and the
+    # broken fragment holds a token. For every target the refusal names a
+    # line but carries neither the token nor a parser snippet - in neither
+    # the message nor its cause - and stays one line.
+    token = "s3cr3t-marker"
+    p = _write(tmp_path, f'server:\n  auth_token: "{token}\n  port: 8090\n')
+    for section, key in (("server", "port"), ("server", "auth_token")):
+        with pytest.raises(ValueError, match=r":\d+ is not valid YAML") as ei:
+            write_config_value(str(p), section, key, 9000)
+        exc = ei.value
+        assert token not in str(exc)
+        assert "\n" not in str(exc)
+        assert exc.__cause__ is None or token not in str(exc.__cause__)
+
+
+def test_set_value_in_text_parse_refusal_carries_no_snippet():
+    token = "s3cr3t-marker"
+    text = f'server:\n  auth_token: "{token}\n  port: 8090\n'
+    with pytest.raises(ValueError, match=r":\d+ is not valid YAML") as ei:
+        set_value_in_text(text, "server", "port", 9000)
+    exc = ei.value
+    assert token not in str(exc)
+    assert exc.__cause__ is None or token not in str(exc.__cause__)
+
+
 # ---- the pre-write proof -----------------------------------------------------
 
 
