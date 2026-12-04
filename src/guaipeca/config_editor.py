@@ -152,6 +152,10 @@ def read_config_for_edit(path: str) -> tuple[str, str]:
             raise ValueError(f"Cannot decode config file {path}")
     try:
         data = yaml.safe_load(text)
+    except RecursionError:
+        # Deeply nested files exceed the recursion limit: a plain refusal,
+        # not a traceback.
+        raise ValueError(f"{path}:1 is too deeply nested to edit") from None
     except yaml.YAMLError as e:
         # The parser's message carries a snippet of the file, which can hold
         # a token: report the location, never the text, and chain nothing.
@@ -324,6 +328,9 @@ def set_value_in_text(
     """
     try:
         root = yaml.compose(text)
+    except RecursionError:
+        # Deep nesting exceeds the recursion limit: a plain refusal.
+        raise ValueError(_fmt(path, 1, "is too deeply nested to edit")) from None
     except yaml.YAMLError as e:
         line = _error_line(e)
         # from None: the parser's message carries a snippet of the file,
@@ -388,7 +395,16 @@ def set_value_in_text(
         raise ValueError(
             _fmt(path, line, f"{section}.{key} holds a block sequence; edit the file directly"))
 
-    if _count_identities(root).get(id(value_node), 0) > 1:
+    try:
+        shared = _count_identities(root).get(id(value_node), 0) > 1
+    except RecursionError:
+        # A self-referencing anchor (x: &a [*a]) composes into a cycle in
+        # the node graph: walking it never ends, and the edit cannot be
+        # proved. Refuse plainly, on one line.
+        raise ValueError(_fmt(path, line,
+                               "the file uses a recursive structure; "
+                               "config set cannot prove the edit")) from None
+    if shared:
         raise ValueError(_fmt(path, line,
                               f"{section}.{key} is shared by an anchor or alias; config set cannot "
                               "rewrite a node the file reaches at more than one path"))
@@ -539,6 +555,9 @@ def _prove_result(
     try:
         orig_root = yaml.compose(original_text)
         new_root = yaml.compose(new_text)
+    except RecursionError:
+        raise ValueError(_fmt(path, 1,
+                               "the edit cannot be proved: the file is too deeply nested")) from None
     except yaml.YAMLError as e:
         raise ValueError(
             _fmt(path, _error_line(e), "the edit would produce invalid YAML")) from None
@@ -549,17 +568,24 @@ def _prove_result(
     s = next((i for i, (k, _) in enumerate(orig_root.value) if k.value == section), None)
     if s is None:
         raise ValueError(_fmt(path, 1, f"the edit would remove the {section} section"))
-    for i, ((ok, ov), (nk, nv)) in enumerate(zip(orig_root.value, new_root.value)):
-        if i != s:
-            if not (_same_node(ok, nk) and _same_node(ov, nv)):
+    try:
+        for i, ((ok, ov), (nk, nv)) in enumerate(zip(orig_root.value, new_root.value)):
+            if i != s:
+                if not (_same_node(ok, nk) and _same_node(ov, nv)):
+                    raise ValueError(_fmt(path, ok.start_mark.line + 1,
+                                          f"the edit would change {ok.value} outside {section}.{key}"))
+                continue
+            if (not _same_node(ok, nk) or not isinstance(ov, MappingNode)
+                    or not isinstance(nv, MappingNode)):
                 raise ValueError(_fmt(path, ok.start_mark.line + 1,
-                                      f"the edit would change {ok.value} outside {section}.{key}"))
-            continue
-        if (not _same_node(ok, nk) or not isinstance(ov, MappingNode)
-                or not isinstance(nv, MappingNode)):
-            raise ValueError(_fmt(path, ok.start_mark.line + 1,
-                                  f"the edit would change the {section} section"))
-        _prove_section(ov, nv, key, section, path, ok)
+                                      f"the edit would change the {section} section"))
+            _prove_section(ov, nv, key, section, path, ok)
+    except RecursionError:
+        # A recursive alias makes _same_node's walk of the composed tree
+        # never end: one plain refusal, not a traceback.
+        raise ValueError(_fmt(path, 1,
+                               "the file uses a recursive structure; "
+                               "the edit cannot be proved")) from None
 
     # Shape, judged on the composed result and its decoded form: the node
     # must be a plain/quoted scalar (a block scalar, mapping or sequence
@@ -626,6 +652,12 @@ def _prove_result(
         cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
     except yaml.YAMLError:
         raise ValueError(f"{path}: is not valid YAML after the edit") from None
+    except (AttributeError, TypeError, KeyError, RecursionError) as e:
+        # A value shape the loader cannot walk (a string corpus, an int
+        # section, a missing key) would otherwise escape as a traceback:
+        # one clean refusal instead.
+        raise ValueError(f"{path}: the staged config failed to load "
+                         f"({type(e).__name__}: {_one_line(str(e))})") from e
     except ValueError as e:
         raise ValueError(f"{path}: {_one_line(str(e))}") from e
 

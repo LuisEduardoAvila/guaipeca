@@ -535,6 +535,50 @@ def test_value_gate_is_type_aware(tmp_path, monkeypatch):
     assert p.read_bytes() == before
 
 
+def test_strict_load_gate_catches_loader_crashes_as_one_line(tmp_path):
+    # Value shapes the loader cannot walk used to escape as tracebacks:
+    # each is now a one-line refusal naming the exception kind.
+    cases = [
+        ("server:\n  transport: stdio\ncorpora: [oops]\n", "AttributeError"),
+        ("server:\n  transport: stdio\nembedding: 5\n", "TypeError"),
+        ("server:\n  transport: stdio\ncorpora:\n  - path: /x\n", "KeyError"),
+    ]
+    for body, kind in cases:
+        p = _write(tmp_path, body)
+        before = p.read_bytes()
+        with pytest.raises(ValueError) as ei:
+            write_config_value(str(p), "server", "transport", "stdio")
+        msg = str(ei.value)
+        assert msg.count("\n") == 0, (body, msg)
+        assert "Traceback" not in msg
+        assert kind in msg
+        assert p.read_bytes() == before
+
+
+def test_recursive_alias_is_a_plain_refusal(tmp_path):
+    # x: &a [*a] composes into a cycle in the node graph; walking it
+    # (_count_identities) never ends: a one-line refusal, no traceback
+    p = _write(tmp_path, "server:\n  transport: stdio\n  x: &a [*a]\n  port: 8090\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "port", 9000)
+    msg = str(ei.value)
+    assert msg.count("\n") == 0
+    assert "recursive structure" in msg
+    assert p.read_bytes() == before
+
+
+def test_deeply_nested_file_is_a_plain_refusal(tmp_path):
+    p = _write(tmp_path, "a: " + "[" * 3000 + "]" * 3000 + "\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "a", "k", 1)
+    msg = str(ei.value)
+    assert msg.count("\n") == 0
+    assert "too deeply nested" in msg
+    assert p.read_bytes() == before
+
+
 def test_proof_rejects_file_that_will_not_strict_load(tmp_path):
     # an invalid pre-existing port: the staged result still fails the strict
     # load, so no unrelated edit may go through
