@@ -253,6 +253,7 @@ def _covered_lines(node: yaml.Node) -> set[int]:
     is part of that node's value, not a sample line for the section.
     """
     covered: set[int] = set()
+    visited: set[int] = set()
     stack: list[yaml.Node] = []
     if isinstance(node, MappingNode):
         stack = [c for pair in node.value for c in pair]
@@ -260,6 +261,13 @@ def _covered_lines(node: yaml.Node) -> set[int]:
         stack = list(node.value)
     while stack:
         n = stack.pop()
+        # A node may be reached at more than one path (an anchor aliased
+        # under several keys) and, with a self-referential alias, at no
+        # new path at all. Walk each node object once: a cycle then ends,
+        # and an alias DAG stays linear instead of exponential.
+        if id(n) in visited:
+            continue
+        visited.add(id(n))
         covered.update(range(n.start_mark.line, n.end_mark.line + 1))
         if isinstance(n, MappingNode):
             stack.extend(c for pair in n.value for c in pair)

@@ -20,6 +20,7 @@ against the desired behaviour of the P1 editor core:
 from __future__ import annotations
 
 import os
+import time
 import traceback
 
 import pytest
@@ -588,6 +589,28 @@ def test_strict_load_gate_catches_loader_crashes_as_one_line(tmp_path):
         assert kind not in msg
         assert ei.value.__cause__ is None
         assert p.read_bytes() == before
+
+
+def test_recursive_alias_on_insertion_path_terminates_and_frees_lock(tmp_path):
+    # The auth_token sample path walks the composed graph without the
+    # recursion limit that saved _count_identities: a self-referential
+    # alias used to spin forever with the config lock held. It must end in
+    # the normal one-line refusal, and the lock must be free afterwards.
+    p = _write(tmp_path, "server:\n  transport: stdio\n  x: &a [*a]\n  # auth_token: tok\n")
+    before = p.read_bytes()
+    started = time.monotonic()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "auth_token", "tok")
+    elapsed = time.monotonic() - started
+    msg = str(ei.value)
+    assert elapsed < 5.0
+    assert msg.count("\n") == 0
+    assert "recursive structure" in msg
+    assert p.read_bytes() == before
+    # same directory, so this takes the same lock: it can only run if the
+    # refused edit released it.
+    p2 = _write(tmp_path, "server:\n  transport: stdio\n  port: 8090\n", name="ok.yaml")
+    assert write_config_value(str(p2), "server", "port", 9000) == "9000"
 
 
 def test_recursive_alias_is_a_plain_refusal(tmp_path):
