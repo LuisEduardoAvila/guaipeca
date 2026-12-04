@@ -614,6 +614,24 @@ def test_value_gate_is_type_aware(tmp_path, monkeypatch):
     assert p.read_bytes() == before
 
 
+def test_structural_gate_refuses_a_staged_sibling_leaf_change(tmp_path):
+    # Direct control for the gate the reviewer asked about: a staged text
+    # that changes a sibling leaf (server.host) while editing server.port
+    # must be refused before any write. Bypass _prove_section and this
+    # goes red: the value and strict-load gates both accept the tampered
+    # file, so only the structural comparison stands in the way.
+    from guaipeca.config_editor import _prove_result
+    original = "server:\n  transport: stdio\n  port: 8090\n  host: 127.0.0.1\n"
+    tampered = "server:\n  transport: stdio\n  port: 8090\n  host: 10.0.0.1\n"
+    staged = tmp_path / "staged.yaml"
+    staged.write_text(tampered, encoding="utf-8")
+    with pytest.raises(
+            ValueError,
+            match=r"would change server\.host outside server\.port"):
+        _prove_result(original, tampered, "server", "port", 8090,
+                      str(staged), "<file>")
+
+
 def test_strict_load_gate_catches_loader_crashes_as_one_line(tmp_path):
     # Value shapes the loader cannot walk used to escape as tracebacks.
     # Each is now one fixed line: neither the exception kind nor its message
