@@ -244,25 +244,58 @@ def _replace_span(text: str, value_node: yaml.Node, rendered: str) -> str:
     return text[:start] + replacement + text[end:]
 
 
+def _covered_lines(node: yaml.Node) -> set[int]:
+    """The lines covered by the spans of *node*'s descendant nodes.
+
+    *node*'s own span is not counted: a block mapping's end mark runs past
+    its last entry, to the next lower-indented line, so the section node's
+    own span would cover the trailing comment that sits between the
+    section's last entry and the next top-level key - exactly where a
+    commented sample line belongs. Every descendant's span is counted,
+    because a comment inside one (a nested mapping, a block-scalar body)
+    is part of that node's value, not a sample line for the section.
+    """
+    covered: set[int] = set()
+    stack: list[yaml.Node] = []
+    if isinstance(node, MappingNode):
+        stack = [c for pair in node.value for c in pair]
+    elif isinstance(node, SequenceNode):
+        stack = list(node.value)
+    while stack:
+        n = stack.pop()
+        covered.update(range(n.start_mark.line, n.end_mark.line + 1))
+        if isinstance(n, MappingNode):
+            stack.extend(c for pair in n.value for c in pair)
+        elif isinstance(n, SequenceNode):
+            stack.extend(n.value)
+    return covered
+
+
 def _sample_line(
     text: str,
     section_lines: tuple[int, int],
     key: str,
     rendered: str,
+    covered: set[int],
 ) -> tuple[int, int, str] | None:
     """Rewrite the commented sample line for an absent *key*, or None.
 
-    The line must sit inside the section's line span and read ``<indent>#<ws>
-    <key>: <placeholder>[<ws>#<trailing comment>]``. The leading comment
-    marker and its following whitespace are dropped (uncommenting in place),
-    the placeholder is replaced by *rendered*, and the indentation and the
-    trailing comment are preserved. Nothing is appended. Returns
-    ``(line index, new line without terminator, terminator)``.
+    The line must sit inside the section's line span, read ``<indent>#<ws>
+    <key>: <placeholder>[<ws>#<trailing comment>]``, and not be covered by
+    *covered* (the lines a descendant node's span reaches: a comment inside
+    a nested mapping or a block-scalar body is not a sample line). The
+    leading comment marker and its following whitespace are dropped
+    (uncommenting in place), the placeholder is replaced by *rendered*, and
+    the indentation and the trailing comment are preserved. Nothing is
+    appended. Returns ``(line index, new line without terminator,
+    terminator)``.
     """
     first, last = section_lines
     lines = text.splitlines(keepends=True)
     pattern = re.compile(rf"^([ \t]*)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
     for i in range(first, min(last + 1, len(lines))):
+        if i in covered:
+            continue
         line = lines[i]
         # Match the line without its terminator: the placeholder capture
         # must not swallow the \r of a CRLF ending, or the re-emitted
@@ -376,7 +409,9 @@ def set_value_in_text(
             else:
                 last = len(text.splitlines(keepends=True)) - 1
             rendered = _render_for_file(value)
-            hit = _sample_line(text, (first, last), key, rendered)
+            hit = _sample_line(
+                text, (first, last), key, rendered,
+                _covered_lines(section_val_node))
             if hit is not None:
                 idx, new_line, ending = hit
                 lines = text.splitlines(keepends=True)

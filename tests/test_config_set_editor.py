@@ -465,6 +465,29 @@ def test_sample_line_outside_section_not_used(tmp_path):
     assert "# auth_token" in p.read_text()
 
 
+def test_sample_line_inside_nested_mapping_not_uncommented(tmp_path):
+    # The comment sits inside the nested mapping's span: uncommenting it
+    # would add a key to the nested mapping, not to the section, so it is
+    # not a sample line
+    p = _write(tmp_path,
+               "server:\n  x:\n    y: 1\n    # auth_token: fake\n  port: 1\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="server.auth_token not found"):
+        write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_bytes() == before
+
+
+def test_sample_line_inside_block_scalar_not_uncommented(tmp_path):
+    # A block scalar's body lines are inside the scalar node's span: a
+    # comment in the body is data, not a sample line
+    p = _write(tmp_path,
+               "server:\n  note: |\n    # auth_token: fake\n  port: 1\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="server.auth_token not found"):
+        write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_bytes() == before
+
+
 def test_empty_auth_token_is_a_refusal_byte_identical(tmp_path):
     p = _write(tmp_path, TEMPLATE)
     before = p.read_bytes()
@@ -630,10 +653,19 @@ def test_proof_guard_refuses_host_with_scheme(tmp_path):
 
 
 def test_proof_guard_passes_with_token_on_public_bind(tmp_path):
-    p = _write(tmp_path, TEMPLATE.replace(
-        "  transport: both                # stdio | http | both\n",
-        "  transport: http\n  host: 0.0.0.0\n"))
-    write_config_value(str(p), "server", "auth_token", "tok123")
+    # The guard must run on a genuinely public bind. The earlier version of
+    # this test appended a second host line under the original one, so the
+    # duplicate decoded to 127.0.0.1 and the guard never saw 0.0.0.0: the
+    # no-token refusal below proves the guard is live, and the two writes
+    # after it pass only because the staged file carries the token.
+    p = _write(tmp_path,
+               "server:\n  transport: http\n  host: 0.0.0.0\n  port: 8090\n"
+               "  # auth_token: <your-secret-token>\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="refusing to serve an unauthenticated public bind"):
+        write_config_value(str(p), "server", "port", 9091)
+    assert p.read_bytes() == before
+    assert write_config_value(str(p), "server", "auth_token", "tok123") == "tok123"
     assert write_config_value(str(p), "server", "port", 9091) == "9091"
 
 
@@ -694,6 +726,9 @@ def test_lock_file_created_in_target_dir(tmp_path):
     assert (tmp_path / ".guaipeca-config.lock").exists()
 
 
+@pytest.mark.skipif(
+    getattr(os, "geteuid", None) is not None and os.geteuid() == 0,
+    reason="root ignores directory permissions, so the refusal cannot be provoked")
 def test_read_only_dir_is_one_clean_line(tmp_path):
     ro = tmp_path / "ro"
     ro.mkdir()
