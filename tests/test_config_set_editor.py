@@ -276,6 +276,22 @@ def test_block_scalar_header_comment_reemitted_before_terminator():
     assert "note: hello # keep\n  port: 1\n" in new_text
 
 
+@pytest.mark.parametrize("header", ["!!str |", "&n |", "!!str >-"])
+def test_block_scalar_tagged_or_anchored_header_comment_kept(header):
+    # A tag or anchor before the | / > header token must not hide the
+    # header's comment: the style comes from the node, the comment is
+    # found at the header token within the header line.
+    text = f"server:\n  note: {header} # keep\n    l1\n    l2\n  port: 1\n"
+    new_text, _, _ = set_value_in_text(text, "server", "note", "hello")
+    assert "note: hello # keep\n  port: 1\n" in new_text
+
+
+def test_block_scalar_tagged_header_comment_kept_in_file(tmp_path):
+    p = _write(tmp_path, "server:\n  transport: stdio\n  note: !!str | # keep\n    l1\n")
+    write_config_value(str(p), "server", "note", "hello")
+    assert p.read_text() == "server:\n  transport: stdio\n  note: hello # keep\n"
+
+
 def test_folded_block_scalar_with_chomp_indicator():
     text = "server:\n  note: >-\n    l1\n    l2\n  port: 1\n"
     new_text, _, _ = set_value_in_text(text, "server", "note", "hello")

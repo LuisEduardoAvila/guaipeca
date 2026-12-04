@@ -181,12 +181,21 @@ def _count_identities(root: yaml.Node) -> dict[int, int]:
     return counts
 
 
-def _block_header_comment(span: str) -> str | None:
-    """The comment on a block-scalar header (``| # note``), else None."""
+def _block_header_comment(span: str, style: str) -> str | None:
+    """The comment on a block-scalar header line (``| # note``), else None.
+
+    The header token is ``|`` or ``>`` (*style*, from the node's style -
+    never from the source character), optionally preceded on the line by a
+    tag or anchor (``!!str | # keep``, ``&n >- # keep``); the pattern is
+    matched from the style token, so the prefix does not hide the comment.
+    """
     header_line = span.split("\n", 1)[0]
     if "\r" in header_line:
         header_line = header_line.split("\r", 1)[0]
-    m = _BLOCK_HEADER_RE.match(header_line)
+    i = header_line.find(style)
+    if i == -1:
+        return None
+    m = _BLOCK_HEADER_RE.match(header_line[i:])
     return m.group(1) if m else None
 
 
@@ -212,7 +221,7 @@ def _replace_span(text: str, value_node: yaml.Node, rendered: str) -> str:
         else:
             terminator = ""
         replacement = rendered
-        comment = _block_header_comment(span)
+        comment = _block_header_comment(span, value_node.style)
         if comment:
             replacement = f"{rendered} {comment}"
         replacement = f"{replacement}{terminator}"
