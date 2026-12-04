@@ -25,12 +25,12 @@ import json
 import logging
 import os
 import tempfile
-import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import GuaipecaConfig
+from .file_lock import file_lock
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .search import Searcher
@@ -44,11 +44,6 @@ MANIFEST_FILENAME = "uploaded.json"
 # Lock file guarding read-modify-write of the manifest.
 MANIFEST_LOCK_FILENAME = ".guaipeca-manifest.lock"
 
-# Fallback for platforms with no fcntl/msvcrt, and for the window between the
-# flock release and close.
-_PROCESS_MANIFEST_LOCK = threading.Lock()
-
-
 @contextmanager
 def _manifest_lock(corpus_path: Path):
     """Hold an exclusive cross-process lock around a manifest read-modify-write.
@@ -59,64 +54,16 @@ def _manifest_lock(corpus_path: Path):
     stays on disk with no record, so the API can no longer delete or overwrite
     it.
 
-    Uses fcntl.flock on POSIX and msvcrt.locking on Windows, the same
-    primitives as CorpusIndex._acquire_lock, but BLOCKING rather than
-    non-blocking: an index run that finds the lock held should refuse, while
-    an upload should wait the fraction of a second the other upload needs.
-    Falls back to a process-local threading lock when neither primitive is
-    importable, so single-process deployments stay correct there.
-
-    The lock file is opened "a+b" (never "w"): truncating a held lock file is
-    rejected by Windows and has broken locking before. It is left in place;
-    it is empty and excluded from document listings by the reserved-name rule.
+    Delegates to :func:`guaipeca.file_lock.file_lock` (fcntl.flock on POSIX,
+    msvcrt.locking on Windows, a process-local threading lock otherwise),
+    BLOCKING: an upload waits the fraction of a second the other upload needs.
+    An unopenable lock file is a warning that proceeds in-process only - a
+    corrupt lock must not block an upload - so ``raise_on_open_error`` is
+    False here (the config editor asks for the opposite).
     """
     lock_path = corpus_path / MANIFEST_LOCK_FILENAME
-    try:
-        fd = open(lock_path, "a+b")
-    except OSError as e:
-        logger.warning(
-            f"Could not open manifest lock {lock_path}: {e}; "
-            f"proceeding without a cross-process lock"
-        )
-        with _PROCESS_MANIFEST_LOCK:
-            yield
-        return
-
-    try:
-        try:
-            import fcntl
-        except ImportError:
-            fcntl = None
-
-        try:
-            import msvcrt
-        except ImportError:
-            msvcrt = None
-
-        if fcntl is not None:
-            fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
-        elif msvcrt is not None:
-            fd.seek(0)
-            msvcrt.locking(fd.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            logger.warning(
-                "No fcntl/msvcrt available; manifest writes are "
-                "serialised in-process only"
-            )
-            _PROCESS_MANIFEST_LOCK.acquire()
-
-        try:
-            yield
-        finally:
-            if fcntl is not None:
-                fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
-            elif msvcrt is not None:
-                fd.seek(0)
-                msvcrt.locking(fd.fileno(), msvcrt.LK_UNLCK, 1)
-    finally:
-        fd.close()
-        if fcntl is None and msvcrt is None and _PROCESS_MANIFEST_LOCK.locked():
-            _PROCESS_MANIFEST_LOCK.release()
+    with file_lock(lock_path, raise_on_open_error=False):
+        yield
 
 
 def _is_reserved_name(filename: str) -> bool:

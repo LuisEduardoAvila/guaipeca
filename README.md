@@ -191,6 +191,40 @@ the `/tools` response (`transports.preferred`), and a `Deprecation: true` +
 cannot use Streamable HTTP; it is deprecated upstream and will be removed in a
 future release.
 
+### Editing config values with `guaipeca config set`
+
+```bash
+guaipeca config set <section.key> <value> [--dry-run]
+```
+
+Replacement-only: the key must already exist in the file. There is no insert
+(the one exception is the commented `# auth_token:` sample line, which
+`config set server.auth_token <value>` uncomments in place), no removal, and
+no `unset`. Comments, key order, quoting of other values, indentation, line
+endings, and the final-newline state carry through byte-for-byte; the write is
+atomic and serialized, and every refusal leaves the file byte-identical.
+
+Values are YAML scalars, typed by the parser: `9999` is an int, `1.5` a float,
+`true`/`false` booleans, and `null` (or `~`) writes null. Quote a value to
+force a string — `config set server.host '"127.0.0.1"'` writes the string
+even where YAML would otherwise guess. An empty value (`''`) is the empty
+string; for `server.auth_token` the loader refuses an empty token, so
+`config set server.auth_token ''` exits 1. Values spanning multiple lines are
+refused with one line.
+
+For `server.auth_token` the value never appears in output: a successful write
+prints `server.auth_token = (set, value hidden)` (or `= null` when the write
+nulls it), and `--dry-run` prints a value-free preview instead of the diff, so
+neither the current nor the new token can leak. The token value is masked
+wherever it appears in a diff — including as context of an unrelated edit —
+so the dry-run preview is not byte-literal for that field. Every other target
+prints the value it wrote. `--dry-run` otherwise prints the unified diff the
+write would make and writes nothing.
+
+Any refusal — absent key, malformed key, a value the config would not load
+with, a write that fails — is one `Error:` line on stderr with exit 1 and no
+traceback.
+
 ## Embedding Models
 
 Guaipeca uses [FastEmbed](https://github.com/qdrant/fastembed) (ONNX Runtime) for local embeddings — no torch, no GPU, no API keys. Models are downloaded automatically on first use and cached locally.
@@ -441,6 +475,7 @@ guaipeca delete --corpus C <filename>  # Delete a file and re-index
 guaipeca uploads-status --corpus C [--json]  # Show upload manifest status
 guaipeca uploads-prune --corpus C [--apply] [--json]  # Prune stale manifest entries
 guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply] [--json]  # Adopt pre-existing files
+guaipeca config set <section.key> <value> [--dry-run]  # Replace the value of an existing config key
 guaipeca serve [--transport both] [--port 8090]  # Start MCP server
 ```
 
