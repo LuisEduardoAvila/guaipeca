@@ -16,10 +16,11 @@ carried.
 
 The write is atomic and guarded by an advisory lock across the whole
 read-modify-write: the file is staged in the target's directory, proven
-(structurally unchanged outside the target, strict-loaded as written, and
-cleared of the four value-shape defects serve would trip on), and only then
-swapped in with :func:`os.replace`. A refused write leaves the original
-byte-identical and leaves no temp file behind.
+(structurally unchanged outside the target, the target decodes to the
+requested value, strict-loaded as written, and cleared of the four
+value-shape defects serve would trip on), and only then swapped in with
+:func:`os.replace`. A refused write leaves the original byte-identical
+and leaves no temp file behind.
 
 The public surface is deliberately small: :func:`read_config_for_edit`,
 :func:`set_value_in_text` (pure text to text) and
@@ -352,10 +353,13 @@ def set_value_in_text(
 
     target_key_node, value_node = target_pairs[0]
     line = target_key_node.start_mark.line + 1
-    if isinstance(value_node, MappingNode) and text[value_node.start_mark.index] != "{":
+    # Flow-ness comes from the composed node, never from the source
+    # character: an anchor or tag sits between the colon and the `{`, so
+    # the node's start_mark points at `&`/`!`, not at the flow opener.
+    if isinstance(value_node, MappingNode) and not value_node.flow_style:
         raise ValueError(
             _fmt(path, line, f"{section}.{key} holds a block mapping; edit the file directly"))
-    if isinstance(value_node, SequenceNode) and text[value_node.start_mark.index] != "[":
+    if isinstance(value_node, SequenceNode) and not value_node.flow_style:
         raise ValueError(
             _fmt(path, line, f"{section}.{key} holds a block sequence; edit the file directly"))
 
@@ -364,7 +368,7 @@ def set_value_in_text(
                               f"{section}.{key} is shared by an anchor or alias; config set cannot "
                               "rewrite a node the file reaches at more than one path"))
 
-    parent_is_flow = text[section_val_node.start_mark.index] == "{"
+    parent_is_flow = section_val_node.flow_style
     rendered = _render_for_file(value, in_flow=parent_is_flow)
     new_text = _replace_span(text, value_node, rendered)
     return new_text, rendered, (value_node.start_mark.index, value_node.end_mark.index)
@@ -479,12 +483,13 @@ def _prove_result(
     new_text: str,
     section: str,
     key: str,
+    value: object,
     staged_path: str,
     path: str,
 ) -> None:
     """Prove the staged edit before it may replace the original.
 
-    Four gates, each a refusal on one line anchored to *path*:
+    Five gates, each a refusal on one line anchored to *path*:
 
     1. **Structural.** Compose both texts; every node outside the target
        ``section.key`` value must be identical in type, tag, value and order.
@@ -494,10 +499,15 @@ def _prove_result(
        ``indexing.data_dir``; a sequence of such scalars for
        ``upload.allowed_extensions``. A missing section or key is fine: the
        loader fills a default.
-    3. **Strict load.** The staged file must load as a ``GuaipecaConfig``
+    3. **Value.** The staged target must decode to the requested *value*,
+       type-aware: bool is not int, int is not float, str stays str, None
+       stays None. This is independent of rendering: a corrupted render -
+       a comma or quote swallowed by the surrounding context - fails here
+       even when every other gate reads the composed tree fine.
+    4. **Strict load.** The staged file must load as a ``GuaipecaConfig``
        with the environment token override off - the file as written, not the
        calling shell.
-    4. **Serve guards.** When the staged transport opens a socket, the three
+    5. **Serve guards.** When the staged transport opens a socket, the three
        pre-construction guards ``serve`` runs (bind exposure, origin and host
        allowlists) must pass on it.
     """
@@ -572,6 +582,20 @@ def _prove_result(
             raise ValueError(_fmt(path, node.start_mark.line + 1,
                                   "upload.allowed_extensions must be a sequence of strings; "
                                   "the edit would leave serve unable to start"))
+
+    # Value gate: the staged target must DECODE to the requested value,
+    # judged on the decoded file, not on how it was rendered. Type-aware:
+    # bool is not int, int is not float, str stays str, None stays None.
+    tgt = _field_node(_section_map(new_root, section), key)
+    vline = tgt.start_mark.line + 1 if tgt is not None else 1
+    sec = decoded.get(section)
+    if not isinstance(sec, dict) or key not in sec:
+        raise ValueError(_fmt(path, vline,
+                              f"the staged {section}.{key} did not survive decoding"))
+    staged = sec[key]
+    if type(staged) is not type(value) or staged != value:
+        raise ValueError(_fmt(path, vline,
+                              f"the staged {section}.{key} does not decode to the requested value"))
 
     try:
         cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
@@ -649,7 +673,7 @@ def write_config_value(
                     f.flush()
                     os.fsync(f.fileno())
                 os.chmod(tmp, stat_module.S_IMODE(os.stat(real).st_mode))
-                _prove_result(text, new_text, section, key, tmp, real)
+                _prove_result(text, new_text, section, key, value, tmp, real)
                 if dry_run:
                     diff = "".join(difflib.unified_diff(
                         text.splitlines(keepends=True),

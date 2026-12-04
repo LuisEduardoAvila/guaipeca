@@ -151,6 +151,18 @@ def test_flow_mapping_target_replaced():
     assert new_text == 'server: {x: "v"}\n'
 
 
+@pytest.mark.parametrize("header", ["&s ", "!!map "])
+def test_anchored_or_tagged_flow_section_quotes_flow_hostile_value(tmp_path, header):
+    # `server: &s {...}` puts the section node's start mark on the anchor,
+    # not the `{`: flow-ness must come from the node, and a value with a
+    # comma must be quoted or the flow context eats it after the comma.
+    p = _write(tmp_path, f'server: {header}{{transport: stdio, port: 8090, auth_token: "x"}}\n')
+    rendered = write_config_value(str(p), "server", "auth_token", "s3cret,")
+    assert rendered == '"s3cret,"'  # quoted for the flow context
+    assert yaml.safe_load(p.read_text())["server"]["auth_token"] == "s3cret,"
+    assert 'auth_token: "s3cret,"}' in p.read_text()
+
+
 def test_alias_shared_target_refused():
     with pytest.raises(ValueError, match="shared by an anchor or alias"):
         set_value_in_text("server:\n  port: &p 1\n  host: *p\n", "server", "port", 3)
@@ -424,6 +436,35 @@ def test_set_value_in_text_parse_refusal_carries_no_snippet():
 
 
 # ---- the pre-write proof -----------------------------------------------------
+
+
+def test_corrupted_render_refused_by_value_gate(tmp_path, monkeypatch):
+    # A render that drops the flow quoting writes `auth_token: s3cret,}`,
+    # which decodes to "s3cret": every composed-tree gate reads it fine, so
+    # the refusal must come from the decode-equality gate, not the render.
+    import guaipeca.config_editor as ce
+    monkeypatch.setattr(
+        ce, "_render_for_file", lambda value, *, in_flow=False: str(value))
+    p = _write(tmp_path,
+               'server: &s {transport: stdio, port: 8090, auth_token: "x"}\n')
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="does not decode to the requested value") as ei:
+        write_config_value(str(p), "server", "auth_token", "s3cret,")
+    assert str(ei.value).count("\n") == 0
+    assert p.read_bytes() == before
+
+
+def test_value_gate_is_type_aware(tmp_path, monkeypatch):
+    # int is not float: a render that changes the decoded type is refused
+    # even though every composed-tree gate reads the number fine.
+    import guaipeca.config_editor as ce
+    monkeypatch.setattr(ce, "_render_for_file",
+                        lambda value, *, in_flow=False: "9000.0")
+    p = _write(tmp_path, "server:\n  transport: stdio\n  port: 8090\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="does not decode to the requested value"):
+        write_config_value(str(p), "server", "port", 9000)
+    assert p.read_bytes() == before
 
 
 def test_proof_rejects_file_that_will_not_strict_load(tmp_path):
