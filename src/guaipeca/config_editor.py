@@ -94,7 +94,11 @@ def _render_for_file(value: object, *, in_flow: bool = False) -> str:
             text = text.replace("e", ".0e", 1)
         return text
     if isinstance(value, str):
-        if "\n" in value or "\r" in value:
+        # U+2028/U+2029 are YAML line breaks too (the plain-scalar reader
+        # splits on them), so a value carrying one is a multi-line value
+        # the one-line check for \n and \r misses.
+        if ("\n" in value or "\r" in value
+                or "\u2028" in value or "\u2029" in value):
             raise ValueError("value contains a newline; config set writes one line at a time")
         if value == "":
             return '""'

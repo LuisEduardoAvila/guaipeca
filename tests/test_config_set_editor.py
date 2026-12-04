@@ -269,6 +269,14 @@ def test_render_newline_string_refused():
         set_value_in_text("a:\n  k: 1\n", "a", "k", "a\nb")
 
 
+@pytest.mark.parametrize("ch", ["\u2028", "\u2029"])
+def test_render_unicode_line_break_string_refused(ch):
+    # U+2028/U+2029 are YAML line breaks: PyYAML would split the plain
+    # scalar on them, so the value would land on two lines
+    with pytest.raises(ValueError, match="newline"):
+        set_value_in_text("a:\n  k: 1\n", "a", "k", "a" + ch + "b")
+
+
 @pytest.mark.parametrize("value", [[1], {"a": 1}, b"bytes"])
 def test_render_composite_values_refused(value):
     with pytest.raises(ValueError):
