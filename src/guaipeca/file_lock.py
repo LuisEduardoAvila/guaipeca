@@ -19,7 +19,6 @@ import logging
 import os
 import threading
 from contextlib import contextmanager
-from typing import Union
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +29,7 @@ _PROCESS_FILE_LOCK = threading.Lock()
 
 
 @contextmanager
-def file_lock(lock_path: Union[str, "os.PathLike"], *, raise_on_open_error: bool):
+def file_lock(lock_path: str | os.PathLike, *, raise_on_open_error: bool):
     """Hold an exclusive cross-process advisory lock on ``lock_path``.
 
     The lock file is opened ``"a+b"`` (never ``"w"``): truncating a held lock
