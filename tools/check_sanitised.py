@@ -10,8 +10,10 @@ real value on the same line as a placeholder is still reported.
 Changed filenames are scanned too (via ``--name-only -z``); a private
 value in a new or renamed filename is reported at line 0. The diff is
 read with a fixed shape (``diff.noprefix=false``,
-``diff.mnemonicPrefix=false``, ``--no-textconv``), so a repository-local
-``diff.*`` setting cannot rename the paths the gate sees.
+``diff.mnemonicPrefix=false``, ``diff.relative=false``, ``--no-textconv``),
+so a repository-local ``diff.*`` setting cannot rename the paths the gate
+sees, and ``diff.relative=true`` cannot hide staged files outside the
+caller's current directory.
 
 The gate is ADVISORY: no pre-commit hook runs it and CI does not run it.
 Run it before committing; fix the document rather than the check.
@@ -226,6 +228,8 @@ def main() -> int:
         "diff.noprefix=false",
         "-c",
         "diff.mnemonicPrefix=false",
+        "-c",
+        "diff.relative=false",
         "diff",
         "--cached",
         "-U0",
@@ -253,6 +257,8 @@ def main() -> int:
         "git",
         "-c",
         "core.quotePath=false",
+        "-c",
+        "diff.relative=false",
         "diff",
         "--cached",
         "--name-only",

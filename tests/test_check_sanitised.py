@@ -425,6 +425,36 @@ def test_cli_reads_cr_only_file_end_to_end(repo: Path):
     assert proc.stdout == "docs/cr2.md:1: " + ip + "\n"
 
 
+def test_cli_from_subdirectory_with_diff_relative_reports_outside_file(
+    repo: Path,
+):
+    # diff.relative=true restricts git's patch to the current directory, so
+    # a run from a subdirectory would silently skip staged files outside it
+    # (fail-open, PR #145 finding). The gate pins diff.relative=false, so
+    # the caller's cwd cannot hide a finding.
+    _git(repo, "config", "diff.relative", "true")
+    (repo / "sub").mkdir()
+    (repo / "root.md").write_text("server is " + REAL_IP + "\n")
+    (repo / "sub" / "a.md").write_text("clean\n")
+    _git(repo, "add", "root.md", "sub/a.md")
+    proc = _run_gate(repo / "sub")
+    assert proc.returncode == 1
+    assert proc.stdout == "root.md:1: " + REAL_IP + "\n"
+
+
+def test_cli_from_subdirectory_with_diff_relative_clean_exits_zero(
+    repo: Path,
+):
+    _git(repo, "config", "diff.relative", "true")
+    (repo / "sub").mkdir()
+    (repo / "root.md").write_text("server is 127.0.0.1\n")
+    (repo / "sub" / "a.md").write_text("clean\n")
+    _git(repo, "add", "root.md", "sub/a.md")
+    proc = _run_gate(repo / "sub")
+    assert proc.returncode == 0
+    assert proc.stdout == ""
+
+
 def test_cli_outside_a_repository_exits_two(tmp_path: Path):
     (tmp_path / "loose.md").write_text("nothing to stage\n")
     proc = _run_gate(tmp_path)
