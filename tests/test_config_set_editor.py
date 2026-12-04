@@ -1146,6 +1146,48 @@ def test_bom_with_non_utf8_body_is_a_path_anchored_refusal(tmp_path):
     assert msg.count("\n") == 0
 
 
+# ---- review-146 regressions: encoding-regime flip -------------------------------
+
+
+def test_encoding_regime_flip_is_refused(tmp_path):
+    # P1 (review-146 C3): the file is not valid UTF-8 (the edited value
+    # carries a lone 0xE9), so the loader reads it as cp1252 and the
+    # untouched corpus path bytes C3 A9 decode as 'caf\u00c3\u00a9'. Editing
+    # the value away makes the payload valid UTF-8: the loader would
+    # re-detect and silently re-decode that untouched leaf as 'caf\u00e9'.
+    # No leaf outside the target may differ, so the write is refused - one
+    # line, original byte-identical, no temp behind.
+    p = tmp_path / "enc.yaml"
+    p.write_bytes(
+        b"corpora:\n  - name: docs\n    path: /tmp/caf\xc3\xa9\n"
+        b"server:\n  transport: stdio\n  host: caf\xe9\n  port: 8090\n"
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "host", "localhost")
+    msg = str(ei.value)
+    assert msg.count("\n") == 0
+    assert "Traceback" not in msg
+    assert p.read_bytes() == before
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".guaipeca-set-")]
+
+
+def test_cp1252_edit_that_keeps_the_regime_still_writes(tmp_path):
+    # Control for the refusal above: the invalid-UTF-8 byte stays in the
+    # file (a comment), so the loader still reads cp1252 after the edit and
+    # no untouched leaf changes its decoding - the write must go through.
+    p = tmp_path / "cp.yaml"
+    p.write_bytes(
+        b"corpora:\n  - name: docs\n    path: /tmp/caf\xc3\xa9\n"
+        b"server:\n  transport: stdio\n  # note: caf\xe9\n  host: x\n  port: 8090\n"
+    )
+    write_config_value(str(p), "server", "host", "localhost")
+    out = p.read_bytes()
+    assert b"host: localhost" in out
+    assert b"path: /tmp/caf\xc3\xa9" in out  # the loader still reads it cp1252
+    assert b"caf\xe9" in out
+
+
 # ---- review-146 regressions: shape gate reads the live section -----------------
 
 

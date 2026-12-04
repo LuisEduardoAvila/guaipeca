@@ -879,6 +879,27 @@ def write_config_value(
         raise ValueError(f"{real}: {e.strerror or e}") from e
 
 
+def _detect_config_encoding(raw: bytes) -> str | None:
+    """The encoding the loader's cascade (:func:`_read_config_text`) picks.
+
+    Mirrors ``GuaipecaConfig``'s order - ``utf-8-sig`` (which decodes a
+    BOM-less file too) then ``cp1252`` - and returns None when neither
+    decodes, which is the loader's own failure case.
+    """
+    for enc in ("utf-8-sig", "cp1252"):
+        try:
+            raw.decode(enc)
+            return enc
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def _encoding_regime(enc: str | None) -> str | None:
+    """BOM-less UTF-8 and UTF-8-with-BOM are one decoding regime."""
+    return "utf-8" if enc in ("utf-8", "utf-8-sig") else enc
+
+
 def _read_and_render(real: str, section: str, key: str, value: object):
     """Read the file, compute the edit, and the bytes to stage."""
     text, encoding = read_config_for_edit(real)
@@ -891,6 +912,21 @@ def _read_and_render(real: str, section: str, key: str, value: object):
         raise ValueError(
             f"{real}: the new value cannot be encoded in the file's "
             f"{encoding} encoding") from None
+    # The loader re-detects the encoding from the bytes it reads. An edit
+    # can flip that detection: a cp1252 file whose only invalid-UTF-8 byte
+    # sat in the edited value becomes valid UTF-8 once the value is gone,
+    # and the loader would silently re-decode an untouched leaf under the
+    # new regime (review-146 C3: '/tmp/caf\u00c3\u00a9' -> '/tmp/café').
+    # No leaf outside the target subtree may differ, so a regime change is
+    # refused - the safe fail-closed choice; re-saving the file as UTF-8 in
+    # one edit at a time is the user's way out.
+    staged_regime = _encoding_regime(_detect_config_encoding(payload))
+    if staged_regime != _encoding_regime(encoding):
+        staged = _detect_config_encoding(payload)
+        raise ValueError(
+            f"{real}: the edited file would be read as "
+            f"{staged or 'no known encoding'} instead of {encoding}; refusing "
+            "so no value outside the edit changes its decoding")
     return text, new_text, rendered, payload
 
 
