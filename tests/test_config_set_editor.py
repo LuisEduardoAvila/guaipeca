@@ -510,6 +510,23 @@ def test_sample_line_after_block_child_is_uncommented_in_place(tmp_path, body):
         "  # auth_token: tok  # note\n", "  auth_token: tok  # note\n")
 
 
+def test_sample_line_in_flow_section_quotes_the_value(tmp_path):
+    # The sample branch must pass the section's flow-ness: a value with a
+    # comma or brace rendered bare would be eaten by the flow context. The
+    # write is then refused (a block key cannot follow a flow value here),
+    # but the text layer must already quote it, never emit it bare.
+    text = "server:\n  {transport: stdio, port: 8090}\n  # auth_token: tok\n"
+    new_text, rendered, _ = set_value_in_text(
+        text, "server", "auth_token", "a,b")
+    assert rendered == '"a,b"'
+    assert 'auth_token: "a,b"' in new_text
+    p = _write(tmp_path, text)
+    before = p.read_bytes()
+    with pytest.raises(ValueError):
+        write_config_value(str(p), "server", "auth_token", "a,b")
+    assert p.read_bytes() == before
+
+
 def test_empty_auth_token_is_a_refusal_byte_identical(tmp_path):
     p = _write(tmp_path, TEMPLATE)
     before = p.read_bytes()

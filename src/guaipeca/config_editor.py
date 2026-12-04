@@ -455,7 +455,8 @@ def set_value_in_text(
                 last = root.value[sidx + 1][0].start_mark.line - 1
             else:
                 last = len(text.splitlines(keepends=True)) - 1
-            rendered = _render_for_file(value)
+            rendered = _render_for_file(
+                value, in_flow=section_val_node.flow_style)
             hit = _sample_line(
                 text, (first, last), key, rendered,
                 _covered_lines(section_val_node, text))
