@@ -609,11 +609,20 @@ def _string_node(node: yaml.Node) -> bool:
     return isinstance(node, ScalarNode) and node.style in (None, "'", '"')
 
 
-def _section_map(root: MappingNode, name: str) -> MappingNode | None:
+def _live_section(root: MappingNode, name: str) -> tuple[yaml.Node, MappingNode] | None:
+    """The LAST top-level *name* mapping - the one the loader keeps - or None.
+
+    PyYAML loads duplicate top-level keys last-wins, so a gate that reads
+    the first section validates a section serve never sees while the live
+    one passes unchecked (review-146 C4). Diagnostics must anchor to the
+    live section's lines too: a refusal that points at a dead section sends
+    the user to fix the wrong line.
+    """
+    found: tuple[yaml.Node, MappingNode] | None = None
     for k, v in root.value:
         if k.value == name and isinstance(v, MappingNode):
-            return v
-    return None
+            found = (k, v)
+    return found
 
 
 def _field_node(section: MappingNode | None, name: str) -> yaml.Node | None:
@@ -698,6 +707,15 @@ def _prove_result(
     # here would crash serve), and the scalar must DECODE to a string
     # (``host: 1`` composes to a scalar but decodes to an int). A missing
     # section or key takes a loader default and is fine.
+    #
+    # The section read is the LIVE one - the LAST duplicate top-level
+    # mapping, the one the loader keeps and serve reads (review-146 C4):
+    # the first section may be dead, and a gate that validates it passes an
+    # unserveable live value (a block-scalar host decodes to a string and
+    # reaches getaddrinfo; a list host escapes as a guard traceback). A key
+    # absent from the live section's pairs but present in the decoded value
+    # arrived through a ``<<`` merge: the decoded value is still judged,
+    # anchored to the section's key line.
     try:
         decoded = yaml.safe_load(new_text)
     except yaml.YAMLError:
@@ -709,41 +727,54 @@ def _prove_result(
         sec = decoded.get(section)
         return sec.get(key) if isinstance(sec, dict) else None
 
+    def section_line(entry: tuple[yaml.Node, MappingNode] | None) -> int:
+        return entry[0].start_mark.line + 1 if entry is not None else 1
+
     for sec, fld in (("server", "host"), ("embedding", "cache_dir"),
                      ("indexing", "data_dir")):
-        node = _field_node(_section_map(new_root, sec), fld)
-        if node is None:
-            continue
-        if not _string_node(node):
-            kind = ("a block scalar" if isinstance(node, ScalarNode)
-                    else "a mapping" if isinstance(node, MappingNode)
-                    else "a sequence")
-            raise ValueError(_fmt(path, node.start_mark.line + 1,
-                                  f"{sec}.{fld} must be a string, got {kind}; "
-                                  "the edit would leave serve unable to start"))
+        entry = _live_section(new_root, sec)
+        node = _field_node(entry[1], fld) if entry is not None else None
         val = decoded_field(sec, fld)
-        if not isinstance(val, str):
-            raise ValueError(_fmt(path, node.start_mark.line + 1,
+        if node is not None:
+            if not _string_node(node):
+                kind = ("a block scalar" if isinstance(node, ScalarNode)
+                        else "a mapping" if isinstance(node, MappingNode)
+                        else "a sequence")
+                raise ValueError(_fmt(path, node.start_mark.line + 1,
+                                      f"{sec}.{fld} must be a string, got {kind}; "
+                                      "the edit would leave serve unable to start"))
+            if not isinstance(val, str):
+                raise ValueError(_fmt(path, node.start_mark.line + 1,
+                                      f"{sec}.{fld} must be a string, got a "
+                                      f"{type(val).__name__}; "
+                                      "the edit would leave serve unable to start"))
+        elif val is not None and not isinstance(val, str):
+            # Merge-resolved: no direct pair, but serve reads the decoded one.
+            raise ValueError(_fmt(path, section_line(entry),
                                   f"{sec}.{fld} must be a string, got a "
                                   f"{type(val).__name__}; "
                                   "the edit would leave serve unable to start"))
-    node = _field_node(_section_map(new_root, "upload"), "allowed_extensions")
+    entry = _live_section(new_root, "upload")
+    node = _field_node(entry[1], "allowed_extensions") if entry is not None else None
+    val = decoded_field("upload", "allowed_extensions")
+    bad = (not isinstance(val, list) or not all(isinstance(e, str) for e in val))
     if node is not None:
         if (not isinstance(node, SequenceNode)
-                or not all(_string_node(item) for item in node.value)):
+                or not all(_string_node(item) for item in node.value) or bad):
             raise ValueError(_fmt(path, node.start_mark.line + 1,
                                   "upload.allowed_extensions must be a sequence of strings; "
                                   "the edit would leave serve unable to start"))
-        val = decoded_field("upload", "allowed_extensions")
-        if not isinstance(val, list) or not all(isinstance(e, str) for e in val):
-            raise ValueError(_fmt(path, node.start_mark.line + 1,
-                                  "upload.allowed_extensions must be a sequence of strings; "
-                                  "the edit would leave serve unable to start"))
+    elif val is not None and bad:
+        # Merge-resolved, as above.
+        raise ValueError(_fmt(path, section_line(entry),
+                              "upload.allowed_extensions must be a sequence of strings; "
+                              "the edit would leave serve unable to start"))
 
     # Value gate: the staged target must DECODE to the requested value,
     # judged on the decoded file, not on how it was rendered. Type-aware:
     # bool is not int, int is not float, str stays str, None stays None.
-    tgt = _field_node(_section_map(new_root, section), key)
+    entry = _live_section(new_root, section)
+    tgt = _field_node(entry[1], key) if entry is not None else None
     vline = tgt.start_mark.line + 1 if tgt is not None else 1
     sec = decoded.get(section)
     if not isinstance(sec, dict) or key not in sec:

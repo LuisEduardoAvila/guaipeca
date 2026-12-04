@@ -1146,6 +1146,69 @@ def test_bom_with_non_utf8_body_is_a_path_anchored_refusal(tmp_path):
     assert msg.count("\n") == 0
 
 
+# ---- review-146 regressions: shape gate reads the live section -----------------
+
+
+def test_shape_gate_reads_the_live_duplicate_section(tmp_path):
+    # P1 (review-146 C4/S1): duplicate top-level server: sections - the
+    # loader keeps the LAST one, the shape gate read the FIRST. The dead
+    # section's good host passed the edit while the live block-scalar host
+    # ('127.0.0.1\n') reached serve and tripped getaddrinfo. The identical
+    # shape as the only section is refused; the duplicate must be too.
+    p = _write(
+        tmp_path,
+        "server:\n  host: 127.0.0.1\n  port: 8080\n"
+        "embedding:\n  model: new-model\n"
+        "server:\n  host: |\n    127.0.0.1\n  port: 8090\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(
+            ValueError,
+            match=r"server\.host must be a string, got a block scalar"):
+        write_config_value(str(p), "embedding", "model", "other-model")
+    assert p.read_bytes() == before
+
+
+def test_shape_gate_refuses_list_live_host_without_traceback(tmp_path):
+    # P1 (review-146 C4/tb2): the live section's host is a sequence and the
+    # transport opens a socket. The serve guard's (host or "").strip() used
+    # to raise an uncaught AttributeError traceback before the shape gate
+    # (which read the dead, host-less first section) ever saw the value:
+    # one Error line, no traceback.
+    p = _write(
+        tmp_path,
+        "server:\n  port: 8090\n"
+        "embedding:\n  model: old-model\n"
+        "server:\n  host: [\"0.0.0.0\"]\n  transport: http\n  port: 8090\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "embedding", "model", "other-model")
+    msg = str(ei.value)
+    assert "server.host must be a string" in msg
+    assert msg.count("\n") == 0
+    assert "Traceback" not in msg and "AttributeError" not in msg
+    assert p.read_bytes() == before
+
+
+def test_shape_gate_attributes_diagnostic_to_the_live_section(tmp_path):
+    # P1 (review-146 C4): first section host a string, live section host an
+    # int. The refusal is one line anchored at the LIVE section's host line
+    # (7), not the dead section's (2): a diagnostic that points at a section
+    # serve never reads sends the user to fix the wrong line.
+    p = _write(
+        tmp_path,
+        "server:\n  host: 127.0.0.1\n  port: 8080\n"
+        "embedding:\n  model: old-model\n"
+        "server:\n  host: 123\n  port: 8090\n",
+    )
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "embedding", "model", "other-model")
+    msg = str(ei.value)
+    assert "server.host must be a string" in msg
+    assert f"{p}:7 " in msg
+
+
 # ---- review-146 regressions: block-scalar terminators --------------------------
 
 
