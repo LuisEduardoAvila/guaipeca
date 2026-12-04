@@ -490,6 +490,26 @@ def test_sample_line_inside_block_scalar_not_uncommented(tmp_path):
     assert p.read_bytes() == before
 
 
+@pytest.mark.parametrize("body", [
+    "server:\n  transport: both\n  allowed_hosts:\n    - localhost\n"
+    "  # auth_token: tok  # note\n",
+    "server:\n  transport: both\n  cors:\n    x: 1\n"
+    "  # auth_token: tok  # note\n",
+    "server:\n  transport: both\n  note: |\n    hi\n"
+    "  # auth_token: tok  # note\n",
+], ids=["block-list", "nested-mapping", "block-scalar"])
+def test_sample_line_after_block_child_is_uncommented_in_place(tmp_path, body):
+    # A block collection or block scalar points its end mark at the next
+    # token (or EOF), past the trailing comment. That comment is at the
+    # section's child indentation, not inside the child, so it is the
+    # sample line: uncomment it in place, keep the trailing comment, and
+    # leave the child block untouched.
+    p = _write(tmp_path, body)
+    write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_text() == body.replace(
+        "  # auth_token: tok  # note\n", "  auth_token: tok  # note\n")
+
+
 def test_empty_auth_token_is_a_refusal_byte_identical(tmp_path):
     p = _write(tmp_path, TEMPLATE)
     before = p.read_bytes()

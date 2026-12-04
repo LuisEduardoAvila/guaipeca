@@ -241,17 +241,33 @@ def _replace_span(text: str, value_node: yaml.Node, rendered: str) -> str:
     return text[:start] + replacement + text[end:]
 
 
-def _covered_lines(node: yaml.Node) -> set[int]:
+def _line_indent(line: str) -> int:
+    """Leading-space count of a source line (YAML forbids tab indentation)."""
+    return len(line) - len(line.lstrip(" "))
+
+
+def _covered_lines(node: yaml.Node, text: str) -> set[int]:
     """The lines covered by the spans of *node*'s descendant nodes.
 
     *node*'s own span is not counted: a block mapping's end mark runs past
     its last entry, to the next lower-indented line, so the section node's
     own span would cover the trailing comment that sits between the
     section's last entry and the next top-level key - exactly where a
-    commented sample line belongs. Every descendant's span is counted,
-    because a comment inside one (a nested mapping, a block-scalar body)
-    is part of that node's value, not a sample line for the section.
+    commented sample line belongs.
+
+    A descendant's span is counted because a comment inside it (a nested
+    mapping, a block-scalar body) is part of that node's value, not a
+    sample line for the section. But PyYAML points a block collection's or
+    a block scalar's ``end_mark`` at the next token (or EOF), which can sit
+    past a trailing comment at a lower indentation. Covering
+    ``end_mark.line`` blindly would swallow that comment and refuse a real
+    sample line after a block list, a nested mapping, or a block scalar.
+    So a block node covers the lines from its start through the one before
+    ``end_mark`` that are blank or indented at least as deep as the node
+    itself; a block scalar covers its header and its body lines, judged
+    from the first non-blank body line's indentation.
     """
+    lines = text.splitlines(keepends=True)
     covered: set[int] = set()
     visited: set[int] = set()
     stack: list[yaml.Node] = []
@@ -268,7 +284,33 @@ def _covered_lines(node: yaml.Node) -> set[int]:
         if id(n) in visited:
             continue
         visited.add(id(n))
-        covered.update(range(n.start_mark.line, n.end_mark.line + 1))
+        if isinstance(n, ScalarNode) and n.style in ("|", ">"):
+            covered.add(n.start_mark.line)
+            body_indent = None
+            for i in range(n.start_mark.line + 1, n.end_mark.line):
+                body = lines[i].rstrip("\r\n") if i < len(lines) else ""
+                if body.strip():
+                    body_indent = _line_indent(body)
+                    break
+            for i in range(n.start_mark.line + 1, n.end_mark.line):
+                if i >= len(lines):
+                    break
+                body = lines[i].rstrip("\r\n")
+                if (body_indent is None or not body.strip()
+                        or _line_indent(body) >= body_indent):
+                    covered.add(i)
+        elif isinstance(n, (MappingNode, SequenceNode)) and not n.flow_style:
+            content_indent = n.start_mark.column
+            last = n.end_mark.line - 1
+            for i in range(n.start_mark.line, last + 1):
+                if i >= len(lines):
+                    break
+                body = lines[i].rstrip("\r\n")
+                if (i == n.start_mark.line or not body.strip()
+                        or _line_indent(body) >= content_indent):
+                    covered.add(i)
+        else:
+            covered.update(range(n.start_mark.line, n.end_mark.line + 1))
         if isinstance(n, MappingNode):
             stack.extend(c for pair in n.value for c in pair)
         elif isinstance(n, SequenceNode):
@@ -416,7 +458,7 @@ def set_value_in_text(
             rendered = _render_for_file(value)
             hit = _sample_line(
                 text, (first, last), key, rendered,
-                _covered_lines(section_val_node))
+                _covered_lines(section_val_node, text))
             if hit is not None:
                 idx, new_line, ending = hit
                 lines = text.splitlines(keepends=True)
