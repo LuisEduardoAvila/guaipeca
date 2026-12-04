@@ -54,6 +54,12 @@ _SAMPLE_KEY = "auth_token"
 # either order, an optional whitespace-separated comment.
 _BLOCK_HEADER_RE = re.compile(r"^[|>][0-9+-]*[ \t]+(#[^\r\n]*)$")
 
+# PyYAML's full line-break set (yaml.reader): a block-scalar span can end
+# with any of these, and a re-emitted replacement must carry the same one
+# back or the next line glues onto the value (review-146 E2).
+_LINE_BREAKS = ("\r\n", "\r", "\n", "\u0085", "\u2028", "\u2029")
+_LINE_BREAK_RE = re.compile(r"[\r\n\u0085\u2028\u2029]")
+
 
 def _fmt(path: str, line: int, reason: str) -> str:
     """One line, ``path:line reason`` - the shape every content refusal uses."""
@@ -211,9 +217,7 @@ def _block_header_comment(span: str, style: str) -> str | None:
     tag or anchor (``!!str | # keep``, ``&n >- # keep``); the pattern is
     matched from the style token, so the prefix does not hide the comment.
     """
-    header_line = span.split("\n", 1)[0]
-    if "\r" in header_line:
-        header_line = header_line.split("\r", 1)[0]
+    header_line = _LINE_BREAK_RE.split(span, 1)[0]
     # The first style character on the line can sit inside a verbatim tag
     # (!<tag:yaml.org,2002:str> >): try each occurrence in turn and keep the
     # one whose remainder is a real block header, so the tag's '>' cannot
@@ -244,12 +248,13 @@ def _replace_span(text: str, value_node: yaml.Node, rendered: str) -> str:
     end = value_node.end_mark.index
     span = text[start:end]
     if isinstance(value_node, ScalarNode) and value_node.style in ("|", ">"):
-        if span.endswith("\r\n"):
-            terminator = "\r\n"
-        elif span.endswith("\n"):
-            terminator = "\n"
-        else:
-            terminator = ""
+        # The body's final line break, over PyYAML's full set: \r\n first so
+        # it is not cut to its \r half.
+        terminator = ""
+        for br in _LINE_BREAKS:
+            if span.endswith(br):
+                terminator = br
+                break
         replacement = rendered
         comment = _block_header_comment(span, value_node.style)
         if comment:

@@ -1146,6 +1146,42 @@ def test_bom_with_non_utf8_body_is_a_path_anchored_refusal(tmp_path):
     assert msg.count("\n") == 0
 
 
+# ---- review-146 regressions: block-scalar terminators --------------------------
+
+
+@pytest.mark.parametrize("br", ["\r", "\u0085", "\u2028", "\u2029"])
+def test_block_scalar_terminator_reemitted_for_every_yaml_line_break(tmp_path, br):
+    # P1 (review-146 E2): PyYAML treats \r, NEL, LS and PS as line breaks
+    # too. _replace_span re-emitted only \r\n and \n, so a block-scalar
+    # target in such a file lost its terminator and glued the next line's
+    # comment onto the value (host: 10.0.0.1  # bind note): bytes outside
+    # the target span changed, and the structural proof is blind because a
+    # comment is not data. The exact bytes must come back.
+    text = (f"server:{br}  transport: stdio{br}"
+            f"  host: |{br}    127.0.0.1{br}  # bind note{br}")
+    p = tmp_path / "br.yaml"
+    p.write_bytes(text.encode("utf-8"))
+    assert write_config_value(str(p), "server", "host", "10.0.0.1") == "10.0.0.1"
+    expected = (f"server:{br}  transport: stdio{br}"
+                f"  host: 10.0.0.1{br}  # bind note{br}")
+    assert p.read_bytes() == expected.encode("utf-8")
+
+
+def test_crlf_and_lf_block_scalar_terminators_unchanged(tmp_path):
+    # Control for the fix above: the two terminators that already worked.
+    for br in ("\r\n", "\n"):
+        d = tmp_path / (f"d-{len(br)}")
+        d.mkdir()
+        text = (f"server:{br}  transport: stdio{br}"
+                f"  host: |{br}    127.0.0.1{br}  # bind note{br}")
+        p = d / "c.yaml"
+        p.write_bytes(text.encode("utf-8"))
+        write_config_value(str(p), "server", "host", "10.0.0.1")
+        expected = (f"server:{br}  transport: stdio{br}"
+                    f"  host: 10.0.0.1{br}  # bind note{br}")
+        assert p.read_bytes() == expected.encode("utf-8")
+
+
 # ---- review-146 regressions: dry-run token masking by value -------------------
 
 
