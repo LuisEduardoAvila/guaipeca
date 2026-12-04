@@ -13,7 +13,9 @@ Notable changes to Guaipeca. Format loosely follows
   Values are YAML scalars — quote to force a string, `null` writes null — and
   comments, quoting, key order, and line endings carry through byte-for-byte.
   `server.auth_token` is never echoed: writes print `(set, value hidden)` and
-  `--dry-run` prints a value-free preview. `--dry-run` shows the unified diff
+  `--dry-run` prints a value-free preview. The token value is masked wherever
+  it appears in a diff, so the dry-run preview is not byte-literal for that
+  field. `--dry-run` shows the unified diff
   and writes nothing; every refusal is one `Error:` line, exit 1, file
   byte-identical.
 - **Retrieval-quality benchmark (`tools/eval_retrieval.py`).** Adds `recall@k`,

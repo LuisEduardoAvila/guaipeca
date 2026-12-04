@@ -170,6 +170,78 @@ def test_token_dry_run_hides_old_and_new(cfg):
     assert cfg.read_bytes() == before
 
 
+def test_dry_run_of_other_key_masks_block_token(cfg):
+    """P0: dry-run of a NON-token key must not print the live auth_token.
+
+    The sample config's ``# auth_token:`` sample line is uncommented in
+    place by the write, so the next dry-run's diff carries the token as
+    context - the marker must be masked there, the port edit still shown.
+    """
+    w = _run_cli("--config", str(cfg), "config", "set", "server.auth_token", "MARKER-BLOCK")
+    assert w.returncode == 0, w.stderr
+    before = cfg.read_bytes()
+    r = _run_cli("--config", str(cfg), "config", "set", "server.port", "9000", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "MARKER-BLOCK" not in r.stdout
+    assert "MARKER-BLOCK" not in r.stderr
+    assert "+  port: 9000" in r.stdout
+    assert cfg.read_bytes() == before
+
+
+def test_dry_run_of_other_key_masks_flow_token(tmp_path):
+    """P0, flow shape: the token inside a flow mapping is masked in the diff."""
+    p = tmp_path / "guaipeca.yaml"
+    p.write_text("server: {host: 127.0.0.1, auth_token: MARKER-FLOW, port: 8080}\n")
+    before = p.read_bytes()
+    r = _run_cli("--config", str(p), "config", "set", "server.port", "9999", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "MARKER-FLOW" not in r.stdout
+    assert "MARKER-FLOW" not in r.stderr
+    assert "9999" in r.stdout
+    assert p.read_bytes() == before
+
+
+def test_nel_value_refused_byte_identical(cfg):
+    """U+0085 (NEL) is a YAML line break: refused like \n and \r, one line."""
+    before = cfg.read_bytes()
+    r = _run_cli("--config", str(cfg), "config", "set", "embedding.model", "prod\u0085corp")
+    _one_error_line(r)
+    assert cfg.read_bytes() == before
+
+
+def test_newline_in_key_section_part_refused_one_line(cfg):
+    """A newline in the section part: one refusal line, no raw-key echo."""
+    before = cfg.read_bytes()
+    r = _run_cli("--config", str(cfg), "config", "set", "ser\nver.port", "9000")
+    _one_error_line(r)
+    assert "section.key" in r.stderr.splitlines()[0]
+    assert cfg.read_bytes() == before
+
+
+def test_newline_in_key_key_part_refused_one_line(cfg):
+    """A newline in the key part: one refusal line, no raw-key echo."""
+    before = cfg.read_bytes()
+    r = _run_cli("--config", str(cfg), "config", "set", "server.por\nt", "9000")
+    _one_error_line(r)
+    assert "section.key" in r.stderr.splitlines()[0]
+    assert cfg.read_bytes() == before
+
+
+def test_token_dry_run_null_prints_null_preview(cfg):
+    """P2-c: dry-run of `server.auth_token null` previews `+  null`, matching
+    what the real write prints, instead of '(set, value hidden)'."""
+    w = _run_cli("--config", str(cfg), "config", "set", "server.auth_token", "old-secret")
+    assert w.returncode == 0, w.stderr
+    before = cfg.read_bytes()
+    r = _run_cli("--config", str(cfg), "config", "set", "server.auth_token", "null", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "+  null" in r.stdout
+    assert "(set, value hidden)" not in r.stdout
+    assert "old-secret" not in r.stdout
+    assert "old-secret" not in r.stderr
+    assert cfg.read_bytes() == before
+
+
 def test_flow_continuation_replaces_whole_flow_value(tmp_path):
     """Flow continuation must not inject a key (the issue's first case).
 

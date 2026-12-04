@@ -795,8 +795,8 @@ def _parse_config_value(raw: str):
     to force a string when YAML would otherwise read it as something else.
     The empty string is the empty string, never None (so
     ``set server.auth_token ''`` reaches the loader guard that refuses an
-    empty token). Text carrying a real newline, carriage return, or the
-    Unicode line separators U+2028/U+2029 is passed through as str so the
+    empty token). Text carrying a real newline, carriage return, or a YAML
+    line break (U+0085 NEL, U+2028, U+2029) is passed through as str so the
     editor refuses it with its one-line message. Mappings and sequences are
     passed through too; the editor already refuses composite values.
 
@@ -805,7 +805,7 @@ def _parse_config_value(raw: str):
     """
     if raw == "":
         return ""
-    if any(ch in raw for ch in ("\n", "\r", "\u2028", "\u2029")):
+    if any(ch in raw for ch in ("\n", "\r", "\u0085", "\u2028", "\u2029")):
         return raw
     try:
         return yaml.safe_load(raw)
@@ -823,8 +823,14 @@ def cmd_config_set(args):
     """
     raw_key = args.key
     section, sep, key = raw_key.partition(".")
-    if not sep or not section or not key:
-        print(f"Error: key must be section.key, got: {raw_key}", file=sys.stderr)
+    # One fixed refusal line for both cases: echoing the raw key would make
+    # a key carrying a line break a multi-line refusal, and the key can
+    # carry file-adjacent text. A line break in either part (YAML line
+    # breaks included) is refused here, before the editor ever sees it.
+    if (not sep or not section or not key
+            or any(ch in section or ch in key
+                   for ch in ("\n", "\r", "\u0085", "\u2028", "\u2029"))):
+        print("Error: key must be section.key", file=sys.stderr)
         sys.exit(1)
     try:
         value = _parse_config_value(args.value)
@@ -854,7 +860,9 @@ def cmd_config_set(args):
             print(f"+++ {path}")
             print("@@ server.auth_token @@")
             print("-  (current value hidden)")
-            print("+  (set, value hidden)")
+            # `set server.auth_token null` really writes null, so the
+            # preview says so; any other value stays hidden.
+            print("+  null" if value is None else "+  (set, value hidden)")
         else:
             # The diff already ends with a newline; write it unchanged.
             sys.stdout.write(result)

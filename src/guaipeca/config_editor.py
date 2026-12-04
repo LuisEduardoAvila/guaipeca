@@ -91,10 +91,10 @@ def _render_for_file(value: object, *, in_flow: bool = False) -> str:
             text = text.replace("e", ".0e", 1)
         return text
     if isinstance(value, str):
-        # U+2028/U+2029 are YAML line breaks too (the plain-scalar reader
-        # splits on them), so a value carrying one is a multi-line value
-        # the one-line check for \n and \r misses.
-        if ("\n" in value or "\r" in value
+        # U+2028/U+2029 and U+0085 (NEL) are YAML line breaks too (the
+        # plain-scalar reader splits on them), so a value carrying one is a
+        # multi-line value the one-line check for \n and \r misses.
+        if ("\n" in value or "\r" in value or "\u0085" in value
                 or "\u2028" in value or "\u2029" in value):
             raise ValueError("value contains a newline; config set writes one line at a time")
         if value == "":
@@ -858,13 +858,38 @@ def _read_and_render(real: str, section: str, key: str, value: object):
     return text, new_text, rendered, payload
 
 
+def _mask_token_for_display(text: str) -> str:
+    """A display copy of *text* with the ``server.auth_token`` value masked.
+
+    Used only for the dry-run diff: the real write, the proof and the staged
+    payload keep the true text. Each text is composed independently, so an
+    offset shift from the edit cannot misplace the mask. A text with no
+    ``server.auth_token`` scalar value - or one that does not compose - is
+    returned unchanged; a null or empty value carries nothing to hide. A
+    block-scalar span may carry newlines: collapsing it into the mask is
+    acceptable, the mask text is display-only.
+    """
+    try:
+        root = yaml.compose(text)
+    except (yaml.YAMLError, RecursionError):
+        return text
+    if not isinstance(root, MappingNode):
+        return text
+    node = _field_node(_section_map(root, "server"), "auth_token")
+    if not isinstance(node, ScalarNode) or node.value is None or node.value == "":
+        return text
+    return text[:node.start_mark.index] + "(hidden)" + text[node.end_mark.index:]
+
+
 def _dry_run(real: str, section: str, key: str, value: object) -> str:
     """Prove the edit without touching the target's directory.
 
     No lock - nothing is written, so there is nothing to serialise - and
     the proof temp lives in the system temp dir, so a dry run succeeds in
     a read-only directory and leaves no lock file or temp behind.
-    Returns the unified diff the write would have made.
+    Returns the unified diff the write would have made. The diff never
+    carries ``server.auth_token``: its value span is masked in both display
+    copies before the diff is computed, whatever key is being edited.
     """
     text, new_text, _rendered, payload = _read_and_render(real, section, key, value)
     fd, tmp = tempfile.mkstemp(prefix=".guaipeca-set-", dir=tempfile.gettempdir())
@@ -874,6 +899,11 @@ def _dry_run(real: str, section: str, key: str, value: object) -> str:
         _prove_result(text, new_text, section, key, value, tmp, real)
     finally:
         os.remove(tmp)
+    # Redact AFTER the proof, on display copies only: the diff may show the
+    # token as context or inside a rewritten line even when the edited key
+    # is unrelated.
+    text = _mask_token_for_display(text)
+    new_text = _mask_token_for_display(new_text)
     diff = difflib.unified_diff(
         text.splitlines(),
         new_text.splitlines(),

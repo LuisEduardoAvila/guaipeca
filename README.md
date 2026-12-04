@@ -215,9 +215,11 @@ refused with one line.
 For `server.auth_token` the value never appears in output: a successful write
 prints `server.auth_token = (set, value hidden)` (or `= null` when the write
 nulls it), and `--dry-run` prints a value-free preview instead of the diff, so
-neither the current nor the new token can leak. Every other target prints the
-value it wrote. `--dry-run` otherwise prints the unified diff the write would
-make and writes nothing.
+neither the current nor the new token can leak. The token value is masked
+wherever it appears in a diff — including as context of an unrelated edit —
+so the dry-run preview is not byte-literal for that field. Every other target
+prints the value it wrote. `--dry-run` otherwise prints the unified diff the
+write would make and writes nothing.
 
 Any refusal — absent key, malformed key, a value the config would not load
 with, a write that fails — is one `Error:` line on stderr with exit 1 and no

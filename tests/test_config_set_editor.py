@@ -271,10 +271,10 @@ def test_render_newline_string_refused():
         set_value_in_text("a:\n  k: 1\n", "a", "k", "a\nb")
 
 
-@pytest.mark.parametrize("ch", ["\u2028", "\u2029"])
+@pytest.mark.parametrize("ch", ["\u2028", "\u2029", "\u0085"])
 def test_render_unicode_line_break_string_refused(ch):
-    # U+2028/U+2029 are YAML line breaks: PyYAML would split the plain
-    # scalar on them, so the value would land on two lines
+    # U+2028/U+2029 and U+0085 (NEL) are YAML line breaks: PyYAML would
+    # split the plain scalar on them, so the value would land on two lines
     with pytest.raises(ValueError, match="newline"):
         set_value_in_text("a:\n  k: 1\n", "a", "k", "a" + ch + "b")
 
@@ -972,6 +972,38 @@ def test_dry_run_succeeds_in_read_only_dir(tmp_path):
     assert "+  port: 9000" in diff
     assert not (ro / ".guaipeca-config.lock").exists()
     assert not [f for f in os.listdir(ro) if f.startswith(".guaipeca-set-")]
+
+
+def test_dry_run_masks_token_in_block_context(tmp_path):
+    # P0: a dry-run of a NON-token key must not print the live auth_token
+    # that appears as diff context. The edit stays visible, the file is
+    # untouched, and the token value is masked in the diff text only.
+    p = _write(
+        tmp_path,
+        "server:\n  transport: stdio\n  auth_token: MARKER-BLOCK\n  port: 8090\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "MARKER-BLOCK" not in diff
+    assert "(hidden)" in diff
+    assert "-  port: 8090" in diff
+    assert "+  port: 9000" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_in_flow_mapping(tmp_path):
+    # P0, flow shape: the token sits inside a flow mapping that the diff
+    # rewrites as a whole line, so both the "-" and "+" lines carry it.
+    p = _write(
+        tmp_path,
+        "server: {host: 127.0.0.1, auth_token: MARKER-FLOW, port: 8080}\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9999, dry_run=True)
+    assert "MARKER-FLOW" not in diff
+    assert "(hidden)" in diff
+    assert "9999" in diff
+    assert p.read_bytes() == before
 
 
 def test_dry_run_refusals_leave_no_temp(tmp_path):
