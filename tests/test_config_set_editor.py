@@ -323,6 +323,15 @@ def test_block_scalar_tagged_header_comment_kept_in_file(tmp_path):
     assert p.read_text() == "server:\n  transport: stdio\n  note: hello # keep\n"
 
 
+def test_block_scalar_verbatim_tag_header_comment_kept(tmp_path):
+    # A verbatim tag carries a '>' of its own: the header comment after the
+    # real '>' style token must survive the replacement.
+    p = _write(tmp_path,
+               "embedding:\n  model: !<tag:yaml.org,2002:str> > # keep\n    a\n    b\n")
+    write_config_value(str(p), "embedding", "model", "x")
+    assert p.read_text() == "embedding:\n  model: x # keep\n"
+
+
 def test_folded_block_scalar_with_chomp_indicator():
     text = "server:\n  note: >-\n    l1\n    l2\n  port: 1\n"
     new_text, _, _ = set_value_in_text(text, "server", "note", "hello")

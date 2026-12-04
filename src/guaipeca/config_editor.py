@@ -209,11 +209,19 @@ def _block_header_comment(span: str, style: str) -> str | None:
     header_line = span.split("\n", 1)[0]
     if "\r" in header_line:
         header_line = header_line.split("\r", 1)[0]
-    i = header_line.find(style)
-    if i == -1:
-        return None
-    m = _BLOCK_HEADER_RE.match(header_line[i:])
-    return m.group(1) if m else None
+    # The first style character on the line can sit inside a verbatim tag
+    # (!<tag:yaml.org,2002:str> >): try each occurrence in turn and keep the
+    # one whose remainder is a real block header, so the tag's '>' cannot
+    # hide the header comment.
+    start = 0
+    while True:
+        i = header_line.find(style, start)
+        if i == -1:
+            return None
+        m = _BLOCK_HEADER_RE.match(header_line[i:])
+        if m:
+            return m.group(1)
+        start = i + 1
 
 
 def _replace_span(text: str, value_node: yaml.Node, rendered: str) -> str:
