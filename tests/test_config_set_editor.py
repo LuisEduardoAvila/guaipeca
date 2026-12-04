@@ -1052,6 +1052,31 @@ def test_read_config_for_edit_refusals(tmp_path):
         read_config_for_edit(str(tmp_path / "missing.yaml"))
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        'server:\n  auth_token: !!int "OLD-SECRET-MARKER"\n  port: 8090\n',
+        "server:\n  auth_token: !!timestamp 2020-13-45\n  port: 8090\n",
+    ],
+)
+def test_unreadable_scalar_is_a_value_free_refusal(tmp_path, body):
+    # A scalar constructor raises before safe_load returns, and the raw
+    # message quotes the file value (an aliased token is the leak). The
+    # refusal must be one plain ValueError, anchored to the path, carrying
+    # neither the value nor a chained cause, and the file stays untouched.
+    p = _write(tmp_path, body)
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        read_config_for_edit(str(p))
+    exc = ei.value
+    assert type(exc) is ValueError
+    assert str(exc) == f"{p}:1 cannot read the config values"
+    assert "OLD-SECRET-MARKER" not in str(exc)
+    assert "\n" not in str(exc)
+    assert exc.__cause__ is None
+    assert p.read_bytes() == before
+
+
 def test_bom_with_non_utf8_body_is_a_path_anchored_refusal(tmp_path):
     # A BOM promises UTF-8; a cp1252 body behind it used to escape as a raw
     # UnicodeDecodeError with no path. It must be a plain ValueError that

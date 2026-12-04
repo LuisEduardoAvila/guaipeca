@@ -167,6 +167,11 @@ def read_config_for_edit(path: str) -> tuple[str, str]:
         # The parser's message carries a snippet of the file, which can hold
         # a token: report the location, never the text, and chain nothing.
         raise ValueError(f"{path}:{_error_line(e)} is not valid YAML") from None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # A scalar constructor (``!!int``, ``!!timestamp``) raises its own
+        # error before the loader returns, and its message quotes the file
+        # value. Keep the one-line, value-free refusal contract.
+        raise ValueError(f"{path}:1 cannot read the config values") from None
     if not data:
         raise ValueError(f"Empty config file: {path}")
     if not isinstance(data, dict):
