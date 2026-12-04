@@ -1146,6 +1146,108 @@ def test_bom_with_non_utf8_body_is_a_path_anchored_refusal(tmp_path):
     assert msg.count("\n") == 0
 
 
+# ---- review-146 regressions: dry-run token masking by value -------------------
+
+
+def test_dry_run_masks_token_via_merge_key(tmp_path):
+    # P0 (review-146 R1): the loader resolves << merge keys, so a token that
+    # arrives through a merge is the LIVE one. A span mask that only sees the
+    # direct auth_token pairs of one section printed it verbatim.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  <<: &d\n"
+        "    auth_token: MARKER-MERGE\n"
+        "  port: 8090\n"
+        "  host: 127.0.0.1\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "MARKER-MERGE" not in diff
+    assert "(hidden)" in diff
+    assert "9000" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_in_duplicate_server_section(tmp_path):
+    # P0 (review-146 R1/C1): two top-level server: sections - the loader
+    # keeps the LAST one, the old mask only ever visited the first.
+    p = _write(
+        tmp_path,
+        "server:\n  host: 127.0.0.1\n  auth_token: MARKER-FIRST\n  port: 8080\n"
+        "embedding:\n  model: old-model\n"
+        "server:\n  host: 127.0.0.1\n  auth_token: MARKER-SECOND\n  port: 8090\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "other-model", dry_run=True)
+    assert "MARKER-FIRST" not in diff
+    assert "MARKER-SECOND" not in diff
+    assert "other-model" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_literal_in_comment(tmp_path):
+    # P0 (review-146 C2/S2): the token value copied into a comment prints as
+    # diff context while the real node shows (hidden). Redaction is by value,
+    # so every literal occurrence goes.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  auth_token: MARKER-COMMENT\n"
+        "  # the same secret again in a comment: MARKER-COMMENT\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9001, dry_run=True)
+    assert "MARKER-COMMENT" not in diff
+    assert diff.count("(hidden)") >= 2
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_literal_in_other_key(tmp_path):
+    # P0 (review-146 C2): the token value copied into another key's value
+    # (here corpora[0].topic) prints as diff context of an unrelated edit.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  auth_token: MARKER-OTHER\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n"
+        "corpora:\n"
+        "  - name: docs\n"
+        "    path: /tmp/docs\n"
+        "    topic: MARKER-OTHER\n"
+        "embedding:\n"
+        "  model: all-MiniLM-L6-v2\n"
+        "  dimensions: 384\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "dimensions", 256, dry_run=True)
+    assert "MARKER-OTHER" not in diff
+    assert "256" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_dead_non_scalar_duplicate_token(tmp_path):
+    # P0 (review-146 CR1/E1): a dead duplicate section whose auth_token is
+    # not a scalar (and a live block-scalar token) - the old span mask
+    # skipped both shapes; redaction by decoded value covers them.
+    p = _write(
+        tmp_path,
+        "server:\n  auth_token: [MARKER-DUP]\n  port: 8080\n"
+        "embedding:\n  model: old-model\n"
+        "server:\n  auth_token: |-\n    MARKER-LIVE\n  port: 8090\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "other-model", dry_run=True)
+    assert "MARKER-DUP" not in diff
+    assert "MARKER-LIVE" not in diff
+    assert p.read_bytes() == before
+
+
 # ---- the shipped template -------------------------------------------------------
 
 

@@ -858,18 +858,83 @@ def _read_and_render(real: str, section: str, key: str, value: object):
     return text, new_text, rendered, payload
 
 
+def _merge_targets(value: yaml.Node):
+    """Yield the mapping nodes a ``<<`` merge value contributes.
+
+    PyYAML flattens ``<<`` at load time and keeps the key as-is in the
+    composed tree - an alias composes to the anchor node itself - so
+    anything that reads composed pairs must follow the merge itself: a
+    mapping node, or a sequence of mapping nodes (PyYAML accepts both).
+    """
+    if isinstance(value, MappingNode):
+        yield value
+    elif isinstance(value, SequenceNode):
+        for item in value.value:
+            yield from _merge_targets(item)
+
+
+def _collect_auth_token_spans(
+    mnode: MappingNode,
+    tokens: set[str],
+    spans: set[tuple[int, int]],
+    seen: set[int],
+) -> None:
+    """Collect the ``auth_token`` values and source spans of one server mapping.
+
+    Direct pairs and pairs reached through ``<<`` merge keys, with a cycle
+    guard for self-referential anchors. A scalar value is masked at its own
+    span and its decoded string (and its line-break-stripped form, for a
+    block scalar) is collected for literal redaction; a NON-scalar value -
+    a dead duplicate's list or mapping - is masked as one whole span,
+    because its items can carry the live token's literal. A missing or
+    empty scalar carries nothing to hide.
+    """
+    if id(mnode) in seen:
+        return
+    seen.add(id(mnode))
+    for k, v in mnode.value:
+        if k.value == "auth_token":
+            if isinstance(v, ScalarNode):
+                if v.value not in (None, ""):
+                    tokens.add(v.value)
+                    stripped = v.value.rstrip()
+                    if stripped and stripped != v.value:
+                        tokens.add(stripped)
+                    spans.add((v.start_mark.index, v.end_mark.index))
+            else:
+                # A non-scalar auth_token (a dead duplicate's list or
+                # mapping): mask the whole value, its items can carry the
+                # live token's literal.
+                spans.add((v.start_mark.index, v.end_mark.index))
+        elif k.value == "<<":
+            for target in _merge_targets(v):
+                _collect_auth_token_spans(target, tokens, spans, seen)
+
+
 def _mask_token_for_display(text: str) -> str:
-    """A display copy of *text* with the ``server.auth_token`` value masked.
+    """A display copy of *text* with every ``server.auth_token`` value masked.
 
     Used only for the dry-run diff: the real write, the proof and the staged
     payload keep the true text. Each text is composed independently, so an
-    offset shift from the edit cannot misplace the mask. A text with no
-    ``server.auth_token`` scalar value - or one that does not compose - is
-    returned unchanged; a missing or empty value carries nothing to hide.
-    Every matching key is masked, including a duplicate key PyYAML would
-    otherwise load last-wins, in back-to-front order so offsets stay valid.
-    A block-scalar span may carry newlines: collapsing it into the mask is
-    acceptable, the mask text is display-only.
+    offset shift from the edit cannot misplace the mask.
+
+    The loader resolves ``<<`` merge keys and keeps the LAST duplicate
+    top-level ``server:`` section, so the live token is not necessarily the
+    first section's first pair - and the same literal can sit in a comment,
+    another key's value, or an anchor definition outside any server mapping
+    (README: the token is masked "wherever it appears in a diff - including
+    as context of an unrelated edit"). Redaction is therefore by VALUE, in
+    two passes over every top-level ``server:`` mapping, merges resolved:
+
+    1. span-mask every ``auth_token`` value node (scalar or not) so the key
+       itself reads ``(hidden)``;
+    2. literal-replace every collected decoded token string anywhere in the
+       copy, which catches the comment, other-key and anchor-site copies.
+
+    A text with no ``server.auth_token`` value - or one that does not
+    compose - is returned unchanged. Spans are masked back-to-front so
+    offsets stay valid; the mask text is display-only, so collapsing a
+    block-scalar span into it is acceptable.
     """
     try:
         root = yaml.compose(text)
@@ -877,18 +942,19 @@ def _mask_token_for_display(text: str) -> str:
         return text
     if not isinstance(root, MappingNode):
         return text
-    section = _section_map(root, "server")
-    if section is None:
-        return text
-    spans = {
-        (node.start_mark.index, node.end_mark.index)
-        for key_node, node in section.value
-        if key_node.value == "auth_token"
-        and isinstance(node, ScalarNode)
-        and node.value not in (None, "")
-    }
+    tokens: set[str] = set()
+    spans: set[tuple[int, int]] = set()
+    seen: set[int] = set()
+    for k, v in root.value:
+        if k.value == "server" and isinstance(v, MappingNode):
+            _collect_auth_token_spans(v, tokens, spans, seen)
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "(hidden)" + text[end:]
+    # Longest first: a shorter token that is a substring of a longer one
+    # must not cut the longer match apart.
+    for tok in sorted(tokens, key=len, reverse=True):
+        if tok in text:
+            text = text.replace(tok, "(hidden)")
     return text
 
 
