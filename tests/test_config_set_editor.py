@@ -1022,6 +1022,22 @@ def test_read_config_for_edit_refusals(tmp_path):
         read_config_for_edit(str(tmp_path / "missing.yaml"))
 
 
+def test_bom_with_non_utf8_body_is_a_path_anchored_refusal(tmp_path):
+    # A BOM promises UTF-8; a cp1252 body behind it used to escape as a raw
+    # UnicodeDecodeError with no path. It must be a plain ValueError that
+    # names the file on one line. UnicodeDecodeError subclasses ValueError,
+    # so assert the exact type, not just that ValueError was raised.
+    p = tmp_path / "bad.yaml"
+    p.write_bytes(b"\xef\xbb\xbfserver:\n  host: caf\xe9\n")
+    with pytest.raises(ValueError) as ei:
+        read_config_for_edit(str(p))
+    assert type(ei.value) is ValueError
+    msg = str(ei.value)
+    assert str(p) in msg
+    assert "Cannot decode config file" in msg
+    assert msg.count("\n") == 0
+
+
 # ---- the shipped template -------------------------------------------------------
 
 

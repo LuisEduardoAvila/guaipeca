@@ -140,7 +140,13 @@ def read_config_for_edit(path: str) -> tuple[str, str]:
     """
     raw = _read_bytes(path)
     if raw.startswith(b"\xef\xbb\xbf"):
-        text, encoding = raw.decode("utf-8-sig"), "utf-8-sig"
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # A BOM promises UTF-8 but the body is not: a one-line refusal
+            # anchored to the path, not the codec's byte-offset traceback.
+            raise ValueError(f"Cannot decode config file {path}") from None
+        encoding = "utf-8-sig"
     else:
         text = None
         for encoding in ("utf-8", "cp1252"):
