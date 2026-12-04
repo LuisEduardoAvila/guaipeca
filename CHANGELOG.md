@@ -7,6 +7,15 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Added
 
+- **`guaipeca config set <section.key> <value> [--dry-run]`** — replaces the
+  value of an existing config key in place (issue #129). Replacement-only: no
+  inserts (except uncommenting the `# auth_token:` sample line), no removal.
+  Values are YAML scalars — quote to force a string, `null` writes null — and
+  comments, quoting, key order, and line endings carry through byte-for-byte.
+  `server.auth_token` is never echoed: writes print `(set, value hidden)` and
+  `--dry-run` prints a value-free preview. `--dry-run` shows the unified diff
+  and writes nothing; every refusal is one `Error:` line, exit 1, file
+  byte-identical.
 - **Retrieval-quality benchmark (`tools/eval_retrieval.py`).** Adds `recall@k`,
   `MRR@K`, `NDCG@K` (document-level binary, IDCG=1), `hit@1`, and per-kind
   breakdowns. Supports `dense`, `bm25`, and `hybrid` modes side-by-side.
