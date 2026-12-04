@@ -251,8 +251,14 @@ class GuaipecaConfig:
     config_path: str | None = None
 
     @classmethod
-    def from_yaml(cls, path: str) -> GuaipecaConfig:
-        """Load config from a YAML file."""
+    def from_yaml(cls, path: str, apply_env_token: bool = True) -> GuaipecaConfig:
+        """Load config from a YAML file.
+
+        ``apply_env_token`` keeps the ``GUAIPECA_AUTH_TOKEN`` environment
+        override on by default. A caller that is judging the file exactly as
+        written - not the running environment - passes ``False`` so a token in
+        the calling shell cannot mask the token the file carries or lacks.
+        """
         path = os.path.expanduser(path)
         text = _read_config_text(path)
         data = yaml.safe_load(text)
@@ -293,9 +299,10 @@ class GuaipecaConfig:
         # Parse server
         server = _build(ServerConfig, data.get("server"), section="server")
         # Allow env var override for auth token (security best practice)
-        env_token = os.environ.get("GUAIPECA_AUTH_TOKEN")
-        if env_token:
-            server.auth_token = env_token
+        if apply_env_token:
+            env_token = os.environ.get("GUAIPECA_AUTH_TOKEN")
+            if env_token:
+                server.auth_token = env_token
 
         # Parse upload
         upl = data.get("upload") or {}
