@@ -20,6 +20,7 @@ against the desired behaviour of the P1 editor core:
 from __future__ import annotations
 
 import os
+import traceback
 
 import pytest
 import yaml
@@ -567,8 +568,9 @@ def test_value_gate_is_type_aware(tmp_path, monkeypatch):
 
 
 def test_strict_load_gate_catches_loader_crashes_as_one_line(tmp_path):
-    # Value shapes the loader cannot walk used to escape as tracebacks:
-    # each is now a one-line refusal naming the exception kind.
+    # Value shapes the loader cannot walk used to escape as tracebacks.
+    # Each is now one fixed line: neither the exception kind nor its message
+    # is echoed, because both can carry a file value (a token).
     cases = [
         ("server:\n  transport: stdio\ncorpora: [oops]\n", "AttributeError"),
         ("server:\n  transport: stdio\nembedding: 5\n", "TypeError"),
@@ -582,7 +584,9 @@ def test_strict_load_gate_catches_loader_crashes_as_one_line(tmp_path):
         msg = str(ei.value)
         assert msg.count("\n") == 0, (body, msg)
         assert "Traceback" not in msg
-        assert kind in msg
+        assert "the edited config could not be loaded" in msg
+        assert kind not in msg
+        assert ei.value.__cause__ is None
         assert p.read_bytes() == before
 
 
@@ -612,11 +616,62 @@ def test_deeply_nested_file_is_a_plain_refusal(tmp_path):
 
 def test_proof_rejects_file_that_will_not_strict_load(tmp_path):
     # an invalid pre-existing port: the staged result still fails the strict
-    # load, so no unrelated edit may go through
+    # load, so no unrelated edit may go through. The refusal is fixed text,
+    # never the loader's own message (which names the value).
     p = _write(tmp_path, "server:\n  transport: stdio\n  port: notanumber\n")
     before = p.read_bytes()
-    with pytest.raises(ValueError, match="server.port must be an integer"):
+    with pytest.raises(
+            ValueError,
+            match="the edited config would not load with the current checks"):
         write_config_value(str(p), "server", "transport", "stdio")
+    assert p.read_bytes() == before
+
+
+def test_strict_load_refusal_never_carries_a_file_value(tmp_path):
+    # A token lives in the file under an alias; editing an unrelated key
+    # makes the loader reject the aliased upload.allow. The loader's own
+    # message embeds the value ("got: '...'"), so the editor must not carry
+    # it: not in the text, the cause, or the formatted traceback.
+    token = "OLD-SECRET-MARKER"
+    p = _write(tmp_path, (
+        "server:\n"
+        "  transport: stdio\n"
+        "  port: 8090\n"
+        f'  auth_token: &t "{token}"\n'
+        "upload:\n"
+        "  allow: *t\n"
+    ))
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "port", 9000)
+    msg = str(ei.value)
+    assert msg.count("\n") == 0
+    assert "would not load with the current checks" in msg
+    assert token not in msg
+    assert ei.value.__cause__ is None
+    assert token not in "".join(traceback.format_exception(ei.value))
+    assert p.read_bytes() == before
+
+
+@pytest.mark.parametrize("body", [
+    "server:\n  transport: http\n  host: 127.0.0.1\n  port: 8090\n"
+    '  allowed_hosts: ["https://OLD-SECRET-MARKER"]\n',
+    "server:\n  transport: http\n  host: 127.0.0.1\n  port: 8090\n"
+    '  allowed_origins: ["http://OLD-SECRET-MARKER/*"]\n',
+])
+def test_serve_guard_refusal_never_carries_a_file_value(tmp_path, body):
+    # The origin/host guards name the offending entry in their own message.
+    # The editor's refusal is fixed text, so a token in an allowlist entry
+    # cannot leak through an unrelated edit.
+    p = _write(tmp_path, body)
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "port", 9091)
+    msg = str(ei.value)
+    assert msg.count("\n") == 0
+    assert "OLD-SECRET-MARKER" not in msg
+    assert ei.value.__cause__ is None
+    assert "OLD-SECRET-MARKER" not in "".join(traceback.format_exception(ei.value))
     assert p.read_bytes() == before
 
 

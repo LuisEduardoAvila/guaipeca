@@ -457,11 +457,6 @@ def _error_line(e: yaml.YAMLError) -> int:
     return (mark.line + 1) if mark is not None else 1
 
 
-def _one_line(message: str) -> str:
-    """Collapse *message* to one line: the Error contract is a single line."""
-    return " ".join(message.split())
-
-
 def _prove_section(
     ov: MappingNode,
     nv: MappingNode,
@@ -688,14 +683,18 @@ def _prove_result(
         cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
     except yaml.YAMLError:
         raise ValueError(f"{path}: is not valid YAML after the edit") from None
-    except (AttributeError, TypeError, KeyError, RecursionError) as e:
+    except (AttributeError, TypeError, KeyError, RecursionError):
         # A value shape the loader cannot walk (a string corpus, an int
-        # section, a missing key) would otherwise escape as a traceback:
-        # one clean refusal instead.
-        raise ValueError(f"{path}: the staged config failed to load "
-                         f"({type(e).__name__}: {_one_line(str(e))})") from e
-    except ValueError as e:
-        raise ValueError(f"{path}: {_one_line(str(e))}") from e
+        # section, a missing key) would otherwise escape as a traceback.
+        # Fixed text, no type name and no loader message: both can echo a
+        # file value (a token) back into a refusal for an unrelated edit.
+        raise ValueError(f"{path}: the edited config could not be loaded") from None
+    except ValueError:
+        # The loader embeds file values in its messages (e.g. "got: '...'"),
+        # which would leak a token through an edit of an unrelated key.
+        # Fixed, value-free text, and chain nothing.
+        raise ValueError(
+            f"{path}: the edited config would not load with the current checks") from None
 
     if cfg.server.transport in ("http", "both"):
         from .mcp_sdk.http import (
@@ -705,14 +704,27 @@ def _prove_result(
         )
         # announce=False: the editor is not starting a server, so the
         # loopback-without-auth announcement would say something untrue; the
-        # refusal itself is identical.
+        # refusal itself is identical. Each guard gets a fixed string: the
+        # origin/host guards name the offending entry in their own message,
+        # and that entry can be a file value (a token).
         try:
             _check_bind_exposure_and_announce(
                 cfg.server.host, cfg.server.auth_token, announce=False)
+        except ValueError:
+            raise ValueError(
+                f"{path}: refusing to serve an unauthenticated public bind") from None
+        try:
             _allowed_origin_patterns(cfg.server.allowed_origins)
+        except ValueError:
+            raise ValueError(
+                f"{path}: server.allowed_origins is invalid for serve: an entry "
+                "contains '*' and origin matching is exact") from None
+        try:
             _validate_allowed_hosts(cfg.server.allowed_hosts)
-        except ValueError as e:
-            raise ValueError(f"{path}: {_one_line(str(e))}") from e
+        except ValueError:
+            raise ValueError(
+                f"{path}: server.allowed_hosts is invalid for serve: an entry "
+                "carries a scheme or an '*' that is not a trailing ':*' wildcard") from None
 
 
 def write_config_value(
