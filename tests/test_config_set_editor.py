@@ -500,12 +500,12 @@ def test_sample_line_inside_block_scalar_not_uncommented(tmp_path):
 
 
 @pytest.mark.parametrize("body", [
-    "server:\n  transport: both\n  allowed_hosts:\n    - localhost\n"
-    "  # auth_token: tok  # note\n",
-    "server:\n  transport: both\n  cors:\n    x: 1\n"
-    "  # auth_token: tok  # note\n",
-    "server:\n  transport: both\n  note: |\n    hi\n"
-    "  # auth_token: tok  # note\n",
+    ("server:\n  transport: both\n  allowed_hosts:\n    - localhost\n"
+     "  # auth_token: tok  # note\n"),
+    ("server:\n  transport: both\n  cors:\n    x: 1\n"
+     "  # auth_token: tok  # note\n"),
+    ("server:\n  transport: both\n  note: |\n    hi\n"
+     "  # auth_token: tok  # note\n"),
 ], ids=["block-list", "nested-mapping", "block-scalar"])
 def test_sample_line_after_block_child_is_uncommented_in_place(tmp_path, body):
     # A block collection or block scalar points its end mark at the next
@@ -741,10 +741,10 @@ def test_strict_load_refusal_never_carries_a_file_value(tmp_path):
 
 
 @pytest.mark.parametrize("body", [
-    "server:\n  transport: http\n  host: 127.0.0.1\n  port: 8090\n"
-    '  allowed_hosts: ["https://OLD-SECRET-MARKER"]\n',
-    "server:\n  transport: http\n  host: 127.0.0.1\n  port: 8090\n"
-    '  allowed_origins: ["http://OLD-SECRET-MARKER/*"]\n',
+    ("server:\n  transport: http\n  host: 127.0.0.1\n  port: 8090\n"
+     '  allowed_hosts: ["https://OLD-SECRET-MARKER"]\n'),
+    ("server:\n  transport: http\n  host: 127.0.0.1\n  port: 8090\n"
+     '  allowed_origins: ["http://OLD-SECRET-MARKER/*"]\n'),
 ])
 def test_serve_guard_refusal_never_carries_a_file_value(tmp_path, body):
     # The origin/host guards name the offending entry in their own message.
@@ -1003,10 +1003,13 @@ def test_set_null_writes_null(tmp_path):
 
 def test_set_null_refused_where_loader_forbids_it(tmp_path):
     # the proof's strict load catches a null the loader would reject:
-    # port has no null form, so the write is refused, not weakened
+    # port has no null form, so the write is refused, not weakened. The
+    # refusal is the editor's fixed text, never the loader's message.
     p = _write(tmp_path, "server:\n  port: 8090\n")
     before = p.read_bytes()
-    with pytest.raises(ValueError, match="server.port must be an integer"):
+    with pytest.raises(
+            ValueError,
+            match="the edited config would not load with the current checks"):
         write_config_value(str(p), "server", "port", None)
     assert p.read_bytes() == before
 
