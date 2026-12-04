@@ -241,7 +241,12 @@ def _sample_line(
     pattern = re.compile(rf"^([ \t]*)#[ \t]?{re.escape(key)}[ \t]*:(.*)$")
     for i in range(first, min(last + 1, len(lines))):
         line = lines[i]
-        m = pattern.match(line)
+        # Match the line without its terminator: the placeholder capture
+        # must not swallow the \r of a CRLF ending, or the re-emitted
+        # ending would double it (\r\r\n). The terminator is carried
+        # through as `ending`.
+        body = line.rstrip("\r\n")
+        m = pattern.match(body)
         if m is None:
             continue
         indent, tail = m.group(1), m.group(2)
@@ -249,22 +254,27 @@ def _sample_line(
         # trailing comment. The placeholder itself may be quoted (the README
         # sample is), so find the comment start quote-aware, and extend it
         # left over its separating whitespace so that is carried through.
-        cut = _comment_start(tail)
+        # line_start=False: the tail follows a colon, so a # at its
+        # position 0 is part of the placeholder, not a comment.
+        cut = _comment_start(tail, line_start=False)
         if cut != -1:
             while cut > 0 and tail[cut - 1] in " \t":
                 cut -= 1
         trailing = tail[cut:] if cut != -1 else ""
         new_line = f"{indent}{key}: {rendered}{trailing}"
-        ending = line[len(line.rstrip("\r\n")):]
+        ending = line[len(body):]
         return i, new_line, ending
     return None
 
 
-def _comment_start(text: str) -> int:
+def _comment_start(text: str, *, line_start: bool = True) -> int:
     """Index of the ``#`` that starts a YAML comment in *text*, else -1.
 
-    A comment starts at a ``#`` at the start of the text or preceded by
-    whitespace, outside single/double quotes.
+    A comment starts at a ``#`` preceded by whitespace, outside
+    single/double quotes - or at position 0 when *line_start*, i.e. the
+    text can stand at the start of a line. A tail after ``key:`` cannot:
+    the character before it is the colon, so a ``#`` at its position 0 is
+    part of the value, not a comment.
     """
     quote: str | None = None
     for i, ch in enumerate(text):
@@ -273,7 +283,7 @@ def _comment_start(text: str) -> int:
                 quote = None
         elif ch in "\"'":
             quote = ch
-        elif ch == "#" and (i == 0 or text[i - 1] in " \t"):
+        elif ch == "#" and (i == 0 and line_start or (i > 0 and text[i - 1] in " \t")):
             return i
     return -1
 

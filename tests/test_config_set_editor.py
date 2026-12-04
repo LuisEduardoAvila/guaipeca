@@ -370,6 +370,37 @@ def test_sample_line_quoted_placeholder_form(tmp_path):
         "  auth_token: tok  # Required if host is not 127.0.0.1\n")
 
 
+def test_sample_line_crlf_terminator_not_doubled(tmp_path):
+    # CRLF file: the terminator is stripped before matching and re-emitted
+    # exactly once - with a trailing comment the old code kept its own \r
+    # in the comment and the re-emitted ending added another (\r\r\n)
+    p = _write(tmp_path,
+               "server:\r\n  port: 8090\r\n"
+               '  # auth_token: "your-secret-token"  # Required if host is not 127.0.0.1\r\n')
+    write_config_value(str(p), "server", "auth_token", "tok")
+    # bytes: read_text() would translate the CRLF endings on the way in
+    assert p.read_bytes() == (
+        b"server:\r\n  port: 8090\r\n"
+        b"  auth_token: tok  # Required if host is not 127.0.0.1\r\n")
+
+
+def test_sample_line_hash_at_tail_zero_is_not_a_comment(tmp_path):
+    # `# auth_token:#note`: the # at tail position 0 follows a colon, not
+    # whitespace, so it is part of the placeholder and is replaced, not
+    # glued behind the new value
+    p = _write(tmp_path, "server:\n  port: 8090\n  # auth_token:#note\n")
+    write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_text() == "server:\n  port: 8090\n  auth_token: tok\n"
+
+
+def test_sample_line_hash_after_space_is_still_a_comment(tmp_path):
+    # `# auth_token: #note`: the # follows whitespace, so it is the
+    # trailing comment and is kept
+    p = _write(tmp_path, "server:\n  port: 8090\n  # auth_token: #note\n")
+    write_config_value(str(p), "server", "auth_token", "tok")
+    assert p.read_text() == "server:\n  port: 8090\n  auth_token: tok #note\n"
+
+
 def test_sample_line_missing_is_a_refusal(tmp_path):
     p = _write(tmp_path, "server:\n  port: 8090\n")
     before = p.read_bytes()
