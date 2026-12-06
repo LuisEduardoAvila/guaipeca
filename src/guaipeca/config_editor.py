@@ -745,6 +745,15 @@ def _prove_result(
     def section_line(entry: tuple[yaml.Node, MappingNode] | None) -> int:
         return entry[0].start_mark.line + 1 if entry is not None else 1
 
+    # serve binds server.host only for a transport that opens a socket:
+    # transport: stdio never binds (run_sdk_stdio takes no host), so the
+    # unserveable-host gate below is transport-conditional, like the serve
+    # guards further down (review-146 r3 P1, host-gate-scope). Judged on
+    # the DECODED transport, which serve reads: an absent transport keeps
+    # the loader's default "both" and stays gated; an invalid transport
+    # value is refused by the strict-load gate regardless.
+    server_transport = decoded_field("server", "transport")
+
     for sec, fld in (("server", "host"), ("embedding", "cache_dir"),
                      ("indexing", "data_dir")):
         entry = _live_section(new_root, sec)
@@ -770,13 +779,16 @@ def _prove_result(
                                   f"{type(val).__name__}; "
                                   "the edit would leave serve unable to start"))
         # The decoded string itself, whatever node delivered it (direct,
-        # merged, behind a dead duplicate): serve hands server.host to
-        # getaddrinfo, which cannot resolve a string carrying any
-        # whitespace or control character - a quoted "127.0.0.1\n" or a
-        # merged block scalar decode to a str that type checks pass but
-        # the bind fails on (review-146 P1, shape-gate-decoded-blind).
-        # The path fields keep any string: whitespace is legal in a path.
+        # merged, behind a dead duplicate): when a transport opens a
+        # socket, serve hands server.host to getaddrinfo, which cannot
+        # resolve a string carrying any whitespace or control character -
+        # a quoted "127.0.0.1\n" or a merged block scalar decode to a str
+        # that type checks pass but the bind fails on (review-146 P1,
+        # shape-gate-decoded-blind). transport: stdio never binds, so it
+        # is exempt (review-146 r3 P1, host-gate-scope). The path fields
+        # keep any string: whitespace is legal in a path.
         if (sec == "server" and isinstance(val, str)
+                and server_transport != "stdio"
                 and _UNSERVEABLE_HOST.search(val)):
             raise ValueError(_fmt(
                 path, node.start_mark.line + 1 if node is not None

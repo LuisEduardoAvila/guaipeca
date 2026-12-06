@@ -1303,7 +1303,10 @@ def test_shape_gate_refuses_merged_block_scalar_host(tmp_path):
         "  host: |\n"
         "    127.0.0.1\n"
         "server:\n"
-        "  transport: stdio\n"
+        # Transport moved from stdio to both (review-146 r3 P1,
+        # host-gate-scope): the refusal is the content gate on the decoded
+        # host, and stdio never binds, so the gate is transport-conditional.
+        "  transport: both\n"
         "  <<: *h\n"
         "  port: 8090\n",
     )
@@ -1319,9 +1322,12 @@ def test_shape_gate_refuses_quoted_host_that_cannot_resolve(tmp_path, host):
     # (quoted style is legal) and the decoded-type check, but the decoded
     # string carries a line break / a space that getaddrinfo cannot
     # resolve. Second shape (not named in the finding): ANY whitespace or
-    # control character in the decoded host string.
+    # control character in the decoded host string. Transport moved from
+    # stdio to both (review-146 r3 P1, host-gate-scope): stdio never
+    # binds, so the gate is transport-conditional and this refusal now
+    # belongs to a socket-opening transport.
     p = _write(
-        tmp_path, f"server:\n  transport: stdio\n  host: {host}\n  port: 8090\n")
+        tmp_path, f"server:\n  transport: both\n  host: {host}\n  port: 8090\n")
     before = p.read_bytes()
     with pytest.raises(ValueError, match="serve unable to start"):
         write_config_value(str(p), "server", "port", 9000)
@@ -1344,6 +1350,68 @@ def test_shape_gate_controls_plain_and_merged_hosts_still_pass(tmp_path):
         "  port: 8090\n",
     )
     assert write_config_value(str(p2), "server", "port", 9000) == "9000"
+
+
+def test_shape_gate_allows_whitespace_host_when_transport_is_stdio(tmp_path):
+    # P1 (review-146 r3, host-gate-scope): serve binds server.host only
+    # for a transport that opens a socket - transport: stdio never binds
+    # (run_sdk_stdio takes no host) - so the unserveable-host gate must be
+    # transport-conditional, like the PR's own serve guards. At 435acfd
+    # this legal edit on a serveable stdio-only file was refused (rc 1).
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        '  host: "127.0.0.1\\n"\n'
+        "  port: 8090\n",
+    )
+    before = p.read_bytes()
+    assert write_config_value(str(p), "server", "port", 9000) == "9000"
+    assert p.read_bytes() != before
+
+
+def test_shape_gate_allows_whitespace_host_when_stdio_transport_is_merged(tmp_path):
+    # Same class, a shape the finding did not name: the transport arrives
+    # through a << merge - serve reads the DECODED transport, so the gate
+    # must too.
+    p = _write(
+        tmp_path,
+        "t: &t\n"
+        "  transport: stdio\n"
+        "server:\n"
+        "  <<: *t\n"
+        '  host: "127.0.0.1\\n"\n'
+        "  port: 8090\n",
+    )
+    assert write_config_value(str(p), "server", "port", 9000) == "9000"
+
+
+def test_shape_gate_refuses_whitespace_host_when_transport_opens_a_socket(tmp_path):
+    # Controls for the transport condition: transport: both and an absent
+    # transport (the loader's default is "both") still refuse an
+    # unserveable host, unchanged from 435acfd.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: both\n"
+        '  host: "127.0.0.1\\n"\n'
+        "  port: 8090\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="cannot be bound"):
+        write_config_value(str(p), "server", "port", 9000)
+    assert p.read_bytes() == before
+    p2 = _write(
+        tmp_path,
+        "server:\n"
+        '  host: "127.0.0.1\\n"\n'
+        "  port: 8090\n",
+        name="c2.yaml",
+    )
+    before2 = p2.read_bytes()
+    with pytest.raises(ValueError, match="cannot be bound"):
+        write_config_value(str(p2), "server", "port", 9000)
+    assert p2.read_bytes() == before2
 
 
 # ---- review-146 regressions: block-scalar terminators --------------------------
