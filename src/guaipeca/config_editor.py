@@ -972,13 +972,28 @@ def _read_and_render(real: str, section: str, key: str, value: object):
     return text, new_text, rendered, payload
 
 
-def _merge_targets(value: yaml.Node):
-    """Yield the mapping nodes a ``<<`` merge value contributes.
+def _is_merge_key(k: yaml.Node) -> bool:
+    """Whether a composed key is a merge key - by TAG, like the loader.
 
-    PyYAML flattens ``<<`` at load time and keeps the key as-is in the
-    composed tree - an alias composes to the anchor node itself - so
-    anything that reads composed pairs must follow the merge itself: a
-    mapping node, or a sequence of mapping nodes (PyYAML accepts both).
+    PyYAML's flatten_mapping dispatches on the key TAG
+    ``tag:yaml.org,2002:merge`` - the tag compose assigns both to a plain
+    ``<<`` (via the implicit resolver) and to an explicit ``!!merge`` on
+    any key, including an explicit-key ``? !!merge t`` pair. Detecting
+    merges by key VALUE (``k.value == "<<"``) missed every tagged form,
+    while following quoted ``"<<"`` keys the loader never merges
+    (review-146 r4 P0, mask-merge-bypass).
+    """
+    return k.tag == "tag:yaml.org,2002:merge"
+
+
+def _merge_targets(value: yaml.Node):
+    """Yield the mapping nodes a merge-key value contributes.
+
+    PyYAML flattens merge keys at load time - dispatched by key TAG, see
+    ``_is_merge_key`` - and keeps the pair as-is in the composed tree, so
+    an alias composes to the anchor node itself. Anything that reads
+    composed pairs must follow every merge key the loader would flatten:
+    a mapping node, or a sequence of mapping nodes (PyYAML accepts both).
     """
     if isinstance(value, MappingNode):
         yield value
@@ -1020,7 +1035,7 @@ def _collect_auth_token_spans(
                 # mapping): mask the whole value, its items can carry the
                 # live token's literal.
                 spans.add((v.start_mark.index, v.end_mark.index))
-        elif k.value == "<<":
+        elif _is_merge_key(k):
             for target in _merge_targets(v):
                 _collect_auth_token_spans(target, tokens, spans, seen)
 
@@ -1028,12 +1043,13 @@ def _collect_auth_token_spans(
 def _root_server_sections(root: MappingNode, seen: set[int]):
     """Yield every top-level ``server:`` mapping the loader can reach.
 
-    Direct pairs of the root mapping, plus sections reached through a
-    root-level ``<<`` merge key: PyYAML flattens merges at load time and
-    keeps the key as-is in the composed tree, so a document-level ``<<``
-    supplying ``server:`` leaves no literal ``server`` pair at the composed
-    root even though the loader keeps the merged section (review-146 P0,
-    mask-merge-bypass). The merge value is a mapping or a sequence of
+    Direct pairs of the root mapping, plus sections reached through any
+    root-level merge key (plain ``<<`` or tagged, see ``_is_merge_key``):
+    PyYAML flattens merges at load time and keeps the pair as-is in the
+    composed tree, so a document-level merge supplying ``server:`` leaves
+    no literal ``server`` pair at the composed root even though the loader
+    keeps the merged section (review-146 P0, mask-merge-bypass). The merge
+    value is a mapping or a sequence of
     mappings, and a merge target may itself carry further ``<<`` keys
     (merge-of-merge). The seen set is the WALK'S OWN cycle guard and must
     not be shared with ``_collect_auth_token_spans``: a mark registered
@@ -1046,7 +1062,7 @@ def _root_server_sections(root: MappingNode, seen: set[int]):
     for k, v in root.value:
         if k.value == "server" and isinstance(v, MappingNode):
             yield v
-        elif k.value == "<<":
+        elif _is_merge_key(k):
             for target in _merge_targets(v):
                 yield from _root_server_sections(target, seen)
 

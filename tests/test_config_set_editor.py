@@ -1707,6 +1707,92 @@ def test_dry_run_masks_token_in_in_section_merge_of_root_merged_anchor(tmp_path)
     assert p.read_bytes() == before
 
 
+def test_dry_run_masks_token_via_tagged_merge_in_section(tmp_path):
+    # P0 (review-146 r4, mask-merge-bypass): PyYAML's flatten_mapping
+    # dispatches merges on the key TAG tag:yaml.org,2002:merge, not on the
+    # key VALUE "<<". A tagged merge under a non-"<<" key supplies the
+    # LIVE token, but both mask walkers detected merges by value, never
+    # collected it, and printed it verbatim in the diff context.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  auth_token: MARKER-TAG\n"
+        "server:\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n"
+        "  !!merge x: *m\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "MARKER-TAG" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_via_explicit_key_tagged_merge(tmp_path):
+    # Same class, the explicit-key form: ? !!merge t / : &inline anchors
+    # the merge value itself; the loader merges it, the value-based walker
+    # saw the key value "t" and skipped it.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n"
+        "  ? !!merge t\n"
+        "  : &b\n"
+        "    auth_token: MARKER-EXPLKEY\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "MARKER-EXPLKEY" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_root_supplied_tagged_merge_server_token(tmp_path):
+    # Same class at the root walk: a root-level !!merge key supplies the
+    # whole server: section carrying the token; no literal server pair
+    # exists and the value-based root walk followed nothing.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  server:\n"
+        "    host: 127.0.0.1\n"
+        "    auth_token: MARKER-ROOTTAG\n"
+        "!!merge x: *m\n"
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-ROOTTAG" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_root_tagged_merge_sequence_server_token(tmp_path):
+    # Same class, a shape the finding did not name: the tagged merge key
+    # carries a SEQUENCE of sources, one of them a server section with the
+    # token, with the token inside the diff context of the edit.
+    p = _write(
+        tmp_path,
+        "embedding:\n"
+        "  model: old-model\n"
+        "m: &m\n"
+        "  server:\n"
+        "    auth_token: MARKER-SEQTAG\n"
+        "    host: 127.0.0.1\n"
+        "n: &n\n"
+        "  port: 8080\n"
+        "!!merge x: [*m, *n]\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-SEQTAG" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
 # ---- the shipped template -------------------------------------------------------
 
 
