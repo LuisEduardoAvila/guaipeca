@@ -1251,6 +1251,101 @@ def test_shape_gate_attributes_diagnostic_to_the_live_section(tmp_path):
     assert f"{p}:7 " in msg
 
 
+def test_shape_gate_refuses_duplicate_field_key_live_block_scalar(tmp_path):
+    # P1 (review-146 v26, shape-gate-decoded-blind a): duplicate host key
+    # inside ONE section - the loader keeps the LAST pair (the live block
+    # scalar, decoding to '127.0.0.1\n') and _field_node read the first.
+    # The dead plain line passed the node check while the decoded live
+    # host reached getaddrinfo. The refusal must name the block scalar at
+    # the LIVE line (4), not certify the dead pair.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  host: 127.0.0.1\n"
+        "  host: |\n"
+        "    127.0.0.1\n"
+        "  port: 8090\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError) as ei:
+        write_config_value(str(p), "server", "port", 9000)
+    msg = str(ei.value)
+    assert "server.host must be a string, got a block scalar" in msg
+    assert f"{p}:4 " in msg
+    assert p.read_bytes() == before
+
+
+def test_shape_gate_mirror_accepts_serveable_file_behind_dead_duplicate(tmp_path):
+    # P1 (shape-gate-decoded-blind a, mirror): the reverse order - a dead
+    # block-scalar host followed by the live plain host. The first-wins
+    # read false-refused this serveable file at the dead line (3); the
+    # loader keeps the live plain host, so the edit must go through.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  host: |\n"
+        "    127.0.0.1\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n",
+    )
+    assert write_config_value(str(p), "server", "port", 9000) == "9000"
+
+
+def test_shape_gate_refuses_merged_block_scalar_host(tmp_path):
+    # P1 (shape-gate-decoded-blind b): the host arrives through a << merge
+    # as a block scalar. The merge branch checked only isinstance(val,
+    # str); '127.0.0.1\n' decodes to a str and the gate certified it.
+    p = _write(
+        tmp_path,
+        "h: &h\n"
+        "  host: |\n"
+        "    127.0.0.1\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "  <<: *h\n"
+        "  port: 8090\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="serve unable to start"):
+        write_config_value(str(p), "server", "port", 9000)
+    assert p.read_bytes() == before
+
+
+@pytest.mark.parametrize("host", ['"127.0.0.1\\n"', '"localhost extra"'])
+def test_shape_gate_refuses_quoted_host_that_cannot_resolve(tmp_path, host):
+    # P1 (shape-gate-decoded-blind c): a quoted host passes _string_node
+    # (quoted style is legal) and the decoded-type check, but the decoded
+    # string carries a line break / a space that getaddrinfo cannot
+    # resolve. Second shape (not named in the finding): ANY whitespace or
+    # control character in the decoded host string.
+    p = _write(
+        tmp_path, f"server:\n  transport: stdio\n  host: {host}\n  port: 8090\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="serve unable to start"):
+        write_config_value(str(p), "server", "port", 9000)
+    assert p.read_bytes() == before
+
+
+def test_shape_gate_controls_plain_and_merged_hosts_still_pass(tmp_path):
+    # Controls for the host-content gate: a direct plain host and a merged
+    # PLAIN host are serveable and must still pass.
+    p = _write(
+        tmp_path, "server:\n  transport: stdio\n  host: 127.0.0.1\n  port: 8090\n")
+    assert write_config_value(str(p), "server", "port", 9000) == "9000"
+    p2 = _write(
+        tmp_path,
+        "h: &h\n"
+        "  host: localhost\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "  <<: *h\n"
+        "  port: 8090\n",
+    )
+    assert write_config_value(str(p2), "server", "port", 9000) == "9000"
+
+
 # ---- review-146 regressions: block-scalar terminators --------------------------
 
 

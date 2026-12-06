@@ -609,6 +609,12 @@ def _string_node(node: yaml.Node) -> bool:
     return isinstance(node, ScalarNode) and node.style in (None, "'", '"')
 
 
+# C0 controls, space, DEL, C1 controls, and every Unicode whitespace
+# character: none can appear in a resolvable host (getaddrinfo), any of
+# them in a decoded server.host means serve cannot bind it.
+_UNSERVEABLE_HOST = re.compile(r"[\x00-\x20\x7f-\x9f\s]")
+
+
 def _live_section(root: MappingNode, name: str) -> tuple[yaml.Node, MappingNode] | None:
     """The LAST top-level *name* mapping - the one the loader keeps - or None.
 
@@ -626,12 +632,21 @@ def _live_section(root: MappingNode, name: str) -> tuple[yaml.Node, MappingNode]
 
 
 def _field_node(section: MappingNode | None, name: str) -> yaml.Node | None:
+    """The LAST ``name`` pair of *section* - the one the loader keeps.
+
+    PyYAML loads duplicate mapping keys last-wins, the same reason
+    ``_live_section`` reads the last top-level section: a gate that read
+    the FIRST duplicate validated a pair serve never sees while the live
+    one passes unchecked - and false-refused a serveable file at its dead
+    line (review-146 P1, shape-gate-decoded-blind).
+    """
     if section is None:
         return None
+    found = None
     for k, v in section.value:
         if k.value == name:
-            return v
-    return None
+            found = v
+    return found
 
 
 def _prove_result(
@@ -754,6 +769,21 @@ def _prove_result(
                                   f"{sec}.{fld} must be a string, got a "
                                   f"{type(val).__name__}; "
                                   "the edit would leave serve unable to start"))
+        # The decoded string itself, whatever node delivered it (direct,
+        # merged, behind a dead duplicate): serve hands server.host to
+        # getaddrinfo, which cannot resolve a string carrying any
+        # whitespace or control character - a quoted "127.0.0.1\n" or a
+        # merged block scalar decode to a str that type checks pass but
+        # the bind fails on (review-146 P1, shape-gate-decoded-blind).
+        # The path fields keep any string: whitespace is legal in a path.
+        if (sec == "server" and isinstance(val, str)
+                and _UNSERVEABLE_HOST.search(val)):
+            raise ValueError(_fmt(
+                path, node.start_mark.line + 1 if node is not None
+                else section_line(entry),
+                "server.host cannot be bound: the host string contains "
+                "whitespace or control characters; the edit would leave "
+                "serve unable to start"))
     entry = _live_section(new_root, "upload")
     node = _field_node(entry[1], "allowed_extensions") if entry is not None else None
     val = decoded_field("upload", "allowed_extensions")
