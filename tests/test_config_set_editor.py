@@ -1389,6 +1389,93 @@ def test_dry_run_masks_dead_non_scalar_duplicate_token(tmp_path):
     assert p.read_bytes() == before
 
 
+def test_dry_run_masks_token_supplied_by_root_merge(tmp_path):
+    # P0 (review-146 v26, mask-merge-bypass): a document-level << merge
+    # supplies the whole server: section - the composed root has no literal
+    # server pair, the collector found no token, and the dry-run diff
+    # printed the LIVE bearer token as context of an unrelated edit.
+    p = _write(
+        tmp_path,
+        "defaults: &d\n"
+        "  server:\n"
+        "    host: 127.0.0.1\n"
+        "    auth_token: MARKER-ROOT\n"
+        "<<: *d\n"
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-ROOT" not in diff
+    assert "(hidden)" in diff
+    assert "new-model" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_via_root_merge_sequence(tmp_path):
+    # Same class, second shape (not named in the finding): the root-level
+    # merge value is a SEQUENCE of merge sources, one of which carries the
+    # server: section with the token.
+    p = _write(
+        tmp_path,
+        "two: &two\n"
+        "  port: 8080\n"
+        "one: &one\n"
+        "  server:\n"
+        "    host: 127.0.0.1\n"
+        "    auth_token: MARKER-SEQ\n"
+        "<<: [*two, *one]\n"
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-SEQ" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_via_chained_root_merge(tmp_path):
+    # Same class, third shape: merge-of-merge - the root merges a mapping
+    # that itself merges the mapping carrying server:.
+    p = _write(
+        tmp_path,
+        "embedding:\n"
+        "  model: old-model\n"
+        "base: &base\n"
+        "  server:\n"
+        "    auth_token: MARKER-CHAIN\n"
+        "    host: 127.0.0.1\n"
+        "middle: &middle\n"
+        "  <<: *base\n"
+        "<<: *middle\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-CHAIN" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_direct_server_token_control(tmp_path):
+    # Control for the root-merge fix: a direct top-level server: token is
+    # still span-masked and value-redacted.
+    p = _write(
+        tmp_path,
+        "server:\n"
+        "  host: 127.0.0.1\n"
+        "  auth_token: MARKER-DIRECT\n"
+        "  port: 8090\n"
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-DIRECT" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
 # ---- the shipped template -------------------------------------------------------
 
 

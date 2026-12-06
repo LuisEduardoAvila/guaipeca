@@ -983,6 +983,29 @@ def _collect_auth_token_spans(
                 _collect_auth_token_spans(target, tokens, spans, seen)
 
 
+def _root_server_sections(root: MappingNode, seen: set[int]):
+    """Yield every top-level ``server:`` mapping the loader can reach.
+
+    Direct pairs of the root mapping, plus sections reached through a
+    root-level ``<<`` merge key: PyYAML flattens merges at load time and
+    keeps the key as-is in the composed tree, so a document-level ``<<``
+    supplying ``server:`` leaves no literal ``server`` pair at the composed
+    root even though the loader keeps the merged section (review-146 P0,
+    mask-merge-bypass). The merge value is a mapping or a sequence of
+    mappings, and a merge target may itself carry further ``<<`` keys
+    (merge-of-merge). The seen set guards alias cycles.
+    """
+    if id(root) in seen:
+        return
+    seen.add(id(root))
+    for k, v in root.value:
+        if k.value == "server" and isinstance(v, MappingNode):
+            yield v
+        elif k.value == "<<":
+            for target in _merge_targets(v):
+                yield from _root_server_sections(target, seen)
+
+
 def _mask_token_for_display(text: str) -> str:
     """A display copy of *text* with every ``server.auth_token`` value masked.
 
@@ -996,7 +1019,9 @@ def _mask_token_for_display(text: str) -> str:
     another key's value, or an anchor definition outside any server mapping
     (README: the token is masked "wherever it appears in a diff - including
     as context of an unrelated edit"). Redaction is therefore by VALUE, in
-    two passes over every top-level ``server:`` mapping, merges resolved:
+    two passes over every top-level ``server:`` mapping the loader can
+    reach - direct pairs and root-level ``<<`` merges - with merges inside
+    each section resolved:
 
     1. span-mask every ``auth_token`` value node (scalar or not) so the key
        itself reads ``(hidden)``;
@@ -1017,9 +1042,8 @@ def _mask_token_for_display(text: str) -> str:
     tokens: set[str] = set()
     spans: set[tuple[int, int]] = set()
     seen: set[int] = set()
-    for k, v in root.value:
-        if k.value == "server" and isinstance(v, MappingNode):
-            _collect_auth_token_spans(v, tokens, spans, seen)
+    for section in _root_server_sections(root, seen):
+        _collect_auth_token_spans(section, tokens, spans, seen)
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "(hidden)" + text[end:]
     # Longest first: a shorter token that is a substring of a longer one
