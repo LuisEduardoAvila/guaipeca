@@ -1023,7 +1023,10 @@ def _root_server_sections(root: MappingNode, seen: set[int]):
     root even though the loader keeps the merged section (review-146 P0,
     mask-merge-bypass). The merge value is a mapping or a sequence of
     mappings, and a merge target may itself carry further ``<<`` keys
-    (merge-of-merge). The seen set guards alias cycles.
+    (merge-of-merge). The seen set is the WALK'S OWN cycle guard and must
+    not be shared with ``_collect_auth_token_spans``: a mark registered
+    here would silence collection of the same anchor from inside a server
+    section (review-146 r3 P0).
     """
     if id(root) in seen:
         return
@@ -1051,7 +1054,9 @@ def _mask_token_for_display(text: str) -> str:
     as context of an unrelated edit"). Redaction is therefore by VALUE, in
     two passes over every top-level ``server:`` mapping the loader can
     reach - direct pairs and root-level ``<<`` merges - with merges inside
-    each section resolved:
+    each section resolved. The two walks keep SEPARATE cycle guards: the
+    root walk's marks must not silence the collector (review-146 r3 P0),
+    and collecting a node twice is idempotent:
 
     1. span-mask every ``auth_token`` value node (scalar or not) so the key
        itself reads ``(hidden)``;
@@ -1071,9 +1076,15 @@ def _mask_token_for_display(text: str) -> str:
         return text
     tokens: set[str] = set()
     spans: set[tuple[int, int]] = set()
-    seen: set[int] = set()
-    for section in _root_server_sections(root, seen):
-        _collect_auth_token_spans(section, tokens, spans, seen)
+    # TWO guards, never one set (review-146 r3 P0, mask-merge-bypass): the
+    # root walk marks every root-level << merge target it visits, and a
+    # shared set let those marks make the collector skip the SAME anchor
+    # when a section merged it in-section - the live token then printed
+    # verbatim in an unrelated diff. A double collection costs nothing.
+    root_seen: set[int] = set()
+    collect_seen: set[int] = set()
+    for section in _root_server_sections(root, root_seen):
+        _collect_auth_token_spans(section, tokens, spans, collect_seen)
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "(hidden)" + text[end:]
     # Longest first: a shorter token that is a substring of a longer one

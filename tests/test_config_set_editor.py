@@ -1571,6 +1571,74 @@ def test_dry_run_masks_direct_server_token_control(tmp_path):
     assert p.read_bytes() == before
 
 
+def test_dry_run_masks_token_anchor_shared_with_root_merge(tmp_path):
+    # P0 (review-146 r3, mask-merge-bypass regression): the root walk and
+    # the collector shared ONE cycle-guard set. The anchor below is marked
+    # by the root-level <<, so the collector skipped the in-section merge
+    # of the SAME anchor and the live token printed verbatim in the diff
+    # context of an unrelated edit.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  auth_token: MARKER-REUSE\n"
+        "<<: *m\n"
+        "embedding:\n"
+        "  model: old-model\n"
+        "server:\n"
+        "  host: 127.0.0.1\n"
+        "  <<: *m\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-REUSE" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_server_alias_of_root_merged_token_anchor(tmp_path):
+    # Same mechanism, the alias form (named in the finding): the literal
+    # root server: IS the root-merged anchor node itself, so the collector
+    # saw the node already marked and never reached the auth_token.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  host: 127.0.0.1\n"
+        "  auth_token: MARKER-ALIAS\n"
+        "<<: *m\n"
+        "embedding:\n"
+        "  model: old-model\n"
+        "server: *m\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-ALIAS" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_in_in_section_merge_of_root_merged_anchor(tmp_path):
+    # Residual (r3), a merge-supplied server section whose in-section <<
+    # merges an anchor the root-level merge already marked: leaked at both
+    # previous heads because the collector skipped the marked anchor.
+    p = _write(
+        tmp_path,
+        "embedding:\n"
+        "  model: old-model\n"
+        "m: &m\n"
+        "  auth_token: MARKER-S2\n"
+        "n: &n\n"
+        "  server:\n"
+        "    host: 127.0.0.1\n"
+        "    <<: *m\n"
+        "<<: [*m, *n]\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-S2" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
 # ---- the shipped template -------------------------------------------------------
 
 
