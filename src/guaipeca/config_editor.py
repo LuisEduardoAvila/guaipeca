@@ -1010,7 +1010,8 @@ def _collect_auth_token_spans(
 ) -> None:
     """Collect the ``auth_token`` values and source spans of one server mapping.
 
-    Direct pairs and pairs reached through ``<<`` merge keys, with a cycle
+    Direct pairs and pairs reached through merge keys (plain ``<<`` or
+    tagged, dispatched by key TAG, see ``_is_merge_key``), with a cycle
     guard for self-referential anchors. A scalar value is masked at its own
     span and its decoded string (and its line-break-stripped form, for a
     block scalar) is collected for literal redaction; a NON-scalar value -
@@ -1022,7 +1023,15 @@ def _collect_auth_token_spans(
         return
     seen.add(id(mnode))
     for k, v in mnode.value:
-        if k.value == "auth_token":
+        # MERGE FIRST, exactly like the loader: flatten_mapping dispatches
+        # on the key TAG and DELETES a merge-tagged pair, so such a key can
+        # never also be the live auth_token pair. Testing the literal name
+        # first let a merge-tagged key whose text is "auth_token" take the
+        # token branch and never follow the merge (review-146 r5 P0).
+        if _is_merge_key(k):
+            for target in _merge_targets(v):
+                _collect_auth_token_spans(target, tokens, spans, seen)
+        elif k.value == "auth_token":
             if isinstance(v, ScalarNode):
                 if v.value not in (None, ""):
                     tokens.add(v.value)
@@ -1035,9 +1044,6 @@ def _collect_auth_token_spans(
                 # mapping): mask the whole value, its items can carry the
                 # live token's literal.
                 spans.add((v.start_mark.index, v.end_mark.index))
-        elif _is_merge_key(k):
-            for target in _merge_targets(v):
-                _collect_auth_token_spans(target, tokens, spans, seen)
 
 
 def _root_server_sections(root: MappingNode, seen: set[int]):
@@ -1060,11 +1066,17 @@ def _root_server_sections(root: MappingNode, seen: set[int]):
         return
     seen.add(id(root))
     for k, v in root.value:
-        if k.value == "server" and isinstance(v, MappingNode):
-            yield v
-        elif _is_merge_key(k):
+        # MERGE FIRST, like the loader (review-146 r5 P0): flatten_mapping
+        # dispatches on the key TAG and deletes a merge-tagged pair, so a
+        # merge-tagged key whose text is "server" supplies a section through
+        # the merge and is never itself the live server pair. Testing the
+        # literal name first yielded the merge SOURCE as if it were the
+        # section and never followed the merge.
+        if _is_merge_key(k):
             for target in _merge_targets(v):
                 yield from _root_server_sections(target, seen)
+        elif k.value == "server" and isinstance(v, MappingNode):
+            yield v
 
 
 def _mask_token_for_display(text: str) -> str:
@@ -1081,8 +1093,8 @@ def _mask_token_for_display(text: str) -> str:
     (README: the token is masked "wherever it appears in a diff - including
     as context of an unrelated edit"). Redaction is therefore by VALUE, in
     two passes over every top-level ``server:`` mapping the loader can
-    reach - direct pairs and root-level ``<<`` merges - with merges inside
-    each section resolved. The two walks keep SEPARATE cycle guards: the
+    reach - direct pairs and root-level merges (plain ``<<`` or tagged, by
+    key TAG) - with merges inside each section resolved. The two walks keep SEPARATE cycle guards: the
     root walk's marks must not silence the collector (review-146 r3 P0),
     and collecting a node twice is idempotent:
 

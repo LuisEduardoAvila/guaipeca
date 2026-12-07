@@ -1793,6 +1793,93 @@ def test_dry_run_masks_root_tagged_merge_sequence_server_token(tmp_path):
     assert p.read_bytes() == before
 
 
+def test_dry_run_masks_token_via_root_merge_key_named_server(tmp_path):
+    # P0 (review-146 r5, mask-merge-bypass): the tag predicate was only an
+    # elif, so the literal-name branches ran FIRST. A root-level merge-tagged
+    # key whose decoded text is "server" took the server branch and yielded
+    # the merge SOURCE as if it were the section: the merge was never
+    # followed and the LIVE token in the source's server printed verbatim in
+    # the diff context of an unrelated edit.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  server:\n"
+        "    host: 127.0.0.1\n"
+        "    auth_token: MARKER-ROOTTAGSRV\n"
+        "!!merge server: *m\n"
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-ROOTTAGSRV" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_via_root_merge_key_named_server_inline(tmp_path):
+    # Same class, inline-mapping form: the merge-tagged "server" key carries
+    # an inline {server: {...}} mapping instead of an alias; the value-first
+    # order yielded the inline mapping itself and collected nothing.
+    p = _write(
+        tmp_path,
+        "!!merge server: {server: {host: 127.0.0.1,"
+        " auth_token: MARKER-ROOTINLINE}}\n"
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-ROOTINLINE" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_via_in_section_merge_key_named_auth_token_sequence(tmp_path):
+    # Same class in the collector: a merge-tagged key whose text is
+    # "auth_token" took the token branch and span-masked only the sequence
+    # literal [*m]; the anchor definition inside the diff's CONTEXT window
+    # printed the live token verbatim. The deep shape: the anchor definition
+    # is a few lines above the edit, so the leak is diff context.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  auth_token: MARKER-INSECTSEQ\n"
+        "server:\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n"
+        "  !!merge auth_token: [*m]\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "server", "port", 9000, dry_run=True)
+    assert "MARKER-INSECTSEQ" not in diff
+    assert "(hidden)" in diff
+    assert "9000" in diff
+    assert p.read_bytes() == before
+
+
+def test_dry_run_masks_token_via_quoted_root_merge_key_named_server(tmp_path):
+    # Same class, a legal shape the finding did not name: the merge-tagged
+    # key is QUOTED (!!merge "server"). Quotes are node syntax - the key
+    # still composes tag:yaml.org,2002:merge with decoded text "server" -
+    # so the loader merges it and the value-first walkers bypassed it too.
+    p = _write(
+        tmp_path,
+        "m: &m\n"
+        "  server:\n"
+        "    host: 127.0.0.1\n"
+        "    auth_token: MARKER-QUOTED\n"
+        '!!merge "server": *m\n'
+        "embedding:\n"
+        "  model: old-model\n",
+    )
+    before = p.read_bytes()
+    diff = write_config_value(str(p), "embedding", "model", "new-model", dry_run=True)
+    assert "MARKER-QUOTED" not in diff
+    assert "(hidden)" in diff
+    assert p.read_bytes() == before
+
+
 # ---- the shipped template -------------------------------------------------------
 
 
