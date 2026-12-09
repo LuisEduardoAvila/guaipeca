@@ -106,6 +106,14 @@ Notable changes to Guaipeca. Format loosely follows
   (`MAX_SECTION_FILTER_LENGTH` in `search.py`); longer values are rejected
   before any corpus access — it is a section ID or heading prefix, not prose.
   The `search` tool schema now documents this and sets `maxLength`.
+- **`section_filter` was not type-checked, so a non-string crashed or silently
+  widened the search.** An `int`/`bool` raised `TypeError: object of type 'int'
+  has no len()` out of `Searcher.search` (surfacing over MCP as that raw
+  interpreter message), and a falsy non-string (`[]`, `{}`, `()`) or `""` fell
+  through the truthiness check to an unfiltered dense search. Both are now
+  rejected before any corpus access with `section_filter must be a string, got
+  <type>` or `section_filter must not be empty`. `None` still means "no
+  filter".
 - **Host validation on every route.** `POST /mcp`, the SSE routes and the
   custom routes (`/health`, `/tools`, `/download`, `DELETE /documents`) all
   answer `421` to a `Host` header outside the allowlist, through one

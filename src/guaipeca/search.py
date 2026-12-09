@@ -122,10 +122,32 @@ class Searcher:
                 "error": f"Invalid return_mode: {return_mode!r}. Must be 'chunks', 'documents', or 'auto'.",
             }
 
-        # Validate section_filter length: it is a section id or heading
-        # prefix, not prose. Enforced once here, before any corpus access or
-        # embedding; the MCP handler already turns result["error"] into an
-        # isError, so there is deliberately no second check downstream.
+        # Validate section_filter type and length: it is a section id or
+        # heading prefix, not prose. Type and emptiness are validated here
+        # too, before the cap: a non-string raised TypeError before any
+        # corpus access, and a falsy non-string ([] / {} / ()) silently ran
+        # an unfiltered dense search. Enforced once here, before any corpus
+        # access or embedding; the MCP handler already turns result["error"]
+        # into an isError, so there is deliberately no second check
+        # downstream. bool is an int subclass, so True is caught here too.
+        if section_filter is not None:
+            if not isinstance(section_filter, str):
+                return {
+                    "results": [],
+                    "total": 0,
+                    "query": query,
+                    "error": (
+                        "section_filter must be a string, got "
+                        f"{type(section_filter).__name__}"
+                    ),
+                }
+            if not section_filter.strip():
+                return {
+                    "results": [],
+                    "total": 0,
+                    "query": query,
+                    "error": "section_filter must not be empty",
+                }
         if section_filter is not None and len(section_filter) > MAX_SECTION_FILTER_LENGTH:
             return {
                 "results": [],

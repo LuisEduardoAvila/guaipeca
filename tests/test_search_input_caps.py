@@ -6,7 +6,10 @@ corpora semantics (dedupe, explicit []) for its eval-harness caller:
 
 1. corpora dedupe — the same name twice must not search the corpus twice
 2. section_filter cap — a filter is a section id/heading prefix, not prose;
-   enforcing it bounds the O(chunks x filter_len) scan in the matcher
+   enforcing it bounds the O(chunks x filter_len) scan in the matcher. Type
+   and emptiness are validated in the same block: a non-string raised
+   TypeError before any corpus access, and a falsy non-string silently ran an
+   unfiltered search.
 3. filter_lower hoist — the filter is lower-cased once per request, not
    once per chunk
 4. corpora=[] semantics — an explicit empty list searches nothing: an
@@ -21,6 +24,8 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from types import SimpleNamespace
+
+import pytest
 
 from guaipeca.config import GuaipecaConfig, SearchConfig
 from guaipeca.search import MAX_SECTION_FILTER_LENGTH, Searcher
@@ -195,6 +200,68 @@ def test_section_filter_at_cap_is_not_a_length_error():
 
     assert "section_filter too long" not in result.get("error", "")
     assert MAX_SECTION_FILTER_LENGTH == 4096
+
+
+@pytest.mark.parametrize(
+    "bad_filter",
+    [123, True, [], {}, (), ""],
+    ids=["int", "bool", "list", "dict", "tuple", "empty-string"],
+)
+def test_non_string_or_empty_section_filter_is_rejected_before_corpus_access(bad_filter):
+    """A non-string raised TypeError; a falsy non-string silently ran unfiltered.
+
+    Both are validation failures and must be reported as one before any
+    corpus access, with a message that names the argument instead of leaking
+    the interpreter's ``has no len()`` text.
+    """
+    stub = _StubCorpus()
+    searcher = _make_searcher({"docs": stub})
+
+    result = searcher.search(
+        "q", top_k=5, corpora=["docs"], hybrid=False,
+        section_filter=bad_filter,
+    )
+
+    assert "error" in result, (
+        f"section_filter={bad_filter!r} must be rejected, got a normal result"
+    )
+    error = result["error"]
+    assert "section_filter" in error
+    assert "has no len()" not in error
+    assert "object of type" not in error
+    assert stub.load_calls == 0, "the rejection must happen before loading an index"
+    assert stub.search_calls == 0, "the rejection must happen before a dense search"
+    assert stub.search_section_calls == 0, (
+        "the rejection must happen before a section search"
+    )
+
+
+def test_none_section_filter_still_runs_a_plain_search():
+    """None keeps its meaning: no filter, an ordinary dense search."""
+    stub = _StubCorpus()
+    searcher = _make_searcher({"docs": stub})
+
+    result = searcher.search(
+        "q", top_k=5, corpora=["docs"], hybrid=False, section_filter=None,
+    )
+
+    error = result.get("error", "")
+    assert "section_filter" not in error
+    assert stub.search_calls == 1
+    assert stub.search_section_calls == 0
+
+
+def test_non_empty_section_filter_reaches_the_section_path():
+    """A valid filter still routes to the section-restricted search."""
+    stub = _StubCorpus()
+    searcher = _make_searcher({"docs": stub})
+
+    searcher.search(
+        "q", top_k=5, corpora=["docs"], hybrid=False, section_filter="sec1",
+    )
+
+    assert stub.search_section_calls == 1
+    assert stub.search_calls == 0
 
 
 # ---------------------------------------------------------------------------
