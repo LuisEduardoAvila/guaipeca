@@ -57,9 +57,11 @@ def test_searcher_defaults_to_hybrid(hybrid_default_config):
 
 
 def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
-    """A Searcher built from a config with no ``search:`` section returns
-    BM25 hits — proving the hybrid path is actually exercised, not just
-    asserted on the parsed config."""
+    """A Searcher built from a config with no ``search:`` section really
+    runs BM25: the indexed corpus has a live BM25 retriever, and
+    ``search_bm25`` retrieves the rare token "zebracorn". Those two
+    assertions are the BM25 evidence; the ``result`` envelope checks below
+    only confirm the #94 hybrid default and a non-empty result."""
     cfg = GuaipecaConfig.from_yaml(str(hybrid_default_config))
     searcher = Searcher(config=cfg, embedding_service=embedder)
 
@@ -77,6 +79,25 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
     # Index the corpus.
     searcher.index_corpus(corpus_name="test-docs", force=True)
 
+    # The BM25 retriever must be live after indexing, checked through the
+    # public accessor — without it the hybrid default cannot be exercised.
+    corpus_idx = searcher.corpora["test-docs"]
+    assert corpus_idx.has_bm25_index is True, (
+        "index_corpus built no BM25 retriever (is bm25s installed?); "
+        "the hybrid default cannot be exercised."
+    )
+
+    # BM25 must actually retrieve the rare token. Match on filename, not
+    # summary — the summary may be the heading "BM25 Test".
+    bm25_hits = corpus_idx.search_bm25("zebracorn", top_k=5)
+    assert bm25_hits, (
+        "search_bm25('zebracorn') returned [] on the indexed corpus; "
+        "the BM25 path did not run."
+    )
+    assert any(h["filename"] == "bm25-test.md" for h in bm25_hits), (
+        f"BM25 did not return the zebracorn document; got {[h['filename'] for h in bm25_hits]}"
+    )
+
     # Search for the unique token. With hybrid=True, BM25 must find it.
     result = searcher.search("zebracorn", top_k=5)
 
@@ -88,6 +109,7 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
         "Expected at least one hit from BM25; got zero. "
         "The hybrid default may not be working."
     )
-    # The hit exists and hybrid mode is active — the BM25 path found the
-    # unique token "zebracorn" even though its embedding is near-random.
-    # (The summary may be the heading; we only assert the hit count and mode.)
+    # The evidence that BM25 ran is the two assertions above: a live
+    # retriever and the rare-token retrieval. result["hybrid"] is only a
+    # config echo and total >= 1 is dense-satisfiable, so neither alone
+    # proves BM25 ran.
