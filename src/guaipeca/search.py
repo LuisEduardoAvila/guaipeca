@@ -122,14 +122,17 @@ class Searcher:
                 "error": f"Invalid return_mode: {return_mode!r}. Must be 'chunks', 'documents', or 'auto'.",
             }
 
-        # Validate section_filter type and length: it is a section id or
-        # heading prefix, not prose. Type and emptiness are validated here
-        # too, before the cap: a non-string raised TypeError before any
-        # corpus access, and a falsy non-string ([] / {} / ()) silently ran
-        # an unfiltered dense search. Enforced once here, before any corpus
-        # access or embedding; the MCP handler already turns result["error"]
-        # into an isError, so there is deliberately no second check
-        # downstream. bool is an int subclass, so True is caught here too.
+        # Validate section_filter: it is a section id or heading prefix, not
+        # prose. Type, length and emptiness are checked here, before any
+        # corpus access: a non-string raised TypeError before any corpus
+        # access, and a falsy non-string ([] / {} / ()) silently ran an
+        # unfiltered dense search. Length comes before strip() so an over-cap
+        # value is rejected without being scanned. The accepted value is then
+        # normalized once, because the matcher compares it verbatim. Enforced
+        # once here, before any corpus access or embedding; the MCP handler
+        # already turns result["error"] into an isError, so there is
+        # deliberately no second check downstream. True is rejected by the
+        # same isinstance test: bool is an int subclass, not a str.
         if section_filter is not None:
             if not isinstance(section_filter, str):
                 return {
@@ -141,23 +144,24 @@ class Searcher:
                         f"{type(section_filter).__name__}"
                     ),
                 }
-            if not section_filter.strip():
+            if len(section_filter) > MAX_SECTION_FILTER_LENGTH:
+                return {
+                    "results": [],
+                    "total": 0,
+                    "query": query,
+                    "error": (
+                        f"section_filter too long ({len(section_filter)} chars, "
+                        f"max {MAX_SECTION_FILTER_LENGTH})"
+                    ),
+                }
+            section_filter = section_filter.strip()
+            if not section_filter:
                 return {
                     "results": [],
                     "total": 0,
                     "query": query,
                     "error": "section_filter must not be empty",
                 }
-        if section_filter is not None and len(section_filter) > MAX_SECTION_FILTER_LENGTH:
-            return {
-                "results": [],
-                "total": 0,
-                "query": query,
-                "error": (
-                    f"section_filter too long ({len(section_filter)} chars, "
-                    f"max {MAX_SECTION_FILTER_LENGTH})"
-                ),
-            }
 
         # Determine max_chars threshold
         chars_threshold = max_chars if max_chars is not None else self.config.search.max_chars

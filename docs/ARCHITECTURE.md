@@ -472,6 +472,8 @@ Location: `index.py` `_build_toc_tree_for_doc()`, `get_toc_tree()`, `search.py` 
 
 When `section_filter` is passed to search, results are restricted to chunks within a specific section.
 
+- `section_filter` must be a non-empty string of at most 4096 characters (`MAX_SECTION_FILTER_LENGTH`); non-string, empty and all-whitespace values are rejected before any corpus access
+- Length is checked before `strip()`, so an over-cap value is never scanned; the accepted value is then stripped once, so leading/trailing whitespace does not prevent a match
 - Direct section_id lookup via `section_to_positions` map
 - Heading path prefix matching: `section_filter="Chapter 3"` matches any section where a heading equals "Chapter 3" or the joined heading_path starts with "Chapter 3"
 - Uses brute-force cosine similarity on the filtered subset (FAISS reconstruct + dot product)

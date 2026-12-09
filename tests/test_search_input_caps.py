@@ -49,6 +49,7 @@ class _StubCorpus:
         self.search_section_calls = 0
         self.search_bm25_calls = 0
         self.load_calls = 0
+        self.last_section_filter = None
         self._rwlock = _RWLock()
         self._faiss_index = SimpleNamespace(ntotal=10)
         self._bm25_retriever = None
@@ -70,6 +71,7 @@ class _StubCorpus:
 
     def search_section(self, query_vector, section_filter, top_k=None, require_floor=None):
         self.search_section_calls += 1
+        self.last_section_filter = section_filter
         return []
 
     def search_bm25(self, query, top_k=None):
@@ -186,6 +188,24 @@ def test_section_filter_over_cap_is_rejected_before_corpus_access():
     assert "corpus not found" not in result["error"]
 
 
+def test_over_cap_whitespace_section_filter_is_rejected_as_too_long():
+    """Length is checked before strip(), so whitespace cannot hide an over-cap value.
+
+    An all-whitespace value over the cap must be reported as too long, not
+    as empty: the length guard is the first thing that rejects it.
+    """
+    searcher = _make_searcher({})
+
+    result = searcher.search(
+        "q", top_k=5, hybrid=False,
+        section_filter=" " * (MAX_SECTION_FILTER_LENGTH + 1),
+    )
+
+    assert "error" in result
+    assert "section_filter too long" in result["error"]
+    assert "must not be empty" not in result["error"]
+
+
 def test_section_filter_at_cap_is_not_a_length_error():
     """Exactly 4096 chars is legal: the length error must not fire.
 
@@ -262,6 +282,24 @@ def test_non_empty_section_filter_reaches_the_section_path():
 
     assert stub.search_section_calls == 1
     assert stub.search_calls == 0
+
+
+def test_padded_section_filter_is_stripped_before_the_section_search():
+    """A padded filter is validated by its stripped value, so match the stripped one.
+
+    Validation already strips to decide emptiness; forwarding the raw value
+    made "  sec1  " fail to match "sec1" after a corpus scan.
+    """
+    stub = _StubCorpus()
+    searcher = _make_searcher({"docs": stub})
+
+    searcher.search(
+        "q", top_k=5, corpora=["docs"], hybrid=False,
+        section_filter="  sec1  ",
+    )
+
+    assert stub.search_section_calls == 1
+    assert stub.last_section_filter == "sec1"
 
 
 # ---------------------------------------------------------------------------

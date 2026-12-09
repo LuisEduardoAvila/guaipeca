@@ -62,7 +62,8 @@ class TestSearchDescription:
         assert "config" in prop["description"].lower()
 
     def test_section_filter_documents_section_mode_dependency(self):
-        desc = _tool("search")["inputSchema"]["properties"]["section_filter"]["description"]
+        prop = _tool("search")["inputSchema"]["properties"]["section_filter"]
+        desc = prop["description"]
         # section_filter restricts results whenever provided, and when it is
         # provided section_mode has no effect (the filtered path returns
         # chunks before aggregation). The old "ignored otherwise" wording was
@@ -70,6 +71,13 @@ class TestSearchDescription:
         assert "section_mode" in desc
         assert "section_mode is ignored" in desc.lower()
         assert "unless" not in desc.lower()
+
+    def test_section_filter_advertises_non_empty_contract(self):
+        """The schema must mirror Searcher.search: empty/whitespace is invalid."""
+        prop = _tool("search")["inputSchema"]["properties"]["section_filter"]
+        assert prop["minLength"] == 1
+        assert "empty" in prop["description"].lower()
+        assert "whitespace" in prop["description"].lower()
 
     def test_status_describes_itself_as_discovery(self):
         assert "corpus names" in _tool("status")["description"].lower()
