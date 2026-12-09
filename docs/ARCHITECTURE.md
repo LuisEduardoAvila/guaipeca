@@ -494,3 +494,13 @@ Old indexes without ToC fields are handled gracefully:
 - `section_id` missing: defaults to `""`, recomputed by `_rebuild_toc_metadata()`
 - `toc_metadata.json` missing: all ToC metadata is rebuilt from chunk data on load
 - Chunk dataclass new fields have safe defaults: `heading_path=[]`, `section_id=""`
+
+## Re-ranking: why it is not adopted
+
+A cross-encoder re-ranker (`Xenova/ms-marco-MiniLM-L-6-v2`, top-50 → top-k) was prototyped, wired into `Searcher.search()`, and measured on the 25-query golden set. It degraded every metric against the shipped hybrid baseline: at top-k=5, hybrid scores 0.920 / 0.800 / 0.848 (recall@5 / hit@1 / MRR) vs 0.800 / 0.720 / 0.738 with re-ranking. The full table and the per-query breakdown live in [OpenNotes/cross-encoder-rerank-experiment.md](../OpenNotes/cross-encoder-rerank-experiment.md), the source of record; the prototype was reverted.
+
+The failure has two causes. The input is out-of-distribution: MS MARCO rerankers are trained on short web passages, not on "heading + document fragment". And the signal is redundant: structure-aware chunking already encodes the heading into the chunk text, so the re-ranker re-derived a signal the chunking already provides — and did it worse.
+
+What exists instead is `search.toc_rerank` (default `false`): a lightweight keyword boost by heading-path overlap, described under Feature B above. It is not a cross-encoder, and it has not been measured against the same benchmark.
+
+Policy: a re-ranking request is declined unless it brings a new hypothesis rather than a re-run of the same configuration, backed by evidence measured with `tools/eval_retrieval.py` on the same index and golden set that beats hybrid.

@@ -88,6 +88,14 @@ guaipeca/
    - Expected vs actual behavior
    - Relevant logs (remove personal paths)
 
+## Feature Requests
+
+Feature requests are welcome when they name the need, not just the proposed
+solution. A proposal to change ranking, ordering, or relevance scoring must
+carry evidence from `tools/eval_retrieval.py` on the project's index and golden
+set. Specifically: re-ranking was measured and rejected — see the note in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before proposing it again.
+
 ## Pull Requests
 
 The loop, for maintainers and outside contributors alike:
