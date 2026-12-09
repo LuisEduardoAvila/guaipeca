@@ -20,10 +20,13 @@ scoped a search to one corpus and had not:
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from guaipeca.config import GuaipecaConfig, SearchConfig
 from guaipeca.mcp_server import TOOLS, GuaipecaMCPServer
+from guaipeca.search import Searcher
 
 
 def _server(searcher=None):
@@ -31,6 +34,17 @@ def _server(searcher=None):
     server.config = None
     server.searcher = searcher
     return server
+
+
+def _real_search_searcher() -> Searcher:
+    """A Searcher that never loads a model (the __new__ pattern used in
+    tests/test_search_input_caps.py), so the wire test exercises the real
+    Searcher.search validation rather than a hand-copied message."""
+    searcher = Searcher.__new__(Searcher)
+    searcher.config = GuaipecaConfig(corpora=[], search=SearchConfig())
+    searcher.embedder = SimpleNamespace(embed_query=lambda q: [0.0])
+    searcher.corpora = {}
+    return searcher
 
 
 class _RecordingSearcher:
@@ -124,6 +138,20 @@ class TestSearchErrorsAreMCPErrors:
 
         assert result.get("isError") is True
         assert "corpus not found: nope" in result["content"][0]["text"]
+
+    def test_non_string_section_filter_is_mcp_error(self):
+        """A non-string section_filter must arrive as isError with a useful
+        message, not as the interpreter's TypeError text."""
+        server = _server(_real_search_searcher())
+
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "section_filter": 123}}
+        )
+
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "section_filter" in text
+        assert "object of type 'int' has no len()" not in text
 
     def test_successful_search_is_not_flagged(self):
         searcher = _RecordingSearcher(

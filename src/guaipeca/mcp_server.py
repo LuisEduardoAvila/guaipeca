@@ -176,14 +176,17 @@ TOOLS = [
                 },
                 "section_filter": {
                     "type": "string",
+                    "minLength": 1,
                     "maxLength": MAX_SECTION_FILTER_LENGTH,
                     "description": (
                         "Restrict search to a section ID or heading path prefix, "
                         "e.g. 'Chapter 3'. Restricts results whenever provided; "
                         "with a filter set, section_mode is ignored and results "
                         "are returned as chunks. A section ID or heading prefix, "
-                        "not prose: longer than "
-                        f"{MAX_SECTION_FILTER_LENGTH} characters is rejected."
+                        "not prose: must be a non-empty string of at most "
+                        f"{MAX_SECTION_FILTER_LENGTH} characters. Empty or "
+                        "whitespace-only values are rejected, and leading or "
+                        "trailing whitespace is stripped before matching."
                     ),
                 },
                 "max_distance": {
