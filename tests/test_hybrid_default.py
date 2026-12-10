@@ -99,9 +99,11 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
         f"BM25 did not return the zebracorn document; got {[h['filename'] for h in bm25_hits]}"
     )
 
-    # Search for the unique token. With hybrid=True, BM25 must find it.
-    # Record the fusion call so the test observes that Searcher.search
-    # actually consults BM25, not just that this corpus can retrieve.
+    # Search for the unique token and prove the sparse hits reach the fused
+    # result. Dense search is stubbed out for this call so the only possible
+    # source of a hit is BM25: a green run cannot be explained by the dense
+    # side returning the same document, and a fusion step that calls BM25
+    # but drops its list would come back empty.
     bm25_calls = []
     orig_search_bm25 = corpus_idx.search_bm25
 
@@ -110,7 +112,7 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
         bm25_calls.append((query, hits))
         return hits
 
-    with patch.object(
+    with patch.object(corpus_idx, "search", return_value=[]), patch.object(
         corpus_idx, "search_bm25", side_effect=_recording_search_bm25
     ):
         result = searcher.search("zebracorn", top_k=5)
@@ -119,16 +121,28 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
         "Hybrid fusion never consulted BM25 for the query; "
         "a green result here says nothing about the sparse path."
     )
+    assert bm25_calls[0][1], (
+        "Searcher.search consulted search_bm25 but got no hits back for "
+        "'zebracorn'; the sparse hand-off passed an empty list to fusion."
+    )
 
     assert "error" not in result, f"Search failed: {result['error']}"
     assert result["hybrid"] is True, (
         f"Expected hybrid=True in search result, got {result.get('hybrid')}"
     )
+    # With dense stubbed to [], this hit can only come from BM25 having been
+    # fused in, so it proves contribution rather than mere invocation.
+    assert any(
+        r.get("filename") == "bm25-test.md" for r in result["results"]
+    ), (
+        "Sparse-only search returned no bm25-test.md hit; the BM25 results "
+        f"did not reach the fused output: {[r.get('filename') for r in result['results']]}"
+    )
     assert result["total"] >= 1, (
         "Expected at least one hit from BM25; got zero. "
         "The hybrid default may not be working."
     )
-    # The evidence that BM25 ran is the two assertions above: a live
-    # retriever and the rare-token retrieval. result["hybrid"] is only a
-    # config echo and total >= 1 is dense-satisfiable, so neither alone
-    # proves BM25 ran.
+    # The BM25 evidence is the three checks above: a live retriever, the
+    # rare-token retrieval, and the sparse-only hit in the fused result.
+    # result["hybrid"] is only a config echo and total >= 1 is
+    # dense-satisfiable, so neither alone proves BM25 ran.
