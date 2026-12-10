@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -99,7 +100,25 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
     )
 
     # Search for the unique token. With hybrid=True, BM25 must find it.
-    result = searcher.search("zebracorn", top_k=5)
+    # Record the fusion call so the test observes that Searcher.search
+    # actually consults BM25, not just that this corpus can retrieve.
+    bm25_calls = []
+    orig_search_bm25 = corpus_idx.search_bm25
+
+    def _recording_search_bm25(query, top_k=5):
+        hits = orig_search_bm25(query, top_k=top_k)
+        bm25_calls.append((query, hits))
+        return hits
+
+    with patch.object(
+        corpus_idx, "search_bm25", side_effect=_recording_search_bm25
+    ):
+        result = searcher.search("zebracorn", top_k=5)
+
+    assert bm25_calls and bm25_calls[0][0] == "zebracorn", (
+        "Hybrid fusion never consulted BM25 for the query; "
+        "a green result here says nothing about the sparse path."
+    )
 
     assert "error" not in result, f"Search failed: {result['error']}"
     assert result["hybrid"] is True, (
