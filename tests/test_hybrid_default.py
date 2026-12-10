@@ -112,10 +112,23 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
         bm25_calls.append((query, hits))
         return hits
 
-    with patch.object(corpus_idx, "search", return_value=[]), patch.object(
+    with patch.object(
+        corpus_idx, "search", return_value=[]
+    ) as dense_mock, patch.object(
         corpus_idx, "search_bm25", side_effect=_recording_search_bm25
     ):
         result = searcher.search("zebracorn", top_k=5)
+
+    # The dense stub is only meaningful if the dense call actually happened.
+    # If Searcher.search renames or bypasses corpus_idx.search, the patch goes
+    # silent, the real dense search returns the document, and the fused
+    # assertion below passes for the wrong reason — exactly the false green
+    # this regression test exists to prevent.
+    assert dense_mock.call_count == 1, (
+        "Searcher.search did not call corpus_idx.search exactly once "
+        f"(got {dense_mock.call_count}); the dense side is stubbed for this "
+        "run, so this test is no longer exercising the fusion path it claims."
+    )
 
     assert bm25_calls and bm25_calls[0][0] == "zebracorn", (
         "Hybrid fusion never consulted BM25 for the query; "
@@ -137,6 +150,17 @@ def test_hybrid_default_returns_bm25_hits(hybrid_default_config, embedder):
     ), (
         "Sparse-only search returned no bm25-test.md hit; the BM25 results "
         f"did not reach the fused output: {[r.get('filename') for r in result['results']]}"
+    )
+    # Tie the fused hit back to the recorded BM25 hit by chunk_id so the
+    # contribution is proven to be the sparse result, not a filename match
+    # produced some other way.
+    bm25_chunk_ids = {
+        h.get("chunk_id") for _, hits in bm25_calls for h in hits
+    }
+    assert any(r.get("chunk_id") in bm25_chunk_ids for r in result["results"]), (
+        "No fused result carries a chunk_id recorded from search_bm25; "
+        f"fused={[r.get('chunk_id') for r in result['results']]}, "
+        f"bm25={sorted(str(c) for c in bm25_chunk_ids)}"
     )
     assert result["total"] >= 1, (
         "Expected at least one hit from BM25; got zero. "
