@@ -38,8 +38,8 @@ _HEADING_SIZE_THRESHOLD = 2.0
 _HEADING_MIN_TEXT_LEN = 2
 # Maximum heading levels to emit (H1–H6)
 _MAX_HEADING_LEVELS = 6
-# A heading line that is *only* a section/chapter label (e.g. "5", "5.2", "A",
-# "Chapter 5") and nothing else.  Oracle FCCS manuals typeset the chapter
+# A heading line that is *only* a section/chapter label (e.g. "5", "5.2",
+# "A.1", "Chapter 5") and nothing else.  Oracle FCCS manuals typeset the chapter
 # number and the chapter title as adjacent heading-sized lines in the SAME
 # block but at DIFFERENT font sizes (e.g. 30pt number + 24pt title), so the
 # size-equality stitcher never joins them.  Such a bare label is merged with
@@ -49,6 +49,13 @@ _BARE_SECTION_LABEL = re.compile(
     r"^(?:chapter|section|appendix|part)?\s*(?:[0-9]+(?:\.[0-9]+)*|[A-Z]\.[0-9]+(?:\.[0-9]+)*)\.?$",
     re.IGNORECASE,
 )
+
+# Largest font-size drop accepted when a held bare label is merged with the
+# title that follows it.  Oracle FCCS typesets the chapter number 6pt above the
+# title (30pt number + 24pt title); a larger drop is not a chapter title and
+# would otherwise bind an unrelated heading to the label.  The title may never
+# be *larger* than the label.
+_MAX_LABEL_TITLE_GAP = 6.0
 
 # Conversion-cache format marker.  Bump this whenever the heading-detection
 # output changes, so cached markdown produced by an older converter is
@@ -397,7 +404,10 @@ class Converter:
                                     heading_size = max_size
                                     heading_level_size = max_size
                                     heading_is_label = True
-                                else:
+                                elif (
+                                    max_size <= label_size
+                                    and label_size - max_size <= _MAX_LABEL_TITLE_GAP
+                                ):
                                     # Merge label + title into one heading.
                                     # Seed the accumulator with BOTH parts and
                                     # let _flush_heading emit it once through
@@ -412,19 +422,44 @@ class Converter:
                                     # blocks at 30pt/24pt): the label's size
                                     # carries the chapter level, the title's
                                     # size is used for subsequent wrapped
-                                    # lines.
+                                    # lines.  A title larger than the label, or
+                                    # more than _MAX_LABEL_TITLE_GAP below it,
+                                    # is not a continuation.
                                     pending_label = None
                                     heading_parts = [label_text, line_text]
                                     heading_size = max_size
                                     heading_level_size = label_size
                                     heading_is_label = False
+                                else:
+                                    # The following heading is not this label's
+                                    # title (it is larger, or too far below):
+                                    # emit the held label standalone and start
+                                    # the new heading.
+                                    _emit_heading(
+                                        [label_text],
+                                        label_size,
+                                        size_to_level,
+                                        output_lines, emitted_headings,
+                                        last_marker,
+                                    )
+                                    pending_label = None
+                                    heading_parts = [line_text]
+                                    heading_size = max_size
+                                    heading_level_size = max_size
+                                    heading_is_label = is_bare_label
                             else:
                                 # Start a new heading.
                                 heading_parts = [line_text]
                                 heading_size = max_size
                                 heading_level_size = max_size
                                 heading_is_label = is_bare_label
-                        elif heading_is_label and max_size != heading_size and not is_bare_label:
+                        elif (
+                            heading_is_label
+                            and max_size != heading_size
+                            and not is_bare_label
+                            and max_size <= heading_size
+                            and heading_size - max_size <= _MAX_LABEL_TITLE_GAP
+                        ):
                             # Case (b): bare label followed by the title at a
                             # different size — merge, keep the label's level.
                             # Adopt the title's size for the running accumulator
@@ -475,18 +510,21 @@ class Converter:
                 # End of block: hold a bare label so the next block can merge
                 # its title, and flush any complete heading.
                 _flush_heading(hold_label=True)
-            output_lines.append("")  # page break separator
 
-        # A label at the very end of the document has no title to merge with.
-        if pending_label is not None:
-            _emit_heading(
-                [pending_label[1]],
-                pending_label[2],
-                size_to_level,
-                output_lines, emitted_headings,
-                [None],
-            )
-            pending_label = None
+            # A label held at the bottom of a page is not a continuation of
+            # anything on the next page: a footer or page number must not bind
+            # to the next page's first heading.  Emit it standalone before the
+            # page break.
+            if pending_label is not None:
+                _emit_heading(
+                    [pending_label[1]],
+                    pending_label[2],
+                    size_to_level,
+                    output_lines, emitted_headings,
+                    [None],
+                )
+                pending_label = None
+            output_lines.append("")  # page break separator
 
         doc.close()
 
@@ -544,15 +582,19 @@ class Converter:
                     f"exceeds cap {size_cap} bytes. Refusing extraction."
                 )
 
-        # Enforce the same cap on bytes actually read.  markitdown's default
-        # ratio limit is replaced by the absolute byte cap above; it still has
-        # to stay finite and >= 1.
+        # The declared-size check above is a cheap rejection for the outer
+        # archive.  The byte budget for actual reads uses the absolute cap, not
+        # the outer 10x ratio: an inner archive's compressed size is tiny
+        # compared with what it expands to, so reusing size_cap here rejected
+        # legitimate nested zips that converted before this guard existed.
+        # The ratio and depth guards stay at markitdown's defaults so a highly
+        # compressible member still cannot expand without bound, and the entry
+        # cap is the default total across nesting (the outer member limit above
+        # is the cheaper first check).
         limits = ArchiveLimits(
-            max_member_bytes=size_cap,
-            max_total_bytes=size_cap,
-            max_entries=_MAX_ZIP_MEMBERS,
-            max_compression_ratio=1e9,
-            ratio_grace_bytes=0,
+            max_member_bytes=_MAX_ZIP_UNCOMPRESSED,
+            max_total_bytes=_MAX_ZIP_UNCOMPRESSED,
+            max_entries=10_000,
         )
         try:
             result = self.markitdown.convert(file_path, archive_limits=limits)

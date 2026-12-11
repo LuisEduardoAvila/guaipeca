@@ -86,13 +86,19 @@ Notable changes to Guaipeca. Format loosely follows
 - **Zip decompression is capped on bytes actually read.** `_convert_zip_safe()`
   still rejects an oversized declared total up front, but conversion now passes
   `ArchiveLimits` to markitdown, so a lying central directory or a nested
-  archive cannot expand past the cap.
+  archive cannot expand past the cap. The nested read budget is the 200 MB
+  absolute cap, not the outer archive's 10x ratio (an inner archive's compressed
+  size is tiny relative to its expansion), and markitdown's ratio/depth guards
+  stay at their defaults.
 - **`markitdown>=0.1.10` is required** (core dependency and every optional
   extra that names it) for the archive-limit API.
 - **Zipped-PDF heading limitation documented.** A PDF inside a `.zip` is
   converted by markitdown, not the pymupdf heading pipeline, so its font-based
   headings are not extracted; unzip and index the PDF directly if heading
   structure matters.
+- **`upload` and `delete` responses are sanitised too.** The nested index
+  result and the echoed destination path no longer reach a remote client with
+  absolute paths; the CLI still shows them.
 
 ### Fixed
 
@@ -150,6 +156,9 @@ Notable changes to Guaipeca. Format loosely follows
 - **A cross-block bare section label and its title now emit one heading.**
   `pending_label` is document-scoped, so `"5"` followed by `"Managing Security"`
   in the next block becomes `## 5 Managing Security` instead of two headings.
+  The title may be the same size or up to 6 pt smaller (the Oracle FCCS
+  30 pt/24 pt chapter layout); a larger or much smaller heading, a second bare
+  label, or a heading on the next page is not merged.
 
 ### Migration note
 
@@ -158,6 +167,16 @@ address port-mapped on the host) or sits behind a reverse proxy, clients
 arriving through that address now get `421` until it is listed in
 `server.allowed_hosts` in the config file — the container's own interface
 enumeration cannot see the published address from inside.
+
+Two chunking migrations:
+
+- **`chunking.overlap` may not exceed `chunking.max_size // 2`.** A config with
+  a near-maximum overlap (e.g. `max_size: 1000, overlap: 999`) is refused at
+  load; lower the overlap before upgrading. The shipped samples use
+  200/2000 and are unaffected.
+- **Existing indexes keep their old chunks.** The overlap fix changes chunk
+  boundaries, but an incremental `index` skips unchanged files, so run
+  `guaipeca index --force` once after upgrading to re-chunk the corpus.
 
 ## [0.6.1] — 2026-11-23
 

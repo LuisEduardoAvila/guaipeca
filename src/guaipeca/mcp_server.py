@@ -553,12 +553,12 @@ def _sanitise_index_errors(result: dict) -> dict:
     index.py builds ``{"file": <absolute path>, "error": str(e)}`` per failed
     file. The CLI is allowed to show both (it runs locally), but the MCP
     handler returns the same dict to an unauthenticated client, so the path
-    is reduced to its basename and the message goes through
-    ``_client_error_message``.
+    is reduced to its basename and the original exception text is replaced
+    with the fixed ``_INDEX_ERROR_MESSAGE`` (the detail is logged server-side).
 
     The caller's dict is never mutated: in-process callers may reuse it, and
     a shallow copy of every level touched is returned instead. A corpus-level
-    ``error`` string gets the same masking as an exception message; every
+    ``error`` string gets the path-masking used for exception messages; every
     other key is passed through untouched.
     """
 

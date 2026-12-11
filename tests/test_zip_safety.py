@@ -86,14 +86,35 @@ class TestZipSafety:
         with pytest.raises(ValueError, match="members"):
             converter._convert_zip_safe(over_cap)
 
-    def test_nested_archive_is_bounded_by_bytes_read(self, tmp_path):
-        """A nested archive cannot expand past the outer cap.
+    def test_legitimate_nested_archive_converts(self, tmp_path):
+        """A small nested archive still converts.
+
+        Regression: using the outer archive's 10x ratio as the byte budget for
+        nested reads rejected this 219-byte outer / 8.8 KB inner case, which
+        converted before the byte cap existed.
+        """
+        inner_path = tmp_path / "inner-small.zip"
+        with zipfile.ZipFile(inner_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("doc.txt", "hello world " * 800)
+
+        outer_path = tmp_path / "outer-small.zip"
+        with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(inner_path, "inner.zip")
+
+        converter = Converter()
+        result = converter._convert_zip_safe(str(outer_path))
+        assert "hello world" in result
+
+    def test_nested_archive_is_bounded_by_bytes_read(self, tmp_path, monkeypatch):
+        """A nested archive cannot expand past the absolute byte cap.
 
         This is the case a declared-size-only check misses: the outer zip only
         declares the (small) compressed size of ``inner.zip``, so the metadata
         pass sees a tiny total.  The real expansion happens when markitdown
-        reads the nested members, which is where the byte cap must apply.
+        reads the nested members, which is where the byte cap applies.  The cap
+        is patched down so the test stays small.
         """
+        monkeypatch.setattr(converter_module, "_MAX_ZIP_UNCOMPRESSED", 50_000)
         inner_path = tmp_path / "inner.zip"
         with zipfile.ZipFile(inner_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("inner.txt", "A" * 100_000)
@@ -111,6 +132,8 @@ class TestZipSafety:
 
         Python truncates the decoded output to the declared size, so the
         failure surfaces as the CRC/metadata mismatch, not unbounded memory.
+        The nested test above is the one that pins the byte cap; this pins
+        refusal rather than silent conversion.
         """
         zip_path = tmp_path / "lie.zip"
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -128,5 +151,5 @@ class TestZipSafety:
             fh.write((1000).to_bytes(4, "little"))
 
         converter = Converter()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="corrupt or over the cap"):
             converter._convert_zip_safe(str(zip_path))

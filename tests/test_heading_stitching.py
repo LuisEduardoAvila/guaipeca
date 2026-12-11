@@ -329,7 +329,7 @@ class TestCrossBlockLabelMerge:
                     continue
                 for line in block.get("lines", []):
                     text = "".join(s["text"] for s in line["spans"]).strip()
-                    if text in ("5", "6", "Managing Security"):
+                    if text in ("5", "6", "Managing Security", "Appendix"):
                         found[text] = (page_index, block_index)
         doc.close()
         return found
@@ -375,6 +375,62 @@ class TestCrossBlockLabelMerge:
         assert not any(h[1].strip() == "5" for h in headings), headings
         # The context heading from the next page stays separate.
         assert any(h[1] == "Appendix" for h in headings), headings
+
+    def test_larger_title_is_not_merged(self, converter, tmp_path):
+        """A heading larger than the held label is a new heading, not its title.
+
+        Regression: the cycle-2 merge accepted any following heading, so a
+        page footer or an unrelated larger heading could bind to the label.
+        """
+        path = self._build_pdf(
+            tmp_path, title_size=24, include_18pt_context=True
+        )
+
+        blocks = self._span_blocks(path)
+        assert blocks["5"] != blocks["Managing Security"], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(path))
+
+        assert any(h[1].strip() == "5" for h in headings), headings
+        assert any(h[1] == "Managing Security" for h in headings), headings
+        assert not any("5 Managing Security" in h[1] for h in headings), headings
+
+    def test_cross_page_label_does_not_merge(self, converter, tmp_path):
+        """A label at the end of a page does not bind to the next page's heading.
+
+        Regression: ``pending_label`` survived the page break, so a heading
+        sized footer or page number merged into the next chapter title.
+        """
+        import pymupdf
+
+        path = tmp_path / "cross-page-label.pdf"
+        doc = pymupdf.open()
+        page1 = doc.new_page()
+        page1.insert_text((72, 80), "Main Title", fontsize=24)
+        page1.insert_text(
+            (72, 120),
+            "Body paragraph that establishes the body font size for detection.",
+            fontsize=11,
+        )
+        page1.insert_text((72, 200), "5", fontsize=18)
+        page2 = doc.new_page()
+        page2.insert_text((72, 80), "Appendix", fontsize=18)
+        page2.insert_text(
+            (72, 120),
+            "Body text for the second page of this synthetic document.",
+            fontsize=11,
+        )
+        doc.save(str(path))
+        doc.close()
+
+        blocks = self._span_blocks(str(path))
+        assert blocks["5"][0] != blocks["Appendix"][0], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(str(path)))
+
+        assert any(h[1].strip() == "5" for h in headings), headings
+        assert any(h[1] == "Appendix" for h in headings), headings
+        assert not any("5 Appendix" in h[1] for h in headings), headings
 
     def test_cross_block_consecutive_bare_labels_do_not_merge(self, converter, tmp_path):
         """Two bare labels in separate blocks are separate headings.
