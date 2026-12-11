@@ -250,3 +250,42 @@ def test_corpora_at_the_limit_is_still_accepted(server):
 
     assert not result.get("isError"), result
     assert len(server._calls["search"]["corpora"]) == 20
+
+
+# --------------------------------------------------------------------------
+# #109 N2 - per-file index errors must not reach the client verbatim.
+# --------------------------------------------------------------------------
+
+def _index_stats_with_error() -> dict:
+    return {
+        "corpus": "docs",
+        "errors": [
+            {
+                "file": "/tmp/private/corpus/a.md",
+                "error": "OSError: cannot read /tmp/private/corpus/a.md",
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("aggregated", [False, True])
+def test_index_errors_are_sanitised(server, aggregated):
+    """N2: index.py embeds the absolute path and raw exception text in each
+    per-file error; the MCP index branch returned that dict verbatim.
+
+    The test also pins that sanitising does not mutate the searcher's dict: an
+    in-process caller may reuse it, and the CLI is allowed to show full paths.
+    """
+    stats = _index_stats_with_error()
+    original = {"corpora": [stats]} if aggregated else stats
+    server.searcher.index_corpus = lambda **kwargs: original
+
+    result = server._handle_tool_call({"name": "index", "arguments": {}})
+    text = result["content"][0]["text"]
+
+    assert "a.md" in text
+    assert "/tmp/private" not in text
+    assert "[path]" in text
+    # The caller's dict keeps its full path and raw message.
+    assert stats["errors"][0]["file"] == "/tmp/private/corpus/a.md"
+    assert "cannot read" in stats["errors"][0]["error"]

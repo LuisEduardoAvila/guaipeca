@@ -502,7 +502,7 @@ _CLIENT_PATH_RE = re.compile(
 )
 
 
-def _client_error_message(exc: Exception) -> str:
+def _client_error_message(exc: Exception | str) -> str:
     """Build a client-safe message for an exception raised inside a tool call.
 
     The full exception (with traceback) is logged server-side; what reaches
@@ -510,12 +510,57 @@ def _client_error_message(exc: Exception) -> str:
     message is taken from ``str(exc)`` only (the exception class name is
     never included), absolute file paths are replaced with a placeholder, and
     the result is truncated.
+
+    A plain string is accepted too: index.py stores the message in its result
+    dict, so the only thing left to sanitise on the MCP side is that string.
     """
-    msg = str(exc) or "internal error"
+    msg = exc if isinstance(exc, str) else str(exc)
+    msg = msg or "internal error"
     msg = _CLIENT_PATH_RE.sub(" [path]", msg)
     if len(msg) > 300:
         msg = msg[:300] + "..."
     return msg
+
+
+def _sanitise_index_errors(result: dict) -> dict:
+    """Return a copy of an index result with per-file errors made client-safe.
+
+    index.py builds ``{"file": <absolute path>, "error": str(e)}`` per failed
+    file. The CLI is allowed to show both (it runs locally), but the MCP
+    handler returns the same dict to an unauthenticated client, so the path
+    is reduced to its basename and the message goes through
+    ``_client_error_message``.
+
+    The caller's dict is never mutated: in-process callers may reuse it, and
+    a shallow copy of every level touched is returned instead. Anything other
+    than ``errors`` is passed through untouched.
+    """
+
+    def _sanitise_stats(stats: dict) -> dict:
+        if not isinstance(stats.get("errors"), list):
+            return dict(stats)
+        errors = []
+        for entry in stats["errors"]:
+            if not isinstance(entry, dict):
+                errors.append(entry)
+                continue
+            clean = dict(entry)
+            if "file" in clean:
+                clean["file"] = os.path.basename(str(clean["file"]))
+            if "error" in clean:
+                clean["error"] = _client_error_message(clean["error"])
+            errors.append(clean)
+        return {**stats, "errors": errors}
+
+    if isinstance(result.get("corpora"), list):
+        return {
+            **result,
+            "corpora": [
+                _sanitise_stats(c) if isinstance(c, dict) else c
+                for c in result["corpora"]
+            ],
+        }
+    return _sanitise_stats(result)
 
 
 def _check_model_cached(embedder: EmbeddingService) -> bool:
@@ -748,7 +793,7 @@ class GuaipecaMCPServer:
                 result = self.searcher.index_corpus(corpus_name=corpus, force=force)
                 if result.get("error"):
                     return self._error_result(result["error"])
-                return self._result_to_mcp(result)
+                return self._result_to_mcp(_sanitise_index_errors(result))
 
             elif tool_name == "status":
                 return self._result_to_mcp(self.searcher.status)
