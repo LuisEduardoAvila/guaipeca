@@ -502,13 +502,20 @@ _CLIENT_PATH_RE = re.compile(
     # file:// URLs may contain spaces.
     r"file://[^\r\n'\"`<>]*"
     # Windows drive paths (C:\...) may contain spaces.
-    r"|[A-Za-z]:[\\/][^\r\n'\"`<>|*?]*"
+    r"|[A-Za-z]:[\\/][^\r\n\"`<>|*?]*"
     # UNC paths (\\server\share\...) may contain spaces.
-    r"|\\\\[^\r\n'\"`<>|*?]+"
-    # POSIX paths. Intermediate segments may contain single spaces so a
-    # directory like "My Documents" is masked as one path rather than losing
-    # the tail. The final segment stops at whitespace.
-    r"|/(?:[^\s/'\"`<>]+(?: [^\s/'\"`<>]+)*/)+[^\s/'\"`<>]*"
+    r"|\\\\[^\r\n\"`<>|*?]+"
+    # POSIX paths. Every segment, including the last, may contain spaces and
+    # apostrophes: a filename like "my report.pdf" or a directory like
+    # "o'brien" is common, and stopping the final segment at whitespace
+    # leaked the tail (found in adversarial review). A single-segment
+    # root-level path ("/secret.md") must match too, so there is no
+    # intermediate-slash requirement. The match runs to the end of the
+    # message or to a character that cannot be part of a rendered path
+    # (newline, double quote, backtick, angle bracket). That deliberately
+    # over-masks any prose after the path: losing a suffix costs a less
+    # specific message, leaking one costs a disclosure.
+    r"|/[^\r\n\"`<>]*[^\s\"`<>]"
     r")"
 )
 
@@ -550,13 +557,21 @@ def _sanitise_index_errors(result: dict) -> dict:
     ``_client_error_message``.
 
     The caller's dict is never mutated: in-process callers may reuse it, and
-    a shallow copy of every level touched is returned instead. Anything other
-    than ``errors`` is passed through untouched.
+    a shallow copy of every level touched is returned instead. A corpus-level
+    ``error`` string gets the same masking as an exception message; every
+    other key is passed through untouched.
     """
 
     def _sanitise_stats(stats: dict) -> dict:
+        clean_stats = dict(stats)
+        # A corpus-level error is an ordinary server message in the same dict
+        # (e.g. the lock failure from ``CorpusIndex.index``, which embeds the
+        # absolute lock path). The early return below used to skip it whenever
+        # there was no per-file ``errors`` list.
+        if "error" in clean_stats:
+            clean_stats["error"] = _client_error_message(clean_stats["error"])
         if not isinstance(stats.get("errors"), list):
-            return dict(stats)
+            return clean_stats
         errors = []
         for entry in stats["errors"]:
             if not isinstance(entry, dict):
@@ -568,7 +583,8 @@ def _sanitise_index_errors(result: dict) -> dict:
             if "error" in clean:
                 clean["error"] = _INDEX_ERROR_MESSAGE
             errors.append(clean)
-        return {**stats, "errors": errors}
+        clean_stats["errors"] = errors
+        return clean_stats
 
     if isinstance(result.get("corpora"), list):
         return {
@@ -592,6 +608,8 @@ def _sanitise_write_result(result: dict) -> dict:
     the absolute path is dropped (``filename`` already identifies the file).
     """
     clean = dict(result)
+    if "error" in clean:
+        clean["error"] = _client_error_message(clean["error"])
     if isinstance(clean.get("index"), dict):
         clean["index"] = _sanitise_index_errors(clean["index"])
     clean.pop("path", None)
@@ -795,7 +813,7 @@ class GuaipecaMCPServer:
                 # Returning that as a success made a wrong corpus name look like a
                 # valid zero-hit search, which a client cannot distinguish.
                 if isinstance(result, dict) and result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
             elif tool_name == "get_chunk":
@@ -819,7 +837,7 @@ class GuaipecaMCPServer:
                 corpus = arguments.get("corpus")
                 result = self.searcher.list_documents(corpus=corpus)
                 if "error" in result:
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
             elif tool_name == "index":
@@ -827,7 +845,7 @@ class GuaipecaMCPServer:
                 force = arguments.get("force", False)
                 result = self.searcher.index_corpus(corpus_name=corpus, force=force)
                 if result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(_sanitise_index_errors(result))
 
             elif tool_name == "status":
@@ -843,7 +861,7 @@ class GuaipecaMCPServer:
                 do_index = arguments.get("index", self.config.upload.auto_index)
                 result = self._handle_upload(corpus, filename, content_b64, do_index)
                 if result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(_sanitise_write_result(result))
 
             elif tool_name == "get_toc":
@@ -851,7 +869,7 @@ class GuaipecaMCPServer:
                 document = arguments.get("document")
                 result = self.searcher.get_toc(corpus=corpus, document=document)
                 if "error" in result:
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
             elif tool_name == "delete":
@@ -860,14 +878,14 @@ class GuaipecaMCPServer:
                 do_index = arguments.get("index", self.config.upload.auto_index)
                 result = self._handle_delete(corpus, filename, do_index)
                 if result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(_sanitise_write_result(result))
 
             elif tool_name == "uploads_status":
                 corpus = arguments.get("corpus", "")
                 result = manifest_status(self.config, corpus)
                 if result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
             elif tool_name == "uploads_prune":
@@ -875,7 +893,7 @@ class GuaipecaMCPServer:
                 apply = arguments.get("apply", False)
                 result = prune_orphans(self.config, corpus, apply=apply)
                 if result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
             elif tool_name == "uploads_adopt":
@@ -893,7 +911,7 @@ class GuaipecaMCPServer:
                     )
                 result = adopt_uploads(self.config, corpus, source, apply=apply)
                 if result.get("error"):
-                    return self._error_result(result["error"])
+                    return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
             else:

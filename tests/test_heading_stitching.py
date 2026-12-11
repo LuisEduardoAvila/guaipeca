@@ -535,3 +535,54 @@ class TestBodyLineHashEscape:
         # Sanity: the real headings survive.
         assert (1, "Main Title") in headings
         assert (2, "Section One") in headings
+
+
+class TestWrappedHeadingWithBareTail:
+    """A wrapped heading whose tail looks like a label is still one heading."""
+
+    def test_same_block_wrapped_heading_with_bare_tail_is_stitched(
+        self, converter, tmp_path
+    ):
+        """Regression: the label-on-label guard split "Chapter" + "5".
+
+        The guard exists so two *bare labels* (TOC chapter numbers) do not
+        stitch. It must not fire when the accumulator is an ordinary heading
+        and only the continuation happens to match the bare-label regex.
+        """
+        import pymupdf
+
+        path = tmp_path / "wrapped-heading-bare-tail.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 80), "Main Title", fontsize=24)
+        page.insert_text(
+            (72, 120),
+            "Body paragraph that establishes the body font size for detection.",
+            fontsize=11,
+        )
+        # Same block: two physical lines of ONE 18pt wrapped heading.
+        page.insert_text((72, 200), "Chapter", fontsize=18)
+        page.insert_text((72, 218), "5", fontsize=18)
+        page.insert_text((72, 260), "Body text after the heading.", fontsize=11)
+        doc.save(str(path))
+        doc.close()
+
+        # Guard: this must exercise the same-block path, not the cross-block one.
+        doc = pymupdf.open(str(path))
+        in_one_block = False
+        for block in doc[0].get_text("dict")["blocks"]:
+            if block.get("type", 0) != 0:
+                continue
+            texts = [
+                "".join(s["text"] for s in line["spans"]).strip()
+                for line in block.get("lines", [])
+            ]
+            if "Chapter" in texts and "5" in texts:
+                in_one_block = True
+        doc.close()
+        assert in_one_block, "fixture did not put 'Chapter' and '5' in one block"
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(str(path)))
+
+        assert (2, "Chapter 5") in headings, headings
+        assert not any(text == "5" for _, text in headings), headings

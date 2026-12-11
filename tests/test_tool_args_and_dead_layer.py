@@ -391,3 +391,103 @@ def test_delete_sanitises_nested_index_errors_and_drops_absolute_path(server):
     assert "/tmp/private" not in text
     assert "cannot read" not in text
     assert "a.md" in text
+
+
+# --------------------------------------------------------------------------
+# MCP-ERROR-BYPASS (P1) - top-level, non-per-file server errors embed paths
+# (lock file, upload manifest) and used to reach the client verbatim.
+# --------------------------------------------------------------------------
+
+_LOCK_ERROR = (
+    "could not acquire lock for corpus docs: lock file could not be opened: "
+    "[Errno 13] Permission denied: '/srv/private/data/docs.lock'; refusing to index"
+)
+_MANIFEST_ERROR = (
+    "Failed to write upload manifest: [Errno 13] Permission denied: "
+    "'/srv/private/data/uploaded.json'"
+)
+
+
+def test_single_corpus_lock_error_is_sanitised(server):
+    server.searcher.index_corpus = lambda **kwargs: {"corpus": "docs", "error": _LOCK_ERROR}
+
+    result = _call(server, "index", corpus="docs")
+    text = result["content"][0]["text"]
+
+    assert "/srv/private" not in text, text
+    assert "docs.lock" not in text, text
+    assert "[path]" in text, text
+
+
+def test_aggregated_lock_error_is_sanitised(server):
+    server.searcher.index_corpus = lambda **kwargs: {
+        "corpora": [{"corpus": "docs", "error": _LOCK_ERROR}]
+    }
+
+    result = _call(server, "index", corpus="all")
+    text = result["content"][0]["text"]
+
+    assert "/srv/private" not in text, text
+    assert "docs.lock" not in text, text
+    assert "[path]" in text, text
+
+
+@pytest.mark.parametrize("tool", ["uploads_prune", "uploads_adopt"])
+def test_manifest_write_error_is_sanitised(server, monkeypatch, tool):
+    error = {"error": _MANIFEST_ERROR}
+    if tool == "uploads_prune":
+        monkeypatch.setattr(
+            "guaipeca.mcp_server.prune_orphans", lambda *a, **k: dict(error)
+        )
+        arguments = {"corpus": "docs"}
+    else:
+        monkeypatch.setattr(
+            "guaipeca.mcp_server.adopt_uploads", lambda *a, **k: dict(error)
+        )
+        arguments = {"corpus": "docs", "source": "index"}
+
+    result = server._handle_tool_call({"name": tool, "arguments": arguments})
+    text = result["content"][0]["text"]
+
+    assert "/srv/private" not in text, text
+    assert "uploaded.json" not in text, text
+    assert "[path]" in text, text
+
+
+# --------------------------------------------------------------------------
+# PATH-REGEX-TAIL-LEAK (P1) - the final POSIX segment must not stop at
+# whitespace, must allow apostrophes, and a root-level path must match.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "message, leaked",
+    [
+        ("cannot read /home/alice/corpus/my report.pdf", "report.pdf"),
+        (
+            "cannot read /home/alice/corpus/my report.pdf: permission denied",
+            "report.pdf",
+        ),
+        ("cannot read /secret.md", "secret.md"),
+    ],
+)
+def test_path_tail_after_space_and_root_path_are_sanitised(message, leaked):
+    from guaipeca.mcp_server import _client_error_message
+
+    out = _client_error_message(message)
+
+    assert leaked not in out, f"leaked the tail of the path: {out!r}"
+    assert "[path]" in out, out
+
+
+def test_path_containing_apostrophe_is_sanitised():
+    from guaipeca.mcp_server import _client_error_message
+
+    exc = FileNotFoundError(
+        2, "No such file or directory", "/home/o'brien/corpus/secret.pdf"
+    )
+    out = _client_error_message(exc)
+
+    assert "brien" not in out, f"leaked the apostrophe path tail: {out!r}"
+    assert "secret.pdf" not in out, out
+    assert "[path]" in out, out

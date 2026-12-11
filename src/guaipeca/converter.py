@@ -436,12 +436,17 @@ class Converter:
                             heading_parts.append(line_text)
                             heading_is_label = False
                             heading_size = max_size
-                        elif max_size == heading_size and not is_bare_label:
+                        elif max_size == heading_size and not (
+                            heading_is_label and is_bare_label
+                        ):
                             # Case (a): wrapped title, same size — accumulate.
-                            # Once a non-label part joins a bare label, the
-                            # accumulator is a complete heading, not a label
-                            # waiting for its title: holding it would make the
-                            # next same-size heading merge into it.
+                            # The label-on-label guard only applies when the
+                            # accumulator IS a bare label: two bare labels in a
+                            # row are separate headings and must not stitch.
+                            # A normal wrapped heading whose tail happens to
+                            # look like a label ("Chapter" + "5") is still one
+                            # heading, so requiring ``not is_bare_label`` here
+                            # split it (found in adversarial review).
                             heading_parts.append(line_text)
                             heading_is_label = False
                         else:
