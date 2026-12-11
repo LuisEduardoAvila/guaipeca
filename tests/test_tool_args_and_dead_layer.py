@@ -10,6 +10,7 @@ These tests fail on unfixed code.
 
 from __future__ import annotations
 
+import base64
 import importlib
 import json
 
@@ -217,6 +218,57 @@ def test_quoted_path_shapes_are_all_sanitised():
         assert "/home" not in out, f"leaked from {exc!r}: {out!r}"
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "cannot read /home/alice/My Documents/corpus/secret.pdf",
+        "cannot read /home/alice/My Documents/corpus/secret.pdf: permission denied",
+        r"C:\Users\alice\corpus\secret.pdf",
+        r"\\server\share\corpus\a.md",
+        "file:///home/alice/corpus/a.md",
+        "lock file could not be opened: '/home/alice/My Documents/corpus.lock'",
+    ],
+)
+def test_path_shapes_with_spaces_windows_and_file_urls_are_sanitised(message):
+    """J4: a space, a drive/UNC prefix or a file:// URL must not leak the tail."""
+    from guaipeca.mcp_server import _client_error_message
+
+    out = _client_error_message(message)
+
+    assert "alice" not in out, f"leaked a user path: {out!r}"
+    assert "My Documents" not in out, f"leaked a spaced path: {out!r}"
+    assert "secret.pdf" not in out and "corpus.lock" not in out, out
+    assert "C:\\Users" not in out and "\\\\server" not in out, out
+    assert "file://" not in out, out
+    assert "[path]" in out, out
+
+
+def test_index_error_masks_spaced_path_without_leaking_the_tail():
+    """J4: the per-file error text is fixed, so a spaced path cannot leak."""
+    from guaipeca.mcp_server import _sanitise_index_errors
+
+    clean = _sanitise_index_errors(
+        {
+            "corpus": "docs",
+            "errors": [
+                {
+                    "file": "/home/alice/My Documents/corpus/secret.pdf",
+                    "error": (
+                        "OSError: cannot read "
+                        "/home/alice/My Documents/corpus/secret.pdf"
+                    ),
+                }
+            ],
+        }
+    )
+    text = json.dumps(clean)
+
+    assert "alice" not in text and "My Documents" not in text, text
+    assert "secret.pdf" in text, "the basename must still identify the file"
+    assert "cannot read" not in text, text
+    assert "[path]" in text, text
+
+
 def test_non_dict_arguments_do_not_escape_the_guard(server):
     """J2: _reject_unknown_arguments ran before the try, so 123 escaped uncaught."""
     for bad in (123, 1.5, ["a"], ("a",)):
@@ -289,3 +341,53 @@ def test_index_errors_are_sanitised(server, aggregated):
     # The caller's dict keeps its full path and raw message.
     assert stats["errors"][0]["file"] == "/tmp/private/corpus/a.md"
     assert "cannot read" in stats["errors"][0]["error"]
+
+
+def test_upload_sanitises_nested_index_errors_and_drops_absolute_path(server):
+    """J5: upload embeds the index result; it must get the index tool's treatment."""
+    stats = _index_stats_with_error()
+    server.searcher.index_corpus = lambda **kwargs: stats
+
+    result = _call(
+        server,
+        "upload",
+        corpus="docs",
+        filename="new.md",
+        content=base64.b64encode(b"hello").decode(),
+        index=True,
+    )
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["saved"] is True
+    assert "new.md" in text
+    assert "path" not in payload, f"absolute destination path leaked: {payload}"
+    assert str(server.config.corpora[0].path) not in text
+    assert "/tmp/private" not in text
+    assert "cannot read" not in text
+    assert "a.md" in text
+
+
+def test_delete_sanitises_nested_index_errors_and_drops_absolute_path(server):
+    """J5: delete returns the same nested index result and path as upload."""
+    _call(
+        server,
+        "upload",
+        corpus="docs",
+        filename="new.md",
+        content=base64.b64encode(b"hello").decode(),
+        index=False,
+    )
+    stats = _index_stats_with_error()
+    server.searcher.index_corpus = lambda **kwargs: stats
+
+    result = _call(server, "delete", corpus="docs", filename="new.md", index=True)
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["deleted"] is True
+    assert "path" not in payload, f"absolute path leaked: {payload}"
+    assert str(server.config.corpora[0].path) not in text
+    assert "/tmp/private" not in text
+    assert "cannot read" not in text
+    assert "a.md" in text

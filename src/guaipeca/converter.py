@@ -339,6 +339,7 @@ class Converter:
                     if heading_parts:
                         if (
                             heading_is_label
+                            and len(heading_parts) == 1
                             and hold_label
                             and pending_label is None
                         ):
@@ -374,44 +375,56 @@ class Converter:
 
                     if max_size in size_to_level:
                         # Heading-sized line.
+                        is_bare_label = bool(_BARE_SECTION_LABEL.match(line_text))
                         if not heading_parts:
                             # Check for a pending bare label from the previous
-                            # block and merge if the sizes match.
-                            if (pending_label is not None
-                                    and max_size == pending_label[2]):
-                                # Merge: label + title into one heading.
-                                # Seed the accumulator with BOTH parts and let
-                                # _flush_heading emit it once through
-                                # _emit_heading, so last_marker, hyphen joining
-                                # and duplicate suppression all apply. Emitting
-                                # inline here as well double-emitted the title
-                                # (## 30 Chapter + ## Chapter).
-                                label_text = pending_label[1]
-                                label_size = pending_label[2]
-                                pending_label = None
-                                heading_parts = [label_text, line_text]
-                                heading_size = max_size
-                                # The label's size carries the chapter level.
-                                heading_level_size = label_size
-                                heading_is_label = False
-                            else:
-                                # A pending label that does not match this
-                                # heading's size is standalone: emit it now.
-                                if pending_label is not None:
+                            # block.
+                            if pending_label is not None:
+                                _, label_text, label_size = pending_label
+                                if is_bare_label:
+                                    # Two bare labels in a row (e.g. a TOC's
+                                    # chapter numbers) are separate headings;
+                                    # never stitch them into one.
                                     _emit_heading(
-                                        [pending_label[1]],
-                                        pending_label[2],
+                                        [label_text],
+                                        label_size,
                                         size_to_level,
                                         output_lines, emitted_headings,
                                         last_marker,
                                     )
                                     pending_label = None
+                                    heading_parts = [line_text]
+                                    heading_size = max_size
+                                    heading_level_size = max_size
+                                    heading_is_label = True
+                                else:
+                                    # Merge label + title into one heading.
+                                    # Seed the accumulator with BOTH parts and
+                                    # let _flush_heading emit it once through
+                                    # _emit_heading, so last_marker, hyphen
+                                    # joining and duplicate suppression all
+                                    # apply. Emitting inline here as well
+                                    # double-emitted the title.
+                                    #
+                                    # The same merge applies when the title is
+                                    # a different size (Oracle FCCS chapters
+                                    # 10+ put the number and title in separate
+                                    # blocks at 30pt/24pt): the label's size
+                                    # carries the chapter level, the title's
+                                    # size is used for subsequent wrapped
+                                    # lines.
+                                    pending_label = None
+                                    heading_parts = [label_text, line_text]
+                                    heading_size = max_size
+                                    heading_level_size = label_size
+                                    heading_is_label = False
+                            else:
                                 # Start a new heading.
                                 heading_parts = [line_text]
                                 heading_size = max_size
                                 heading_level_size = max_size
-                                heading_is_label = bool(_BARE_SECTION_LABEL.match(line_text))
-                        elif heading_is_label and max_size != heading_size:
+                                heading_is_label = is_bare_label
+                        elif heading_is_label and max_size != heading_size and not is_bare_label:
                             # Case (b): bare label followed by the title at a
                             # different size — merge, keep the label's level.
                             # Adopt the title's size for the running accumulator
@@ -423,16 +436,22 @@ class Converter:
                             heading_parts.append(line_text)
                             heading_is_label = False
                             heading_size = max_size
-                        elif max_size == heading_size:
+                        elif max_size == heading_size and not is_bare_label:
                             # Case (a): wrapped title, same size — accumulate.
+                            # Once a non-label part joins a bare label, the
+                            # accumulator is a complete heading, not a label
+                            # waiting for its title: holding it would make the
+                            # next same-size heading merge into it.
                             heading_parts.append(line_text)
+                            heading_is_label = False
                         else:
-                            # Genuinely different heading — flush and start new.
+                            # Genuinely different heading (or a new bare
+                            # label): flush and start new.
                             _flush_heading()
                             heading_parts = [line_text]
                             heading_size = max_size
                             heading_level_size = max_size
-                            heading_is_label = bool(_BARE_SECTION_LABEL.match(line_text))
+                            heading_is_label = is_bare_label
                     else:
                         # Body-sized line.  A held label is standalone, so
                         # emit it first, then flush any running heading.

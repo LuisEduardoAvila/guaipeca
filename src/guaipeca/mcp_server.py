@@ -497,9 +497,27 @@ _MAX_CORPORA = 20
 # backticks are included for the same reason; a prefix-only-at-start-or-space
 # class silently leaked every quoted path (found in adversarial review, J1).
 _CLIENT_PATH_RE = re.compile(
-    r"(?:^|[\s(:=,\[\]{}'\"`])/(?:[\w.-]+/){2,}[\w.-]+"
-    r"|(?:^|[\s(:=,\[\]{}'\"`])/[\w.-]+/[\w-]+\.[A-Za-z0-9]+"
+    r"(?:^|(?<=[\s(:=,\[\]{}'\"`]))"
+    r"(?:"
+    # file:// URLs may contain spaces.
+    r"file://[^\r\n'\"`<>]*"
+    # Windows drive paths (C:\...) may contain spaces.
+    r"|[A-Za-z]:[\\/][^\r\n'\"`<>|*?]*"
+    # UNC paths (\\server\share\...) may contain spaces.
+    r"|\\\\[^\r\n'\"`<>|*?]+"
+    # POSIX paths. Intermediate segments may contain single spaces so a
+    # directory like "My Documents" is masked as one path rather than losing
+    # the tail. The final segment stops at whitespace.
+    r"|/(?:[^\s/'\"`<>]+(?: [^\s/'\"`<>]+)*/)+[^\s/'\"`<>]*"
+    r")"
 )
+
+# Per-file index errors are not passed through at all. The original exception
+# text embeds library detail and a path in shapes the regex cannot reliably
+# recognise (spaces, Windows/UNC, file://); a fixed message closes the
+# disclosure without depending on the masker. The basename is kept in the
+# sibling "file" field so the client can tell which document failed.
+_INDEX_ERROR_MESSAGE = "could not process file [path] (details logged server-side)"
 
 
 def _client_error_message(exc: Exception | str) -> str:
@@ -548,7 +566,7 @@ def _sanitise_index_errors(result: dict) -> dict:
             if "file" in clean:
                 clean["file"] = os.path.basename(str(clean["file"]))
             if "error" in clean:
-                clean["error"] = _client_error_message(clean["error"])
+                clean["error"] = _INDEX_ERROR_MESSAGE
             errors.append(clean)
         return {**stats, "errors": errors}
 
@@ -561,6 +579,23 @@ def _sanitise_index_errors(result: dict) -> dict:
             ],
         }
     return _sanitise_stats(result)
+
+
+def _sanitise_write_result(result: dict) -> dict:
+    """Return an upload/delete result that is safe for a remote client.
+
+    ``save_upload``/``delete_upload`` embed the full ``index_corpus`` result
+    under ``index`` and echo the absolute destination path at the top level.
+    The CLI is local and may show both, but the MCP tools and the HTTP
+    ``DELETE /documents`` route return the same dict to the caller, so the
+    nested index errors must get the same treatment as the ``index`` tool and
+    the absolute path is dropped (``filename`` already identifies the file).
+    """
+    clean = dict(result)
+    if isinstance(clean.get("index"), dict):
+        clean["index"] = _sanitise_index_errors(clean["index"])
+    clean.pop("path", None)
+    return clean
 
 
 def _check_model_cached(embedder: EmbeddingService) -> bool:
@@ -809,7 +844,7 @@ class GuaipecaMCPServer:
                 result = self._handle_upload(corpus, filename, content_b64, do_index)
                 if result.get("error"):
                     return self._error_result(result["error"])
-                return self._result_to_mcp(result)
+                return self._result_to_mcp(_sanitise_write_result(result))
 
             elif tool_name == "get_toc":
                 corpus = arguments.get("corpus", "")
@@ -826,7 +861,7 @@ class GuaipecaMCPServer:
                 result = self._handle_delete(corpus, filename, do_index)
                 if result.get("error"):
                     return self._error_result(result["error"])
-                return self._result_to_mcp(result)
+                return self._result_to_mcp(_sanitise_write_result(result))
 
             elif tool_name == "uploads_status":
                 corpus = arguments.get("corpus", "")

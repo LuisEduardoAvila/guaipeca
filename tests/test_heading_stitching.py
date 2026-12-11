@@ -329,7 +329,7 @@ class TestCrossBlockLabelMerge:
                     continue
                 for line in block.get("lines", []):
                     text = "".join(s["text"] for s in line["spans"]).strip()
-                    if text in ("5", "Managing Security"):
+                    if text in ("5", "6", "Managing Security"):
                         found[text] = (page_index, block_index)
         doc.close()
         return found
@@ -350,8 +350,14 @@ class TestCrossBlockLabelMerge:
         bare = [h for h in headings if h[1].strip() == "5"]
         assert bare == [], f"standalone '5' heading still present: {headings}"
 
-    def test_cross_block_different_size_does_not_merge(self, converter, tmp_path):
-        """A differently-sized title is a new heading, not a label continuation."""
+    def test_cross_block_different_size_merges(self, converter, tmp_path):
+        """A differently-sized title is still the label's continuation.
+
+        Oracle FCCS chapters 10+ put the 30pt chapter number and the 24pt
+        title in separate blocks.  The cross-block merge must mirror the
+        same-block case-(b) path: keep the label's size for the heading level
+        and adopt the title's size for subsequent wrapped lines.
+        """
         path = self._build_pdf(
             tmp_path, title_size=16, include_18pt_context=True
         )
@@ -361,9 +367,94 @@ class TestCrossBlockLabelMerge:
 
         headings = _extract_headings(converter._convert_pdf_with_headings(path))
 
-        assert any(h[1].strip() == "5" for h in headings), headings
-        assert any(h[1] == "Managing Security" for h in headings), headings
-        assert not any("5 Managing Security" in h[1] for h in headings), headings
+        merged = [h for h in headings if "5 Managing Security" in h[1]]
+        assert len(merged) == 1, f"expected one merged heading, got {headings}"
+        assert merged[0][0] == 2, (
+            f"merged chapter must keep the label's level (H2), got {merged[0]!r}"
+        )
+        assert not any(h[1].strip() == "5" for h in headings), headings
+        # The context heading from the next page stays separate.
+        assert any(h[1] == "Appendix" for h in headings), headings
+
+    def test_cross_block_consecutive_bare_labels_do_not_merge(self, converter, tmp_path):
+        """Two bare labels in separate blocks are separate headings.
+
+        Oracle TOC rows place chapter numbers in their own blocks.  Merging
+        them produces a bogus "5 6" heading and collapses both sections, so
+        the held label must be emitted standalone when the next line is also
+        a bare label.
+        """
+        import pymupdf
+
+        path = tmp_path / "cross-block-bare-labels.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 80), "Main Title", fontsize=24)
+        page.insert_text(
+            (72, 120),
+            "Body paragraph that establishes the body font size for detection.",
+            fontsize=11,
+        )
+        # Register 18pt in the histogram without creating an adjacent label.
+        page.insert_text((72, 170), "Appendix", fontsize=18)
+        page.insert_text((72, 210), "Body text after the appendix heading.", fontsize=11)
+        # The two labels are in separate blocks and directly adjacent.
+        page.insert_text((72, 260), "5", fontsize=18)
+        page.insert_text((72, 320), "6", fontsize=18)
+        page.insert_text((72, 370), "Body text after the labels.", fontsize=11)
+        doc.save(str(path))
+        doc.close()
+
+        blocks = self._span_blocks(str(path))
+        assert blocks["5"] != blocks["6"], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(str(path)))
+
+        assert (2, "5") in headings, headings
+        assert (2, "6") in headings, headings
+        assert not any("5 6" in h[1] for h in headings), headings
+
+    def test_same_block_label_title_is_not_held_for_next_heading(
+        self, converter, tmp_path
+    ):
+        """A complete same-block label+title must not absorb the next heading.
+
+        Regression: appending the title in the same-size case (a) left
+        ``heading_is_label`` set, so end-of-block held the complete
+        "5 Managing Security" heading and the next same-size "Appendix"
+        merged into it.
+        """
+        import pymupdf
+
+        path = tmp_path / "same-block-label-title.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 80), "Main Title", fontsize=24)
+        page.insert_text(
+            (72, 120),
+            "Body paragraph that establishes the body font size for detection.",
+            fontsize=11,
+        )
+        # Same block (close y positions), same 18pt size.
+        page.insert_text((72, 200), "5", fontsize=18)
+        page.insert_text((72, 218), "Managing Security", fontsize=18)
+        # Next block, same size: must stay a separate heading.
+        page.insert_text((72, 280), "Appendix", fontsize=18)
+        page.insert_text((72, 320), "Details", fontsize=16)
+        page.insert_text((72, 360), "Body text after the headings.", fontsize=11)
+        doc.save(str(path))
+        doc.close()
+
+        blocks = self._span_blocks(str(path))
+        assert blocks["5"] == blocks["Managing Security"], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(str(path)))
+
+        assert (2, "5 Managing Security") in headings, headings
+        assert (2, "Appendix") in headings, headings
+        assert not any("Appendix" in h[1] and "Managing Security" in h[1] for h in headings), (
+            headings
+        )
 
 
 class TestHyphenLineBreak:
