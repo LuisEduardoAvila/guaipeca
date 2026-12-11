@@ -275,6 +275,97 @@ class TestChapterNumberTitleMerge:
         )
 
 
+class TestCrossBlockLabelMerge:
+    """A bare label in one block must merge with the title in the next block.
+
+    Regression: ``pending_label`` used to be declared inside the per-block
+    loop, so it reset on every block and the cross-block merge branch was
+    unreachable.  A "5" heading and its "Managing Security" title in separate
+    blocks came out as two headings.
+    """
+
+    def _build_pdf(
+        self, tmp_path, title_size: float, *, include_18pt_context: bool = False
+    ) -> str:
+        import pymupdf
+
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 80), "Main Title", fontsize=24)
+        page.insert_text(
+            (72, 120),
+            "Body paragraph that establishes the body font size for detection "
+            "in this synthetic document.",
+            fontsize=11,
+        )
+        # Different y positions make pymupdf emit these as separate blocks.
+        page.insert_text((72, 200), "5", fontsize=18)
+        page.insert_text((72, 260), "Managing Security", fontsize=title_size)
+        if include_18pt_context:
+            # A one-character span is ignored when the body font is
+            # established, so when the title is not 18pt we need another
+            # 18pt heading to register that size in the histogram.
+            page2 = doc.new_page()
+            page2.insert_text((72, 80), "Appendix", fontsize=18)
+            page2.insert_text((72, 120), "Details", fontsize=16)
+            page2.insert_text(
+                (72, 160),
+                "Context body text for the second synthetic page of this document.",
+                fontsize=11,
+            )
+        path = tmp_path / f"cross-block-{title_size}.pdf"
+        doc.save(str(path))
+        doc.close()
+        return str(path)
+
+    def _span_blocks(self, path: str) -> dict[str, tuple[int, int]]:
+        import pymupdf
+
+        found: dict[str, tuple[int, int]] = {}
+        doc = pymupdf.open(path)
+        for page_index, page in enumerate(doc):
+            for block_index, block in enumerate(page.get_text("dict")["blocks"]):
+                if block.get("type", 0) != 0:
+                    continue
+                for line in block.get("lines", []):
+                    text = "".join(s["text"] for s in line["spans"]).strip()
+                    if text in ("5", "Managing Security"):
+                        found[text] = (page_index, block_index)
+        doc.close()
+        return found
+
+    def test_cross_block_same_size_merges(self, converter, tmp_path):
+        """Same-size bare label and title in different blocks → one heading."""
+        path = self._build_pdf(tmp_path, title_size=18)
+
+        # Guard: the two lines must really be in different blocks, otherwise
+        # this test could pass via the existing same-block stitching path.
+        blocks = self._span_blocks(path)
+        assert blocks["5"] != blocks["Managing Security"], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(path))
+
+        merged = [h for h in headings if "5 Managing Security" in h[1]]
+        assert len(merged) == 1, f"expected one merged heading, got {headings}"
+        bare = [h for h in headings if h[1].strip() == "5"]
+        assert bare == [], f"standalone '5' heading still present: {headings}"
+
+    def test_cross_block_different_size_does_not_merge(self, converter, tmp_path):
+        """A differently-sized title is a new heading, not a label continuation."""
+        path = self._build_pdf(
+            tmp_path, title_size=16, include_18pt_context=True
+        )
+
+        blocks = self._span_blocks(path)
+        assert blocks["5"] != blocks["Managing Security"], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(path))
+
+        assert any(h[1].strip() == "5" for h in headings), headings
+        assert any(h[1] == "Managing Security" for h in headings), headings
+        assert not any("5 Managing Security" in h[1] for h in headings), headings
+
+
 class TestHyphenLineBreak:
     """A title wrapped at a hyphen must be rejoined into a single heading."""
 

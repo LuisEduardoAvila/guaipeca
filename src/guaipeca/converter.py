@@ -25,6 +25,13 @@ CONVERTIBLE_EXTS = {
     ".json", ".xml", ".zip",
 }
 
+# Zip decompression caps.  The declared sizes in the central directory are
+# only a cheap pre-check; markitdown's ArchiveLimits enforce the same byte
+# budget on the bytes actually read, including nested archives.
+_MAX_ZIP_MEMBERS = 1000
+_MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB absolute
+_ZIP_COMPRESSION_RATIO = 10
+
 # Minimum font size difference (points) between body text and a heading
 _HEADING_SIZE_THRESHOLD = 2.0
 # Minimum text length for a heading candidate (avoid noise)
@@ -48,7 +55,7 @@ _BARE_SECTION_LABEL = re.compile(
 # ignored instead of silently reused.  The cache key is the source file's
 # content hash; without this marker, re-uploading unchanged bytes after a
 # converter fix would keep serving the stale conversion.
-_CONVERTER_CACHE_MARKER = "converter-cache-v3"
+_CONVERTER_CACHE_MARKER = "converter-cache-v4"
 
 # ---------------------------------------------------------------------------
 # Heading-tree validation thresholds
@@ -285,6 +292,10 @@ class Converter:
         #
         output_lines: list[str] = []
         emitted_headings: list[tuple[int, str, float]] = []  # (level, text, size)
+        # A bare section label is held until the following block, where it may
+        # be merged with its title.  Document scope, so the label survives both
+        # block and page boundaries.
+        pending_label: tuple[int, str, float] | None = None
         for page in doc:
             page_dict = page.get_text("dict")
             for block in page_dict.get("blocks", []):
@@ -313,35 +324,38 @@ class Converter:
                 # Track the last emitted marker for duplicate suppression
                 # (output_lines[-1] is always blank after heading emission).
                 last_marker: list[str | None] = [None]
-                # Track a pending bare label across blocks. The original
-                # _bridge_label scanned output_lines backward, but
-                # output_lines[-1] is always blank after every heading,
-                # so the scan never found the label. We carry the label
-                # state instead and merge at the next block's first heading.
-                pending_label: tuple[int, str, float, list[str]] | None = None
 
                 def _flush_heading(
                     _last_marker: list[str | None] = last_marker,
+                    hold_label: bool = False,
                 ) -> None:
-                    """Emit and reset the pending heading accumulator."""
+                    """Emit and reset the pending heading accumulator.
+
+                    With *hold_label*, a bare label is stored in
+                    ``pending_label`` (document scope) instead of being emitted,
+                    so the next block's title can merge with it.
+                    """
                     nonlocal heading_parts, heading_size, heading_level_size, heading_is_label, pending_label
                     if heading_parts:
-                        _emit_heading(
-                            heading_parts,
-                            heading_level_size if heading_level_size is not None else heading_size,
-                            size_to_level,
-                            output_lines, emitted_headings,
-                            _last_marker,
-                        )
-                        # If this was a bare label (not merged with a title),
-                        # save it for the next block's first heading.
-                        if heading_is_label:
+                        if (
+                            heading_is_label
+                            and hold_label
+                            and pending_label is None
+                        ):
                             text = " ".join(heading_parts)
                             level = size_to_level.get(
                                 heading_level_size if heading_level_size is not None else heading_size,
                                 2,
                             )
                             pending_label = (level, text, heading_size)
+                        else:
+                            _emit_heading(
+                                heading_parts,
+                                heading_level_size if heading_level_size is not None else heading_size,
+                                size_to_level,
+                                output_lines, emitted_headings,
+                                _last_marker,
+                            )
                     heading_parts = []
                     heading_size = None
                     heading_level_size = None
@@ -381,6 +395,17 @@ class Converter:
                                 heading_level_size = label_size
                                 heading_is_label = False
                             else:
+                                # A pending label that does not match this
+                                # heading's size is standalone: emit it now.
+                                if pending_label is not None:
+                                    _emit_heading(
+                                        [pending_label[1]],
+                                        pending_label[2],
+                                        size_to_level,
+                                        output_lines, emitted_headings,
+                                        last_marker,
+                                    )
+                                    pending_label = None
                                 # Start a new heading.
                                 heading_parts = [line_text]
                                 heading_size = max_size
@@ -409,15 +434,35 @@ class Converter:
                             heading_level_size = max_size
                             heading_is_label = bool(_BARE_SECTION_LABEL.match(line_text))
                     else:
-                        # Body-sized line.  Flush any pending heading.
+                        # Body-sized line.  A held label is standalone, so
+                        # emit it first, then flush any running heading.
+                        if pending_label is not None:
+                            _emit_heading(
+                                [pending_label[1]],
+                                pending_label[2],
+                                size_to_level,
+                                output_lines, emitted_headings,
+                                last_marker,
+                            )
+                            pending_label = None
                         _flush_heading()
                         output_lines.append(_escape_heading_marks(line_text))
 
-                # End of block: flush any pending heading.
-                # (Label bridging is handled inline when the next block
-                # starts a new heading.)
-                _flush_heading()
+                # End of block: hold a bare label so the next block can merge
+                # its title, and flush any complete heading.
+                _flush_heading(hold_label=True)
             output_lines.append("")  # page break separator
+
+        # A label at the very end of the document has no title to merge with.
+        if pending_label is not None:
+            _emit_heading(
+                [pending_label[1]],
+                pending_label[2],
+                size_to_level,
+                output_lines, emitted_headings,
+                [None],
+            )
+            pending_label = None
 
         doc.close()
 
@@ -437,11 +482,18 @@ class Converter:
     def _convert_zip_safe(self, file_path: str) -> str:
         """Convert a .zip file with decompression-size limits.
 
-        Inspects the zip archive before conversion and rejects it when the
-        total uncompressed size or member count exceeds safe limits.
-        This prevents decompression-bomb attacks.
+        The central directory is checked first (cheap), then markitdown is
+        given ``ArchiveLimits`` so the cap is enforced on the bytes actually
+        read — a declared size can understate the real expansion, and nested
+        archives only reveal their size during conversion.
         """
         import zipfile
+
+        from markitdown import (
+            ArchiveLimitExceeded,
+            ArchiveLimits,
+            FileConversionException,
+        )
 
         compressed_size = os.path.getsize(file_path)
 
@@ -449,26 +501,48 @@ class Converter:
             # Check member count
             members = zf.infolist()
             member_count = len(members)
-            _MAX_ZIP_MEMBERS = 1000
             if member_count > _MAX_ZIP_MEMBERS:
                 raise ValueError(
                     f"Zip file has {member_count} members (max {_MAX_ZIP_MEMBERS}). "
                     f"Refusing to extract to avoid resource exhaustion."
                 )
 
-            # Check total uncompressed size
+            # Check total uncompressed size declared in the central directory.
             total_uncompressed = sum(info.file_size for info in members)
-            # Cap: 200 MB absolute, or 10x compressed size, whichever is lower
-            _MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
-            size_cap = min(_MAX_ZIP_UNCOMPRESSED, compressed_size * 10)
+            # Cap: 200 MB absolute, or 10x compressed size, whichever is lower.
+            size_cap = min(
+                _MAX_ZIP_UNCOMPRESSED,
+                compressed_size * _ZIP_COMPRESSION_RATIO,
+            )
             if total_uncompressed > size_cap:
                 raise ValueError(
                     f"Zip file uncompressed size {total_uncompressed} bytes "
                     f"exceeds cap {size_cap} bytes. Refusing extraction."
                 )
 
-        # Limits passed — delegate to markitdown for actual conversion
-        result = self.markitdown.convert(file_path)
+        # Enforce the same cap on bytes actually read.  markitdown's default
+        # ratio limit is replaced by the absolute byte cap above; it still has
+        # to stay finite and >= 1.
+        limits = ArchiveLimits(
+            max_member_bytes=size_cap,
+            max_total_bytes=size_cap,
+            max_entries=_MAX_ZIP_MEMBERS,
+            max_compression_ratio=1e9,
+            ratio_grace_bytes=0,
+        )
+        try:
+            result = self.markitdown.convert(file_path, archive_limits=limits)
+        except ArchiveLimitExceeded as exc:
+            raise ValueError(
+                f"Zip file expanded beyond the decompression cap ({exc}); "
+                f"refusing extraction."
+            ) from exc
+        except FileConversionException as exc:
+            # A lying central directory surfaces here as a CRC/metadata
+            # mismatch rather than as ArchiveLimitExceeded.
+            raise ValueError(
+                f"Zip file could not be safely converted (corrupt or over the cap): {exc}"
+            ) from exc
         return result.text_content or ""
 
     def convert(self, file_path: str) -> str:

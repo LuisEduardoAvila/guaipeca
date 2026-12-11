@@ -1,8 +1,12 @@
-"""Tests for zip decompression safety (issue #60)."""
+"""Tests for zip decompression safety (issue #60, #109).
+
+The cap is enforced on bytes actually read, not only on the sizes declared in
+the central directory, so a lying header or a nested archive cannot bypass it.
+"""
 
 from __future__ import annotations
 
-import os
+import sys
 import zipfile
 from pathlib import Path
 
@@ -10,20 +14,27 @@ import pytest
 
 # Ensure project root is on sys.path
 PROJECT_ROOT = Path(__file__).parent.parent
-import sys
-
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+import guaipeca.converter as converter_module
 from guaipeca.converter import Converter
 
 
 class TestZipSafety:
     """Decompression-bomb protection for .zip files."""
 
-    def _make_zip(self, tmp_path: Path, member_count: int, member_size: int) -> str:
+    def _make_zip(
+        self,
+        tmp_path: Path,
+        member_count: int,
+        member_size: int,
+        *,
+        name: str = "test.zip",
+        compression: int = zipfile.ZIP_STORED,
+    ) -> str:
         """Create a zip file with the given number of members, each of member_size bytes."""
-        zip_path = str(tmp_path / "test.zip")
-        with zipfile.ZipFile(zip_path, "w") as zf:
+        zip_path = str(tmp_path / name)
+        with zipfile.ZipFile(zip_path, "w", compression=compression) as zf:
             for i in range(member_count):
                 zf.writestr(f"file_{i}.txt", "x" * member_size)
         return zip_path
@@ -36,25 +47,86 @@ class TestZipSafety:
         result = converter._convert_zip_safe(zip_path)
         assert "x" in result
 
-    def test_too_many_members_rejected(self, tmp_path):
-        """A zip with >1000 members should be rejected."""
-        zip_path = self._make_zip(tmp_path, member_count=1001, member_size=10)
-        converter = Converter()
-        with pytest.raises(ValueError, match="members"):
-            converter._convert_zip_safe(zip_path)
-
-    def test_excessive_uncompressed_size_rejected(self, tmp_path):
-        """A zip whose uncompressed size exceeds the cap should be rejected."""
-        # Create a zip with 1 member of 300 MB (well above 200 MB cap)
-        zip_path = self._make_zip(tmp_path, member_count=1, member_size=300 * 1024 * 1024)
+    def test_absolute_cap_rejected(self, tmp_path, monkeypatch):
+        """A declared total over the absolute cap is rejected by the metadata pass."""
+        monkeypatch.setattr(converter_module, "_MAX_ZIP_UNCOMPRESSED", 1500)
+        monkeypatch.setattr(converter_module, "_ZIP_COMPRESSION_RATIO", 1e9)
+        zip_path = self._make_zip(tmp_path, member_count=1, member_size=2000)
         converter = Converter()
         with pytest.raises(ValueError, match="uncompressed size"):
             converter._convert_zip_safe(zip_path)
 
-    def test_zip_within_cap_converts(self, tmp_path):
-        """A zip within both caps should convert."""
-        # 10 members of 1 KB each = 10 KB total, well within caps
-        zip_path = self._make_zip(tmp_path, member_count=10, member_size=1024)
+    def test_ratio_cap_rejected(self, tmp_path, monkeypatch):
+        """A high-ratio archive is rejected even below the absolute cap."""
+        monkeypatch.setattr(converter_module, "_MAX_ZIP_UNCOMPRESSED", 200 * 1024 * 1024)
+        monkeypatch.setattr(converter_module, "_ZIP_COMPRESSION_RATIO", 2)
+        # ~100 KB of repeated text deflates to a few hundred bytes.
+        zip_path = self._make_zip(
+            tmp_path,
+            member_count=1,
+            member_size=100 * 1024,
+            compression=zipfile.ZIP_DEFLATED,
+        )
         converter = Converter()
-        result = converter._convert_zip_safe(zip_path)
-        assert len(result) > 0
+        with pytest.raises(ValueError, match="uncompressed size"):
+            converter._convert_zip_safe(zip_path)
+
+    def test_member_boundary(self, tmp_path, monkeypatch):
+        """Exactly the patched member limit converts; one more is rejected."""
+        monkeypatch.setattr(converter_module, "_MAX_ZIP_MEMBERS", 5)
+        converter = Converter()
+
+        at_cap = self._make_zip(tmp_path, member_count=5, member_size=100, name="at-cap.zip")
+        result = converter._convert_zip_safe(at_cap)
+        assert "x" in result
+
+        over_cap = self._make_zip(
+            tmp_path, member_count=6, member_size=100, name="over-cap.zip"
+        )
+        with pytest.raises(ValueError, match="members"):
+            converter._convert_zip_safe(over_cap)
+
+    def test_nested_archive_is_bounded_by_bytes_read(self, tmp_path):
+        """A nested archive cannot expand past the outer cap.
+
+        This is the case a declared-size-only check misses: the outer zip only
+        declares the (small) compressed size of ``inner.zip``, so the metadata
+        pass sees a tiny total.  The real expansion happens when markitdown
+        reads the nested members, which is where the byte cap must apply.
+        """
+        inner_path = tmp_path / "inner.zip"
+        with zipfile.ZipFile(inner_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("inner.txt", "A" * 100_000)
+
+        outer_path = tmp_path / "outer.zip"
+        with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(inner_path, "inner.zip")
+
+        converter = Converter()
+        with pytest.raises(ValueError, match="cap"):
+            converter._convert_zip_safe(str(outer_path))
+
+    def test_lying_central_directory_rejected(self, tmp_path):
+        """An understated uncompressed size does not let the member through.
+
+        Python truncates the decoded output to the declared size, so the
+        failure surfaces as the CRC/metadata mismatch, not unbounded memory.
+        """
+        zip_path = tmp_path / "lie.zip"
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("lie.txt", "B" * 200_000)
+
+        with zipfile.ZipFile(zip_path) as zf:
+            central_dir_offset = zf.start_dir
+
+        with open(zip_path, "r+b") as fh:
+            # Local file header: uncompressed size at offset 22.
+            fh.seek(22)
+            fh.write((1000).to_bytes(4, "little"))
+            # Central directory entry: uncompressed size at offset +24.
+            fh.seek(central_dir_offset + 24)
+            fh.write((1000).to_bytes(4, "little"))
+
+        converter = Converter()
+        with pytest.raises(ValueError):
+            converter._convert_zip_safe(str(zip_path))

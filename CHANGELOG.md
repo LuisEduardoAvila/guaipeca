@@ -83,6 +83,16 @@ Notable changes to Guaipeca. Format loosely follows
   comma-separated cutoffs (default `5,10`) and writes fixed metric columns
   (`R@5`, `R@10`, `MRR@10`, `NDCG@10`, `hit@1`, `n`) in both the printed report
   and JSON output.
+- **Zip decompression is capped on bytes actually read.** `_convert_zip_safe()`
+  still rejects an oversized declared total up front, but conversion now passes
+  `ArchiveLimits` to markitdown, so a lying central directory or a nested
+  archive cannot expand past the cap.
+- **`markitdown>=0.1.10` is required** (core dependency and every optional
+  extra that names it) for the archive-limit API.
+- **Zipped-PDF heading limitation documented.** A PDF inside a `.zip` is
+  converted by markitdown, not the pymupdf heading pipeline, so its font-based
+  headings are not extracted; unzip and index the PDF directly if heading
+  structure matters.
 
 ### Fixed
 
@@ -129,6 +139,17 @@ Notable changes to Guaipeca. Format loosely follows
   `server.allowed_hosts` contains a `*` that is not a trailing `:*`, or an
   entry carrying a scheme** — the same pre-construction pass that already
   validated `server.allowed_origins`.
+- **Chunk overlap is carried from the immediately previous chunk only, at the
+  head.** Overlap no longer compounds across successive splits or lands at the
+  tail of the previous chunk.
+- **`index` tool per-file errors no longer expose absolute paths or raw
+  exception text.**
+- **Config validation catches more bad values:** wrong element types in
+  `upload.allow`, a boolean `embedding.dimensions`, and a near-maximum
+  `chunking.overlap`.
+- **A cross-block bare section label and its title now emit one heading.**
+  `pending_label` is document-scoped, so `"5"` followed by `"Managing Security"`
+  in the next block becomes `## 5 Managing Security` instead of two headings.
 
 ### Migration note
 
