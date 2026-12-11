@@ -140,8 +140,8 @@ Notable changes to Guaipeca. Format loosely follows
   entry carrying a scheme** — the same pre-construction pass that already
   validated `server.allowed_origins`.
 - **Chunk overlap is carried from the immediately previous chunk only, at the
-  head.** Overlap no longer compounds across successive splits or lands at the
-  tail of the previous chunk.
+  head.** Overlap no longer compounds across successive splits, and the carried
+  prefix can no longer land anywhere but the start of the next chunk.
 - **`index` tool per-file errors no longer expose absolute paths or raw
   exception text.**
 - **Config validation catches more bad values:** wrong element types in
