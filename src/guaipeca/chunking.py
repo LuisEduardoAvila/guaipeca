@@ -404,51 +404,60 @@ def _chunk_by_paragraph(
     current_text = ""
     offset = base_offset
     overlap_text = ""
-    # P2-4/Review-P1: Track the length of the original (non-overlap) content in
-    # the current chunk so overlap is only extracted from the original content,
-    # never from a previous chunk's overlap (prevents compounding).
-    current_original_len = 0
+    # Length of the carried prefix (overlap_text + "\n\n") at the head of
+    # current_text, or 0 when the chunk starts with its own first paragraph.
+    # Keeping this explicit lets us take overlap from original content only
+    # and keeps char_offset advancing by original text, not by the prefix.
+    carried_len = 0
 
     for para_text, para_start, para_len in paragraphs:
         para = para_text.strip()
         if not para:
             continue
 
-        # Prepend overlap from previous chunk
-        candidate = (overlap_text + "\n\n" + para) if overlap_text else para
-
-        if len(current_text) + len(candidate) + 2 > max_size:
-            if current_text:
-                chunk_id = _make_chunk_id(source_path, heading, offset)
-                chunks.append(Chunk(
-                    id=chunk_id,
-                    heading=heading,
-                    text=current_text.strip(),
-                    source_path=source_path,
-                    char_offset=offset,
-                    heading_path=heading_path,
-                    section_id=section_id,
-                ))
-                # Extract overlap from the ORIGINAL content only (not from
-                # a previous chunk's overlap) to prevent compounding.
-                original_content = current_text.strip()
-                if current_original_len > 0 and current_original_len < len(original_content):
-                    original_content = original_content[:current_original_len]
-                if overlap > 0 and len(original_content) > overlap:
-                    overlap_text = original_content[-overlap:]
-                else:
-                    overlap_text = original_content
-                offset += len(current_text) + 2
-            current_text = candidate
-            # Track original content length: only the new paragraph counts,
-            # not the overlap text carried from the previous chunk.
-            current_original_len = len(para)
+        if not current_text:
+            # Start the first/next chunk. Carry the previous chunk's tail as a
+            # prefix only when prefix + this paragraph both fit.
+            if overlap_text and len(overlap_text) + 2 + len(para) <= max_size:
+                current_text = overlap_text + "\n\n" + para
+                carried_len = len(overlap_text) + 2
+            else:
+                current_text = para
+                carried_len = 0
+        elif len(current_text) + 2 + len(para) <= max_size:
+            # Append the paragraph itself, never a prefixed candidate, so the
+            # carried prefix can only ever sit at the start of the chunk.
+            current_text = current_text + "\n\n" + para
         else:
-            current_text = current_text + "\n\n" + candidate if current_text else candidate
-            # The chunk now also contains this paragraph as original content;
-            # extend the original-content length to match the new total so the
-            # next overlap is extracted from the correct (latest) position.
-            current_original_len = len(current_text)
+            chunk_id = _make_chunk_id(source_path, heading, offset)
+            chunks.append(Chunk(
+                id=chunk_id,
+                heading=heading,
+                text=current_text.strip(),
+                source_path=source_path,
+                char_offset=offset,
+                heading_path=heading_path,
+                section_id=section_id,
+            ))
+            # Take overlap from the original content only (current_text minus
+            # the carried prefix), so it never compounds across chunks.
+            original = current_text[carried_len:]
+            if overlap <= 0:
+                overlap_text = ""
+            elif len(original) > overlap:
+                overlap_text = original[-overlap:]
+            else:
+                overlap_text = original
+            # Advance by original length only; the carried prefix is not new
+            # source text and must not shift char_offset.
+            offset += (len(current_text) - carried_len) + 2
+
+            if overlap_text and len(overlap_text) + 2 + len(para) <= max_size:
+                current_text = overlap_text + "\n\n" + para
+                carried_len = len(overlap_text) + 2
+            else:
+                current_text = para
+                carried_len = 0
 
     if current_text:
         chunk_id = _make_chunk_id(source_path, heading, offset)
