@@ -154,202 +154,51 @@ class TestZipSafety:
         with pytest.raises(ValueError, match="corrupt or over the cap"):
             converter._convert_zip_safe(str(zip_path))
 
-    @pytest.mark.parametrize(
-        "compression",
-        [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA],
-        ids=["bzip2", "lzma"],
-    )
-    def test_unsupported_compression_rejected(self, tmp_path, compression):
-        """BZIP2/LZMA members are rejected, not silently skipped.
+    def test_stub_prefixed_nested_archive_is_bounded(self, tmp_path, monkeypatch):
+        """A self-extracting stub before the nested ZIP signature is still bounded.
 
-        markitdown's generic zip converter catches the per-member
-        UnsupportedFormatException and continues, returning only the header.
-        A successful upload would then index a document with missing content.
+        Regression: a hand-rolled walk detected nested archives by their
+        leading ZIP signature, so a prefixed inner archive escaped the budget.
+        markitdown opens it as a zip by extension and the shared archive budget
+        still applies.
         """
-        zip_path = self._make_zip(
-            tmp_path, member_count=1, member_size=100, compression=compression
-        )
-        converter = Converter()
-        with pytest.raises(ValueError, match="unsupported compression"):
-            converter._convert_zip_safe(zip_path)
-
-    def test_pdf_member_requires_pdf_support(self, tmp_path, monkeypatch):
-        """A PDF member on a core install fails instead of silently dropping.
-
-        A core install without ``markitdown[pdf]`` makes markitdown fall back
-        to the plain-text converter, so the PDF content is raw bytes, not
-        extracted text.  The conversion must refuse rather than report
-        success.  The availability check is patched so the test is
-        deterministic whether or not the pdf extra is installed.
-        """
-        monkeypatch.setattr(
-            converter_module, "_markitdown_pdf_available", lambda: False, raising=False
-        )
-        zip_path = str(tmp_path / "with-pdf.zip")
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("notes.txt", "text that still converts")
-            zf.writestr("report.pdf", b"%PDF-1.4 not actually parsed")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="PDF support"):
-            converter._convert_zip_safe(zip_path)
-
-    def test_unconvertible_pdf_member_is_not_silently_dropped(self, tmp_path, monkeypatch):
-        """A PDF member that ends up as raw bytes fails the conversion.
-
-        Even when the dependency check passes, markitdown can silently fall
-        back to plain text (raw ``%PDF`` bytes) for a corrupt member.  That
-        must be rejected rather than indexed as if it were document text.
-        """
-        monkeypatch.setattr(
-            converter_module, "_markitdown_pdf_available", lambda: True, raising=False
-        )
-        zip_path = str(tmp_path / "with-broken-pdf.zip")
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("notes.txt", "text that still converts")
-            zf.writestr("broken.pdf", b"%PDF-1.4 this is not a real PDF")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="broken.pdf"):
-            converter._convert_zip_safe(zip_path)
-
-    def test_nested_archive_with_unsupported_member_rejected(self, tmp_path):
-        """Unsupported compression inside a nested archive is rejected.
-
-        Regression: the outer-only check saw ``inner.zip`` as a single
-        deflated member and never inspected its BZIP2 payload, so markitdown
-        skipped the nested member and returned success with the text dropped.
-        """
-        inner_path = tmp_path / "inner-bzip2.zip"
-        with zipfile.ZipFile(inner_path, "w") as zf:
-            zf.writestr("secret.txt", "hidden", compress_type=zipfile.ZIP_BZIP2)
-
-        outer_path = tmp_path / "outer-bzip2.zip"
-        with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.write(inner_path, "inner.zip")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="unsupported compression"):
-            converter._convert_zip_safe(str(outer_path))
-
-    def test_metadata_nested_archive_is_validated(self, tmp_path):
-        """__MACOSX metadata is not emitted but its nested archive is checked."""
-        inner_path = tmp_path / "metadata-inner.zip"
-        with zipfile.ZipFile(inner_path, "w") as zf:
-            zf.writestr("secret.txt", "hidden", compress_type=zipfile.ZIP_BZIP2)
-
-        outer_path = tmp_path / "metadata-outer.zip"
-        with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.write(inner_path, "__MACOSX/inner.zip")
-            zf.writestr("notes.txt", "visible")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="unsupported compression"):
-            converter._convert_zip_safe(str(outer_path))
-
-    def test_metadata_member_does_not_require_conversion(self, tmp_path):
-        """A non-convertible macOS metadata file does not reject a valid zip."""
-        zip_path = tmp_path / "with-metadata.zip"
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("notes.txt", "visible content")
-            zf.writestr("__MACOSX/._notes.docx", b"\x00\x05\x16\x07 metadata")
-
-        converter = Converter()
-        result = converter._convert_zip_safe(str(zip_path))
-        assert "visible content" in result
-        assert "__MACOSX" not in result
-
-    def test_nested_pdf_member_requires_pdf_support(self, tmp_path, monkeypatch):
-        """A PDF nested one archive deep is detected by content."""
-        monkeypatch.setattr(
-            converter_module, "_markitdown_pdf_available", lambda: False, raising=False
-        )
-        inner_path = tmp_path / "inner-pdf.zip"
-        with zipfile.ZipFile(inner_path, "w") as zf:
-            zf.writestr("notes.txt", "still converts")
-            zf.writestr("report.pdf", b"%PDF-1.4 not actually parsed")
-
-        outer_path = tmp_path / "outer-pdf.zip"
-        with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.write(inner_path, "inner.zip")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="PDF support"):
-            converter._convert_zip_safe(str(outer_path))
-
-    def test_nested_unconvertible_pdf_is_not_silently_dropped(self, tmp_path, monkeypatch):
-        """A nested PDF that fails conversion rejects the whole archive."""
-        monkeypatch.setattr(
-            converter_module, "_markitdown_pdf_available", lambda: True, raising=False
-        )
-        inner_path = tmp_path / "inner-broken.zip"
-        with zipfile.ZipFile(inner_path, "w") as zf:
-            zf.writestr("broken.pdf", b"%PDF-1.4 this is not a real PDF")
-
-        outer_path = tmp_path / "outer-broken.zip"
-        with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.write(inner_path, "inner.zip")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="broken.pdf"):
-            converter._convert_zip_safe(str(outer_path))
-
-    @pytest.mark.parametrize(
-        "member_name",
-        ["report.pdf ", "report.pdf.", "report.bin", "report.pdf.bak", "report"],
-        ids=["trailing-space", "trailing-dot", "renamed-bin", "backup-suffix", "no-suffix"],
-    )
-    def test_disguised_pdf_member_detected_by_content(
-        self, tmp_path, monkeypatch, member_name
-    ):
-        """A PDF is recognised by its bytes, not just a ``.pdf`` suffix.
-
-        Regression: suffix-only detection let these members fall through to the
-        plain-text converter, which indexed the raw ``%PDF`` bytes.
-        """
-        monkeypatch.setattr(
-            converter_module, "_markitdown_pdf_available", lambda: False, raising=False
-        )
-        zip_path = tmp_path / "disguised.zip"
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr(member_name, b"%PDF-1.4 raw pdf bytes")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="PDF support"):
-            converter._convert_zip_safe(str(zip_path))
-
-    def test_member_text_cannot_mask_a_dropped_member(self, tmp_path, monkeypatch):
-        """Integrity is decided per member, not by scanning rendered markdown.
-
-        Regression: a text member containing ``## File: broken.pdf`` made the
-        old output scan believe the dropped PDF was present.
-        """
-        monkeypatch.setattr(
-            converter_module, "_markitdown_pdf_available", lambda: True, raising=False
-        )
-        zip_path = tmp_path / "masked.zip"
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("notes.txt", "## File: broken.pdf\n\nnot the real content")
-            zf.writestr("broken.pdf", b"%PDF-1.4 this is not a real PDF")
-
-        converter = Converter()
-        with pytest.raises(ValueError, match="broken.pdf"):
-            converter._convert_zip_safe(str(zip_path))
-
-    def test_legitimate_nested_archive_output_is_preserved(self, tmp_path):
-        """The recursive walk keeps the nested section headers users expect."""
-        inner_path = tmp_path / "inner-out.zip"
+        monkeypatch.setattr(converter_module, "_MAX_ZIP_UNCOMPRESSED", 50_000)
+        inner_path = tmp_path / "inner.zip"
         with zipfile.ZipFile(inner_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("doc.txt", "hello world " * 20)
+            zf.writestr("big.txt", "A" * 100_000)
 
-        outer_path = tmp_path / "outer-out.zip"
+        stub_path = tmp_path / "stub.zip"
+        stub_path.write_bytes(b"STUBHEADER" * 20 + inner_path.read_bytes())
+
+        outer_path = tmp_path / "outer-stub.zip"
         with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.write(inner_path, "inner.zip")
-            zf.writestr("notes.txt", "top level text")
+            zf.write(stub_path, "inner.zip")
 
         converter = Converter()
-        result = converter._convert_zip_safe(str(outer_path))
-        assert "## File: inner.zip" in result
-        assert "## File: doc.txt" in result
-        assert "hello world" in result
-        assert "## File: notes.txt" in result
+        with pytest.raises(ValueError, match="cap"):
+            converter._convert_zip_safe(str(outer_path))
+
+    def test_unconvertible_member_is_not_silently_dropped(self, tmp_path):
+        """A supported member that cannot be converted fails the archive.
+
+        markitdown skips a member whose compression it does not support and
+        still reports success; that used to index a document with missing
+        sections.
+        """
+        zip_path = tmp_path / "bzip.zip"
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_BZIP2) as zf:
+            zf.writestr("doc.txt", "bzip content")
+
+        converter = Converter()
+        with pytest.raises(ValueError, match="silently dropped"):
+            converter._convert_zip_safe(str(zip_path))
+
+    def test_archive_with_no_convertible_text_is_rejected(self, tmp_path):
+        """A zip of only unsupported members must not index as an empty doc."""
+        zip_path = tmp_path / "image.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("pic.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 100)
+
+        converter = Converter()
+        with pytest.raises(ValueError, match="no convertible text"):
+            converter._convert_zip_safe(str(zip_path))

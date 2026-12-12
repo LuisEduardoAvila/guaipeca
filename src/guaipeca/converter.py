@@ -7,7 +7,6 @@ Converts PDF, DOCX, PPTX, XLSX, HTML and other formats to markdown.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import logging
 import os
 import re
@@ -27,24 +26,11 @@ CONVERTIBLE_EXTS = {
 }
 
 # Zip decompression caps.  The declared sizes in the central directory are
-# only a cheap pre-check; the recursive walk in ``_convert_zip_safe`` enforces
-# the same byte budget on the bytes actually read, including nested archives.
+# only a cheap pre-check; markitdown's ArchiveLimits enforce the same byte
+# budget on the bytes actually read, including nested archives.
 _MAX_ZIP_MEMBERS = 1000
 _MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB absolute
 _ZIP_COMPRESSION_RATIO = 10
-
-# Limits for nested archives, applied across every level of the recursive walk.
-_ZIP_MAX_ENTRIES = 10_000
-_ZIP_MAX_DEPTH = 16
-# A member may exceed the compression ratio only while it stays under the
-# grace size, mirroring markitdown's archive limits.
-_ZIP_RATIO_GRACE_BYTES = 1024 * 1024
-_ZIP_MAX_COMPRESSION_RATIO = 100.0
-
-# Zip-based document containers have their own markitdown converters; they are
-# documents, not nested archives to walk.
-_ZIP_DOCUMENT_EXTS = {".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".epub"}
-_ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 # Minimum font size difference (points) between body text and a heading
 _HEADING_SIZE_THRESHOLD = 2.0
@@ -71,50 +57,12 @@ _BARE_SECTION_LABEL = re.compile(
 # be *larger* than the label.
 _MAX_LABEL_TITLE_GAP = 6.0
 
-
-def _markitdown_pdf_available() -> bool:
-    """Whether markitdown's optional PDF extra (pdfminer/pdfplumber) is installed.
-
-    On a core install markitdown falls back to a plain-text converter for a
-    ``.pdf`` member, so the result contains the raw PDF bytes instead of
-    extracted text.  The zip guard uses this to fail loudly rather than index
-    that garbage.  The server converts top-level PDFs with pymupdf, but members
-    inside a zip are converted by the recursive archive walk below.
-    """
-    return (
-        importlib.util.find_spec("pdfminer") is not None
-        and importlib.util.find_spec("pdfplumber") is not None
-    )
-
-
-def _looks_like_pdf(data: bytes) -> bool:
-    """Whether member bytes begin with a PDF header (BOM/whitespace allowed).
-
-    A ZIP signature takes precedence: a nested archive can contain the literal
-    ``%PDF-`` bytes of one of its members and must still be walked as an
-    archive, not treated as a PDF.
-    """
-    if data.startswith(_ZIP_SIGNATURES):
-        return False
-    return re.match(rb"(?:\xef\xbb\xbf)?\s*%PDF-\d\.\d", data[:1024]) is not None
-
-
-def _looks_like_zip(data: bytes) -> bool:
-    """Whether member bytes begin with a ZIP local/central/end signature."""
-    return data.startswith(_ZIP_SIGNATURES)
-
-
-def _is_metadata_member(name: str) -> bool:
-    """Whether a zip member is macOS filesystem metadata, not document content."""
-    return name.rsplit("/", 1)[-1].startswith("._") or "__MACOSX/" in name
-
-
 # Conversion-cache format marker.  Bump this whenever the heading-detection
 # output changes, so cached markdown produced by an older converter is
 # ignored instead of silently reused.  The cache key is the source file's
 # content hash; without this marker, re-uploading unchanged bytes after a
 # converter fix would keep serving the stale conversion.
-_CONVERTER_CACHE_MARKER = "converter-cache-v5"
+_CONVERTER_CACHE_MARKER = "converter-cache-v4"
 
 # ---------------------------------------------------------------------------
 # Heading-tree validation thresholds
@@ -289,10 +237,11 @@ class Converter:
                         text = span["text"].strip()
                         # Short spans are normally noise, but a bare section
                         # label ("5", the chapter number of a single-digit
-                        # chapter) is one character and must still register
-                        # its font size.  Otherwise a title-size label whose
-                        # size appears nowhere else is treated as body text
-                        # and the cross-block merge never sees it.
+                        # chapter) is one character and must still register its
+                        # font size.  Otherwise a label size that appears
+                        # nowhere else is dropped from size_to_level, the label
+                        # reads as body text, and the cross-block merge never
+                        # sees it.
                         if len(text) < _HEADING_MIN_TEXT_LEN and not (
                             _BARE_SECTION_LABEL.match(text)
                         ):
@@ -602,270 +551,114 @@ class Converter:
         return "\n".join(output_lines)
 
     def _convert_zip_safe(self, file_path: str) -> str:
-        """Convert a .zip file, validating every nested archive recursively.
+        """Convert a .zip file with decompression-size limits.
 
-        The archive is walked here instead of being handed to markitdown's zip
-        converter.  That converter skips members it cannot convert or
-        decompress and only reports them through its rendered markdown, so the
-        previous outer-level checks could not see nested members and depended
-        on markitdown's presentation format.  Each archive level is validated
-        and each member is converted explicitly, so a skipped member fails the
-        upload instead of disappearing.
+        The central directory is checked first (cheap), then markitdown is
+        given ``ArchiveLimits`` so the cap is enforced on the bytes actually
+        read — a declared size can understate the real expansion, and nested
+        archives only reveal their size during conversion.  After conversion,
+        a member with a convertible extension that produced no section fails
+        the archive instead of being silently dropped.
         """
         import zipfile
 
+        from markitdown import (
+            ArchiveLimitExceeded,
+            ArchiveLimits,
+            FileConversionException,
+        )
+
         compressed_size = os.path.getsize(file_path)
-        budget = {"bytes": 0, "entries": 0}
 
+        with zipfile.ZipFile(file_path, "r") as zf:
+            # Check member count
+            members = zf.infolist()
+            member_count = len(members)
+            if member_count > _MAX_ZIP_MEMBERS:
+                raise ValueError(
+                    f"Zip file has {member_count} members (max {_MAX_ZIP_MEMBERS}). "
+                    f"Refusing to extract to avoid resource exhaustion."
+                )
+
+            # Check total uncompressed size declared in the central directory.
+            total_uncompressed = sum(info.file_size for info in members)
+            # Cap: 200 MB absolute, or 10x compressed size, whichever is lower.
+            size_cap = min(
+                _MAX_ZIP_UNCOMPRESSED,
+                compressed_size * _ZIP_COMPRESSION_RATIO,
+            )
+            if total_uncompressed > size_cap:
+                raise ValueError(
+                    f"Zip file uncompressed size {total_uncompressed} bytes "
+                    f"exceeds cap {size_cap} bytes. Refusing extraction."
+                )
+
+        # The declared-size check above is a cheap rejection for the outer
+        # archive.  The byte budget for actual reads uses the absolute cap, not
+        # the outer 10x ratio: an inner archive's compressed size is tiny
+        # compared with what it expands to, so reusing size_cap here rejected
+        # legitimate nested zips that converted before this guard existed.
+        # The ratio and depth guards stay at markitdown's defaults so a highly
+        # compressible member still cannot expand without bound, and the entry
+        # cap is the default total across nesting (the outer member limit above
+        # is the cheaper first check).
+        limits = ArchiveLimits(
+            max_member_bytes=_MAX_ZIP_UNCOMPRESSED,
+            max_total_bytes=_MAX_ZIP_UNCOMPRESSED,
+            max_entries=10_000,
+        )
         try:
-            with zipfile.ZipFile(file_path, "r") as zf:
-                members = zf.infolist()
-                if len(members) > _MAX_ZIP_MEMBERS:
-                    raise ValueError(
-                        f"Zip file has {len(members)} members "
-                        f"(max {_MAX_ZIP_MEMBERS}). Refusing to extract to "
-                        f"avoid resource exhaustion."
-                    )
-
-                # Cheap declared-size check for the outer archive.  The
-                # recursive walk applies the byte budget to every nested read.
-                total_uncompressed = sum(info.file_size for info in members)
-                size_cap = min(
-                    _MAX_ZIP_UNCOMPRESSED,
-                    compressed_size * _ZIP_COMPRESSION_RATIO,
-                )
-                if total_uncompressed > size_cap:
-                    raise ValueError(
-                        f"Zip file uncompressed size {total_uncompressed} bytes "
-                        f"exceeds cap {size_cap} bytes. Refusing extraction."
-                    )
-
-                body = self._convert_zip_members(
-                    zf, members, depth=0, budget=budget, archive_path=""
-                )
-        except zipfile.BadZipFile as exc:
+            result = self.markitdown.convert(file_path, archive_limits=limits)
+        except ArchiveLimitExceeded as exc:
             raise ValueError(
-                "Zip file could not be safely converted (corrupt or over the "
-                f"cap): {exc}"
+                f"Zip file expanded beyond the decompression cap ({exc}); "
+                f"refusing extraction."
+            ) from exc
+        except FileConversionException as exc:
+            # A lying central directory surfaces here as a CRC/metadata
+            # mismatch rather than as ArchiveLimitExceeded.
+            raise ValueError(
+                f"Zip file could not be safely converted (corrupt or over the cap): {exc}"
             ) from exc
 
-        return f"Content from the zip file `{file_path}`:\n\n{body}".strip()
+        markdown_text = result.text_content or ""
 
-    def _convert_zip_members(
-        self,
-        zf,
-        members,
-        *,
-        depth: int,
-        budget: dict[str, int],
-        archive_path: str,
-    ) -> str:
-        """Validate and convert one archive level, recursing into nested zips."""
-        import zipfile
-
-        if depth > _ZIP_MAX_DEPTH:
-            raise ValueError(
-                f"Zip nesting depth exceeds the limit ({_ZIP_MAX_DEPTH}); "
-                "refusing to extract."
-            )
-        budget["entries"] += len(members)
-        if budget["entries"] > _ZIP_MAX_ENTRIES:
-            raise ValueError(
-                f"Zip archives contain more than {_ZIP_MAX_ENTRIES} entries "
-                "across nesting; refusing to extract."
-            )
-
-        parts: list[str] = []
+        # markitdown skips a member whose conversion fails (or whose
+        # compression it does not support) and still reports success.  Fail
+        # closed instead of indexing a document with silently missing
+        # sections.  Members whose extension the pipeline does not convert
+        # (e.g. images) are not required to appear, but an archive that yields
+        # no text at all is refused rather than indexed as empty.
+        missing: list[str] = []
         for info in members:
             name = info.filename
-            if info.is_dir() or not name:
+            if (
+                info.is_dir()
+                or not name
+                or name.rsplit("/", 1)[-1].startswith("._")
+                or "__MACOSX/" in name
+            ):
                 continue
-            display = f"{archive_path}{name}"
-
-            # macOS resource forks and __MACOSX metadata are not document
-            # content, so they are not emitted or required to convert.  They
-            # are still walked for safety: compression and any nested archive
-            # are validated like any other member.
-            is_metadata = _is_metadata_member(name)
-
-            # markitdown's zip converter skips members with compression it
-            # cannot read, so a BZIP2/LZMA member would disappear silently.
-            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                raise ValueError(
-                    "Zip file contains members with unsupported compression "
-                    "(only stored and deflated are supported): "
-                    f"{display}. Refusing to convert to avoid silently "
-                    "dropping content."
-                )
-
-            data = self._read_zip_member(zf, info, display=display, budget=budget)
-            suffix = Path(name).suffix.lower()
-
-            if is_metadata:
-                if _looks_like_zip(data) and suffix not in _ZIP_DOCUMENT_EXTS:
-                    self._convert_nested_zip(
-                        data,
-                        name,
-                        depth=depth + 1,
-                        budget=budget,
-                        display=display,
-                    )
+            if Path(name).suffix.lower() not in (CONVERTIBLE_EXTS | PASSTHROUGH_EXTS):
                 continue
-
-            if _looks_like_pdf(data):
-                # Detect PDFs by content, not by suffix: ``report.pdf.bak`` or
-                # an extensionless member can hold raw ``%PDF`` bytes that the
-                # plain-text fallback would otherwise index verbatim.
-                if not _markitdown_pdf_available():
-                    raise ValueError(
-                        "Zip file contains PDF members but markitdown PDF "
-                        f"support is not installed: {display}. Install it "
-                        "with pip install 'markitdown[pdf]', or remove the PDF "
-                        "members; refusing to silently drop their content."
-                    )
-                text = self._convert_zip_member(
-                    data, name, display=display, force_pdf=True
-                )
-            elif _looks_like_zip(data) and suffix not in _ZIP_DOCUMENT_EXTS:
-                text = self._convert_nested_zip(
-                    data,
-                    name,
-                    depth=depth + 1,
-                    budget=budget,
-                    display=display,
-                )
-            else:
-                text = self._convert_zip_member(data, name, display=display)
-
-            if text is None:
-                continue
-            parts.append(f"## File: {name}\n\n{text}")
-
-        return "\n\n".join(parts)
-
-    def _convert_nested_zip(
-        self, data: bytes, name: str, *, depth: int, budget: dict[str, int], display: str
-    ) -> str:
-        """Convert one nested archive, returning the same shape markitdown used."""
-        import io
-        import zipfile
-
-        try:
-            with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-                members = zf.infolist()
-                body = self._convert_zip_members(
-                    zf,
-                    members,
-                    depth=depth,
-                    budget=budget,
-                    archive_path=f"{display}/",
-                )
-        except zipfile.BadZipFile as exc:
+            if f"## File: {name}\n\n" not in markdown_text:
+                missing.append(name)
+        if missing:
             raise ValueError(
-                "Zip file could not be safely converted (corrupt or over the "
-                f"cap): {display}: {exc}"
-            ) from exc
-
-        nested_label = name.rsplit("/", 1)[-1] or name
-        return f"Content from the zip file `{nested_label}`:\n\n{body}".strip()
-
-    def _read_zip_member(
-        self, zf, info, *, display: str, budget: dict[str, int]
-    ) -> bytes:
-        """Read one member under the per-member and total byte caps."""
-        if info.file_size < 0 or info.compress_size < 0:
-            raise ValueError(
-                f"Zip member has invalid sizes: {display}. Refusing extraction."
+                "Zip member(s) could not be converted and would be silently "
+                f"dropped: {', '.join(sorted(missing))}. Refusing to index "
+                "partial content."
             )
-        if info.compress_size == 0 and info.file_size != 0:
+        file_sections = markdown_text.split("## File: ")[1:]
+        section_bodies = [part.partition("\n")[2] for part in file_sections]
+        if any(not info.is_dir() for info in members) and (
+            not section_bodies or all(not body.strip() for body in section_bodies)
+        ):
             raise ValueError(
-                f"Zip member has zero compressed size: {display}. "
-                "Refusing extraction."
+                "Zip file produced no convertible text (members were skipped "
+                "or unsupported). Refusing to index an empty document."
             )
-
-        ratio_limit = max(
-            _ZIP_RATIO_GRACE_BYTES,
-            int(info.compress_size * _ZIP_MAX_COMPRESSION_RATIO),
-        )
-        member_limit = min(_MAX_ZIP_UNCOMPRESSED, ratio_limit)
-        if info.file_size > member_limit:
-            raise ValueError(
-                f"Zip member {display!r} declares {info.file_size} bytes, over "
-                f"the decompression cap ({member_limit} bytes). Refusing "
-                "extraction."
-            )
-        remaining = _MAX_ZIP_UNCOMPRESSED - budget["bytes"]
-        if info.file_size > remaining:
-            raise ValueError(
-                "Zip file expanded beyond the decompression cap "
-                f"({_MAX_ZIP_UNCOMPRESSED} bytes) at {display}. Refusing "
-                "extraction."
-            )
-
-        try:
-            data = zf.read(info)
-        except Exception as exc:
-            # A lying central directory surfaces here as a CRC/metadata
-            # mismatch rather than an oversized declared size.
-            raise ValueError(
-                "Zip file could not be safely converted (corrupt or over the "
-                f"cap): {display}: {exc}"
-            ) from exc
-
-        if len(data) != info.file_size:
-            raise ValueError(
-                "Zip member expanded size does not match metadata: "
-                f"{display}. Refusing extraction."
-            )
-        budget["bytes"] += len(data)
-        if budget["bytes"] > _MAX_ZIP_UNCOMPRESSED:
-            raise ValueError(
-                "Zip file expanded beyond the decompression cap "
-                f"({_MAX_ZIP_UNCOMPRESSED} bytes). Refusing extraction."
-            )
-        return data
-
-    def _convert_zip_member(
-        self, data: bytes, name: str, *, display: str, force_pdf: bool = False
-    ) -> str | None:
-        """Convert one archive member; ``None`` means unsupported and ignorable."""
-        import io
-
-        from markitdown import (
-            FileConversionException,
-            StreamInfo,
-            UnsupportedFormatException,
-        )
-
-        suffix = ".pdf" if force_pdf else Path(name).suffix.lower()
-        required = force_pdf or suffix in (CONVERTIBLE_EXTS | PASSTHROUGH_EXTS)
-        try:
-            result = self.markitdown.convert_stream(
-                stream=io.BytesIO(data),
-                stream_info=StreamInfo(
-                    extension=suffix,
-                    filename=name.rsplit("/", 1)[-1] or name,
-                ),
-            )
-        except (FileConversionException, UnsupportedFormatException) as exc:
-            if not required:
-                logger.debug(f"Skipping unconvertible zip member {display}: {exc}")
-                return None
-            raise ValueError(
-                f"Zip member {display!r} could not be converted and would be "
-                f"silently dropped: {exc}. Install the matching markitdown "
-                "extra (for PDF: pip install 'markitdown[pdf]') or remove the "
-                "member."
-            ) from exc
-
-        text = result.text_content or ""
-        if text.lstrip().startswith("%PDF-"):
-            raise ValueError(
-                f"Zip PDF member {display!r} was not converted to text (raw "
-                "PDF bytes found). Install markitdown[pdf] or remove the PDF "
-                "members; refusing to index raw PDF content."
-            )
-        return text.strip()
+        return markdown_text
 
     def convert(self, file_path: str) -> str:
         """

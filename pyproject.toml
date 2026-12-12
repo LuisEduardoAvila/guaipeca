@@ -17,7 +17,7 @@ dependencies = [
     "faiss-cpu>=1.7.4",
     "numpy>=1.24.0",
     "pyyaml>=6.0",
-    "markitdown>=0.1.10,<0.2",
+    "markitdown>=0.1.10",
     "pymupdf>=1.24.0",
     "bm25s>=0.2.0",
     # Hard pin, deliberately not a range. guaipeca/mcp_sdk/http.py injects our
@@ -33,11 +33,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-all = ["markitdown[all]>=0.1.10,<0.2", "psutil>=5.9.0"]
-pdf = ["markitdown[pdf]>=0.1.10,<0.2"]
-docx = ["markitdown[docx]>=0.1.10,<0.2"]
-pptx = ["markitdown[pptx]>=0.1.10,<0.2"]
-xlsx = ["markitdown[xlsx]>=0.1.10,<0.2"]
+all = ["markitdown[all]>=0.1.10", "psutil>=5.9.0"]
+pdf = ["markitdown[pdf]>=0.1.10"]
+docx = ["markitdown[docx]>=0.1.10"]
+pptx = ["markitdown[pptx]>=0.1.10"]
+xlsx = ["markitdown[xlsx]>=0.1.10"]
 monitor = ["psutil>=5.9.0"]
 monitoring = ["psutil>=5.9.0"]
 dev = ["pytest>=7.0", "pytest-asyncio>=0.21", "ruff>=0.1.0", "psutil>=5.9.0"]

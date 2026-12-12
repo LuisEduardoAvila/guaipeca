@@ -285,12 +285,7 @@ class TestCrossBlockLabelMerge:
     """
 
     def _build_pdf(
-        self,
-        tmp_path,
-        title_size: float,
-        *,
-        label_size: float = 18,
-        include_18pt_context: bool = False,
+        self, tmp_path, title_size: float, *, include_18pt_context: bool = False
     ) -> str:
         import pymupdf
 
@@ -304,7 +299,7 @@ class TestCrossBlockLabelMerge:
             fontsize=11,
         )
         # Different y positions make pymupdf emit these as separate blocks.
-        page.insert_text((72, 200), "5", fontsize=label_size)
+        page.insert_text((72, 200), "5", fontsize=18)
         page.insert_text((72, 260), "Managing Security", fontsize=title_size)
         if include_18pt_context:
             # A one-character span is ignored when the body font is
@@ -318,7 +313,7 @@ class TestCrossBlockLabelMerge:
                 "Context body text for the second synthetic page of this document.",
                 fontsize=11,
             )
-        path = tmp_path / f"cross-block-{label_size}-{title_size}.pdf"
+        path = tmp_path / f"cross-block-{title_size}.pdf"
         doc.save(str(path))
         doc.close()
         return str(path)
@@ -381,31 +376,6 @@ class TestCrossBlockLabelMerge:
         # The context heading from the next page stays separate.
         assert any(h[1] == "Appendix" for h in headings), headings
 
-    def test_cross_block_single_char_label_size_not_elsewhere(self, converter, tmp_path):
-        """A lone '5' registers its own size even when nothing else uses it.
-
-        Regression: the font histogram ignored spans shorter than two
-        characters, so a single-digit chapter number at a size used nowhere
-        else was classified as body text and never held for the cross-block
-        merge.  The earlier tests forced the label size into the histogram
-        with an extra same-size heading, which hid this shape.
-        """
-        # 30pt label / 24pt title, with no other 30pt or 24pt context: the
-        # only text at 30pt in the document is the single character "5".
-        path = self._build_pdf(tmp_path, label_size=30, title_size=24)
-
-        blocks = self._span_blocks(path)
-        assert blocks["5"] != blocks["Managing Security"], blocks
-
-        headings = _extract_headings(converter._convert_pdf_with_headings(path))
-
-        merged = [h for h in headings if "5 Managing Security" in h[1]]
-        assert len(merged) == 1, f"expected one merged heading, got {headings}"
-        assert merged[0][0] == 1, (
-            f"merged chapter must keep the label's level (H1), got {merged[0]!r}"
-        )
-        assert not any(h[1].strip() == "5" for h in headings), headings
-
     def test_larger_title_is_not_merged(self, converter, tmp_path):
         """A heading larger than the held label is a new heading, not its title.
 
@@ -461,6 +431,44 @@ class TestCrossBlockLabelMerge:
         assert any(h[1].strip() == "5" for h in headings), headings
         assert any(h[1] == "Appendix" for h in headings), headings
         assert not any("5 Appendix" in h[1] for h in headings), headings
+
+    def test_single_character_label_size_is_in_the_histogram(self, converter, tmp_path):
+        """A one-character label registers its font size even if nothing else uses it.
+
+        Regression: the font histogram skipped spans shorter than
+        ``_HEADING_MIN_TEXT_LEN``, so a 30pt "5" whose size appeared nowhere
+        else was dropped from ``size_to_level`` and read as body text.
+        """
+        import pymupdf
+
+        path = tmp_path / "single-char-label-30pt.pdf"
+        doc = pymupdf.open()
+        page1 = doc.new_page()
+        page1.insert_text(
+            (72, 80),
+            "Body paragraph that establishes the body font size for detection.",
+            fontsize=11,
+        )
+        page1.insert_text((72, 160), "5", fontsize=30)
+        page1.insert_text((72, 220), "Managing Security", fontsize=24)
+        page2 = doc.new_page()
+        page2.insert_text((72, 80), "Appendix", fontsize=24)
+        page2.insert_text(
+            (72, 120),
+            "Body text for the second page of this synthetic document.",
+            fontsize=11,
+        )
+        doc.save(str(path))
+        doc.close()
+
+        blocks = self._span_blocks(str(path))
+        assert blocks["5"] != blocks["Managing Security"], blocks
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(str(path)))
+
+        merged = [h for h in headings if h[1] == "5 Managing Security"]
+        assert len(merged) == 1, f"expected one merged heading, got {headings}"
+        assert not any(h[1].strip() == "5" for h in headings), headings
 
     def test_cross_block_consecutive_bare_labels_do_not_merge(self, converter, tmp_path):
         """Two bare labels in separate blocks are separate headings.

@@ -89,7 +89,9 @@ Notable changes to Guaipeca. Format loosely follows
   archive cannot expand past the cap. The nested read budget is the 200 MB
   absolute cap, not the outer archive's 10x ratio (an inner archive's compressed
   size is tiny relative to its expansion), and markitdown's ratio/depth guards
-  stay at their defaults.
+  stay at their defaults. A member with a convertible extension that markitdown
+  cannot convert now fails the archive instead of disappearing, and an archive
+  with no convertible text is refused rather than indexed as empty.
 - **`markitdown>=0.1.10` is required** (core dependency and every optional
   extra that names it) for the archive-limit API.
 - **Zipped-PDF heading limitation documented.** A PDF inside a `.zip` is
