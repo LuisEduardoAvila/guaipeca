@@ -551,6 +551,47 @@ class TestCrossBlockLabelMerge:
         )
 
 
+class TestPageNumberHeadings:
+    """Heading-sized page numbers must not become headings.
+
+    Regression: the one-character histogram exception admitted any bare digit
+    at any position, so a footer page number at 15pt registered as a heading
+    size and a 5-page PDF emitted ``## 1`` through ``## 5`` as section
+    boundaries.  The extra level also tripped size-clustering validation.
+    """
+
+    def test_footer_page_numbers_are_not_headings(self, converter, tmp_path):
+        import pymupdf
+
+        path = tmp_path / "page-numbers.pdf"
+        doc = pymupdf.open()
+        for number in range(1, 6):
+            page = doc.new_page()
+            height = page.rect.height
+            if number == 1:
+                page.insert_text((72, 80), "Main Title", fontsize=24)
+                page.insert_text((72, 130), "Section One", fontsize=14)
+            page.insert_text(
+                (72, 200),
+                "Body paragraph that establishes the body font size for this "
+                "synthetic document." * 2,
+                fontsize=11,
+            )
+            # Heading-sized page number in the footer margin.
+            page.insert_text((300, height - 30), str(number), fontsize=15)
+        doc.save(str(path))
+        doc.close()
+
+        headings = _extract_headings(converter._convert_pdf_with_headings(str(path)))
+
+        page_numbers = [h for h in headings if h[1].strip().isdigit()]
+        assert page_numbers == [], (
+            f"page numbers were promoted to headings: {page_numbers}"
+        )
+        assert (1, "Main Title") in headings, headings
+        assert (2, "Section One") in headings, headings
+
+
 class TestHyphenLineBreak:
     """A title wrapped at a hyphen must be rejoined into a single heading."""
 
