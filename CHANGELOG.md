@@ -87,14 +87,10 @@ Notable changes to Guaipeca. Format loosely follows
   still rejects an oversized declared total up front, but conversion now passes
   `ArchiveLimits` to markitdown, so a lying central directory or a nested
   archive cannot expand past the cap. The nested read budget is the 200 MB
-  absolute cap, and markitdown's ratio/depth guards stay at their defaults.
-  The declared total has no compressed-size ratio: ordinary text deflates far
-  beyond 10x, so a ratio rejected legitimate archives. A member with a
-  convertible extension that markitdown cannot convert now fails the archive
-  instead of disappearing; conversion success is recorded per member (including
-  inside nested archives), so a member body that contains a `## File:` header
-  cannot stand in for a skipped member. An archive with no convertible text is
-  refused rather than indexed as empty.
+  absolute cap, not the outer archive's 10x ratio (an inner archive's compressed
+  size is tiny relative to its expansion), and markitdown's ratio/depth guards
+  stay at their defaults. Members markitdown cannot convert (for example a
+  legacy `.doc`) are skipped as before; reporting them is a separate issue.
 - **`markitdown>=0.1.10` is required** (core dependency and every optional
   extra that names it) for the archive-limit API.
 - **Zipped-PDF heading limitation documented.** A PDF inside a `.zip` is
