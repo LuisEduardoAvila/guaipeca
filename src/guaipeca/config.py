@@ -306,12 +306,22 @@ class GuaipecaConfig:
 
         # Parse upload
         upl = data.get("upload") or {}
-        # Validate upload.allow: must be a list of strings; reject strings/null.
-        if "allow" in upl and not isinstance(upl["allow"], list):
-            raise ValueError(
-                f"upload.allow must be a list of strings or null, got: "
-                f"{upl['allow']!r}"
-            )
+        # Validate upload.allow: must be a list of corpus-name strings. A
+        # string is rejected too - iterating "docs" would allow uploads into
+        # corpora d, o, c and s. null is not a shorthand for "none allowed";
+        # write an empty list.
+        if "allow" in upl:
+            if not isinstance(upl["allow"], list):
+                raise ValueError(
+                    f"upload.allow must be a list of corpus names (strings), "
+                    f"got: {upl['allow']!r}"
+                )
+            for index, entry in enumerate(upl["allow"]):
+                if not isinstance(entry, str):
+                    raise ValueError(
+                        f"upload.allow[{index}] must be a string, "
+                        f"got {entry!r}"
+                    )
         if upl.get("max_file_size") is not None and (
             not isinstance(upl["max_file_size"], int)
             or isinstance(upl["max_file_size"], bool)
@@ -401,6 +411,16 @@ class GuaipecaConfig:
                 f"chunking.overlap ({self.chunking.overlap}) must be less than "
                 f"chunking.max_size ({self.chunking.max_size})"
             )
+        # A chunk that starts almost where the previous one ended advances
+        # about one byte per chunk: the index grows quadratically and retrieval
+        # returns near-duplicates. Half the window is the documented ceiling
+        # for a carried overlap; equality is accepted.
+        if self.chunking.overlap > self.chunking.max_size // 2:
+            raise ValueError(
+                f"chunking.overlap ({self.chunking.overlap}) must be at most "
+                f"half of chunking.max_size ({self.chunking.max_size}); a "
+                f"near-max overlap advances about one byte per chunk"
+            )
 
         # Indexing config
         if not isinstance(self.indexing.max_file_size, int) or isinstance(self.indexing.max_file_size, bool) or self.indexing.max_file_size < 1:
@@ -421,7 +441,7 @@ class GuaipecaConfig:
             )
 
         # Embedding config
-        if not isinstance(self.embedding.dimensions, int) or self.embedding.dimensions < 1:
+        if not isinstance(self.embedding.dimensions, int) or isinstance(self.embedding.dimensions, bool) or self.embedding.dimensions < 1:
             raise ValueError(f"embedding.dimensions must be a positive integer, got: {self.embedding.dimensions!r}")
 
         # Server config

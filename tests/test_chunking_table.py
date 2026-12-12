@@ -12,7 +12,12 @@ from __future__ import annotations
 
 from itertools import pairwise
 
-from guaipeca.chunking import _chunk_by_paragraph, _split_paragraphs_aware, chunk_text
+from guaipeca.chunking import (
+    _chunk_by_paragraph,
+    _split_paragraphs_aware,
+    chunk_file,
+    chunk_text,
+)
 
 
 class TestTableAwareChunking:
@@ -181,3 +186,71 @@ class TestChunkOverlapOffset:
         # backwards and must not advance to/past the whole text.
         for prev, nxt in pairwise(chunks):
             assert nxt.char_offset > prev.char_offset
+
+
+class TestOverlapComesFromPreviousChunkOnly:
+    """Issue #109: overlap must be the tail of the immediately previous chunk.
+
+    The old loop counted the carried prefix as original content and sliced the
+    head rather than the tail, so text from two chunks back re-entered the
+    overlap; it also appended the prefix mid-chunk instead of at the head.
+    """
+
+    def test_no_text_from_two_chunks_back(self):
+        """The issue's scenario: 400/400/100/100/100 at max_size=500, overlap=200."""
+        text = (
+            "a" * 400 + "\n\n"
+            + "b" * 400 + "\n\n"
+            + "c" * 100 + "\n\n"
+            + "d" * 100 + "\n\n"
+            + "e" * 100
+        )
+        chunks = chunk_file(
+            "f.md",
+            text,
+            max_size=500,
+            overlap=200,
+            split_on_headings=False,
+            table_aware=False,
+        )
+
+        assert len(chunks) == 4
+        assert [len(c.text) for c in chunks] == [400, 400, 404, 302]
+        assert all("a" not in c.text for c in chunks[1:])
+        assert "b" not in chunks[-1].text
+        assert "e" in chunks[-1].text
+
+    def test_overlap_is_at_the_head(self):
+        """The carried prefix starts the chunk; it is never appended mid-chunk."""
+        text = "\n\n".join(chr(ord("a") + i) * 300 for i in range(5))
+        chunks = _chunk_by_paragraph(
+            text, "f.md", max_size=1000, overlap=100
+        )
+
+        assert len(chunks) == 2
+        assert chunks[1].text.startswith(chunks[0].text[-100:])
+        # Directly after the 100-char prefix plus one separator, the chunk's
+        # own first paragraph ("d") begins; nothing is spliced into its middle.
+        assert chunks[1].text[102:402] == "d" * 300
+        assert chunks[1].text[402:] == "\n\n" + "e" * 300
+
+    def test_zero_overlap_does_not_duplicate(self):
+        """overlap=0 must not carry anything: no duplicates, no oversized chunks."""
+        max_size = 400
+        paragraphs = [f"para-{i:02d}-" + "x" * 80 for i in range(30)]
+        text = "\n\n".join(paragraphs)
+        chunks = _chunk_by_paragraph(
+            text, "f.md", max_size=max_size, overlap=0
+        )
+
+        assert len(chunks) > 3
+        for c in chunks:
+            assert len(c.text) <= max_size, f"chunk over max_size: {len(c.text)}"
+        offsets = [c.char_offset for c in chunks]
+        for prev, nxt in pairwise(offsets):
+            assert nxt > prev
+        # Every paragraph appears exactly once across all chunks.
+        for para in paragraphs:
+            marker = para[:10]
+            occurrences = sum(c.text.count(marker) for c in chunks)
+            assert occurrences == 1, f"{marker!r} appeared {occurrences} times"

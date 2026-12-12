@@ -420,6 +420,47 @@ def test_delete_documents_delegates_to_handler(client):
     assert response.json()["deleted"] is True
 
 
+def test_delete_documents_sanitises_nested_index_errors_and_absolute_path():
+    """J5: DELETE /documents must not hand the client the upload-core result.
+
+    The route delegates to ``_handle_delete``, which embeds the index result
+    and the absolute file path.  It has to apply the same sanitiser as the
+    MCP delete tool.
+    """
+
+    stub = StubMCPServer()
+
+    def _delete(corpus_name: str, filename: str, do_index: bool) -> dict:
+        return {
+            "corpus": corpus_name,
+            "filename": filename,
+            "path": "/srv/private/corpus/a.md",
+            "deleted": True,
+            "indexed": True,
+            "index": {
+                "corpus": corpus_name,
+                "errors": [
+                    {
+                        "file": "/srv/private/corpus/a.md",
+                        "error": "OSError: cannot read /srv/private/corpus/a.md",
+                    }
+                ],
+            },
+        }
+
+    stub._handle_delete = _delete
+    with _make_client(stub)[0] as test_client:
+        response = test_client.delete("/documents?corpus=docs&filename=a.md")
+
+    assert response.status_code == 200
+    body = response.json()
+    text = json.dumps(body)
+    assert "path" not in body, f"absolute path leaked: {body}"
+    assert "/srv/private" not in text
+    assert "cannot read" not in text
+    assert "a.md" in text
+
+
 def test_delete_documents_requires_parameters(client):
     response = client.delete("/documents?corpus=docs")
     assert response.status_code == 400

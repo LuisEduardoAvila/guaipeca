@@ -421,3 +421,54 @@ class TestConfigValidation:
             cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
         messages = _warnings(caplog)
         assert any("max_body_size" in m and "100 MB" in m for m in messages)
+
+    # #109 N5(a) - upload.allow element types at parse time
+
+    def test_upload_allow_non_string_element_rejected(self, tmp_path):
+        """The index in the message makes a long allow list debuggable."""
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "upload": {"allow": ["docs", 2]}}
+        with pytest.raises(ValueError, match=r"upload\.allow\[1\]"):
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+    def test_upload_allow_first_non_string_element_rejected(self, tmp_path):
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "upload": {"allow": [1, 2]}}
+        with pytest.raises(ValueError, match=r"upload\.allow\[0\]"):
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+    def test_upload_allow_null_rejected_without_or_null_hint(self, tmp_path):
+        """The old message said "or null" although null raised anyway."""
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "upload": {"allow": None}}
+        with pytest.raises(ValueError, match="upload.allow") as excinfo:
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))
+        assert "or null" not in str(excinfo.value)
+
+    # #109 N5(b) - embedding.dimensions is an int field, so bool is not one
+
+    def test_embedding_dimensions_bool_rejected(self, tmp_path):
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "embedding": {"dimensions": True}}
+        with pytest.raises(ValueError, match="embedding.dimensions"):
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+    # #109 N5(c) - a near-max overlap advances about one byte per chunk
+
+    def test_chunking_overlap_near_max_rejected(self, tmp_path):
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "chunking": {"max_size": 1000, "overlap": 999}}
+        with pytest.raises(ValueError, match="chunking.overlap"):
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+    def test_chunking_overlap_at_half_max_accepted(self, tmp_path):
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "chunking": {"max_size": 1000, "overlap": 500}}
+        cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
+        assert cfg.chunking.overlap == 500
+
+    def test_chunking_overlap_at_max_still_uses_less_than_message(self, tmp_path):
+        data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
+                "chunking": {"max_size": 1000, "overlap": 1000}}
+        with pytest.raises(ValueError, match=r"must be less than"):
+            GuaipecaConfig.from_yaml(_write(tmp_path, data))

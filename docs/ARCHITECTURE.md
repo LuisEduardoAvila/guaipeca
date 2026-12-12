@@ -63,6 +63,8 @@ Location: `converter.py`, `_convert_pdf_with_headings()` method (lines 73–170)
 
 DOCX, PPTX, XLSX, HTML, CSV, XML, and other supported formats are converted by markitdown. `.md` and `.txt` files pass through directly (no conversion).
 
+`.zip` files go through `_convert_zip_safe()`: the archive is checked against member and size caps, then handed to markitdown with `ArchiveLimits` so the cap applies to bytes actually read. A PDF inside a zip is converted by markitdown, **not** by the pymupdf heading pipeline, so its font-based headings are not extracted. If heading structure matters, unzip and index the PDF directly.
+
 ## Chunking
 
 Location: `chunking.py`

@@ -67,7 +67,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Route
 
 from guaipeca import __version__
-from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed
+from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
 
 from .tools import build_server
 
@@ -961,7 +961,7 @@ def _delete_documents(server_instance: GuaipecaMCPServer):
             server_instance._handle_delete, corpus_name, filename, True
         )
         status = 400 if result.get("error") else 200
-        return JSONResponse(result, status_code=status)
+        return JSONResponse(_sanitise_write_result(result), status_code=status)
 
     return _handler
 

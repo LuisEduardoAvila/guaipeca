@@ -10,6 +10,7 @@ These tests fail on unfixed code.
 
 from __future__ import annotations
 
+import base64
 import importlib
 import json
 
@@ -217,6 +218,57 @@ def test_quoted_path_shapes_are_all_sanitised():
         assert "/home" not in out, f"leaked from {exc!r}: {out!r}"
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "cannot read /home/alice/My Documents/corpus/secret.pdf",
+        "cannot read /home/alice/My Documents/corpus/secret.pdf: permission denied",
+        r"C:\Users\alice\corpus\secret.pdf",
+        r"\\server\share\corpus\a.md",
+        "file:///home/alice/corpus/a.md",
+        "lock file could not be opened: '/home/alice/My Documents/corpus.lock'",
+    ],
+)
+def test_path_shapes_with_spaces_windows_and_file_urls_are_sanitised(message):
+    """J4: a space, a drive/UNC prefix or a file:// URL must not leak the tail."""
+    from guaipeca.mcp_server import _client_error_message
+
+    out = _client_error_message(message)
+
+    assert "alice" not in out, f"leaked a user path: {out!r}"
+    assert "My Documents" not in out, f"leaked a spaced path: {out!r}"
+    assert "secret.pdf" not in out and "corpus.lock" not in out, out
+    assert "C:\\Users" not in out and "\\\\server" not in out, out
+    assert "file://" not in out, out
+    assert "[path]" in out, out
+
+
+def test_index_error_masks_spaced_path_without_leaking_the_tail():
+    """J4: the per-file error text is fixed, so a spaced path cannot leak."""
+    from guaipeca.mcp_server import _sanitise_index_errors
+
+    clean = _sanitise_index_errors(
+        {
+            "corpus": "docs",
+            "errors": [
+                {
+                    "file": "/home/alice/My Documents/corpus/secret.pdf",
+                    "error": (
+                        "OSError: cannot read "
+                        "/home/alice/My Documents/corpus/secret.pdf"
+                    ),
+                }
+            ],
+        }
+    )
+    text = json.dumps(clean)
+
+    assert "alice" not in text and "My Documents" not in text, text
+    assert "secret.pdf" in text, "the basename must still identify the file"
+    assert "cannot read" not in text, text
+    assert "[path]" in text, text
+
+
 def test_non_dict_arguments_do_not_escape_the_guard(server):
     """J2: _reject_unknown_arguments ran before the try, so 123 escaped uncaught."""
     for bad in (123, 1.5, ["a"], ("a",)):
@@ -250,3 +302,192 @@ def test_corpora_at_the_limit_is_still_accepted(server):
 
     assert not result.get("isError"), result
     assert len(server._calls["search"]["corpora"]) == 20
+
+
+# --------------------------------------------------------------------------
+# #109 N2 - per-file index errors must not reach the client verbatim.
+# --------------------------------------------------------------------------
+
+def _index_stats_with_error() -> dict:
+    return {
+        "corpus": "docs",
+        "errors": [
+            {
+                "file": "/tmp/private/corpus/a.md",
+                "error": "OSError: cannot read /tmp/private/corpus/a.md",
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("aggregated", [False, True])
+def test_index_errors_are_sanitised(server, aggregated):
+    """N2: index.py embeds the absolute path and raw exception text in each
+    per-file error; the MCP index branch returned that dict verbatim.
+
+    The test also pins that sanitising does not mutate the searcher's dict: an
+    in-process caller may reuse it, and the CLI is allowed to show full paths.
+    """
+    stats = _index_stats_with_error()
+    original = {"corpora": [stats]} if aggregated else stats
+    server.searcher.index_corpus = lambda **kwargs: original
+
+    result = server._handle_tool_call({"name": "index", "arguments": {}})
+    text = result["content"][0]["text"]
+
+    assert "a.md" in text
+    assert "/tmp/private" not in text
+    assert "[path]" in text
+    # The caller's dict keeps its full path and raw message.
+    assert stats["errors"][0]["file"] == "/tmp/private/corpus/a.md"
+    assert "cannot read" in stats["errors"][0]["error"]
+
+
+def test_upload_sanitises_nested_index_errors_and_drops_absolute_path(server):
+    """J5: upload embeds the index result; it must get the index tool's treatment."""
+    stats = _index_stats_with_error()
+    server.searcher.index_corpus = lambda **kwargs: stats
+
+    result = _call(
+        server,
+        "upload",
+        corpus="docs",
+        filename="new.md",
+        content=base64.b64encode(b"hello").decode(),
+        index=True,
+    )
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["saved"] is True
+    assert "new.md" in text
+    assert "path" not in payload, f"absolute destination path leaked: {payload}"
+    assert str(server.config.corpora[0].path) not in text
+    assert "/tmp/private" not in text
+    assert "cannot read" not in text
+    assert "a.md" in text
+
+
+def test_delete_sanitises_nested_index_errors_and_drops_absolute_path(server):
+    """J5: delete returns the same nested index result and path as upload."""
+    _call(
+        server,
+        "upload",
+        corpus="docs",
+        filename="new.md",
+        content=base64.b64encode(b"hello").decode(),
+        index=False,
+    )
+    stats = _index_stats_with_error()
+    server.searcher.index_corpus = lambda **kwargs: stats
+
+    result = _call(server, "delete", corpus="docs", filename="new.md", index=True)
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["deleted"] is True
+    assert "path" not in payload, f"absolute path leaked: {payload}"
+    assert str(server.config.corpora[0].path) not in text
+    assert "/tmp/private" not in text
+    assert "cannot read" not in text
+    assert "a.md" in text
+
+
+# --------------------------------------------------------------------------
+# MCP-ERROR-BYPASS (P1) - top-level, non-per-file server errors embed paths
+# (lock file, upload manifest) and used to reach the client verbatim.
+# --------------------------------------------------------------------------
+
+_LOCK_ERROR = (
+    "could not acquire lock for corpus docs: lock file could not be opened: "
+    "[Errno 13] Permission denied: '/srv/private/data/docs.lock'; refusing to index"
+)
+_MANIFEST_ERROR = (
+    "Failed to write upload manifest: [Errno 13] Permission denied: "
+    "'/srv/private/data/uploaded.json'"
+)
+
+
+def test_single_corpus_lock_error_is_sanitised(server):
+    server.searcher.index_corpus = lambda **kwargs: {"corpus": "docs", "error": _LOCK_ERROR}
+
+    result = _call(server, "index", corpus="docs")
+    text = result["content"][0]["text"]
+
+    assert "/srv/private" not in text, text
+    assert "docs.lock" not in text, text
+    assert "[path]" in text, text
+
+
+def test_aggregated_lock_error_is_sanitised(server):
+    server.searcher.index_corpus = lambda **kwargs: {
+        "corpora": [{"corpus": "docs", "error": _LOCK_ERROR}]
+    }
+
+    result = _call(server, "index", corpus="all")
+    text = result["content"][0]["text"]
+
+    assert "/srv/private" not in text, text
+    assert "docs.lock" not in text, text
+    assert "[path]" in text, text
+
+
+@pytest.mark.parametrize("tool", ["uploads_prune", "uploads_adopt"])
+def test_manifest_write_error_is_sanitised(server, monkeypatch, tool):
+    error = {"error": _MANIFEST_ERROR}
+    if tool == "uploads_prune":
+        monkeypatch.setattr(
+            "guaipeca.mcp_server.prune_orphans", lambda *a, **k: dict(error)
+        )
+        arguments = {"corpus": "docs"}
+    else:
+        monkeypatch.setattr(
+            "guaipeca.mcp_server.adopt_uploads", lambda *a, **k: dict(error)
+        )
+        arguments = {"corpus": "docs", "source": "index"}
+
+    result = server._handle_tool_call({"name": tool, "arguments": arguments})
+    text = result["content"][0]["text"]
+
+    assert "/srv/private" not in text, text
+    assert "uploaded.json" not in text, text
+    assert "[path]" in text, text
+
+
+# --------------------------------------------------------------------------
+# PATH-REGEX-TAIL-LEAK (P1) - the final POSIX segment must not stop at
+# whitespace, must allow apostrophes, and a root-level path must match.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "message, leaked",
+    [
+        ("cannot read /home/alice/corpus/my report.pdf", "report.pdf"),
+        (
+            "cannot read /home/alice/corpus/my report.pdf: permission denied",
+            "report.pdf",
+        ),
+        ("cannot read /secret.md", "secret.md"),
+    ],
+)
+def test_path_tail_after_space_and_root_path_are_sanitised(message, leaked):
+    from guaipeca.mcp_server import _client_error_message
+
+    out = _client_error_message(message)
+
+    assert leaked not in out, f"leaked the tail of the path: {out!r}"
+    assert "[path]" in out, out
+
+
+def test_path_containing_apostrophe_is_sanitised():
+    from guaipeca.mcp_server import _client_error_message
+
+    exc = FileNotFoundError(
+        2, "No such file or directory", "/home/o'brien/corpus/secret.pdf"
+    )
+    out = _client_error_message(exc)
+
+    assert "brien" not in out, f"leaked the apostrophe path tail: {out!r}"
+    assert "secret.pdf" not in out, out
+    assert "[path]" in out, out
