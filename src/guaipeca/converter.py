@@ -73,7 +73,7 @@ _MAX_LABEL_TITLE_GAP = 6.0
 # ignored instead of silently reused.  The cache key is the source file's
 # content hash; without this marker, re-uploading unchanged bytes after a
 # converter fix would keep serving the stale conversion.
-_CONVERTER_CACHE_MARKER = "converter-cache-v4"
+_CONVERTER_CACHE_MARKER = "converter-cache-v5"
 
 # ---------------------------------------------------------------------------
 # Heading-tree validation thresholds
@@ -238,35 +238,55 @@ class Converter:
 
         # --- Phase 1: Font size histogram ---
         size_histogram: dict[float, int] = {}
+        # One-character bare labels are collected separately and only admitted
+        # to the histogram below, with corroboration.  Each entry carries the
+        # set of font sizes in the label's enclosing block so a chapter number
+        # (alone in its block) can be told apart from a numbered-list marker
+        # (sharing its block with body-sized list text).
+        label_candidates: list[tuple[float, set[float]]] = []
         for page in doc:
             page_dict = page.get_text("dict")
             page_height = page.rect.height
             for block in page_dict.get("blocks", []):
                 if block.get("type", 0) != 0:  # skip image blocks
                     continue
+                block_sizes = {
+                    round(span["size"], 1)
+                    for line in block.get("lines", [])
+                    for span in line.get("spans", [])
+                    if span["text"].strip()
+                }
                 for line in block.get("lines", []):
                     for span in line.get("spans", []):
                         text = span["text"].strip()
                         span_bbox = span.get("bbox")
                         # A span in the top or bottom margin is a running
-                        # header or page number, never a section label.
+                        # header or page number, never a section label, and
+                        # must not enter the histogram at ANY length.  The
+                        # length filter below only catches single-digit page
+                        # numbers; "10", "11" and "12" are two characters and
+                        # would otherwise register the footer size as a
+                        # heading size on any document of 10+ pages.
                         in_margin = span_bbox is not None and (
                             span_bbox[3] <= page_height * _PAGE_MARGIN_FRACTION
                             or span_bbox[1] >= page_height * (1 - _PAGE_MARGIN_FRACTION)
                         )
-                        # Short spans are normally noise, but a bare section
-                        # label ("5", the chapter number of a single-digit
-                        # chapter) is one character and must still register its
-                        # font size.  Otherwise a label size that appears
-                        # nowhere else is dropped from size_to_level, the label
-                        # reads as body text, and the cross-block merge never
-                        # sees it.  Restrict this exception to the text body so
-                        # footer/header page numbers cannot become headings.
-                        if len(text) < _HEADING_MIN_TEXT_LEN and not (
-                            _BARE_SECTION_LABEL.match(text) and not in_margin
-                        ):
+                        if in_margin:
                             continue
                         size = round(span["size"], 1)
+                        # Short spans are normally noise, but a bare section
+                        # label ("5", the chapter number of a single-digit
+                        # chapter) is one character and must still register
+                        # its font size.  Otherwise a label size that appears
+                        # nowhere else is dropped from size_to_level, the
+                        # label reads as body text, and the cross-block merge
+                        # never sees it.  Admission is deferred: a numbered
+                        # list marker is also one character, so the exception
+                        # fires only with the corroboration applied below.
+                        if len(text) < _HEADING_MIN_TEXT_LEN:
+                            if _BARE_SECTION_LABEL.match(text):
+                                label_candidates.append((size, block_sizes))
+                            continue
                         size_histogram[size] = (
                             size_histogram.get(size, 0) + len(text)
                         )
@@ -285,6 +305,36 @@ class Converter:
             [s for s in size_histogram if s > body_size + _HEADING_SIZE_THRESHOLD],
             reverse=True,
         )
+
+        # Admit one-character bare labels only when the layout corroborates
+        # that they are chapter labels and not numbered-list markers:
+        #   * the label's block must be heading-only.  A list marker is set
+        #     next to its body-sized list text, so body-sized text in the
+        #     block means "not a chapter number".
+        #   * the label's size must sit within _MAX_LABEL_TITLE_GAP *above* a
+        #     corroborated heading size.  A chapter number is typeset larger
+        #     than its title, and the title supplies that corroborating size;
+        #     a list marker is normally smaller than the real heading.  Asking
+        #     for corroboration at the *same* size would be vacuous, because
+        #     that size is then already a heading size.
+        admitted: dict[float, int] = {}
+        for size, block_sizes in label_candidates:
+            if size in size_histogram:
+                continue
+            block_heading_only = all(
+                s > body_size + _HEADING_SIZE_THRESHOLD for s in block_sizes
+            )
+            above_heading = any(
+                0 < size - h <= _MAX_LABEL_TITLE_GAP for h in heading_sizes
+            )
+            if block_heading_only and above_heading:
+                admitted[size] = admitted.get(size, 0) + 1
+        if admitted:
+            size_histogram.update(admitted)
+            heading_sizes = sorted(
+                [s for s in size_histogram if s > body_size + _HEADING_SIZE_THRESHOLD],
+                reverse=True,
+            )
 
         # If no heading sizes detected, fall back to markitdown (uniform font)
         if not heading_sizes:
@@ -334,6 +384,7 @@ class Converter:
         pending_label: tuple[int, str, float] | None = None
         for page in doc:
             page_dict = page.get_text("dict")
+            page_height = page.rect.height
             for block in page_dict.get("blocks", []):
                 if block.get("type", 0) != 0:
                     continue
@@ -409,7 +460,19 @@ class Converter:
                     if not line_text:
                         continue
 
-                    if max_size in size_to_level:
+                    # A line in the top/bottom margin is a running header,
+                    # footer or page number, so it is body text even when its
+                    # font size matches a real heading.  Phase 1 keeps margin
+                    # spans out of the histogram, but a document whose real
+                    # headings share the footer's size would otherwise emit
+                    # every page number as a heading ("## 1" ... "## 12").
+                    line_bbox = line.get("bbox")
+                    in_margin = line_bbox is not None and (
+                        line_bbox[3] <= page_height * _PAGE_MARGIN_FRACTION
+                        or line_bbox[1] >= page_height * (1 - _PAGE_MARGIN_FRACTION)
+                    )
+
+                    if max_size in size_to_level and not in_margin:
                         # Heading-sized line.
                         is_bare_label = bool(_BARE_SECTION_LABEL.match(line_text))
                         if not heading_parts:
