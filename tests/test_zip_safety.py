@@ -153,3 +153,62 @@ class TestZipSafety:
         converter = Converter()
         with pytest.raises(ValueError, match="corrupt or over the cap"):
             converter._convert_zip_safe(str(zip_path))
+
+    @pytest.mark.parametrize(
+        "compression",
+        [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA],
+        ids=["bzip2", "lzma"],
+    )
+    def test_unsupported_compression_rejected(self, tmp_path, compression):
+        """BZIP2/LZMA members are rejected, not silently skipped.
+
+        markitdown's generic zip converter catches the per-member
+        UnsupportedFormatException and continues, returning only the header.
+        A successful upload would then index a document with missing content.
+        """
+        zip_path = self._make_zip(
+            tmp_path, member_count=1, member_size=100, compression=compression
+        )
+        converter = Converter()
+        with pytest.raises(ValueError, match="unsupported compression"):
+            converter._convert_zip_safe(zip_path)
+
+    def test_pdf_member_requires_pdf_support(self, tmp_path, monkeypatch):
+        """A PDF member on a core install fails instead of silently dropping.
+
+        A core install without ``markitdown[pdf]`` makes markitdown fall back
+        to the plain-text converter, so the PDF content is raw bytes, not
+        extracted text.  The conversion must refuse rather than report
+        success.  The availability check is patched so the test is
+        deterministic whether or not the pdf extra is installed.
+        """
+        monkeypatch.setattr(
+            converter_module, "_markitdown_pdf_available", lambda: False, raising=False
+        )
+        zip_path = str(tmp_path / "with-pdf.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("notes.txt", "text that still converts")
+            zf.writestr("report.pdf", b"%PDF-1.4 not actually parsed")
+
+        converter = Converter()
+        with pytest.raises(ValueError, match="PDF support"):
+            converter._convert_zip_safe(zip_path)
+
+    def test_unconvertible_pdf_member_is_not_silently_dropped(self, tmp_path, monkeypatch):
+        """A PDF member that ends up as raw bytes fails the conversion.
+
+        Even when the dependency check passes, markitdown can silently fall
+        back to plain text (raw ``%PDF`` bytes) for a corrupt member.  That
+        must be rejected rather than indexed as if it were document text.
+        """
+        monkeypatch.setattr(
+            converter_module, "_markitdown_pdf_available", lambda: True, raising=False
+        )
+        zip_path = str(tmp_path / "with-broken-pdf.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("notes.txt", "text that still converts")
+            zf.writestr("broken.pdf", b"%PDF-1.4 this is not a real PDF")
+
+        converter = Converter()
+        with pytest.raises(ValueError, match="broken.pdf"):
+            converter._convert_zip_safe(zip_path)

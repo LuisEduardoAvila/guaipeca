@@ -7,6 +7,7 @@ Converts PDF, DOCX, PPTX, XLSX, HTML and other formats to markdown.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import logging
 import os
 import re
@@ -56,6 +57,22 @@ _BARE_SECTION_LABEL = re.compile(
 # would otherwise bind an unrelated heading to the label.  The title may never
 # be *larger* than the label.
 _MAX_LABEL_TITLE_GAP = 6.0
+
+
+def _markitdown_pdf_available() -> bool:
+    """Whether markitdown's optional PDF extra (pdfminer/pdfplumber) is installed.
+
+    On a core install markitdown falls back to a plain-text converter for a
+    ``.pdf`` member, so the result contains the raw PDF bytes instead of
+    extracted text.  The zip guard uses this to fail loudly rather than index
+    that garbage.  The server converts top-level PDFs with pymupdf, but members
+    inside a zip are converted by markitdown's zip converter.
+    """
+    return (
+        importlib.util.find_spec("pdfminer") is not None
+        and importlib.util.find_spec("pdfplumber") is not None
+    )
+
 
 # Conversion-cache format marker.  Bump this whenever the heading-detection
 # output changes, so cached markdown produced by an older converter is
@@ -235,7 +252,15 @@ class Converter:
                 for line in block.get("lines", []):
                     for span in line.get("spans", []):
                         text = span["text"].strip()
-                        if len(text) < _HEADING_MIN_TEXT_LEN:
+                        # Short spans are normally noise, but a bare section
+                        # label ("5", the chapter number of a single-digit
+                        # chapter) is one character and must still register
+                        # its font size.  Otherwise a title-size label whose
+                        # size appears nowhere else is treated as body text
+                        # and the cross-block merge never sees it.
+                        if len(text) < _HEADING_MIN_TEXT_LEN and not (
+                            _BARE_SECTION_LABEL.match(text)
+                        ):
                             continue
                         size = round(span["size"], 1)
                         size_histogram[size] = (
@@ -569,6 +594,44 @@ class Converter:
                     f"Refusing to extract to avoid resource exhaustion."
                 )
 
+            # markitdown's generic zip converter *skips* members it cannot
+            # decompress (it is opened with skip_unsupported_compression), so
+            # BZIP2/LZMA content would silently disappear from the result.
+            # Only stored and deflated members are safe to read here; reject
+            # the whole archive instead of returning partial content.
+            unsupported = sorted(
+                info.filename
+                for info in members
+                if not info.is_dir()
+                and info.compress_type
+                not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+            )
+            if unsupported:
+                raise ValueError(
+                    "Zip file contains members with unsupported compression "
+                    f"(only stored and deflated are supported): "
+                    f"{', '.join(unsupported)}. Refusing to convert to avoid "
+                    f"silently dropping content."
+                )
+
+            # markitdown only extracts PDF text when its optional [pdf] extra
+            # is installed; otherwise it falls back to the plain-text
+            # converter and the member becomes raw PDF bytes.  Require the
+            # extra up front so the failure is explicit, not silent.
+            pdf_members = sorted(
+                info.filename
+                for info in members
+                if not info.is_dir()
+                and Path(info.filename).suffix.lower() == ".pdf"
+            )
+            if pdf_members and not _markitdown_pdf_available():
+                raise ValueError(
+                    "Zip file contains PDF members but markitdown PDF support "
+                    f"is not installed: {', '.join(pdf_members)}. Install it "
+                    "with pip install 'markitdown[pdf]', or remove the PDF "
+                    "members; refusing to silently drop their content."
+                )
+
             # Check total uncompressed size declared in the central directory.
             total_uncompressed = sum(info.file_size for info in members)
             # Cap: 200 MB absolute, or 10x compressed size, whichever is lower.
@@ -609,7 +672,56 @@ class Converter:
             raise ValueError(
                 f"Zip file could not be safely converted (corrupt or over the cap): {exc}"
             ) from exc
-        return result.text_content or ""
+
+        markdown_text = result.text_content or ""
+
+        # markitdown also *skips* a member whose conversion fails (for example
+        # a corrupt file) and still reports success.  Require every member that
+        # should be convertible to appear in the output, so dropped content
+        # fails the upload instead of indexing a document with missing
+        # sections.  A PDF member that fell back to the plain-text converter is
+        # reported separately: its section is raw PDF bytes, not text.
+        missing: list[str] = []
+        raw_pdf: list[str] = []
+        for info in members:
+            name = info.filename
+            if (
+                info.is_dir()
+                or not name
+                or name.rsplit("/", 1)[-1].startswith("._")
+                or "__MACOSX/" in name
+                or Path(name).suffix.lower()
+                not in (CONVERTIBLE_EXTS | PASSTHROUGH_EXTS)
+            ):
+                continue
+            header = f"## File: {name}\n\n"
+            start = markdown_text.find(header)
+            if start == -1:
+                missing.append(name)
+                continue
+            start += len(header)
+            end = markdown_text.find("\n\n## File: ", start)
+            section = markdown_text[start:] if end == -1 else markdown_text[start:end]
+            if Path(name).suffix.lower() == ".pdf" and section.lstrip().startswith(
+                "%PDF-"
+            ):
+                raw_pdf.append(name)
+
+        if missing:
+            raise ValueError(
+                "Zip member(s) could not be converted and would be silently "
+                f"dropped: {', '.join(sorted(missing))}. Install the matching "
+                f"markitdown extra (for PDF: pip install 'markitdown[pdf]') "
+                "or remove the member."
+            )
+        if raw_pdf:
+            raise ValueError(
+                "Zip PDF member(s) were not converted to text (raw PDF bytes "
+                f"found): {', '.join(sorted(raw_pdf))}. Install "
+                "markitdown[pdf] or remove the PDF members; refusing to index "
+                "raw PDF content."
+            )
+        return markdown_text
 
     def convert(self, file_path: str) -> str:
         """
