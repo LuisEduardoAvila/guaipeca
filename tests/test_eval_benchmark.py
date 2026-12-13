@@ -169,7 +169,9 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
     }
 
     for mode in ("dense", "bm25", "hybrid"):
-        rep = er.evaluate_mode(searcher, queries, mode=mode, cutoffs=(5, 10))
+        rep = er.evaluate_mode(
+            searcher, queries, mode=mode, cutoffs=(5, 10), budget=8000
+        )
         m = rep["metrics"]
         assert "recall@5" in m
         assert "recall@10" in m

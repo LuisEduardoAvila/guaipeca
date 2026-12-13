@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Retrieval quality harness for Guaipeca.
 
-Measures recall@k, MRR@K, NDCG@K and hit@1 for a golden query set against a live
-Guaipeca deployment, comparing search modes side by side (dense-only vs BM25 vs
-hybrid vs hybrid+toc_rerank).
+Measures recall@k, MRR@K, NDCG@K, hit@1 and recall@budget for a golden query
+set against a live Guaipeca deployment, comparing search modes side by side
+(dense-only vs BM25 vs hybrid vs hybrid+toc_rerank).
 
 Why this exists
 ---------------
@@ -23,6 +23,15 @@ Design
   the maximum cutoff K.
 - Modes are measured over the SAME loaded index in one process, so the
   comparison is apples-to-apples (same embedding cache, same model).
+
+Budget-aware recall
+-------------------
+``recall@budget`` charges results in rank order by the full chunk text
+(``get_chunk(chunk_id)["text"]``), not by ``summary``. A scored query is a
+budget hit only when the first result matching ``expect`` is fully delivered
+within the budget. This models chunk delivery only: documents mode is not
+modelled and ``budget.return_mode`` records that limit. BM25 results are
+charged through the same ``get_chunk`` lookup.
 
 Golden set format (YAML or JSON)
 --------------------------------
@@ -305,6 +314,8 @@ def evaluate_mode(
     mode: str,
     toc_rerank: bool = False,
     cutoffs: tuple[int, ...] = (5, 10),
+    *,
+    budget: int,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -312,12 +323,18 @@ def evaluate_mode(
     ``toc_rerank`` is toggled by mutating the config object the Searcher already
     holds (the Searcher reads ``config.search.toc_rerank`` at query time), so no
     re-instantiation is needed.
+
+    ``budget`` is the character budget used for ``recall@budget``. It is
+    keyword-only and required so a caller cannot silently record at a default
+    that ignores config or a flag.
     """
     max_k = max(cutoffs) if cutoffs else 0
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
     try:
-        return _evaluate_mode_inner(searcher, queries, mode, toc_rerank, max_k, cutoffs)
+        return _evaluate_mode_inner(
+            searcher, queries, mode, toc_rerank, max_k, cutoffs, budget=budget
+        )
     finally:
         searcher.config.search.toc_rerank = original_toc
 
@@ -329,8 +346,13 @@ def _evaluate_mode_inner(
     toc_rerank: bool,
     max_k: int,
     cutoffs: tuple[int, ...],
+    *,
+    budget: int,
 ) -> dict:
     ranks: list[int | None] = []
+    budget_hits: list[bool] = []
+    missing_total = 0
+    missing_ids: list[str] = []
     per_query = []
 
     for q in queries:
@@ -346,12 +368,23 @@ def _evaluate_mode_inner(
             res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
         else:
             res = searcher.search(
-                q["query"], top_k=max_k, corpora=corpora, hybrid=(mode == "hybrid")
+                q["query"],
+                top_k=max_k,
+                corpora=corpora,
+                hybrid=(mode == "hybrid"),
+                return_mode=BUDGET_RETURN_MODE,
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
+        sizes, missing = result_char_sizes(searcher, results)
+        chars_to_expected, delivered_chars, budget_hit = budget_walk(
+            results, q["expect"], sizes, budget
+        )
+        missing_total += len(missing)
+        missing_ids.extend(missing)
 
         ranks.append(rank)
+        budget_hits.append(budget_hit)
         per_query.append(
             {
                 "query": q["query"],
@@ -359,6 +392,9 @@ def _evaluate_mode_inner(
                 "notes": q["notes"],
                 "kind": q["kind"],
                 "rank": rank,
+                "chars_to_expected": chars_to_expected,
+                "delivered_chars": delivered_chars,
+                "budget_hit": budget_hit,
                 "top_files": [
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
@@ -378,17 +414,24 @@ def _evaluate_mode_inner(
     # Aggregate over scored queries only (expect non-empty)
     scored_mask = [i for i, q in enumerate(queries) if q["expect"]]
     scored_ranks = [ranks[i] for i in scored_mask]
-    overall = compute_metrics(scored_ranks, list(cutoffs))
+    scored_budget_hits = [budget_hits[i] for i in scored_mask]
+    overall = compute_metrics(
+        scored_ranks, list(cutoffs), scored_budget_hits
+    )
 
     # Per-kind metrics
-    by_kind: dict[str, dict] = {}
+    by_kind: dict[str, list[int | None]] = {}
+    by_kind_hits: dict[str, list[bool]] = {}
     for i in scored_mask:
         kind = queries[i]["kind"]
         by_kind.setdefault(kind, []).append(ranks[i])
+        by_kind_hits.setdefault(kind, []).append(budget_hits[i])
 
     by_kind_metrics = {}
     for kind, kind_ranks in by_kind.items():
-        by_kind_metrics[kind] = compute_metrics(kind_ranks, list(cutoffs))
+        by_kind_metrics[kind] = compute_metrics(
+            kind_ranks, list(cutoffs), by_kind_hits[kind]
+        )
 
     # Macro: every kind counts once, regardless of how many queries it has.
     # This is deliberately NOT a mean over queries (that is the pooled row).
@@ -403,6 +446,17 @@ def _evaluate_mode_inner(
     }
     macro["n_kinds"] = n_kinds
 
+    if missing_ids:
+        preview = ", ".join(missing_ids[:5])
+        more = (
+            f" (+{len(missing_ids) - 5} more)" if len(missing_ids) > 5 else ""
+        )
+        print(
+            f"warning: {len(missing_ids)} result chunk(s) missing or with empty "
+            f"text were charged 0 {BUDGET_UNIT}; first ids: {preview}{more}",
+            file=sys.stderr,
+        )
+
     return {
         "mode": mode,
         "toc_rerank": toc_rerank,
@@ -411,6 +465,7 @@ def _evaluate_mode_inner(
         "metrics": overall,
         "macro": macro,
         "by_kind": by_kind_metrics,
+        "budget_missing_chunks": missing_total,
         "per_query": per_query,
     }
 
@@ -421,19 +476,25 @@ def print_report(
     model_name: str,
     dimensions: int,
     config_path: str,
+    *,
+    budget: int,
 ) -> None:
     print()
     print("=" * 70)
     print(f"Guaipeca retrieval eval  (scored queries: {scored_total})")
     print(f"  model: {model_name}  ({dimensions}d)")
     print(f"  config: {config_path}")
+    print(
+        f"  budget: {budget} {BUDGET_UNIT}  "
+        f"(evidence: full chunk text; return_mode: {BUDGET_RETURN_MODE})"
+    )
     print("=" * 70)
 
     cols = reports[0]["cutoffs"] if reports else [5, 10]
     max_k = max(cols) if cols else 0
     labels = (
         [f"R@{c}" for c in cols]
-        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", "n"]
+        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", f"B@{budget}", "n"]
     )
     label_width = 18
     metric_width = 9
@@ -447,6 +508,7 @@ def print_report(
             f"{metrics[f'mrr@{max_k}']:>{metric_width}.3f}",
             f"{metrics[f'ndcg@{max_k}']:>{metric_width}.3f}",
             f"{metrics['hit@1']:>{metric_width}.3f}",
+            f"{metrics[RECALL_BUDGET_KEY]:>{metric_width}.3f}",
             f"{metrics[count_key]:>{n_width}}",
         ])
         return " ".join(cells)
@@ -497,14 +559,21 @@ def print_report(
 
 def print_per_query(reports: list[dict]) -> None:
     print()
-    print("Per-query first-hit rank  ('.' = miss)")
+    print(
+        "Per-query first-hit rank  "
+        "('.' = miss, '!' = found but past the budget)"
+    )
     print("-" * 64)
     queries = reports[0]["per_query"] if reports else []
     for i, q in enumerate(queries):
         rank_cells = []
         for rep in reports:
-            r = rep["per_query"][i]["rank"]
-            rank_cells.append(f"{r}" if r is not None else ".")
+            pq = rep["per_query"][i]
+            r = pq["rank"]
+            if r is None:
+                rank_cells.append(".")
+            else:
+                rank_cells.append(f"{r}!" if not pq["budget_hit"] else f"{r}")
         print(f"  [{' '.join(f'{c:>3}' for c in rank_cells)}]  {q['query'][:52]}")
     print()
     print("  column order: " + " | ".join(rep["mode"] for rep in reports))
@@ -724,6 +793,7 @@ def main(argv: list[str] | None = None) -> int:
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
+    budget_chars = config.search.max_chars
 
     model_name = config.embedding.model
     dimensions = config.embedding.dimensions
@@ -866,7 +936,14 @@ def main(argv: list[str] | None = None) -> int:
     for mode in mode_specs:
         toc = mode.endswith("+toc")
         base_mode = mode.replace("+toc", "")
-        rep = evaluate_mode(searcher, queries, mode=base_mode, toc_rerank=toc, cutoffs=cutoffs)
+        rep = evaluate_mode(
+            searcher,
+            queries,
+            mode=base_mode,
+            toc_rerank=toc,
+            cutoffs=cutoffs,
+            budget=budget_chars,
+        )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
 
@@ -876,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
         model_name=model_name,
         dimensions=dimensions,
         config_path=config_path,
+        budget=budget_chars,
     )
 
     if args.verbose:

@@ -335,7 +335,7 @@ def test_evaluate_mode_dispatch_and_by_kind():
             class search:
                 toc_rerank = False
 
-        def search(self, query, top_k, corpora, hybrid):
+        def search(self, query, top_k, corpora, hybrid, return_mode="chunks"):
             calls.append(("search", query, top_k, corpora, hybrid))
             return {
                 "results": [
@@ -351,6 +351,9 @@ def test_evaluate_mode_dispatch_and_by_kind():
                 ]
             }
 
+        def get_chunk(self, chunk_id):
+            return {"text": "x" * 10}
+
     searcher = FakeSearcher()
     queries = [
         {"query": "q1", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "lexical"},
@@ -358,7 +361,7 @@ def test_evaluate_mode_dispatch_and_by_kind():
     ]
 
     # dense mode
-    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10))
+    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10), budget=8000)
     assert rep["mode"] == "dense"
     assert any(c[0] == "search" and c[4] is False for c in calls)
     assert "by_kind" in rep
@@ -367,12 +370,12 @@ def test_evaluate_mode_dispatch_and_by_kind():
     calls.clear()
 
     # hybrid mode
-    rep = er.evaluate_mode(searcher, queries, mode="hybrid", cutoffs=(5, 10))
+    rep = er.evaluate_mode(searcher, queries, mode="hybrid", cutoffs=(5, 10), budget=8000)
     assert any(c[0] == "search" and c[4] is True for c in calls)
     calls.clear()
 
     # bm25 mode
-    rep = er.evaluate_mode(searcher, queries, mode="bm25", cutoffs=(5, 10))
+    rep = er.evaluate_mode(searcher, queries, mode="bm25", cutoffs=(5, 10), budget=8000)
     assert any(c[0] == "search_bm25" for c in calls)
 
 
@@ -386,11 +389,14 @@ class _RankSearcher:
     def __init__(self, results_by_query):
         self.results_by_query = results_by_query
 
-    def search(self, query, top_k, corpora, hybrid):
+    def search(self, query, top_k, corpora, hybrid, return_mode="chunks"):
         return {"results": self.results_by_query.get(query, [])}
 
     def search_bm25(self, query, top_k, corpora):
         return {"results": self.results_by_query.get(query, [])}
+
+    def get_chunk(self, chunk_id):
+        return {"text": "x" * 10}
 
 
 def test_macro_is_unweighted_mean_over_kinds():
@@ -410,7 +416,7 @@ def test_macro_is_unweighted_mean_over_kinds():
         {"query": "c hit", "corpus": None, "expect": ["c.md"], "notes": "", "kind": "gamma"},
     ]
 
-    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10))
+    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10), budget=8000)
 
     assert rep["macro"]["n_kinds"] == 3
     # alpha (2 queries) averages 0.5 on recall@5; beta and gamma are 1.0 each.
@@ -435,13 +441,101 @@ def test_macro_empty_when_nothing_scored():
         {"query": "skip", "corpus": None, "expect": [], "notes": "", "kind": "alpha"},
     ]
 
-    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10))
+    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10), budget=8000)
 
     assert rep["by_kind"] == {}
     assert rep["macro"]["n_kinds"] == 0
     for key, value in rep["macro"].items():
         if key != "n_kinds":
             assert value == 0.0
+
+
+class _ChunkSizeSearcher:
+    """Fake returning per-query results plus chunk text of controlled size."""
+
+    class config:
+        class search:
+            toc_rerank = False
+
+    def __init__(self, results_by_query, texts):
+        self.results_by_query = results_by_query
+        self.texts = texts
+
+    def search(self, query, top_k, corpora, hybrid, return_mode="chunks"):
+        return {"results": self.results_by_query.get(query, [])}
+
+    def search_bm25(self, query, top_k, corpora):
+        return {"results": self.results_by_query.get(query, [])}
+
+    def get_chunk(self, chunk_id):
+        if chunk_id in self.texts:
+            return {"text": self.texts[chunk_id]}
+        return None
+
+
+def test_evaluate_mode_reports_budget_fields_per_kind_and_macro():
+    """Budget recall flows into metrics, by_kind and macro."""
+    searcher = _ChunkSizeSearcher(
+        {
+            "a hit": [
+                {"source_path": "/docs/a.md", "chunk_id": "docs:a"},
+            ],
+            "b miss": [
+                {"source_path": "/docs/x.md", "chunk_id": "docs:x"},
+                {"source_path": "/docs/y.md", "chunk_id": "docs:y"},
+                {"source_path": "/docs/b.md", "chunk_id": "docs:b"},
+            ],
+        },
+        {"docs:a": "a" * 10, "docs:x": "x" * 10, "docs:y": "y" * 10, "docs:b": "b" * 10},
+    )
+    queries = [
+        {"query": "a hit", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "alpha"},
+        {"query": "b miss", "corpus": None, "expect": ["b.md"], "notes": "", "kind": "beta"},
+    ]
+
+    rep = er.evaluate_mode(
+        searcher, queries, mode="dense", cutoffs=(5, 10), budget=25
+    )
+
+    key = er.RECALL_BUDGET_KEY
+    assert rep["per_query"][0]["chars_to_expected"] == 10
+    assert rep["per_query"][0]["budget_hit"] is True
+    assert rep["per_query"][1]["rank"] == 3
+    assert rep["per_query"][1]["chars_to_expected"] == 30
+    assert rep["per_query"][1]["budget_hit"] is False
+    assert rep["metrics"][key] == pytest.approx(0.5)
+    assert rep["by_kind"]["alpha"][key] == 1.0
+    assert rep["by_kind"]["beta"][key] == 0.0
+    assert rep["macro"][key] == pytest.approx(0.5)
+    for aggregate in (rep["metrics"], rep["by_kind"]["alpha"], rep["macro"]):
+        assert key in aggregate
+
+
+def test_evaluate_mode_flags_missing_chunk_text(capsys):
+    """A missing chunk is charged 0, counted, reported on stderr, and still scored."""
+    searcher = _ChunkSizeSearcher(
+        {
+            "q": [
+                {"source_path": "/docs/a.md", "chunk_id": "docs:gone"},
+            ],
+        },
+        {},
+    )
+    queries = [
+        {"query": "q", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "alpha"},
+    ]
+
+    rep = er.evaluate_mode(
+        searcher, queries, mode="dense", cutoffs=(5, 10), budget=25
+    )
+
+    assert rep["budget_missing_chunks"] == 1
+    assert rep["per_query"][0]["rank"] == 1
+    assert rep["per_query"][0]["chars_to_expected"] == 0
+    err = capsys.readouterr().err
+    assert "warning" in err
+    assert "docs:gone" in err
+
 
 
 def test_print_report_prints_macro_rows(capsys):
@@ -455,6 +549,7 @@ def test_print_report_prints_macro_rows(capsys):
             "mrr@10": 0.5,
             "ndcg@10": 0.5,
             "hit@1": 0.5,
+            "recall@budget": 0.25,
             "n_scored": 2,
         },
         "macro": {
@@ -463,6 +558,7 @@ def test_print_report_prints_macro_rows(capsys):
             "mrr@10": 0.6,
             "ndcg@10": 0.6,
             "hit@1": 0.6,
+            "recall@budget": 0.3,
             "n_kinds": 2,
         },
         "by_kind": {
@@ -472,6 +568,7 @@ def test_print_report_prints_macro_rows(capsys):
                 "mrr@10": 0.5,
                 "ndcg@10": 0.5,
                 "hit@1": 0.5,
+                "recall@budget": 0.25,
                 "n_scored": 2,
             },
         },
@@ -479,9 +576,11 @@ def test_print_report_prints_macro_rows(capsys):
 
     er.print_report(
         [rep], scored_total=2, model_name="fake-model", dimensions=384,
-        config_path="fake.yaml",
+        config_path="fake.yaml", budget=500,
     )
     out = capsys.readouterr().out
+    assert "budget: 500 chars" in out
+    assert "B@500" in out
     assert "Macro average (each kind counts once; k = number of kinds)" in out
     macro_line = next(line for line in out.splitlines() if line.startswith("macro/dense"))
     assert macro_line.rstrip().endswith("2")
