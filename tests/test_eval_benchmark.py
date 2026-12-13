@@ -40,7 +40,14 @@ def test_fixture_golden_set_shape():
     assert kinds.get("exact_identifier", 0) >= 5
     assert kinds.get("table", 0) >= 5
     assert kinds.get("long_pdf", 0) >= 5
-    assert scored >= 18
+    assert kinds.get("semantic", 0) >= 5
+    assert len(queries) >= 25
+    assert scored == len(queries)
+    assert kinds.get("semantic", 0) * 5 >= len(queries)
+    literal = sum(
+        kinds.get(kind, 0) for kind in ("exact_identifier", "table", "lexical")
+    )
+    assert literal * 5 <= len(queries) * 3
     for q in queries:
         assert q["kind"] in {
             "exact_identifier",
@@ -48,8 +55,8 @@ def test_fixture_golden_set_shape():
             "long_pdf",
             "lexical",
             "semantic",
-            "distractor",
         }
+    assert len({q["query"] for q in queries}) == len(queries)
 
 
 # ---------------------------------------------------------------------------
