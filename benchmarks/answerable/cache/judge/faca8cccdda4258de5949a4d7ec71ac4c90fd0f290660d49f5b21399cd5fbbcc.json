@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "faca8cccdda4258de5949a4d7ec71ac4c90fd0f290660d49f5b21399cd5fbbcc",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "60647a4e9b8a7319500380b9df9244b3b2ec5617fa9e2c0757ba3915eb0c9d94",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the default maximum request body size is 1048576 bytes, so the key point is complete."
+  },
+  "stage": "judge"
+}

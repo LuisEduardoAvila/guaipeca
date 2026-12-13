@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "ea32d2fa6d681ff8c35d41c8b585d7dd8d77e81bf18e031c73ee14db61cc9422",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "c7101ea00f3c586ad8f3e8fa954f7b851aa2c9e6f1e50d62912cc6f5ef69a301",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states that documents are converted to Markdown and chunked, covering both key points with no contradictions."
+  },
+  "stage": "judge"
+}

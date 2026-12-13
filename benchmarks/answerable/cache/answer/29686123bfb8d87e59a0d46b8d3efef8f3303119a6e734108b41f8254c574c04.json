@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "29686123bfb8d87e59a0d46b8d3efef8f3303119a6e734108b41f8254c574c04",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "0b138a02e9f1b8ba3855c8790f0d428951093bf4e7e47c8996f05d62c7703d39",
+  "response": {
+    "answer": "The context only says that readers of the Guaipeca System Administration Manual \"should be familiar with basic command-line operations and YAML syntax\" [1]. It does not provide further explanation of command-line operations or YAML syntax itself."
+  },
+  "stage": "answer"
+}

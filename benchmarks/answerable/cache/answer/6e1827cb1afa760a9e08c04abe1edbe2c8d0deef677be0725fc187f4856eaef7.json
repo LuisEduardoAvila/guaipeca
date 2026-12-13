@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "6e1827cb1afa760a9e08c04abe1edbe2c8d0deef677be0725fc187f4856eaef7",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "1012db30d6bd1fb24fca1f98657d361fd0bd0d74aa322d52268bdccc310cb867",
+  "response": {
+    "answer": "According to the architecture description, the pipeline consists of three stages: (1) **Ingestion** \u2014 documents are converted to Markdown and chunked; (2) **Indexing** \u2014 each chunk is embedded and stored in FAISS, with BM25 built from the raw chunk texts; and (3) **Search** \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion [4]."
+  },
+  "stage": "answer"
+}

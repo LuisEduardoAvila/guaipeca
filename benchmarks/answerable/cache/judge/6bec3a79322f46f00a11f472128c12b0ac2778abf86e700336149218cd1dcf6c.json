@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "6bec3a79322f46f00a11f472128c12b0ac2778abf86e700336149218cd1dcf6c",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "3deb2b09671fa636ef64b45c70031e11c01e95f82cebb3611c5fbfe8a71540d2",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states both key points: search logs are kept for 30 days and rotated daily."
+  },
+  "stage": "judge"
+}

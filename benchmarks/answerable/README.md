@@ -33,25 +33,43 @@ quote; the all-25 column is the same pool with that query counted.
 
 | mode   | headline answerable_rate | headline context_sufficient_rate | all 25 answerable_rate |
 |--------|--------------------------|----------------------------------|------------------------|
-| dense  | 0.833 (20/24)            | 0.833                            | 0.800                  |
+| dense  | 0.917 (22/24)            | 1.000                            | 0.920                  |
 | bm25   | 0.917 (22/24)            | 0.917                            | 0.880                  |
-| hybrid | 1.000 (24/24)            | 1.000                            | 1.000                  |
+| hybrid | 0.958 (23/24)            | 1.000                            | 0.960                  |
 
 What the number says:
 
-- **Hybrid saturates this fixture.** 8,000 characters of rank-order prefix over
-  a ~30-document corpus covers all 25 questions, so hybrid cannot discriminate
-  here. Dense and bm25 carry the signal: dense is weakest on `long_pdf`
-  (0.400), where the answering page falls outside the delivered prefix; bm25 is
-  weakest on `semantic` (0.600), where lexical matching misses the passage.
-  `context_sufficient=false` on those queries confirms the failure is delivery,
-  not answering.
+- **The budget binds, the cutoff does not.** The answerable pass draws from
+  `--answerable-top-k` results (50), independent of `--cutoffs`, so the walk
+  stops on the 8,000-character budget: all 25 dense and all 25 hybrid records
+  stop with reason `budget`, delivering 6,227–8,000 and 6,306–8,000 characters
+  across 24–26 chunks. bm25 legitimately stops at `end` (at most 4,981 chars):
+  it returns fewer matching chunks than the budget needs. This is why the
+  recorded dense rate is higher than a top-10 walk gives — the earlier top-10
+  run delivered around 4,000 characters and stopped at `end` every time.
+- **No mode saturates.** hybrid is weakest where the judge found the answer
+  incomplete (`long_pdf` 0.800); dense is weakest on `exact_identifier` and
+  `long_pdf` (0.800 each); bm25 is weakest on `semantic` (0.600), where lexical
+  matching misses the passage and `context_sufficient=false` confirms the
+  failure is delivery. Six verdicts fail in total: two dense, three bm25, one
+  hybrid.
+- **Two of the six failures are delivery; four are answer-side.** Only bm25
+  `What are the main phases…` and `How long does the system keep a record of
+  searches` have `context_sufficient=false` — the delivered chunks lack the
+  answer. The rest were delivered enough context and still failed: dense
+  `What triggers a partial rebuild…` answers "the context does not contain it"
+  while the trigger is in the delivered text, dense `What is the
+  EnablePelimNewLogic setting` calls it a public API function rather than the
+  internal migration flag, hybrid `Where is the parameter defaults table
+  documented` gives "Chapter 10 · Reference" and the heading but not the
+  manual's title, and bm25 `Maximum request body size…` is the ambiguous gold
+  below.
 - **`Maximum request body size in bytes` is ambiguous in the corpus.** The
   config guide gives both a `max_body` default (1,048,576) and a range
   (4,096–10,485,760), so reporting either one as "the maximum" is defensible.
-  The recorded verdicts disagree for answers that say the same thing: dense and
-  bm25 are `answerable=false` with a contradiction, hybrid is
-  `answerable=true` with the key point covered and no contradiction. The entry
+  The dense and hybrid answers state the default and pass; the bm25 answer
+  reports only the range maximum and is recorded as a contradiction, so the
+  mode totals depend on which reading the answer took. The entry
   therefore carries an `ambiguous` note in `answers.yaml` (the reviewed file,
   hashed into the report) and is kept out of the pooled headline; it stays in
   `per_query` and in each mode's `excluded` list with all three verdicts, and
@@ -76,6 +94,7 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --answers benchmarks/fixture/answers.yaml \
   --answerable-json benchmarks/answerable/report.json \
   --judge-cache benchmarks/answerable/cache \
+  --answerable-top-k 50 \
   --answerer-cmd "python benchmarks/answerable/operator_chat.py --model deepseek-v4.1-flash" \
   --answerer-id 'ollama-cloud:deepseek-v4.1-flash@temp0' \
   --judge-cmd "python benchmarks/answerable/operator_chat.py --model deepseek-v4.1-flash" \
@@ -118,8 +137,11 @@ when no JSON object is present), and replies can arrive in a fenced block.
 ## The cache
 
 `cache/<stage>/<key>.json` is content-addressed by the canonical request, the
-stage, the configured id and the prompt hash. A hit is re-validated before
-reuse; `--judge-cache-readonly` never runs a command and errors on a miss. The
+stage, the mode, the configured id and the prompt hash. Including the mode is
+what stops a record from being replayed under a mode that never produced it:
+replay recomputes the key with the report entry's mode and requires the record
+to name the same mode. A hit is re-validated before reuse;
+`--judge-cache-readonly` never runs a command and errors on a miss. The
 checked-in cache holds exactly the entries the report references.
 
 ## CI

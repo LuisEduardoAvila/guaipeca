@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "f855ae8a45df1da2f98d8e89d3c1bea82fb0f5bb6e732f1e31e9519ebe8f2ec7",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "0671ebb1004af9619262335077ca73e2f554a3c9748945c3d1237cd28d41b434",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the default port is 8080, covering the only key point, with no contradictions."
+  },
+  "stage": "judge"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "3dd27d46e514b15be30c418bcbc75605b1b27b88c243f02d91e25c20d00d00b3",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "0284d181ed98aca1814370b9afdeab88004219e41a89974c4455cde52dbeddc4",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer covers all key points: it identifies the flag as internal, introduced in v1.2.0, and states most users should keep the default false unless directed by support."
+  },
+  "stage": "judge"
+}

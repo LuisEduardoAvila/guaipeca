@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "dad61e6d10b5a8363990fced9d1dc8b9901e2757de71f9417f83b880501364c2",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "695033e3e8b42def8a9009937a49ba2e0a706a287fe0cde60971f02eb18c53d5",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all supported field types: string, int, bool, float, enum, and list."
+  },
+  "stage": "judge"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "23675e2f4c751163d84260531df1774161f8b8c3cd6c994a7afa8aaa66ff8e26",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "3b76627bca6c420a4ce5361cbcf37cd3c33c617ab235805b80f2b4029dc011a6",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all six supported configuration field types, covering every key point."
+  },
+  "stage": "judge"
+}

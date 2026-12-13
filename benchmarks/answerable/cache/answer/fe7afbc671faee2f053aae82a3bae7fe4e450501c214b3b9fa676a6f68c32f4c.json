@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "fe7afbc671faee2f053aae82a3bae7fe4e450501c214b3b9fa676a6f68c32f4c",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "44ddd4f60fe1570629d9ae7946e6376ed20fc69bcd58a02ec86dc688239acc05",
+  "response": {
+    "answer": "Set `search.hybrid: false` in your configuration to use dense (vector) search only and disable BM25 keyword search [1]."
+  },
+  "stage": "answer"
+}

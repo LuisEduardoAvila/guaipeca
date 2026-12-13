@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "98108f19266f623e20d8018bfc4880d7aa704db9e5fdefe3dbd0aa481ffd6385",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "7eb91da65de335c3f941efdcbc3b3c615846b123c9262225f843ed0f46707b5f",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the allowed range of 1-32 worker threads, covering the only key point."
+  },
+  "stage": "judge"
+}

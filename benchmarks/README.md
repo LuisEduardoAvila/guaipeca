@@ -179,9 +179,11 @@ cannot give: a result can be delivered and still not answer the question.
 - **Stage A vs Stage B.** Stage A ships the instrument and the gold answers.
   Stage B is the recorded run: one pinned identity at temperature 0, checked in
   as `benchmarks/answerable/report.json` and `benchmarks/answerable/cache/`.
-  The fixture headline is **dense 0.833, bm25 0.917, hybrid 1.000** over the 24
-  unambiguous queries (`context_sufficient` 0.833 / 0.917 / 1.000); counting the
-  one ambiguous gold gives 0.800 / 0.880 / 1.000 over all 25. See
+  The fixture headline is **dense 0.917, bm25 0.917, hybrid 0.958** over the 24
+  unambiguous queries (`context_sufficient` 1.000 / 0.917 / 1.000); counting the
+  one ambiguous gold gives 0.920 / 0.880 / 0.960 over all 25. The
+  answerable pass draws from `--answerable-top-k` results (default 50), not
+  from `--cutoffs`, so its walk stops on the character budget. See
   `benchmarks/answerable/README.md` for what it does and does not mean. The
   replay tests recompute every verdict and rate from those files and fail on a
   tampered cache or rate. No test calls a model.

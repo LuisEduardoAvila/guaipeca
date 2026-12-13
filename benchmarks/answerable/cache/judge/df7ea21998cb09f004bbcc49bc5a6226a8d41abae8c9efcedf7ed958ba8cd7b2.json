@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "df7ea21998cb09f004bbcc49bc5a6226a8d41abae8c9efcedf7ed958ba8cd7b2",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "45f2bf268dbe2751d8bd78ff969664f2babbefcdc3059b8f8c648ece320e0cbe",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states both key points, that rebuilding the index is recommended after model upgrades and after corpus migrations, with no contradictions."
+  },
+  "stage": "judge"
+}

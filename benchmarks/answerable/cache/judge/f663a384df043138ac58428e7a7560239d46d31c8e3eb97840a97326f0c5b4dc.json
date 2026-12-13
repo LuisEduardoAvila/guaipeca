@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "f663a384df043138ac58428e7a7560239d46d31c8e3eb97840a97326f0c5b4dc",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "b801e7c5bac248576d09ea9f0030b3481c6629ba23c51c5c1316874f17d965a3",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all three key points (ingestion converting to Markdown and chunking, indexing into FAISS with BM25 from raw chunk texts, and search with embedding and optional hybrid fusion) with no contradictions."
+  },
+  "stage": "judge"
+}

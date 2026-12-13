@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "3d1578dd10c4f68be7469655e769f4c71c74ae16319d2b4efc1a38804f1c09d3",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "93728f6b5470befe1124ddcf9723c6fb731e4d43da516d82ede95a0da8772cbd",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states both key points: setting `search.hybrid: false` and that search then uses dense (vector) search only."
+  },
+  "stage": "judge"
+}

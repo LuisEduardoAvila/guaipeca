@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "5231971befc295ba077f447a59bd01e657f10c71ea92372352a120b24e1ff463",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "6a2810b600bcf8aae342e6d6034af5acb2e201d8153031a4dbb86575b2b17153",
+  "response": {
+    "answer": "Set `search.hybrid: false` in your configuration to use dense search only [2]."
+  },
+  "stage": "answer"
+}

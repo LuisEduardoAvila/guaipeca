@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "f82aa940546699bdfc6dc6e3462577e22346c06bfb0887786dd9c15dffa6d99e",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "33462dd2f9ab4efe6ff55a266f0ca9a0291fee6428fd01e7663a7dc05d93ee93",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer quotes the definition 'Recovery mode triggered during partial failure', covering both that recovery mode was triggered and that a partial failure is the trigger."
+  },
+  "stage": "judge"
+}

@@ -1199,13 +1199,38 @@ def test_replay_rejects_a_dropped_renamed_or_duplicated_mode(tmp_path):
     with pytest.raises(SystemExit, match="records the executed modes"):
         ea.replay_answerable_report(str(dropped_path))
 
-    # Renaming a mode keeps the count but changes the set.
+    # Renaming a mode keeps the count but changes the set. Rename it inside
+    # its records too, so the record/mode binding stays consistent and only
+    # the executed-mode list disagrees.
     renamed = copy.deepcopy(report)
     renamed["reports"][0]["mode"] = "dense-renamed"
+    for record in renamed["reports"][0]["per_query"]:
+        record["mode"] = "dense-renamed"
     renamed_path = tmp_path / "renamed-mode.json"
     renamed_path.write_text(json.dumps(renamed), encoding="utf-8")
-    with pytest.raises(SystemExit, match="records the executed modes"):
+    # The renamed mode no longer matches its cache entries, so the entry's own
+    # mode check fires first; either guard rejecting it is the point.
+    with pytest.raises(SystemExit, match="mode|executed modes"):
         ea.replay_answerable_report(str(renamed_path))
+
+    # Negative control for the binding itself: a record carried over from
+    # another mode fails even when its own hashes and mode list are intact.
+    swapped = copy.deepcopy(report)
+    hybrid = next(rep for rep in swapped["reports"] if rep["mode"] == "hybrid")
+    dense = next(rep for rep in swapped["reports"] if rep["mode"] == "dense")
+    losing = next(
+        record for record in dense["per_query"] if not record["answerable"]
+    )
+    winner = next(
+        record
+        for record in hybrid["per_query"]
+        if record["query"] == losing["query"]
+    )
+    dense["per_query"][dense["per_query"].index(losing)] = copy.deepcopy(winner)
+    swapped_path = tmp_path / "swapped-mode.json"
+    swapped_path.write_text(json.dumps(swapped), encoding="utf-8")
+    with pytest.raises(SystemExit, match="does not match the report mode"):
+        ea.replay_answerable_report(str(swapped_path))
 
     # Duplicating a mode must fail even though every query is recorded once in
     # each copy: one mode cannot be counted twice.

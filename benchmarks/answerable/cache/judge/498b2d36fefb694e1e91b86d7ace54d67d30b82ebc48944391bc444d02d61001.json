@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "498b2d36fefb694e1e91b86d7ace54d67d30b82ebc48944391bc444d02d61001",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "0997fa0dcf0ab2635ff6a8420846a680c98ff3a238ba6fff8b00f0837593caec",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states the signature, describes the legacy path-matching versus new trie-based resolver behavior, and notes that the flag defaults to false."
+  },
+  "stage": "judge"
+}

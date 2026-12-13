@@ -421,8 +421,10 @@ definition/caveat.
 The same harness measures an **answerable rate** (`--answerable`): whether an
 answerer can answer each question from the context the pipeline actually
 delivers, judged against reviewed gold answers. It is a pipeline metric, not a
-retriever metric, and Stage A ships the instrument without a recorded number.
-See [`benchmarks/README.md`](benchmarks/README.md#answerable-rate-pipeline).
+retriever metric. The recorded fixture rate is **0.917 dense, 0.917 bm25,
+0.958 hybrid** over the 24 unambiguous queries (0.920 / 0.880 / 0.960 counting
+the one ambiguous gold). See
+[`benchmarks/README.md`](benchmarks/README.md#answerable-rate-pipeline).
 
 > **Note:** `dedup_sections` is **not** an MCP tool argument. It is an option on the internal `Searcher.search()` method (`dedup_sections=true`), available when using Guaipeca as a Python library — it collapses results sharing a `section_id`, keeping only the best-scoring chunk per section. It is not exposed over MCP, and the `search` tool does not accept it.
 

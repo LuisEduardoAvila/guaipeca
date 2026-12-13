@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "2436370d0bd363be2a15d225bb5fc21705efc786c2a36a815f0482a69d1b4dee",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "6c28f9435be1a71ff96abe36f3c8d8e0f8f9bca32ee2a87575fd0353cbe76d7e",
+  "response": {
+    "answer": "According to the context, `E_RESTORE_77` is a recovery-related error code: the Error Codes section defines it as \"Recovery mode triggered during partial failure\" [2]. The Restoration section says that in the event of accidental deletion you should contact the platform team with this code to initiate a point-in-time recovery from backup storage [1]. The Troubleshooting chapter similarly describes it as the most common recovery scenario, triggering a partial rebuild from the last known good snapshot [6]."
+  },
+  "stage": "answer"
+}

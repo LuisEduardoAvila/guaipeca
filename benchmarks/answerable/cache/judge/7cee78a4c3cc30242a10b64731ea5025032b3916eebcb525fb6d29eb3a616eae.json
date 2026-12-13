@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "7cee78a4c3cc30242a10b64731ea5025032b3916eebcb525fb6d29eb3a616eae",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "f94c6256e870c684c73b6624cf599bcf78beef8d48212eb64a035b3f41078fa3",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all three key points: that `EnablePelimNewLogic` is an internal migration flag, introduced in v1.2.0, and that most users should leave it at the default `false` unless directed by support."
+  },
+  "stage": "judge"
+}

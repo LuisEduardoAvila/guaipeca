@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a260010a73f76cac0d3dfd9fdb9dcd9ce8f401add1144e5752b07879c2ae3f97",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "e9f00606d3d9b2b571909a69873dedf2587a83b73488928f06764a11607b2e26",
+  "response": {
+    "answer": "The context gives these reasons/occasions: periodic re-indexing (using `--force` to rebuild the entire index from scratch) is recommended after model upgrades or corpus migrations [23]. Also, indexed documents are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [3]. Separately, FAISS and BM25 indexes have a 90-day retention and are rebuilt automatically [9]. The context does not give further justification beyond these."
+  },
+  "stage": "answer"
+}

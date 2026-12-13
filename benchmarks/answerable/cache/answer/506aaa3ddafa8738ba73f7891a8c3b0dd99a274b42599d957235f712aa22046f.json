@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "506aaa3ddafa8738ba73f7891a8c3b0dd99a274b42599d957235f712aa22046f",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "8fa2431df3ea89587dbc385aab0e5a17d5b8b209b4f231b26d8ff6654c92aeb0",
+  "response": {
+    "answer": "The Parameter Defaults Table is documented in Chapter 10 \u00b7 Reference, under the heading \u201cParameter Defaults Table\u201d [1][2]."
+  },
+  "stage": "answer"
+}

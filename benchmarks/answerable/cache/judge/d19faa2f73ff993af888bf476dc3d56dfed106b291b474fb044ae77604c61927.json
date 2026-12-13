@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "d19faa2f73ff993af888bf476dc3d56dfed106b291b474fb044ae77604c61927",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "03a86c40d20f96c17468a6a06149e41dab19f46d30393300347eb09f62dad9be",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer is complete: it states the table is in Chapter 10, titled Reference, of the System Administration Manual, under the heading Parameter Defaults Table."
+  },
+  "stage": "judge"
+}

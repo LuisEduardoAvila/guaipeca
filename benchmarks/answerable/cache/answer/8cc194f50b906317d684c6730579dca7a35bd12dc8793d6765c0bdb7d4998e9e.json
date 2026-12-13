@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "8cc194f50b906317d684c6730579dca7a35bd12dc8793d6765c0bdb7d4998e9e",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "c32c2b2b45050edd020725ff3d4351e3f5a2964c94c84d4142c9edefcae55ce8",
+  "response": {
+    "answer": "The flag is `EnablePelimNewLogic` \u2014 a bool parameter (default `false`) that controls whether the legacy path-matching algorithm or the new trie-based resolver is used [1][2][3]."
+  },
+  "stage": "answer"
+}

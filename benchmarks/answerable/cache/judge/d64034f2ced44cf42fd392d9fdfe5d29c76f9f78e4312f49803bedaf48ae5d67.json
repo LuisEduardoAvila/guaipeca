@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "d64034f2ced44cf42fd392d9fdfe5d29c76f9f78e4312f49803bedaf48ae5d67",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "bb65257fb82f8ec4bc8b2acb4da4065c1857ca3cdbae47b68b7900639417e8db",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the code `E_RESTORE_77`, covering the sole key point with no contradictions."
+  },
+  "stage": "judge"
+}

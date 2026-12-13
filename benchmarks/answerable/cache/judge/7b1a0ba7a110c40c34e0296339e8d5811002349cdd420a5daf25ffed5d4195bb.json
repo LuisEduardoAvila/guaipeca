@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "7b1a0ba7a110c40c34e0296339e8d5811002349cdd420a5daf25ffed5d4195bb",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "969d1d1e70e1bb6c949123832736aa92759c9d5d3e48347e95f350a61fbda0d3",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the 1\u201332 worker thread limit and is complete."
+  },
+  "stage": "judge"
+}

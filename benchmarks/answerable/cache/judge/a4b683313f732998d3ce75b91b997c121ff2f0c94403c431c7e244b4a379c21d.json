@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a4b683313f732998d3ce75b91b997c121ff2f0c94403c431c7e244b4a379c21d",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "81c707e7b54ac0981f4030f54fa5e35d16026af6add5af802d0d8e9e2ba516c8",
+  "response": {
+    "answerable": false,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      1,
+      2
+    ],
+    "reason": "The answer gives Chapter 10 and the Reference title but does not state that it is in the System Administration Manual."
+  },
+  "stage": "judge"
+}

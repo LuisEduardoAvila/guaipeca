@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "1e56b752da87a89d705708de02774b23b132c1f66baf6a86921ee08463c4ee6f",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "2ee5303e277ac297c1dd24027562519506884cf74c74fd0ef640299e935ac9ad",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the default of 1,048,576 bytes (and the 10 MB upper limit), fully covering the key point."
+  },
+  "stage": "judge"
+}

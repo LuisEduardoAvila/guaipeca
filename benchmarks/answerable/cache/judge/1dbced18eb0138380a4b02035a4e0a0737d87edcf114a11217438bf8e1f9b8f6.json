@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "1dbced18eb0138380a4b02035a4e0a0737d87edcf114a11217438bf8e1f9b8f6",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "c745a8625666f02f898f3aa18a887412d6756cbbda45e929a63e134246565059",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the sole key point, that the maximum is 1024 concurrent connections as a hard limit regardless of configuration, matching the gold answer."
+  },
+  "stage": "judge"
+}

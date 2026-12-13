@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "94e26ca76642cc9b18007c9e987ff939cfe81fa31d6b69be959c090cf611b0e4",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "c95304b6e4cfcf45664c0837d4ae7fc91779bbe6c41bb1b6f972450ed4892b83",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states both key points: using the escalation contact in the internal runbook and contacting the on-call engineer."
+  },
+  "stage": "judge"
+}

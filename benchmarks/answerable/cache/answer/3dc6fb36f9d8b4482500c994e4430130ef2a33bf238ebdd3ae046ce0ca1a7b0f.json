@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "3dc6fb36f9d8b4482500c994e4430130ef2a33bf238ebdd3ae046ce0ca1a7b0f",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "fb0c8d78bd2297cc25719b9d03d170d7c5f4dd3c54f1bed8577eda2ff20907a3",
+  "response": {
+    "answer": "No. `DisableLegacyMode()` permanently disables the legacy mode, and the context states that this operation cannot be undone [2]. Separately, `EnablePelimNewLogic(flag)` can switch between the new engine and v1 behaviour by setting the flag, but that is not the same as permanently disabling legacy mode [2]."
+  },
+  "stage": "answer"
+}

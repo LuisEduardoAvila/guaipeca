@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "8a6c2daf306bc0cd78303b37fc3679288fe10bf40ebbfa03a971f02ae78f406c",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "e24b6b5284f8fe15c63023f2cbf8431ab936af5f70218ffb341c4b474b60ceed",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer covers all key points: periodic re-indexing after model upgrades and corpus migrations, using --force to rebuild the entire index from scratch."
+  },
+  "stage": "judge"
+}

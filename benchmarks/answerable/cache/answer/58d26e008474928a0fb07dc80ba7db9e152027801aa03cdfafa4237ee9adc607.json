@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "58d26e008474928a0fb07dc80ba7db9e152027801aa03cdfafa4237ee9adc607",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "b8b8b580353e3031008f0f4f57e937c99300b1b72fa5b6094ee976176bbf3aa1",
+  "response": {
+    "answer": "It is documented in Chapter 10 (Reference) of the System Administration Manual, under the heading \"Parameter Defaults Table\" [4]. That table lists parameters such as host, port, workers, timeout, max_body, and keepalive with their types, defaults, and limits [9]."
+  },
+  "stage": "answer"
+}

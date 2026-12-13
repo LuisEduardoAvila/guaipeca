@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "eeff253d371588ca9642c63eb14e8282adbb9d1177d59731f5474a53e2cd92f3",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "eb2ec585079e958b6b8c88992fad23f1d5b4755bddb865117d9bd490b5cbb1ef",
+  "response": {
+    "answer": "The context does not contain any information about what triggers a partial rebuild from the last known good snapshot. The only rebuild behavior mentioned is that the FAISS and BM25 indexes are rebuilt automatically after a 90-day retention period [8]."
+  },
+  "stage": "answer"
+}

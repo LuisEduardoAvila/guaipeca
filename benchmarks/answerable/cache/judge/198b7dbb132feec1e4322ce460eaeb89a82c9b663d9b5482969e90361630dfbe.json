@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "198b7dbb132feec1e4322ce460eaeb89a82c9b663d9b5482969e90361630dfbe",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "e5671c5d61058ad93525d9769199c9fa36f27eee712e0737d0013aa3af0209bb",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer is complete; it states to run the installer as root and gives the curl command piped to bash."
+  },
+  "stage": "judge"
+}

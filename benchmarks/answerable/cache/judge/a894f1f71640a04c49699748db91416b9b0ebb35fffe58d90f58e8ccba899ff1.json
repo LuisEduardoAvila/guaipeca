@@ -1,0 +1,16 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a894f1f71640a04c49699748db91416b9b0ebb35fffe58d90f58e8ccba899ff1",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "868bedf83e6be6539c7fb1cab784ca4df01b9b88d0e0e7797d2e7e6d0707c012",
+  "response": {
+    "answerable": false,
+    "context_sufficient": false,
+    "contradictions": [],
+    "covered": [],
+    "reason": "The answer does not state ingestion (Markdown conversion and chunking), indexing (embedding chunks into FAISS and building BM25 from raw chunk texts), or search (embedding the query and searching configured corpora with optional hybrid fusion)."
+  },
+  "stage": "judge"
+}

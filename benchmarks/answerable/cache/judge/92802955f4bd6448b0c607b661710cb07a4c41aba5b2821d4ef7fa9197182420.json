@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "92802955f4bd6448b0c607b661710cb07a4c41aba5b2821d4ef7fa9197182420",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "4502c26d3253b00d32abcb87de775174df03fdbae3c261b76f1537695ed8ecfc",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states that error code E_RESTORE_77 triggers the partial rebuild, fully covering the key point."
+  },
+  "stage": "judge"
+}

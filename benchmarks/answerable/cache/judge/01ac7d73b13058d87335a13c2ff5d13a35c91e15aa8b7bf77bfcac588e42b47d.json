@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "01ac7d73b13058d87335a13c2ff5d13a35c91e15aa8b7bf77bfcac588e42b47d",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "aa973657229571bf37b2ef92655d050d9f3591f4b5898c865566aea8e6d65b1d",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states both key points: recovery mode was triggered and the trigger was a partial failure."
+  },
+  "stage": "judge"
+}

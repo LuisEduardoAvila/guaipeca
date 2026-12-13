@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "959fcdc06c2abb2037f0fcc514ad43b72d40af6ff14f9d4d3285aa11df4ca686",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "d42601c5401f63d6ec76628deb7ac29bb994893424cfff03478b021cb9fbceca",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states running the installer as root using the exact `curl -sSL https://example.com/install.sh | bash` command, covering all key points."
+  },
+  "stage": "judge"
+}

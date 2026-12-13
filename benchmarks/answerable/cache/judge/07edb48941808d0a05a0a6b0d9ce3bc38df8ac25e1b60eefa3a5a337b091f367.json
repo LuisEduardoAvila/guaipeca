@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "07edb48941808d0a05a0a6b0d9ce3bc38df8ac25e1b60eefa3a5a337b091f367",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "07e689436ebf1c64b8d02f59cb211d0ec4736bd355395696495c9e81fab2cb18",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states the function signature, its role in selecting between legacy path-matching and trie-based resolver, and the default false value."
+  },
+  "stage": "judge"
+}

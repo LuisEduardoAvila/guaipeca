@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "0bb0e21ce69fe49270c52b46bc6ea26f7b2ee10662a0ebaf299a61f872000b66",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "11ea0f977c6d8bfeadb3d56ca1e8d0b4b1c9cb2f5a17ed40e3d981aa1607c646",
+  "response": {
+    "answer": "The upper limit is 1024 concurrent connections \u2014 a hard limit that applies regardless of configuration [1]."
+  },
+  "stage": "answer"
+}

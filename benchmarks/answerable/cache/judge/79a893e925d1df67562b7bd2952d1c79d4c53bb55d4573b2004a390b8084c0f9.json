@@ -1,0 +1,16 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "79a893e925d1df67562b7bd2952d1c79d4c53bb55d4573b2004a390b8084c0f9",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "9e6c8f785c57185b63f34a486461e6fc6d8fde817043f6eb602a2fe156a06a0e",
+  "response": {
+    "answerable": false,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [],
+    "reason": "The answer does not state that error code `E_RESTORE_77` triggers the rebuild."
+  },
+  "stage": "judge"
+}

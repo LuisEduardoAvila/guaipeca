@@ -1,0 +1,20 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "f860dee9b8088fdeaa9619f0058da51a8745f7e94d2000817a3a6f3cd809362c",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "5064ffcd2295ebd13a9b3fd897086e6f879417e32bfd4835422e83e622102118",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all three key points\u2014FAISS index file existence, corpus indexing, and installing `bm25s` for slow BM25\u2014with no contradictions."
+  },
+  "stage": "judge"
+}

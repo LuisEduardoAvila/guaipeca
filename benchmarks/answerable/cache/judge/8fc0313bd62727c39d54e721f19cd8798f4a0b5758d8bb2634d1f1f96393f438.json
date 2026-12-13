@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "8fc0313bd62727c39d54e721f19cd8798f4a0b5758d8bb2634d1f1f96393f438",
+  "mode": "hybrid",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "957e81959efe4bcc2452061d9c6e80cb9951b419609f91798b81a091d7b45529",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer quotes the manual's requirement that readers be familiar with basic command-line operations and YAML syntax, covering both key points."
+  },
+  "stage": "judge"
+}

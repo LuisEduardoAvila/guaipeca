@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a61c41ad217190ae976a179a3b3cd1b672890378018699866df78cfbb287f667",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "32f32deb5b2cdfd2fa5f613fe32ec1a9532229d5967521a4364db524870180e5",
+  "response": {
+    "answer": "The context does not describe a procedure for converting documents to Markdown and chunking them. It only states that this happens in the pipeline's first stage: \"Ingestion \u2014 documents are converted to Markdown and chunked\" [1], and that the tool (Guaipeca) indexes Markdown, PDF, and plain-text files [6]. A related quick-start command is `guaipeca index --corpus my-docs` [2], and a changelog entry mentions \"table-aware chunking for Markdown documents\" [4], but no specific steps or settings for conversion or chunking are given."
+  },
+  "stage": "answer"
+}

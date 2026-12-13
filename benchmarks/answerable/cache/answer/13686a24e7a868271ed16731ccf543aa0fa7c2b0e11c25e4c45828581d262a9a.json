@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "13686a24e7a868271ed16731ccf543aa0fa7c2b0e11c25e4c45828581d262a9a",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "2072b481058ef798b587d464a02413590515f74f4a94e716feaf9b85724081cf",
+  "response": {
+    "answer": "No \u2014 if you turn off the old behaviour via `DisableLegacyMode()`, that operation permanently disables the legacy mode and cannot be undone [2]. (By contrast, the `EnablePelimNewLogic` flag itself can be set back to `false` to fall back to the v1 behaviour [2].)"
+  },
+  "stage": "answer"
+}

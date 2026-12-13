@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "59c83e251f7e8a0c71b5c7ee84092f70e10e40a541bf44033c623bb2d665a0db",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "b6aaafb6a7bfa32bf9e3b39f3d0d5a36d81cb5c45c6298da8785ba07711dc2b5",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states that documents are converted to Markdown and chunked during the Ingestion stage, covering both key points."
+  },
+  "stage": "judge"
+}

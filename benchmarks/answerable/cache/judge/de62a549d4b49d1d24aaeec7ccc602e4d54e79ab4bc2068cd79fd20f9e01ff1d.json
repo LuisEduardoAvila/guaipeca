@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "de62a549d4b49d1d24aaeec7ccc602e4d54e79ab4bc2068cd79fd20f9e01ff1d",
+  "mode": "dense",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "94c485a1de75a931720b7dbb7c477cce652d23accba9c9301d2cd273fbd8fc51",
+  "response": {
+    "answerable": false,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      1,
+      2
+    ],
+    "reason": "The answer omits that EnablePelimNewLogic is an internal migration flag."
+  },
+  "stage": "judge"
+}

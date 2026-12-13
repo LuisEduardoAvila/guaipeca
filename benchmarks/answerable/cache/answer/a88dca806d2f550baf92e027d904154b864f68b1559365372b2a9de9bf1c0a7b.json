@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a88dca806d2f550baf92e027d904154b864f68b1559365372b2a9de9bf1c0a7b",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "d7cdfba06cbd604a7a624fa9288f2e631bc7d6ca0c9b15cb4778feea77964c88",
+  "response": {
+    "answer": "For critical issues that cannot be resolved using the public documentation, use the escalation contact listed in the internal runbook [2] \u2014 specifically, contact the on-call engineer via the escalation runbook [1]. (Separately, for accidental deletion, contact the platform team with error code E_RESTORE_77 [4].)"
+  },
+  "stage": "answer"
+}

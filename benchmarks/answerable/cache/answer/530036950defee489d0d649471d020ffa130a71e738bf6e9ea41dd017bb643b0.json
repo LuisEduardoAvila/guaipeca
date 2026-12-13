@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "530036950defee489d0d649471d020ffa130a71e738bf6e9ea41dd017bb643b0",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "58d23db06025c9899061c645e8b5206a361ea410ed4d35b1ad1627a9fc706253",
+  "response": {
+    "answer": "The `max_body` parameter controls max request body size: its default is 1048576 bytes, with an allowed limit range of 4096\u201310485760 bytes [1][4]. A hard maximum upload size of 10MB is also stated [1]."
+  },
+  "stage": "answer"
+}

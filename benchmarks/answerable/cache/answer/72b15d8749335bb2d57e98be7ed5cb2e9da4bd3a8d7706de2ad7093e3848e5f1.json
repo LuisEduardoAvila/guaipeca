@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "72b15d8749335bb2d57e98be7ed5cb2e9da4bd3a8d7706de2ad7093e3848e5f1",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "e3dc5b4656fc57c836dd5d425d070864e392bbd13445e6b385f20368239cfc98",
+  "response": {
+    "answer": "The error code is `E_RESTORE_77` \u2014 recovery mode triggered during partial failure [1]. To initiate a point-in-time recovery from backup storage, contact the platform team with `E_RESTORE_77` [2]."
+  },
+  "stage": "answer"
+}

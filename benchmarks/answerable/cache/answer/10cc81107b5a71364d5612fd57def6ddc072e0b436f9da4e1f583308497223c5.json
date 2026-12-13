@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "10cc81107b5a71364d5612fd57def6ddc072e0b436f9da4e1f583308497223c5",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "968d8ea5862e8f07d5033346d3da8e10130ff0e76b309823ea8ebd74d428dd28",
+  "response": {
+    "answer": "The manual states that readers of the Guaipeca System Administration Manual \"should be familiar with basic command-line operations and YAML syntax\" [1]. The context gives these concrete command-line operations and YAML configuration details:\n\n**Command line** [1][3][10][22]:\n- Install: `curl -sSL https://example.com/install.sh | bash` (run as root; the script prompts for the data directory and default corpus path) [1].\n- Quick start: `pip install guaipeca`, `guaipeca index --corpus my-docs`, `guaipeca search \"How do I configure retries?\"` [3].\n- First-time indexing: `guaipeca index --corpus my-docs`; incremental indexing is enabled by default and changed files are re-indexed automatically [1].\n- `--force` rebuilds the entire index from scratch, recommended after model upgrades or corpus migrations [1].\n- A `--config` CLI flag for custom configuration paths was added in v1.1.0 [10].\n- If BM25 is slow, ensure `bm25s` is installed with `pip install bm25s` [22].\n\n**YAML syntax/configuration** [1][5][25]:\n- Configuration lives in `~/.guaipeca/guaipeca.yaml`; the most important fields are `embedding.model`, `indexing.data_dir`, and `corpora` [1].\n- Setting `search.hybrid: false` disables BM25 and uses dense search only [25].\n- Re-indexing with `force: true` removes documents whose source file was deleted [5].\n\nThe context does not provide a dedicated YAML syntax guide beyond these field references."
+  },
+  "stage": "answer"
+}
