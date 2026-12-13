@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 _CONFIG_ENCODINGS = ("utf-8-sig", "cp1252")
 
 
+# Above this, server.max_body_size is a type_errors() refusal, not an advisory.
+# Module scope because validate() must not warn about a value type_errors()
+# already rejects; the message text interpolates this constant unchanged.
+_MAX_BODY_SIZE_HINT = 1_073_741_824  # 1 GB
+
+
 def _read_config_text(path: str) -> str:
     """Read a YAML config as text, tolerating common Windows encodings.
 
@@ -355,22 +361,32 @@ class GuaipecaConfig:
         return config
 
     def _validate_types(self) -> None:
-        """Raise the first type/limit violation, exactly as before.
+        """Raise the first type/limit violation reported by :meth:`type_errors`.
 
-        The checks live in :meth:`type_errors`; this shim preserves the
-        first-failure contract every existing caller depends on.
+        Every message text is unchanged from the old raise path. The first
+        *surfaced* message can differ from it only when a file fails both an
+        upload check and an earlier-section check: the upload checks now live
+        in :meth:`type_errors` instead of running eagerly in ``from_yaml``, so
+        the section error sorts first. That move is deliberate - it is what lets
+        ``config validate`` aggregate and ``config get`` still load the file.
         """
         errors = self.type_errors()
         if errors:
             raise ValueError(errors[0])
 
     def type_errors(self) -> list[str]:
-        """Return every type/limit violation, in the order they used to raise.
+        """Return every type/limit violation, in a stable, documented order.
 
-        The order matters: :meth:`_validate_types` raises ``errors[0]``, so the
-        first entry must be the identical string the old single-raise code
-        produced. Dependent checks are guarded so one bad value cannot hide the
-        others behind a ``TypeError``/``AttributeError``.
+        Every message that existed before is identical to the string the old
+        single-raise code produced. The first *surfaced* message can differ from
+        the old raise path in one case only: a file that fails both an upload
+        check (``allow``/``max_file_size``/``replace``) and an earlier-section
+        check reports the earlier section first, because those upload checks
+        moved here from ``from_yaml`` so ``config validate`` can aggregate them
+        and ``config get`` can still load a file ``config set`` is repairing.
+
+        Dependent checks are guarded so one bad value cannot hide the others
+        behind a ``TypeError``/``AttributeError``.
         """
         errors: list[str] = []
 
@@ -548,18 +564,11 @@ class GuaipecaConfig:
         if not body_ok:
             errors.append(f"server.max_body_size must be a positive integer, got: {self.server.max_body_size!r}")
         else:
-            _MAX_BODY_HINT = 1_073_741_824  # 1 GB
-            if self.server.max_body_size > _MAX_BODY_HINT:
+            if self.server.max_body_size > _MAX_BODY_SIZE_HINT:
                 errors.append(
                     f"server.max_body_size ({self.server.max_body_size}) exceeds "
-                    f"the recommended maximum of {_MAX_BODY_HINT} bytes (1 GB). "
+                    f"the recommended maximum of {_MAX_BODY_SIZE_HINT} bytes (1 GB). "
                     f"This is unsafe on hosts with limited memory."
-                )
-            elif self.server.max_body_size > 100 * 1024 * 1024:  # > 100 MB
-                logger.warning(
-                    "server.max_body_size is %d bytes (%.1f MB); consider keeping it "
-                    "below 100 MB to avoid memory pressure on resource-constrained hosts",
-                    self.server.max_body_size, self.server.max_body_size / (1024 * 1024)
                 )
         if self.server.transport == "sse":
             errors.append(
@@ -649,6 +658,23 @@ class GuaipecaConfig:
                 seen_names.add(c.name)
             if not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")
+        # Advisory, not a refusal: a cap above 100 MB is memory pressure on a
+        # constrained host, but it is the operator's call. It lives here rather
+        # than in type_errors() so `config validate` (and `_load_config`) print
+        # it as a `Warning:` line instead of a timestamped log record. A
+        # non-integer value is type_errors()' error, and a value above the 1 GB
+        # ceiling is its error too, so neither also warns here.
+        size = self.server.max_body_size
+        if (
+            isinstance(size, int)
+            and not isinstance(size, bool)
+            and 100 * 1024 * 1024 < size <= _MAX_BODY_SIZE_HINT
+        ):
+            warnings.append(
+                f"server.max_body_size is {size} bytes "
+                f"({size / (1024 * 1024):.1f} MB); consider keeping it "
+                f"below 100 MB to avoid memory pressure on resource-constrained hosts"
+            )
         return warnings
 
     @property

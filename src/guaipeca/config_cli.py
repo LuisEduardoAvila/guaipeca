@@ -43,7 +43,9 @@ def decode_detail(exc: BaseException) -> str:
 
     A YAML parser message quotes the offending line, which can carry a token,
     so it is reduced to ``problem_mark`` only. ``KeyError``'s ``str`` is just
-    the key name, so it is phrased for the operator.
+    the key name, so it is phrased for the operator. A ``TypeError`` or
+    ``AttributeError`` reports its class plus fixed text: the exception's
+    ``str`` quotes the value that had the wrong shape, which may be a secret.
     """
     if isinstance(exc, KeyError):
         missing = exc.args[0] if exc.args else "?"
@@ -56,7 +58,9 @@ def decode_detail(exc: BaseException) -> str:
             )
         return "invalid YAML"
     if isinstance(exc, (TypeError, AttributeError)):
-        return f"{type(exc).__name__}: {_one_line(str(exc))}"
+        # Never str(exc): it quotes the offending value, which may be a token
+        # the caller is repairing. The class name is all the operator needs.
+        return f"{type(exc).__name__}: invalid config value"
     return _one_line(str(exc))
 
 

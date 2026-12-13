@@ -21,8 +21,11 @@ Notable changes to Guaipeca. Format loosely follows
 - **`guaipeca config validate` and `guaipeca config get <section.key>`**
   (issue #71). `validate` loads the file as `serve` does (including
   `GUAIPECA_AUTH_TOKEN`), aggregates every type violation through the new
-  `GuaipecaConfig.type_errors()` — `_validate_types()` still raises the first
-  message — and runs the same HTTP startup guards (bind exposure, allowed
+  `GuaipecaConfig.type_errors()` — `_validate_types()` raises the first message
+  from that list (message texts unchanged; a file failing both an upload check
+  and an earlier-section check surfaces the earlier section first, because the
+  upload checks moved into the aggregate) — and runs the same HTTP startup
+  guards (bind exposure, allowed
   origins, allowed hosts) for the effective transport (`transport: http`/
   `both`, or `validate --transport`, resolved as `serve` resolves it). Failures are `Error:`
   lines with exit 1; `GuaipecaConfig.validate()` warnings are `Warning:` lines

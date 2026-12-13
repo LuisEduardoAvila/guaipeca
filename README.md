@@ -260,9 +260,12 @@ booleans as `true`/`false`, and a list or mapping as one-line JSON. The value
 comes from the YAML file plus the same `GUAIPECA_AUTH_TOKEN` override `serve`
 uses, so it is the configuration the process would run with.
 
-Only `section.field` is addressable. `upload.replace` prints the whole
-mapping; `upload.replace.docs` and `corpora.<n>.<field>` are refused with a
-one-line `Error:` naming the valid keys. `server.auth_token` prints
+Only `section.field` is addressable, where `section` is one of the merged
+config sections (`chunking`, `embedding`, `indexing`, `search`, `server`,
+`upload`). `upload.replace` prints the whole mapping; `upload.replace.docs` is
+refused with a one-line `Error:` naming the valid `upload` keys, and
+`corpora.<n>.<field>` is refused as an unknown section because `corpora` is a
+list, not an addressable section. `server.auth_token` prints
 `(set, value hidden)` or `null` and never the token. Unknown keys and
 malformed keys exit 1.
 

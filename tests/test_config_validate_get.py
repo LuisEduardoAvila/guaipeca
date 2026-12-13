@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from guaipeca.config_cli import decode_detail
+
 PROJECT_ROOT = Path(__file__).parent.parent
 
 
@@ -103,6 +105,34 @@ def test_validate_warnings_do_not_fail(tmp_path):
     assert f"Config is valid: {cfg}\n" == r.stdout
     assert "Warning: Corpus path does not exist" in r.stderr
     assert not _error_lines(r.stderr)
+
+
+def test_validate_max_body_size_advisory_is_a_warning_not_a_log_line(tmp_path):
+    """The >100 MB advisory is a validate() warning, not a timestamped log record.
+
+    It used to be emitted from type_errors() through logging, so it appeared on
+    stderr with an asctime prefix and no `Warning:` marker even though the
+    command exits 0.
+    """
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  max_body_size: 157286400\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 0, r.stderr
+    assert f"Config is valid: {cfg}\n" == r.stdout
+    lines = r.stderr.splitlines()
+    assert len(lines) == 1, r.stderr
+    assert lines[0].startswith(
+        "Warning: server.max_body_size is 157286400 bytes (150.0 MB)"
+    )
+    assert "100 MB" in lines[0]
+    # The logging format is "%(asctime)s %(name)s %(levelname)s: ..." - neither
+    # the logger name nor a level marker may appear now.
+    assert "guaipeca.config" not in r.stderr
+    assert "WARNING:" not in r.stderr
 
 
 def test_validate_public_bind_error_matches_serve(tmp_path):
@@ -219,6 +249,13 @@ def test_validate_decode_error_is_one_line(tmp_path):
     assert "missing the required key 'path'" in lines[0]
     assert "Traceback" not in r.stderr
     assert r.stdout == ""
+
+
+def test_decode_detail_type_error_does_not_echo_the_value():
+    """A TypeError's str quotes the offending value, which may be a secret."""
+    detail = decode_detail(TypeError("MARKER-SECRET"))
+    assert "MARKER-SECRET" not in detail
+    assert "TypeError" in detail
 
 
 def test_validate_upload_error_aggregates_with_server_and_search(tmp_path):
