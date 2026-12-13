@@ -83,6 +83,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import eval_answerable as ea
+
 # ---------------------------------------------------------------------------
 # Golden set loading
 # ---------------------------------------------------------------------------
@@ -102,6 +104,14 @@ BUDGET_RULE = (
 )
 
 _KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
+
+# Answerable-rate wiring (part of #123). Paths are resolved from this file, not
+# from the caller's cwd, so the report records exactly these prompt files.
+_ANSWERABLE_DIR = Path(__file__).resolve().parent.parent / "benchmarks" / "answerable"
+ANSWERER_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "answerer.md"
+JUDGE_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "judge.md"
+DEFAULT_ANSWERS_PATH = "benchmarks/fixture/answers.yaml"
+DEFAULT_ANSWERABLE_JSON = "benchmarks/answerable/report.json"
 
 
 def _extract_kind(raw: dict) -> str:
@@ -550,6 +560,143 @@ def _evaluate_mode_inner(
     }
 
 
+def _answerable_corpora(query: dict) -> list[str] | None:
+    """The corpora filter for one query, matching ``evaluate_mode``."""
+    corpus = query.get("corpus")
+    if not corpus:
+        return None
+    if isinstance(corpus, str):
+        return [c.strip() for c in corpus.split(",")]
+    return list(corpus)
+
+
+def _answerable_search(searcher, query: dict, mode: str, max_k: int) -> dict:
+    """The same search dispatch ``evaluate_mode`` uses, reused verbatim."""
+    corpora = _answerable_corpora(query)
+    if mode == "bm25":
+        return searcher.search_bm25(query["query"], top_k=max_k, corpora=corpora)
+    return searcher.search(
+        query["query"],
+        top_k=max_k,
+        corpora=corpora,
+        hybrid=(mode == "hybrid"),
+        return_mode=BUDGET_RETURN_MODE,
+    )
+
+
+def answerable_mode(
+    searcher,
+    queries: list[dict],
+    *,
+    mode: str,
+    toc_rerank: bool,
+    max_k: int,
+    budget: int,
+    answers: dict[str, dict],
+    answerer_cmd: str | None,
+    answerer_id: str,
+    answerer_prompt: str,
+    judge_cmd: str | None,
+    judge_id: str,
+    judge_prompt: str,
+    cache_dir: str,
+    readonly: bool,
+    cmd_timeout: float,
+    label: str | None = None,
+) -> list[dict]:
+    """Run the answerable pass for one full mode label.
+
+    Searches exactly like ``evaluate_mode`` (same corpora filter, same
+    ``top_k=max_k``, same ``toc_rerank``), delivers the rank-order prefix with
+    ``deliver_context``, then answers and judges through the cached stage
+    runner. Returns the per-query records the ``answerable/1`` payload expects.
+    """
+    _validate_budget(budget)
+    mode_label = label or mode
+    original_toc = searcher.config.search.toc_rerank
+    searcher.config.search.toc_rerank = toc_rerank
+    records: list[dict] = []
+    try:
+        for query in queries:
+            result = _answerable_search(searcher, query, mode, max_k)
+            error = result.get("error")
+            if error:
+                raise SystemExit(
+                    f"error: {mode_label} answerable pass failed on query "
+                    f"{query['query']!r}: {error}"
+                )
+            delivery = ea.deliver_context(
+                searcher, result.get("results", []), budget
+            )
+            entry = answers[query["query"]]
+            gold = {
+                "answer": entry["answer"],
+                "key_points": list(entry["key_points"]),
+            }
+
+            answer_request = ea.build_answer_request(
+                answerer_prompt, query["query"], delivery["context"]
+            )
+            answer_response, answer_key = ea.run_stage_cached(
+                ea.STAGE_ANSWER,
+                answer_request,
+                stage_id=answerer_id,
+                prompt=answerer_prompt,
+                cache_dir=cache_dir,
+                command=answerer_cmd,
+                readonly=readonly,
+                timeout=cmd_timeout,
+                query=query["query"],
+                mode=mode_label,
+            )
+
+            judge_request = ea.build_judge_request(
+                judge_prompt,
+                query["query"],
+                gold,
+                answer_response["answer"],
+                delivery["context"],
+            )
+            verdict, judge_key = ea.run_stage_cached(
+                ea.STAGE_JUDGE,
+                judge_request,
+                stage_id=judge_id,
+                prompt=judge_prompt,
+                cache_dir=cache_dir,
+                command=judge_cmd,
+                readonly=readonly,
+                timeout=cmd_timeout,
+                query=query["query"],
+                mode=mode_label,
+            )
+
+            records.append(
+                {
+                    "query": query["query"],
+                    "kind": query["kind"],
+                    "gold_sha256": ea.gold_sha256(gold),
+                    "context_sha256": ea.context_sha256(delivery["context"]),
+                    "chunk_ids": list(delivery["chunk_ids"]),
+                    "delivered_chars": delivery["delivered_chars"],
+                    "stop": dict(delivery["stop"]),
+                    "missing_chunk": delivery["missing_chunk"],
+                    "answer": answer_response["answer"],
+                    "answerable": verdict["answerable"],
+                    "covered": list(verdict["covered"]),
+                    "contradictions": list(verdict["contradictions"]),
+                    "context_sufficient": verdict["context_sufficient"],
+                    "reason": verdict["reason"],
+                    "answer_key": answer_key,
+                    "judge_key": judge_key,
+                    "answer_request_sha256": ea.request_sha256(answer_request),
+                    "judge_request_sha256": ea.request_sha256(judge_request),
+                }
+            )
+    finally:
+        searcher.config.search.toc_rerank = original_toc
+    return records
+
+
 def print_report(
     reports: list[dict],
     scored_total: int,
@@ -558,6 +705,7 @@ def print_report(
     config_path: str,
     *,
     budget: int,
+    answerable: dict[str, dict] | None = None,
 ) -> None:
     print()
     print("=" * 70)
@@ -574,13 +722,34 @@ def print_report(
     max_k = max(cols) if cols else 0
     labels = (
         [f"R@{c}" for c in cols]
-        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", f"B@{budget}", "n"]
+        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", f"B@{budget}"]
     )
+    if answerable is not None:
+        labels.append("Ans")
+    labels.append("n")
     label_width = 18
     metric_width = 9
     n_width = 4
 
-    def _row(name: str, metrics: dict, count_key: str = "n_scored") -> str:
+    def _ans_value(mode: str, *path) -> float | None:
+        """Look up an ``answerable_rate`` without touching the no-flag path."""
+        if answerable is None:
+            return None
+        node = answerable.get(mode)
+        for key in path:
+            if not isinstance(node, dict):
+                return None
+            node = node.get(key)
+        if isinstance(node, bool) or not isinstance(node, (int, float)):
+            return None
+        return float(node)
+
+    def _row(
+        name: str,
+        metrics: dict,
+        count_key: str = "n_scored",
+        ans: float | None = None,
+    ) -> str:
         cells = [f"{name:<{label_width}}"]
         for c in cols:
             cells.append(f"{metrics[f'recall@{c}']:>{metric_width}.3f}")
@@ -589,8 +758,14 @@ def print_report(
             f"{metrics[f'ndcg@{max_k}']:>{metric_width}.3f}",
             f"{metrics['hit@1']:>{metric_width}.3f}",
             f"{metrics[RECALL_BUDGET_KEY]:>{metric_width}.3f}",
-            f"{metrics[count_key]:>{n_width}}",
         ])
+        if answerable is not None:
+            cells.append(
+                f"{'-':>{metric_width}}"
+                if ans is None
+                else f"{ans:>{metric_width}.3f}"
+            )
+        cells.append(f"{metrics[count_key]:>{n_width}}")
         return " ".join(cells)
 
     def _header(first_label: str, count_label: str) -> str:
@@ -604,7 +779,13 @@ def print_report(
     print(header)
     print("-" * len(header))
     for rep in reports:
-        print(_row(rep["mode"], rep["metrics"]))
+        print(
+            _row(
+                rep["mode"],
+                rep["metrics"],
+                ans=_ans_value(rep["mode"], "answerable_rate"),
+            )
+        )
     print("-" * len(header))
 
     # Macro table (separate from the pooled one: pooled ``n`` is a query count,
@@ -618,7 +799,14 @@ def print_report(
         for rep in reports:
             if "macro" not in rep:
                 continue
-            print(_row(f"macro/{rep['mode']}", rep["macro"], count_key="n_kinds"))
+            print(
+                _row(
+                    f"macro/{rep['mode']}",
+                    rep["macro"],
+                    count_key="n_kinds",
+                    ans=_ans_value(rep["mode"], "macro", "answerable_rate"),
+                )
+            )
         print("-" * len(macro_header))
 
     # By-kind table
@@ -633,7 +821,15 @@ def print_report(
             for kind in kinds:
                 if kind not in rep["by_kind"]:
                     continue
-                print(_row(f"{rep['mode']}/{kind}", rep["by_kind"][kind]))
+                print(
+                    _row(
+                        f"{rep['mode']}/{kind}",
+                        rep["by_kind"][kind],
+                        ans=_ans_value(
+                            rep["mode"], "by_kind", kind, "answerable_rate"
+                        ),
+                    )
+                )
         print("-" * len(by_kind_header))
 
 
@@ -840,6 +1036,37 @@ def main(argv: list[str] | None = None) -> int:
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
                     help="Write full results as JSON to this path")
+    ap.add_argument("--answerable", action="store_true",
+                    help="Also run the pipeline answerable pass (answerer -> "
+                         "judge) over the delivered context and write an "
+                         "answerable/1 report")
+    ap.add_argument("--answers", default=DEFAULT_ANSWERS_PATH,
+                    help="Gold answers YAML for --answerable "
+                         f"(default: {DEFAULT_ANSWERS_PATH})")
+    ap.add_argument("--answerable-json", default=DEFAULT_ANSWERABLE_JSON,
+                    help="Write the answerable/1 report here "
+                         f"(default: {DEFAULT_ANSWERABLE_JSON})")
+    ap.add_argument("--answerer-cmd", default=None,
+                    help="Answerer command; one JSON object in/out on "
+                         "stdin/stdout (required unless --judge-cache-readonly)")
+    ap.add_argument("--answerer-id", default=None,
+                    help="Answerer label recorded in the report, e.g. "
+                         "'provider:model@temp0'")
+    ap.add_argument("--judge-cmd", default=None,
+                    help="Judge command; one JSON object in/out on "
+                         "stdin/stdout (required unless --judge-cache-readonly)")
+    ap.add_argument("--judge-id", default=None,
+                    help="Judge label recorded in the report, e.g. "
+                         "'provider:model@temp0'")
+    ap.add_argument("--judge-cache", default=None,
+                    help="Cache directory for both stages (required with "
+                         "--answerable)")
+    ap.add_argument("--judge-cache-readonly", action="store_true",
+                    help="Replay from --judge-cache only: never run a command; "
+                         "a cache miss is an error")
+    ap.add_argument("--cmd-timeout", type=float, default=float(ea.DEFAULT_CMD_TIMEOUT),
+                    help="Seconds before an answerer/judge command is killed "
+                         f"(default: {ea.DEFAULT_CMD_TIMEOUT})")
     ap.add_argument("--calibrate", action="store_true",
                     help="Report top-1 dense cosine for on/off-topic queries and the separation")
     ap.add_argument("--on-topic", action="append", default=[],
@@ -882,6 +1109,71 @@ def main(argv: list[str] | None = None) -> int:
         queries = load_golden_set(args.queries)
         if not queries:
             raise SystemExit("error: golden set is empty")
+
+    # Answerable wiring: validate every input before any index work. A bad
+    # answers file, a missing command or an empty id must fail before an index
+    # build, not after the expensive part of the run.
+    answers = None
+    answerer_prompt = None
+    judge_prompt = None
+    cache_dir = None
+    answers_sha256 = None
+    golden_set_sha256 = None
+    if args.judge_cache_readonly and not args.answerable:
+        raise SystemExit("error: --judge-cache-readonly requires --answerable")
+    if args.answerable:
+        if args.calibrate:
+            raise SystemExit("error: --answerable cannot be used with --calibrate")
+        if not args.answerable_json:
+            raise SystemExit("error: --answerable-json must not be empty")
+        if not args.answerer_id or not args.answerer_id.strip():
+            raise SystemExit("error: --answerable requires a non-empty --answerer-id")
+        if not args.judge_id or not args.judge_id.strip():
+            raise SystemExit("error: --answerable requires a non-empty --judge-id")
+        if not args.judge_cache:
+            raise SystemExit("error: --answerable requires --judge-cache")
+        if args.cmd_timeout <= 0:
+            raise SystemExit(
+                f"error: --cmd-timeout must be > 0, got {args.cmd_timeout:g}"
+            )
+
+        answers = ea.load_answers(args.answers)
+        ea.check_answers_cover_golden(answers, queries, args.answers)
+        answers_path = Path(args.answers)
+        golden_path = Path(args.queries)
+        answers_sha256 = ea.sha256_text(
+            answers_path.read_text(encoding="utf-8")
+        )
+        golden_set_sha256 = ea.sha256_text(
+            golden_path.read_text(encoding="utf-8")
+        )
+
+        cache_dir = os.path.expanduser(str(args.judge_cache))
+        if args.judge_cache_readonly:
+            if not Path(cache_dir).is_dir():
+                raise SystemExit(
+                    f"error: --judge-cache-readonly requires an existing cache "
+                    f"directory: {cache_dir}"
+                )
+        else:
+            if not args.answerer_cmd or not args.answerer_cmd.strip():
+                raise SystemExit(
+                    "error: --answerable requires --answerer-cmd unless "
+                    "--judge-cache-readonly is set"
+                )
+            if not args.judge_cmd or not args.judge_cmd.strip():
+                raise SystemExit(
+                    "error: --answerable requires --judge-cmd unless "
+                    "--judge-cache-readonly is set"
+                )
+
+        for prompt_path in (ANSWERER_PROMPT_PATH, JUDGE_PROMPT_PATH):
+            if not prompt_path.is_file():
+                raise SystemExit(
+                    f"error: answerable prompt not found: {prompt_path}"
+                )
+        answerer_prompt = ANSWERER_PROMPT_PATH.read_text(encoding="utf-8")
+        judge_prompt = JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
@@ -1044,6 +1336,64 @@ def main(argv: list[str] | None = None) -> int:
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
 
+    answerable_payload = None
+    answerable_print = None
+    if args.answerable:
+        max_k = max(cutoffs)
+        mode_results = {}
+        for mode in mode_specs:
+            toc = mode.endswith("+toc")
+            base_mode = mode.replace("+toc", "")
+            print(f"Answerable pass: {mode} ...", flush=True)
+            mode_results[mode] = answerable_mode(
+                searcher,
+                queries,
+                mode=base_mode,
+                toc_rerank=toc,
+                max_k=max_k,
+                budget=budget_chars,
+                answers=answers,
+                answerer_cmd=args.answerer_cmd,
+                answerer_id=args.answerer_id,
+                answerer_prompt=answerer_prompt,
+                judge_cmd=args.judge_cmd,
+                judge_id=args.judge_id,
+                judge_prompt=judge_prompt,
+                cache_dir=cache_dir,
+                readonly=args.judge_cache_readonly,
+                cmd_timeout=args.cmd_timeout,
+                label=mode,
+            )
+        answerable_payload = ea.build_answerable_payload(
+            mode_results,
+            answerer_id=args.answerer_id,
+            judge_id=args.judge_id,
+            answerer_prompt=answerer_prompt,
+            judge_prompt=judge_prompt,
+            answerer_prompt_path=str(ANSWERER_PROMPT_PATH),
+            judge_prompt_path=str(JUDGE_PROMPT_PATH),
+            answers_path=args.answers,
+            answers_sha256=answers_sha256,
+            golden_set=args.queries,
+            golden_set_sha256=golden_set_sha256,
+            config_path=config_path,
+            model_name=model_name,
+            dimensions=dimensions,
+            cutoffs=list(cutoffs),
+            budget=budget_chars,
+            budget_origin=budget_origin,
+            cache_dir=cache_dir,
+            cmd_timeout=int(args.cmd_timeout),
+            queries_count=len(queries),
+        )
+        answerable_print = {
+            report["mode"]: report for report in answerable_payload["reports"]
+        }
+        print(
+            f"answerable: {args.answerer_id} -> {args.judge_id}  "
+            f"(pipeline metric; report schema {ea.REPORT_SCHEMA})"
+        )
+
     print_report(
         reports,
         scored_total=len(scored),
@@ -1051,7 +1401,13 @@ def main(argv: list[str] | None = None) -> int:
         dimensions=dimensions,
         config_path=config_path,
         budget=budget_chars,
+        answerable=answerable_print,
     )
+    if answerable_print is not None:
+        print(
+            "Ans = answerable_rate (delivered context -> answerer -> judge); "
+            "see benchmarks/README.md."
+        )
 
     if args.verbose:
         print_per_query(reports)
@@ -1090,6 +1446,10 @@ def main(argv: list[str] | None = None) -> int:
         }
         _write_json(args.json_out, out)
         print(f"\nWrote JSON: {args.json_out}")
+
+    if answerable_payload is not None:
+        _write_json(args.answerable_json, answerable_payload)
+        print(f"\nWrote answerable JSON: {args.answerable_json}")
 
     return 0
 

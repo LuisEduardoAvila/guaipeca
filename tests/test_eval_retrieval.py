@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -101,6 +102,179 @@ def test_queries_json_writes_scoring_payload(tmp_path):
     for rep in payload["reports"]:
         assert "macro" in rep
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
+
+
+def test_cli_answerable_writes_report_and_prints_ans(tmp_path, capsys):
+    """--answerable adds a separate report and an Ans column; retrieval stays 1.3."""
+    golden = ROOT / "benchmarks" / "fixture" / "golden.yaml"
+    answers = ROOT / "benchmarks" / "fixture" / "answers.yaml"
+    fixture = ROOT / "tests" / "fixtures"
+    plain = tmp_path / "plain.json"
+    combined = tmp_path / "combined.json"
+    report = tmp_path / "answerable.json"
+    cache = tmp_path / "cache"
+    base_args = [
+        "--queries",
+        str(golden),
+        "--config",
+        str(tmp_path / "cfg.yaml"),
+        "--modes",
+        "dense,bm25,hybrid",
+    ]
+
+    # Run once without --answerable to capture the byte-level payload shape.
+    assert er.main([*base_args, "--json", str(plain)]) == 0
+    plain_stdout = capsys.readouterr().out
+    assert "Ans" not in plain_stdout
+
+    answerer = shlex.join(
+        [sys.executable, str(fixture / "canned_answerer.py")]
+    )
+    judge = shlex.join([sys.executable, str(fixture / "canned_judge.py")])
+    rc = er.main(
+        [
+            *base_args,
+            "--json",
+            str(combined),
+            "--answerable",
+            "--answers",
+            str(answers),
+            "--answerable-json",
+            str(report),
+            "--judge-cache",
+            str(cache),
+            "--answerer-cmd",
+            answerer,
+            "--answerer-id",
+            "test:answerer@temp0",
+            "--judge-cmd",
+            judge,
+            "--judge-id",
+            "test:judge@temp0",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert (
+        "answerable: test:answerer@temp0 -> test:judge@temp0" in out
+    )
+    assert "Ans" in out
+    assert "Ans = answerable_rate" in out
+
+    payload = json.loads(combined.read_text(encoding="utf-8"))
+    baseline = json.loads(plain.read_text(encoding="utf-8"))
+
+    # The retrieval payload is unchanged: same schema, no answerable key, and
+    # identical apart from the generation timestamp.
+    assert payload["schema_version"] == "1.3"
+    assert "answerable" not in payload
+    assert "answerable_rate" not in json.dumps(payload)
+    assert payload["budget"] == baseline["budget"]
+    assert {
+        key: value for key, value in payload.items() if key != "generated_at"
+    } == {
+        key: value for key, value in baseline.items() if key != "generated_at"
+    }
+
+    # The answerable artifact has its own schema and the canned judge's single
+    # designated miss shows up as 24/25.
+    answerable = json.loads(report.read_text(encoding="utf-8"))
+    assert answerable["schema"] == "answerable/1"
+    assert [rep["mode"] for rep in answerable["reports"]] == [
+        "dense",
+        "bm25",
+        "hybrid",
+    ]
+    for rep in answerable["reports"]:
+        assert rep["n"] == 25
+        assert rep["answerable_rate"] == pytest.approx(24 / 25)
+    assert answerable["answers"] == "benchmarks/fixture/answers.yaml"
+
+
+def test_answerable_cli_rejects_missing_inputs_before_index_work(tmp_path):
+    """Every answerable input is checked before the index is touched."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    answers = tmp_path / "answers.yaml"
+    answers.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "test"\n'
+        '    answer: "A test answer."\n'
+        "    key_points: [one, two, three]\n"
+        '    evidence: ["foo.md:1"]\n',
+        encoding="utf-8",
+    )
+    base = [
+        "--queries",
+        str(golden),
+        "--config",
+        str(tmp_path / "cfg.yaml"),
+        "--answers",
+        str(answers),
+        "--answerable",
+        "--answerer-cmd",
+        "true",
+        "--answerer-id",
+        "a:b@temp0",
+        "--judge-cmd",
+        "true",
+        "--judge-id",
+        "c:d@temp0",
+        "--judge-cache",
+        str(tmp_path / "cache"),
+    ]
+    with pytest.raises(SystemExit, match="answers file not found"):
+        er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--answers",
+                str(tmp_path / "missing-answers.yaml"),
+                "--answerable",
+                "--answerer-cmd",
+                "true",
+                "--answerer-id",
+                "a:b@temp0",
+                "--judge-cmd",
+                "true",
+                "--judge-id",
+                "c:d@temp0",
+                "--judge-cache",
+                str(tmp_path / "cache"),
+            ]
+        )
+    with pytest.raises(SystemExit, match="--answerer-id"):
+        er.main(
+            [
+                *base,
+                "--answerer-id",
+                "  ",
+            ]
+        )
+    with pytest.raises(SystemExit, match="existing cache directory"):
+        er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--answers",
+                str(answers),
+                "--answerable",
+                "--answerer-id",
+                "a:b@temp0",
+                "--judge-id",
+                "c:d@temp0",
+                "--judge-cache",
+                str(tmp_path / "absent-cache"),
+                "--judge-cache-readonly",
+            ]
+        )
 
 
 def test_no_args_exits_nonzero():
