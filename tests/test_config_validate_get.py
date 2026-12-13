@@ -1,0 +1,335 @@
+"""Subprocess tests for ``guaipeca config validate`` and ``config get`` (#71).
+
+The helper copies ``tests/test_config_cli.py``'s shape, with one addition:
+``GUAIPECA_AUTH_TOKEN`` is removed from the inherited environment unless a
+case sets it, so the developer's shell cannot change a result.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).parent.parent
+
+
+def _run_cli(
+    *args: str, env_extra: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env.pop("GUAIPECA_AUTH_TOKEN", None)
+    if env_extra:
+        env.update(env_extra)
+    src = str(PROJECT_ROOT / "src")
+    inherited = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{inherited}" if inherited else src
+    return subprocess.run(
+        [sys.executable, "-m", "guaipeca", *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+
+
+def _write(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "guaipeca.yaml"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def _error_lines(stderr: str) -> list[str]:
+    return [line for line in stderr.splitlines() if line.startswith("Error:")]
+
+
+# ---------------------------------------------------------------------------
+# validate
+# ---------------------------------------------------------------------------
+
+def test_validate_clean_config_exits_zero(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8090\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"Config is valid: {cfg}\n"
+    # announce=False is proven by the empty stderr below.
+    assert r.stderr == ""
+
+
+def test_validate_reports_every_type_failure(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "chunking:\n"
+        "  max_size: 0\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "  port: 70000\n"
+        "search:\n"
+        "  rrf_k: 0\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    errors = _error_lines(r.stderr)
+    assert len(errors) == 3, r.stderr
+    assert any("chunking.max_size" in e for e in errors)
+    assert any("server.port" in e for e in errors)
+    assert any("search.rrf_k" in e for e in errors)
+
+
+def test_validate_warnings_do_not_fail(tmp_path):
+    missing = tmp_path / "does-not-exist"
+    cfg = _write(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {missing}\n"
+        "server:\n"
+        "  transport: stdio\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 0, r.stderr
+    assert f"Config is valid: {cfg}\n" == r.stdout
+    assert "Warning: Corpus path does not exist" in r.stderr
+    assert not _error_lines(r.stderr)
+
+
+def test_validate_public_bind_error_matches_serve(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n",
+    )
+    validate = _run_cli("--config", str(cfg), "config", "validate")
+    serve = _run_cli("--config", str(cfg), "serve")
+    assert validate.returncode == 1
+    assert serve.returncode == 1
+    assert len(_error_lines(validate.stderr)) == 1
+    # serve prints the same refusal block (it may append a hint), so the
+    # validate output must be contained in serve's.
+    assert validate.stderr.rstrip("\n") in serve.stderr
+
+
+def test_validate_public_bind_with_env_token_passes(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n",
+    )
+    r = _run_cli(
+        "--config", str(cfg), "config", "validate",
+        env_extra={"GUAIPECA_AUTH_TOKEN": "MARKER-ENV-TOKEN"},
+    )
+    assert r.returncode == 0, r.stderr
+    assert "Config is valid:" in r.stdout
+    assert "MARKER-ENV-TOKEN" not in r.stdout + r.stderr
+
+
+def test_validate_stdio_skips_bind_guard(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 0, r.stderr
+    assert "refusing to serve" not in r.stderr
+
+
+def test_validate_bad_origins_and_hosts_are_collected(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 127.0.0.1\n"
+        "  allowed_origins: ['http://x/*']\n"
+        "  allowed_hosts: ['https://x']\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    errors = _error_lines(r.stderr)
+    assert any("allowed_origins" in e for e in errors), r.stderr
+    assert any("allowed_hosts" in e for e in errors), r.stderr
+
+
+def test_validate_decode_error_is_one_line(tmp_path):
+    cfg = _write(tmp_path, "upload:\n  allow: docs\n")
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    lines = r.stderr.splitlines()
+    assert len(lines) == 1, r.stderr
+    assert lines[0].startswith("Error: could not load config:")
+    assert "Traceback" not in r.stderr
+    assert r.stdout == ""
+
+
+def test_validate_malformed_yaml_is_one_line_and_does_not_echo_the_line(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  allowed_origins: [MARKER-SECRET\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    lines = r.stderr.splitlines()
+    assert len(lines) == 1, r.stderr
+    assert "invalid YAML at line" in lines[0]
+    assert "MARKER-SECRET" not in r.stderr
+    assert "MARKER-SECRET" not in r.stdout
+    assert "Traceback" not in r.stderr
+
+
+def test_validate_corpus_missing_name_is_one_line(tmp_path):
+    cfg = _write(tmp_path, f"corpora:\n  - path: {tmp_path}\n")
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    lines = r.stderr.splitlines()
+    assert len(lines) == 1, r.stderr
+    assert "missing the required key 'name'" in lines[0]
+    assert "Traceback" not in r.stderr
+
+
+def test_validate_token_error_does_not_echo_the_token(tmp_path):
+    cfg = _write(tmp_path, 'server:\n  auth_token: "MARKER\\x01"\n')
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    assert "control characters" in r.stderr
+    assert "MARKER" not in r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+
+
+def test_validate_non_string_host_is_clean(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 5\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    assert "server.host must be a string, got: int" in r.stderr
+    assert "Traceback" not in r.stderr
+
+
+# ---------------------------------------------------------------------------
+# get
+# ---------------------------------------------------------------------------
+
+def test_get_scalar_is_bare(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n  transport: stdio\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "8090\n"
+
+
+def test_get_list_is_effective_and_json(tmp_path):
+    cfg = _write(tmp_path, "upload:\n  allowed_extensions: [md]\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "upload.allowed_extensions")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [".md"]
+    assert r.stdout.count("\n") == 1
+
+
+def test_get_null_prints_null(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.allowed_origins")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "null\n"
+
+
+def test_get_mapping_renders_json(tmp_path):
+    cfg = _write(tmp_path, "upload:\n  replace:\n    docs: true\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "upload.replace")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == '{"docs": true}\n'
+
+
+def test_get_bool_renders_true_false(tmp_path):
+    cfg = _write(tmp_path, "upload:\n  auto_index: false\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "upload.auto_index")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "false\n"
+
+
+def test_get_unknown_key_exits_one(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.por")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    lines = r.stderr.splitlines()
+    assert len(lines) == 1, r.stderr
+    assert "unknown config key: server.por" in lines[0]
+    assert "valid:" in lines[0]
+    assert "Traceback" not in r.stderr
+
+
+def test_get_unknown_section_exits_one(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "servers.port")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    assert "unknown config section" in r.stderr
+
+
+def test_get_third_level_refused(tmp_path):
+    cfg = _write(tmp_path, "upload:\n  replace:\n    docs: true\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "upload.replace.docs")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    assert "unknown config key" in r.stderr
+
+
+def test_get_malformed_key_exits_one(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server\n.port")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    assert r.stderr == "Error: key must be section.key\n"
+
+
+def test_get_token_from_file_hidden(tmp_path):
+    cfg = _write(tmp_path, "server:\n  auth_token: MARKER-FILE-TOKEN\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.auth_token")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "(set, value hidden)\n"
+    assert "MARKER-FILE-TOKEN" not in r.stdout + r.stderr
+
+
+def test_get_token_from_env_hidden(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n")
+    r = _run_cli(
+        "--config", str(cfg), "config", "get", "server.auth_token",
+        env_extra={"GUAIPECA_AUTH_TOKEN": "MARKER-ENV-TOKEN"},
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "(set, value hidden)\n"
+    assert "MARKER-ENV-TOKEN" not in r.stdout + r.stderr
+
+
+def test_get_token_absent_prints_null(tmp_path):
+    cfg = _write(tmp_path, "server:\n  port: 8090\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.auth_token")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "null\n"
+
+
+def test_get_ignores_type_errors(tmp_path):
+    cfg = _write(tmp_path, "server:\n  transport: stdio\n  port: abc\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "abc\n"
