@@ -315,55 +315,22 @@ class GuaipecaConfig:
             if env_token:
                 server.auth_token = env_token
 
-        # Parse upload
+        # Parse upload. Type-shaped checks for allow, max_file_size and replace
+        # live in type_errors(), not here: `config validate` must be able to
+        # aggregate an upload error with errors in other sections, and
+        # `config get` must still load a file `config set` is repairing. The
+        # raw values are passed through so type_errors() can name them.
         upl = data.get("upload") or {}
-        # Validate upload.allow: must be a list of corpus-name strings. A
-        # string is rejected too - iterating "docs" would allow uploads into
-        # corpora d, o, c and s. null is not a shorthand for "none allowed";
-        # write an empty list.
-        if "allow" in upl:
-            if not isinstance(upl["allow"], list):
-                raise ValueError(
-                    f"upload.allow must be a list of corpus names (strings), "
-                    f"got: {upl['allow']!r}"
-                )
-            for index, entry in enumerate(upl["allow"]):
-                if not isinstance(entry, str):
-                    raise ValueError(
-                        f"upload.allow[{index}] must be a string, "
-                        f"got {entry!r}"
-                    )
-        if upl.get("max_file_size") is not None and (
-            not isinstance(upl["max_file_size"], int)
-            or isinstance(upl["max_file_size"], bool)
-            or upl["max_file_size"] < 1
-        ):
-            raise ValueError(
-                f"upload.max_file_size must be a positive integer, got: "
-                f"{upl['max_file_size']!r}"
-            )
         replace = upl.get("replace")
         if replace is None:
             replace = {}
-        if not isinstance(replace, dict):
-            raise ValueError(
-                f"upload.replace must be a mapping of corpus name to boolean, "
-                f"got: {replace!r}"
-            )
-        # Require real booleans. bool() would turn the string "false" and the
-        # string "0" into True, silently granting overwrite authority the
-        # operator wrote as false - so a coerced value is an error, not a
-        # convenience.
-        for name, flag in replace.items():
-            if not isinstance(flag, bool):
-                raise ValueError(
-                    f"upload.replace[{name!r}] must be true or false, "
-                    f"got: {flag!r}. Quote-free booleans only - the string "
-                    f"\"false\" reads as true and would enable overwriting."
-                )
+        if isinstance(replace, dict):
+            # Keys become strings exactly as before; a non-boolean value is left
+            # untouched for type_errors() to report.
+            replace = {str(name): flag for name, flag in replace.items()}
         upload = _build(
             UploadConfig,
-            {**upl, "replace": {str(name): flag for name, flag in replace.items()}},
+            {**upl, "replace": replace},
             section="upload",
         )
 
@@ -407,8 +374,16 @@ class GuaipecaConfig:
         """
         errors: list[str] = []
 
-        # Corpus weights must be numeric and non-negative
-        for c in self.corpora:
+        # Corpus names must be strings: they key the per-corpus index and the
+        # upload allow/replace maps, and an unhashable name (a YAML list or
+        # mapping) crashed duplicate detection in validate() with TypeError.
+        for index, c in enumerate(self.corpora):
+            if not isinstance(c.name, str):
+                errors.append(
+                    f"corpora[{index}].name must be a string, "
+                    f"got: {type(c.name).__name__}"
+                )
+            # Corpus weights must be numeric and non-negative
             if isinstance(c.weight, bool) or not isinstance(c.weight, (int, float)):
                 errors.append(
                     f"Corpus '{c.name}' weight must be a number, got: {type(c.weight).__name__}"
@@ -465,7 +440,23 @@ class GuaipecaConfig:
         if not isinstance(self.indexing.max_file_size, int) or isinstance(self.indexing.max_file_size, bool) or self.indexing.max_file_size < 1:
             errors.append(f"indexing.max_file_size must be a positive integer, got: {self.indexing.max_file_size!r}")
 
-        # Upload config
+        # Upload config. These checks used to run eagerly in from_yaml, which
+        # aborted the rest of the file; keeping them here lets `config
+        # validate` aggregate them and lets `config get` still load the file.
+        # Messages are unchanged, including the indexed allow entry.
+        allow = self.upload.allow
+        if not isinstance(allow, list):
+            errors.append(
+                f"upload.allow must be a list of corpus names (strings), "
+                f"got: {allow!r}"
+            )
+        else:
+            for index, entry in enumerate(allow):
+                if not isinstance(entry, str):
+                    errors.append(
+                        f"upload.allow[{index}] must be a string, "
+                        f"got {entry!r}"
+                    )
         if not isinstance(self.upload.max_file_size, int) or isinstance(self.upload.max_file_size, bool) or self.upload.max_file_size < 1:
             errors.append(
                 f"upload.max_file_size must be a positive integer, "
@@ -473,11 +464,24 @@ class GuaipecaConfig:
             )
         if not isinstance(self.upload.auto_index, bool):
             errors.append(f"upload.auto_index must be a boolean, got: {type(self.upload.auto_index).__name__}")
-        if not isinstance(self.upload.allow, list) or not all(isinstance(a, str) for a in self.upload.allow):
+        # Require real booleans. bool() would turn the string "false" and the
+        # string "0" into True, silently granting overwrite authority the
+        # operator wrote as false - so a coerced value is an error, not a
+        # convenience.
+        replace = self.upload.replace
+        if not isinstance(replace, dict):
             errors.append(
-                f"upload.allow must be a list of strings, got: "
-                f"{self.upload.allow!r}"
+                f"upload.replace must be a mapping of corpus name to boolean, "
+                f"got: {replace!r}"
             )
+        else:
+            for name, flag in replace.items():
+                if not isinstance(flag, bool):
+                    errors.append(
+                        f"upload.replace[{name!r}] must be true or false, "
+                        f"got: {flag!r}. Quote-free booleans only - the string "
+                        f"\"false\" reads as true and would enable overwriting."
+                    )
 
         # Embedding config
         if not isinstance(self.embedding.dimensions, int) or isinstance(self.embedding.dimensions, bool) or self.embedding.dimensions < 1:
@@ -635,9 +639,14 @@ class GuaipecaConfig:
         warnings = []
         seen_names = set()
         for c in self.corpora:
-            if c.name in seen_names:
-                warnings.append(f"Duplicate corpus name: {c.name}")
-            seen_names.add(c.name)
+            # A non-string name (a YAML list or mapping) is reported by
+            # type_errors(); it is also unhashable, so never use it as a set
+            # key here. `config validate` called this outside a handler and
+            # died with `TypeError: unhashable type` instead of one Error line.
+            if isinstance(c.name, str):
+                if c.name in seen_names:
+                    warnings.append(f"Duplicate corpus name: {c.name}")
+                seen_names.add(c.name)
             if not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")
         return warnings

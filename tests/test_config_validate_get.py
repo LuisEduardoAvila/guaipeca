@@ -170,14 +170,56 @@ def test_validate_bad_origins_and_hosts_are_collected(tmp_path):
 
 
 def test_validate_decode_error_is_one_line(tmp_path):
-    cfg = _write(tmp_path, "upload:\n  allow: docs\n")
+    # A corpora entry missing its required `path` cannot be decoded. Upload
+    # value errors are type errors now, so they no longer stop here (see
+    # test_validate_upload_error_aggregates_with_server_and_search).
+    cfg = _write(tmp_path, "corpora:\n  - name: docs\n")
     r = _run_cli("--config", str(cfg), "config", "validate")
     assert r.returncode == 1
     lines = r.stderr.splitlines()
     assert len(lines) == 1, r.stderr
     assert lines[0].startswith("Error: could not load config:")
+    assert "missing the required key 'path'" in lines[0]
     assert "Traceback" not in r.stderr
     assert r.stdout == ""
+
+
+def test_validate_upload_error_aggregates_with_server_and_search(tmp_path):
+    """An upload-tier error must not hide the server and search errors."""
+    cfg = _write(
+        tmp_path,
+        "upload:\n"
+        "  max_file_size: 0\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "  port: 70000\n"
+        "search:\n"
+        "  rrf_k: 0\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    errors = _error_lines(r.stderr)
+    assert len(errors) == 3, r.stderr
+    assert any("upload.max_file_size" in e for e in errors)
+    assert any("server.port" in e for e in errors)
+    assert any("search.rrf_k" in e for e in errors)
+
+
+def test_get_reads_file_with_upload_error(tmp_path):
+    """`get` reads the file `config set` is repairing, upload error included."""
+    cfg = _write(
+        tmp_path,
+        "upload:\n"
+        "  max_file_size: 0\n"
+        "server:\n"
+        "  transport: stdio\n"
+        "  port: 70000\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "get", "server.port")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "70000\n"
+    assert "Error:" not in r.stderr
 
 
 def test_validate_malformed_yaml_is_one_line_and_does_not_echo_the_line(tmp_path):
@@ -226,6 +268,40 @@ def test_validate_non_string_host_is_clean(tmp_path):
     assert r.returncode == 1
     assert "server.host must be a string, got: int" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def test_validate_unhashable_corpus_name_is_one_clean_error(tmp_path):
+    """A list corpus name is unhashable; validate must not traceback."""
+    cfg = _write(
+        tmp_path,
+        "corpora:\n"
+        "  - name: [alpha, beta]\n"
+        f"    path: {tmp_path}\n"
+        "server:\n"
+        "  transport: stdio\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1
+    assert r.stdout == ""
+    assert "Traceback" not in r.stderr
+    errors = _error_lines(r.stderr)
+    assert len(errors) == 1, r.stderr
+    assert "corpora[0].name must be a string, got: list" in errors[0]
+
+
+def test_serve_unhashable_corpus_name_is_one_clean_error(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "corpora:\n"
+        "  - name: [alpha, beta]\n"
+        f"    path: {tmp_path}\n"
+        "server:\n"
+        "  transport: stdio\n",
+    )
+    r = _run_cli("--config", str(cfg), "serve")
+    assert r.returncode == 1
+    assert "Traceback" not in r.stderr
+    assert "corpora[0].name must be a string, got: list" in r.stderr
 
 
 # ---------------------------------------------------------------------------
