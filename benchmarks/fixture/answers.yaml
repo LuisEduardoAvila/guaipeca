@@ -158,7 +158,6 @@ answers:
     key_points:
       - "Documents are converted to Markdown."
       - "The converted documents are chunked."
-      - "Conversion and chunking make up the ingestion stage."
     evidence:
       - "overview.md:10"
       - "overview.md:12"
@@ -166,7 +165,6 @@ answers:
   - query: "why should I rebuild the index from scratch"
     answer: "Rebuild the entire index from scratch with `--force` after model upgrades or corpus migrations, as part of periodic re-indexing."
     key_points:
-      - "Rebuilding from scratch uses `--force`."
       - "It is recommended after model upgrades."
       - "It is recommended after corpus migrations."
     evidence:
@@ -203,7 +201,6 @@ answers:
   - query: "Can switching off the old routing behaviour be reversed later"
     answer: "No. `DisableLegacyMode()` permanently disables the legacy mode and cannot be undone."
     key_points:
-      - "The operation is `DisableLegacyMode()`."
       - "It permanently disables the legacy mode."
       - "It cannot be undone."
     evidence:

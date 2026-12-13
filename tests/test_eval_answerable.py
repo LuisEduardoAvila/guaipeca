@@ -116,6 +116,7 @@ def _build_payload(mode_results, **overrides) -> dict:
         "cutoffs": [5, 10],
         "budget": 8000,
         "budget_origin": "config",
+        "answerable_top_k": 50,
         "cache_dir": "cache",
         "cmd_timeout": 300,
         "generated_at": "2026-12-13T00:00:00+00:00",
@@ -124,10 +125,13 @@ def _build_payload(mode_results, **overrides) -> dict:
     return ea.build_answerable_payload(mode_results, **kwargs)
 
 
-def _full_record(query: str, kind: str, *, answerable: bool = True) -> dict:
+def _full_record(
+    query: str, kind: str, *, answerable: bool = True, mode: str = "dense"
+) -> dict:
     """One complete per-query record, as ``answerable_mode`` writes it."""
     return {
         "query": query,
+        "mode": mode,
         "kind": kind,
         "gold_sha256": "0" * 64,
         "context_sha256": "0" * 64,
@@ -306,26 +310,36 @@ def test_context_sha256_is_order_and_ordinal_sensitive():
 
 def test_cache_key_covers_every_input():
     request = _answer_request()
-    base = ea.cache_key("answer", STAGE_ID, request, PROMPT)
+    base = ea.cache_key("answer", STAGE_ID, request, PROMPT, "dense")
 
     variants = {
         "query": ea.cache_key(
-            "answer", STAGE_ID, {**request, "query": "another query"}, PROMPT
+            "answer",
+            STAGE_ID,
+            {**request, "query": "another query"},
+            PROMPT,
+            "dense",
         ),
         "context": ea.cache_key(
             "answer",
             STAGE_ID,
             {**request, "context": [{"ordinal": 1, "text": "different"}]},
             PROMPT,
+            "dense",
         ),
-        "id": ea.cache_key("answer", "other:model@temp0", request, PROMPT),
-        "prompt": ea.cache_key("answer", STAGE_ID, request, PROMPT + " changed"),
-        "stage": ea.cache_key("judge", STAGE_ID, request, PROMPT),
+        "id": ea.cache_key(
+            "answer", "other:model@temp0", request, PROMPT, "dense"
+        ),
+        "prompt": ea.cache_key(
+            "answer", STAGE_ID, request, PROMPT + " changed", "dense"
+        ),
+        "stage": ea.cache_key("judge", STAGE_ID, request, PROMPT, "dense"),
+        "mode": ea.cache_key("answer", STAGE_ID, request, PROMPT, "hybrid"),
     }
 
     # Every input changes the key, and the key is deterministic.
-    assert len({base, *variants.values()}) == 6
-    assert base == ea.cache_key("answer", STAGE_ID, request, PROMPT)
+    assert len({base, *variants.values()}) == 7
+    assert base == ea.cache_key("answer", STAGE_ID, request, PROMPT, "dense")
 
 
 def test_cache_key_matches_a_fixed_vector():
@@ -341,8 +355,8 @@ def test_cache_key_matches_a_fixed_vector():
     # A canonicalization change (key order, separators, whitespace) breaks this
     # literal, which is the point of the lock.
     assert (
-        ea.cache_key("answer", STAGE_ID, request, prompt)
-        == "f0ac56529947222f7170515990987dd698621fff295a6eca9cd5ed5cf93d6bdb"
+        ea.cache_key("answer", STAGE_ID, request, prompt, "dense")
+        == "b20e974fa934cc58cedb9d657ba78f9b7177e011e0a047ab5b0d71a72027c6a1"
     )
     assert (
         ea.request_sha256(request)
@@ -406,6 +420,7 @@ def test_cache_hit_does_not_run_the_command(tmp_path):
         stage_id=STAGE_ID,
         request=request,
         prompt=PROMPT,
+        mode="dense",
         response={"answer": "cached answer"},
     )
 
@@ -418,6 +433,7 @@ def test_cache_hit_does_not_run_the_command(tmp_path):
         command=command,
         readonly=False,
         query=request["query"],
+        mode="dense",
     )
 
     assert response == {"answer": "cached answer"}
@@ -742,6 +758,7 @@ def test_answerable_aggregation_per_mode_kind_and_macro(tmp_path):
     ]
     payload = ea.build_answerable_payload(
         {"dense": dense, "bm25": bm25},
+        answerable_top_k=50,
         answerer_id=STAGE_ID,
         judge_id="provider:judge@temp0",
         answerer_prompt="answerer prompt",
@@ -872,7 +889,7 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
             queries,
             mode=mode,
             toc_rerank=False,
-            max_k=max(5, 10),
+            answerable_top_k=50,
             budget=budget,
             answers=answers,
             answerer_cmd=answerer_cmd,
@@ -918,7 +935,7 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
             record = by_query[query["query"]]
             # Recompute the ranked ids with the same dispatch and require the
             # delivered set to be a genuine prefix of them.
-            result = er._answerable_search(searcher, query, mode, max(5, 10))
+            result = er._answerable_search(searcher, query, mode, 50)
             assert not result.get("error")
             results = result.get("results", [])
             ranked_ids = [item.get("chunk_id") for item in results]
@@ -961,6 +978,7 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
 
     payload = ea.build_answerable_payload(
         mode_results,
+        answerable_top_k=50,
         answerer_id=STAGE_ID,
         judge_id=judge_id,
         answerer_prompt=answerer_prompt,

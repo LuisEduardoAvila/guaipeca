@@ -63,7 +63,7 @@ from typing import NoReturn
 # ---------------------------------------------------------------------------
 
 PROTOCOL = "guaipeca-answerable/1"
-CACHE_PROTOCOL = "guaipeca-answerable-cache/1"
+CACHE_PROTOCOL = "guaipeca-answerable-cache/2"
 REPORT_SCHEMA = "answerable/1"
 ANSWERS_SCHEMA = "answerable-answers/1"
 
@@ -696,14 +696,26 @@ def run_stage(
 # ---------------------------------------------------------------------------
 
 
+def _require_mode(mode, where: str) -> None:
+    if not isinstance(mode, str) or not mode.strip():
+        _fail(f"{where}: mode must be a non-empty string")
+
+
 def _cache_key_from_hashes(
-    stage: str, stage_id: str, request_hash: str, prompt_hash: str
+    stage: str, stage_id: str, request_hash: str, prompt_hash: str, mode: str
 ) -> str:
+    """Hash every input that changes what a cached verdict means.
+
+    ``mode`` is part of the key, not just metadata: two modes can ask the same
+    question over different delivered contexts, and without it a record could
+    be replayed under a mode it was never produced for.
+    """
     return hashlib.sha256(
         canonical_json(
             {
                 "protocol": CACHE_PROTOCOL,
                 "stage": stage,
+                "mode": mode,
                 "id": stage_id,
                 "request_sha256": request_hash,
                 "prompt_sha256": prompt_hash,
@@ -713,13 +725,14 @@ def _cache_key_from_hashes(
 
 
 def cache_key(
-    stage: str, stage_id: str, request: dict, prompt: str
+    stage: str, stage_id: str, request: dict, prompt: str, mode: str
 ) -> str:
-    """The content-addressed key for one stage/request/id/prompt tuple."""
+    """The content-addressed key for one stage/mode/request/id/prompt tuple."""
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
+    _require_mode(mode, stage)
     return _cache_key_from_hashes(
-        stage, stage_id, request_sha256(request), sha256_text(prompt)
+        stage, stage_id, request_sha256(request), sha256_text(prompt), mode
     )
 
 
@@ -737,6 +750,7 @@ def _validate_cache_payload(
     stage_id: str,
     request_hash: str,
     prompt_hash: str,
+    mode: str,
     key_points: list[str] | None,
 ) -> dict:
     if not isinstance(data, dict):
@@ -766,9 +780,14 @@ def _validate_cache_payload(
             f"cache entry {display_path(path)} has prompt_sha256 "
             f"{data.get('prompt_sha256')!r}, expected {prompt_hash!r}"
         )
+    if data.get("mode") != mode:
+        _fail(
+            f"cache entry {display_path(path)} has mode "
+            f"{data.get('mode')!r}, expected {mode!r}"
+        )
 
     expected_key = _cache_key_from_hashes(
-        stage, stage_id, request_hash, prompt_hash
+        stage, stage_id, request_hash, prompt_hash, mode
     )
     if data.get("key") != expected_key:
         _fail(
@@ -797,6 +816,7 @@ def read_cache_entry_by_key(
     stage_id: str,
     request_hash: str,
     prompt_hash: str,
+    mode: str,
     key_points: list[str] | None = None,
 ) -> dict:
     """Load, verify and re-validate one cache entry by its file path."""
@@ -814,6 +834,7 @@ def read_cache_entry_by_key(
         stage_id=stage_id,
         request_hash=request_hash,
         prompt_hash=prompt_hash,
+        mode=mode,
         key_points=key_points,
     )
 
@@ -825,10 +846,11 @@ def read_cache_entry(
     stage_id: str,
     request: dict,
     prompt: str,
+    mode: str,
     key_points: list[str] | None = None,
 ) -> dict | None:
     """Return a verified cache response, or ``None`` on a miss."""
-    key = cache_key(stage, stage_id, request, prompt)
+    key = cache_key(stage, stage_id, request, prompt, mode)
     path = cache_entry_path(cache_dir, stage, key)
     if not path.is_file():
         return None
@@ -838,6 +860,7 @@ def read_cache_entry(
         stage_id=stage_id,
         request_hash=request_sha256(request),
         prompt_hash=sha256_text(prompt),
+        mode=mode,
         key_points=key_points,
     )
 
@@ -849,6 +872,7 @@ def write_cache_entry(
     stage_id: str,
     request: dict,
     prompt: str,
+    mode: str,
     response: dict,
 ) -> str:
     """Write one verified cache entry atomically and return its key."""
@@ -867,10 +891,11 @@ def write_cache_entry(
 
     req_hash = request_sha256(request)
     prompt_hash = sha256_text(prompt)
-    key = _cache_key_from_hashes(stage, stage_id, req_hash, prompt_hash)
+    key = _cache_key_from_hashes(stage, stage_id, req_hash, prompt_hash, mode)
     payload = {
         "protocol": CACHE_PROTOCOL,
         "stage": stage,
+        "mode": mode,
         "id": stage_id,
         "key": key,
         "request_sha256": req_hash,
@@ -923,8 +948,9 @@ def run_stage_cached(
         query = request.get("query")
     if cache_dir is None:
         _fail(f"{stage} cache directory is required")
+    _require_mode(mode, stage)
 
-    key = cache_key(stage, stage_id, request, prompt)
+    key = cache_key(stage, stage_id, request, prompt, mode)
     path = cache_entry_path(cache_dir, stage, key)
     cached = read_cache_entry(
         cache_dir,
@@ -932,6 +958,7 @@ def run_stage_cached(
         stage_id=stage_id,
         request=request,
         prompt=prompt,
+        mode=mode,
         key_points=(
             list((request.get("gold") or {}).get("key_points") or [])
             if stage == STAGE_JUDGE
@@ -961,6 +988,7 @@ def run_stage_cached(
         stage_id=stage_id,
         request=request,
         prompt=prompt,
+        mode=mode,
         response=response,
     )
     if written_key != key:
@@ -1087,6 +1115,7 @@ def build_answerable_payload(
     cutoffs: list[int],
     budget: int,
     budget_origin: str,
+    answerable_top_k: int,
     cache_dir: str,
     cmd_timeout: int,
     ambiguous: dict[str, str] | None = None,
@@ -1246,6 +1275,9 @@ def build_answerable_payload(
             "evidence": DELIVERY_EVIDENCE,
             "return_mode": DELIVERY_RETURN_MODE,
             "rule": DELIVERY_RULE,
+            # The walk may draw from this many results, independent of the
+            # retrieval cutoffs, so the budget is what stops it.
+            "top_k": answerable_top_k,
         },
         "measures": MEASURES,
         "answerer": {
@@ -1380,6 +1412,26 @@ def replay_answerable_report(
                 _fail(
                     f"answerable report {stage_key} block is missing {field!r}"
                 )
+
+    budget_block = report.get("budget")
+    if not isinstance(budget_block, dict):
+        _fail("answerable report is missing its budget block")
+    budget_value = budget_block.get("value")
+    if (
+        not isinstance(budget_value, int)
+        or isinstance(budget_value, bool)
+        or budget_value < 1
+    ):
+        _fail("answerable report budget.value must be a positive integer")
+    delivery_block = report.get("delivery")
+    if not isinstance(delivery_block, dict):
+        _fail("answerable report is missing its delivery block")
+    top_k = delivery_block.get("top_k")
+    if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+        _fail(
+            "answerable report delivery.top_k must be a positive integer "
+            "(the walk's depth, independent of the cutoffs)"
+        )
 
     answers_path = _resolve_report_path(report["answers"])
     golden_path = _resolve_report_path(report["golden_set"])
@@ -1543,6 +1595,50 @@ def replay_answerable_report(
                     f"{where}: kind {record.get('kind')!r} does not match "
                     f"the golden kind {kind!r}"
                 )
+            # The mode is part of the cache key, so a record carried over from
+            # another mode fails here even if its own hashes are intact.
+            if record.get("mode") != mode:
+                _fail(
+                    f"{where}: record mode {record.get('mode')!r} does not "
+                    f"match the report mode {mode!r}"
+                )
+
+            delivered_chars = record.get("delivered_chars")
+            if (
+                not isinstance(delivered_chars, int)
+                or isinstance(delivered_chars, bool)
+                or delivered_chars < 0
+            ):
+                _fail(f"{where}: delivered_chars must be a non-negative int")
+            if delivered_chars > budget_value:
+                _fail(
+                    f"{where}: delivered_chars {delivered_chars} exceeds the "
+                    f"recorded budget {budget_value}"
+                )
+            chunk_ids = record.get("chunk_ids")
+            if not isinstance(chunk_ids, list) or not all(
+                isinstance(chunk_id, str) and chunk_id for chunk_id in chunk_ids
+            ):
+                _fail(f"{where}: chunk_ids must be a list of non-empty strings")
+            stop = record.get("stop")
+            if not isinstance(stop, dict) or stop.get("reason") not in (
+                "budget",
+                "missing",
+                "end",
+            ):
+                _fail(
+                    f"{where}: stop must be an object with reason "
+                    "'budget', 'missing' or 'end'"
+                )
+            missing_chunk = record.get("missing_chunk")
+            if stop.get("reason") == "missing":
+                if not isinstance(missing_chunk, str) or not missing_chunk:
+                    _fail(f"{where}: a missing stop must name missing_chunk")
+            elif missing_chunk is not None:
+                _fail(
+                    f"{where}: missing_chunk is set but the stop reason is "
+                    f"{stop.get('reason')!r}"
+                )
 
             recorded_gold_hash = record.get("gold_sha256")
             actual_gold_hash = gold_sha256(gold)
@@ -1564,6 +1660,7 @@ def replay_answerable_report(
                 stage_id=report["answerer"]["id"],
                 request_hash=record.get("answer_request_sha256", ""),
                 prompt_hash=report["answerer"]["prompt_sha256"],
+                mode=mode,
             )
             if answer_response["answer"] != record.get("answer"):
                 _fail(
@@ -1577,6 +1674,7 @@ def replay_answerable_report(
                 stage_id=report["judge"]["id"],
                 request_hash=record.get("judge_request_sha256", ""),
                 prompt_hash=report["judge"]["prompt_sha256"],
+                mode=mode,
                 key_points=gold["key_points"],
             )
             for field in (

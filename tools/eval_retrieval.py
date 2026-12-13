@@ -109,6 +109,9 @@ ANSWERER_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "answerer.md"
 JUDGE_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "judge.md"
 DEFAULT_ANSWERS_PATH = "benchmarks/fixture/answers.yaml"
 DEFAULT_ANSWERABLE_JSON = "benchmarks/answerable/report.json"
+# Deep enough that the fixture's 8000-character budget binds rather than the
+# retrieval cutoff. This is independent of --cutoffs on purpose (see #123).
+DEFAULT_ANSWERABLE_TOP_K = 50
 
 
 def _extract_kind(raw: dict) -> str:
@@ -564,14 +567,20 @@ def _answerable_corpora(query: dict) -> list[str] | None:
     return list(corpus)
 
 
-def _answerable_search(searcher, query: dict, mode: str, max_k: int) -> dict:
-    """The same search dispatch ``evaluate_mode`` uses, reused verbatim."""
+def _answerable_search(searcher, query: dict, mode: str, top_k: int) -> dict:
+    """The same search dispatch ``evaluate_mode`` uses, with its own depth.
+
+    The depth is deliberately not ``max(cutoffs)``: the answerable pass must
+    offer enough results for the character budget to bind, otherwise the
+    delivered set is a top-k slice and changing ``--cutoffs`` silently changes
+    the pipeline metric.
+    """
     corpora = _answerable_corpora(query)
     if mode == "bm25":
-        return searcher.search_bm25(query["query"], top_k=max_k, corpora=corpora)
+        return searcher.search_bm25(query["query"], top_k=top_k, corpora=corpora)
     return searcher.search(
         query["query"],
-        top_k=max_k,
+        top_k=top_k,
         corpora=corpora,
         hybrid=(mode == "hybrid"),
         return_mode=BUDGET_RETURN_MODE,
@@ -584,7 +593,7 @@ def answerable_mode(
     *,
     mode: str,
     toc_rerank: bool,
-    max_k: int,
+    answerable_top_k: int,
     budget: int,
     answers: dict[str, dict],
     answerer_cmd: str | None,
@@ -600,19 +609,28 @@ def answerable_mode(
 ) -> list[dict]:
     """Run the answerable pass for one full mode label.
 
-    Searches exactly like ``evaluate_mode`` (same corpora filter, same
-    ``top_k=max_k``, same ``toc_rerank``), delivers the rank-order prefix with
-    ``deliver_context``, then answers and judges through the cached stage
-    runner. Returns the per-query records the ``answerable/1`` payload expects.
+    Searches with the same dispatch as ``evaluate_mode`` (same corpora filter,
+    same ``toc_rerank``) but at ``answerable_top_k`` results, so the walk is
+    bounded by the character budget rather than by the retrieval cutoff.
+    ``deliver_context`` takes the rank-order prefix, then the answerer and
+    judge run through the cached stage runner. Returns the per-query records
+    the ``answerable/1`` payload expects.
     """
-    _validate_budget(budget)
+    ea._validate_budget(budget)
+    if not isinstance(answerable_top_k, int) or answerable_top_k < 1:
+        raise SystemExit(
+            "error: --answerable-top-k must be a positive integer, "
+            f"got {answerable_top_k!r}"
+        )
     mode_label = label or mode
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
     records: list[dict] = []
     try:
         for query in queries:
-            result = _answerable_search(searcher, query, mode, max_k)
+            result = _answerable_search(
+                searcher, query, mode, answerable_top_k
+            )
             error = result.get("error")
             if error:
                 raise SystemExit(
@@ -667,6 +685,7 @@ def answerable_mode(
             records.append(
                 {
                     "query": query["query"],
+                    "mode": mode_label,
                     "kind": query["kind"],
                     "gold_sha256": ea.gold_sha256(gold),
                     "context_sha256": ea.context_sha256(delivery["context"]),
@@ -1061,6 +1080,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cmd-timeout", type=float, default=float(ea.DEFAULT_CMD_TIMEOUT),
                     help="Seconds before an answerer/judge command is killed "
                          f"(default: {ea.DEFAULT_CMD_TIMEOUT})")
+    ap.add_argument("--answerable-top-k", type=int, default=DEFAULT_ANSWERABLE_TOP_K,
+                    help="Results the answerable pass may deliver from, so the "
+                         "character budget binds instead of the retrieval cutoff "
+                         f"(default: {DEFAULT_ANSWERABLE_TOP_K})")
     ap.add_argument("--calibrate", action="store_true",
                     help="Report top-1 dense cosine for on/off-topic queries and the separation")
     ap.add_argument("--on-topic", action="append", default=[],
@@ -1333,7 +1356,12 @@ def main(argv: list[str] | None = None) -> int:
     answerable_payload = None
     answerable_print = None
     if args.answerable:
-        max_k = max(cutoffs)
+        if args.answerable_top_k < 1:
+            raise SystemExit(
+                "error: --answerable-top-k must be >= 1, "
+                f"got {args.answerable_top_k}"
+            )
+        answerable_top_k = args.answerable_top_k
         mode_results = {}
         for mode in mode_specs:
             toc = mode.endswith("+toc")
@@ -1344,7 +1372,7 @@ def main(argv: list[str] | None = None) -> int:
                 queries,
                 mode=base_mode,
                 toc_rerank=toc,
-                max_k=max_k,
+                answerable_top_k=answerable_top_k,
                 budget=budget_chars,
                 answers=answers,
                 answerer_cmd=args.answerer_cmd,
@@ -1374,6 +1402,7 @@ def main(argv: list[str] | None = None) -> int:
             model_name=model_name,
             dimensions=dimensions,
             cutoffs=list(cutoffs),
+            answerable_top_k=answerable_top_k,
             budget=budget_chars,
             budget_origin=budget_origin,
             cache_dir=cache_dir,
