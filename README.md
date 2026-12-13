@@ -225,6 +225,49 @@ Any refusal — absent key, malformed key, a value the config would not load
 with, a write that fails — is one `Error:` line on stderr with exit 1 and no
 traceback.
 
+### Checking a config with `guaipeca config validate`
+
+```bash
+guaipeca config validate
+```
+
+Loads the file the way `guaipeca serve` does, including the
+`GUAIPECA_AUTH_TOKEN` environment override, and reports every problem in one
+run. Type errors and the HTTP startup guards (a public bind without a token,
+a `server.allowed_origins` wildcard, an unmatchable `server.allowed_hosts`
+entry) print as `Error:` lines and exit 1; the guards run only for
+`transport: http` or `both`. Warnings — a corpus path that does not exist, a
+duplicate corpus name — print as `Warning:` and still exit 0, and the bundled
+sample config is not refused. On success it prints `Config is valid: <path>`.
+
+A file that cannot be decoded (malformed YAML, a missing required corpora key,
+a non-mapping section) stops with one `Error: could not load config:` line:
+values that could not be decoded cannot be checked. YAML parser failures are
+reduced to a line and column so file text — including a token — is never
+echoed. Unknown keys are loader warnings, not failures.
+
+### Reading effective values with `guaipeca config get`
+
+```bash
+guaipeca config get <section.key>
+```
+
+Prints the effective value alone, so it is safe in a script:
+`$(guaipeca config get server.port)`. Scalars print bare, `None` as `null`,
+booleans as `true`/`false`, and a list or mapping as one-line JSON. The value
+comes from the YAML file plus the same `GUAIPECA_AUTH_TOKEN` override `serve`
+uses, so it is the configuration the process would run with.
+
+Only `section.field` is addressable. `upload.replace` prints the whole
+mapping; `upload.replace.docs` and `corpora.<n>.<field>` are refused with a
+one-line `Error:` naming the valid keys. `server.auth_token` prints
+`(set, value hidden)` or `null` and never the token. Unknown keys and
+malformed keys exit 1.
+
+`get` reads without validating, so it still works on a config `config set` is
+repairing. The two commands address different things: `set` edits the file and
+preserves its formatting, `get` reports the merged, effective configuration.
+
 ## Embedding Models
 
 Guaipeca uses [FastEmbed](https://github.com/qdrant/fastembed) (ONNX Runtime) for local embeddings — no torch, no GPU, no API keys. Models are downloaded automatically on first use and cached locally.
@@ -479,11 +522,13 @@ guaipeca uploads-status --corpus C [--json]  # Show upload manifest status
 guaipeca uploads-prune --corpus C [--apply] [--json]  # Prune stale manifest entries
 guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply] [--json]  # Adopt pre-existing files
 guaipeca config set <section.key> <value> [--dry-run]  # Replace the value of an existing config key
+guaipeca config validate               # Check the config and print every failure
+guaipeca config get <section.key>      # Print an effective config value
 guaipeca serve [--transport both] [--port 8090]  # Start MCP server
 ```
 
-The CLI mirrors the MCP tools one-for-one (except `serve`, which is
-CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
+The CLI mirrors the MCP tools one-for-one (except `serve` and `config`, which
+are CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
 commands — `search`, `status`, `index`, `uploads-status`, `uploads-prune`, and
@@ -563,7 +608,8 @@ sudo systemctl disable guaipeca    # stop starting on boot
   exposes every route to the network and **requires `server.auth_token`** — the server
   refuses to start otherwise. To serve other machines, prefer binding to a
   Tailscale/WireGuard address rather than `0.0.0.0`; see
-  [docs/network-access-design.md](docs/network-access-design.md)
+  [docs/network-access-design.md](docs/network-access-design.md). Run
+  `guaipeca config validate` before restarting to see every config problem at once.
 - Resource limits (`MemoryMax`, `CPUQuota`) prevent Guaipeca from starving other services on shared or low-resource hosts
 - The embedding model loads at startup (~1s with fastembed/ONNX). First search/index may take slightly longer if the model needs to download
 - Config changes require a restart: `sudo systemctl restart guaipeca`
