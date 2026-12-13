@@ -156,6 +156,98 @@ def test_compute_metrics_empty():
 
 
 # ---------------------------------------------------------------------------
+# Budget rule (#122)
+# ---------------------------------------------------------------------------
+
+
+def _docs(*names):
+    return [{"source_path": f"/docs/{name}", "location": f"/docs/{name}"} for name in names]
+
+
+def test_budget_walk_charges_in_rank_order():
+    """Earlier results are charged, not only the matching result's own size."""
+    results = _docs("a.md", "b.md", "c.md")
+    assert er.budget_walk(results, ["c.md"], [10, 20, 30], 60) == (60, 60, True)
+
+
+def test_budget_walk_exact_budget_is_a_hit():
+    """Cumulative chars equal to the budget still count (the ``<=``)."""
+    results = _docs("a.md", "b.md")
+    assert er.budget_walk(results, ["b.md"], [10, 20], 30) == (30, 30, True)
+
+
+def test_budget_walk_one_char_over_is_a_miss():
+    """The same inputs, one char less budget, flip the verdict."""
+    results = _docs("a.md", "b.md")
+    assert er.budget_walk(results, ["b.md"], [10, 20], 29) == (30, 30, False)
+
+
+def test_budget_walk_absent_expect_is_a_miss():
+    """No match and no expect entry: (None, delivered, False)."""
+    results = _docs("a.md", "b.md", "c.md")
+    assert er.budget_walk(results, [], [10, 20, 30], 999) == (None, 60, False)
+
+
+def test_budget_walk_rank1_chunk_larger_than_budget():
+    """A rank-1 hit larger than the budget is a miss, not a partial hit."""
+    results = _docs("a.md")
+    assert er.budget_walk(results, ["a.md"], [1209], 500) == (1209, 1209, False)
+
+
+def test_budget_walk_zero_size_chunks_do_not_consume_budget():
+    """A missing/empty chunk is charged 0, so it cannot exhaust the budget."""
+    results = _docs("a.md", "b.md", "c.md")
+    assert er.budget_walk(results, ["c.md"], [0, 0, 5], 5) == (5, 5, True)
+
+
+def test_budget_walk_rejects_misaligned_sizes():
+    """Sizes that do not align with results must not silently charge a chunk."""
+    results = _docs("a.md", "b.md")
+    with pytest.raises(ValueError, match="does not match"):
+        er.budget_walk(results, ["b.md"], [10], 100)
+
+
+class _ChunkSearcher:
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    def get_chunk(self, chunk_id):
+        return self.chunks.get(chunk_id)
+
+
+def test_result_char_sizes_uses_full_chunk_text_not_summary():
+    """The evidence is the full chunk text, not the short summary."""
+    searcher = _ChunkSearcher(
+        {"docs:a": {"text": "x" * 40, "summary": "s" * 5}}
+    )
+    results = [{"chunk_id": "docs:a", "summary": "s" * 5}]
+    sizes, missing = er.result_char_sizes(searcher, results)
+    assert sizes == [40]
+    assert missing == []
+
+
+def test_result_char_sizes_records_missing_or_empty_chunk():
+    """Missing chunk_id, unknown id and empty text are all size 0 and recorded."""
+    searcher = _ChunkSearcher(
+        {
+            "docs:empty": {"text": ""},
+            # "docs:absent" is deliberately not present.
+        }
+    )
+    results = [
+        {"source_path": "/docs/a.md"},
+        {"chunk_id": "docs:empty"},
+        {"chunk_id": "docs:absent"},
+    ]
+    sizes, missing = er.result_char_sizes(searcher, results)
+    assert sizes == [0, 0, 0]
+    assert len(missing) == 3
+    assert "docs:empty" in missing
+    assert "docs:absent" in missing
+
+
+
+# ---------------------------------------------------------------------------
 # Kind parsing (#118)
 # ---------------------------------------------------------------------------
 

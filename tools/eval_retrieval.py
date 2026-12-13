@@ -76,6 +76,16 @@ from pathlib import Path
 
 SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
 
+RECALL_BUDGET_KEY = "recall@budget"
+BUDGET_UNIT = "chars"
+BUDGET_RETURN_MODE = "chunks"
+BUDGET_EVIDENCE = "chunk_text"
+BUDGET_RULE = (
+    "charge results in rank order by full chunk text length; a scored query "
+    "is a budget hit iff the first result matching any expect is fully "
+    "delivered (cumulative chars through that result <= value)"
+)
+
 _KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
 
 
@@ -216,6 +226,55 @@ def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
     out[f"ndcg@{K}"] = (sum(_dcg(r, K) for r in ranks) / n) if n else 0.0
     out["hit@1"] = sum(1 for r in ranks if r == 1) / n
     return out
+
+
+def result_char_sizes(
+    searcher, results: list[dict]
+) -> tuple[list[int], list[str]]:
+    """Delivered size of each result: len(get_chunk(chunk_id)['text']).
+
+    Returns (sizes, missing). A result with no chunk_id, an unknown chunk_id
+    or empty text gets size 0 AND its id is recorded, so a zero cannot pass
+    as real evidence.
+    """
+    sizes: list[int] = []
+    missing: list[str] = []
+    for result in results:
+        chunk_id = result.get("chunk_id")
+        text = None
+        if chunk_id:
+            chunk = searcher.get_chunk(chunk_id)
+            if chunk is not None:
+                text = chunk.get("text")
+        if text:
+            sizes.append(len(text))
+        else:
+            sizes.append(0)
+            missing.append(str(chunk_id) if chunk_id else "<no chunk_id>")
+    return sizes, missing
+
+
+def budget_walk(
+    results: list[dict],
+    expect: list[str],
+    sizes: list[int],
+    budget: int,
+) -> tuple[int | None, int, bool]:
+    """(chars_to_expected, delivered_chars, budget_hit).
+
+    Reuses first_hit_rank, so the rank metric and the budget verdict cannot
+    disagree. Raises ValueError if len(sizes) != len(results).
+    """
+    if len(sizes) != len(results):
+        raise ValueError(
+            f"len(sizes)={len(sizes)} does not match len(results)={len(results)}; "
+            "sizes would charge the wrong chunk"
+        )
+    rank = first_hit_rank(results, expect)
+    delivered = sum(sizes)
+    chars_to_expected = sum(sizes[:rank]) if rank is not None else None
+    hit = chars_to_expected is not None and chars_to_expected <= budget
+    return chars_to_expected, delivered, hit
 
 
 # ---------------------------------------------------------------------------
