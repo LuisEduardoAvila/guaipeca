@@ -78,7 +78,6 @@ import argparse
 import json
 import math
 import os
-import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,8 +102,6 @@ BUDGET_RULE = (
     "not a 0-char delivery)"
 )
 
-_KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
-
 # Answerable-rate wiring (part of #123). Paths are resolved from this file, not
 # from the caller's cwd, so the report records exactly these prompt files.
 _ANSWERABLE_DIR = Path(__file__).resolve().parent.parent / "benchmarks" / "answerable"
@@ -115,15 +112,12 @@ DEFAULT_ANSWERABLE_JSON = "benchmarks/answerable/report.json"
 
 
 def _extract_kind(raw: dict) -> str:
-    """Kind precedence: explicit field > notes regex > default."""
-    explicit = raw.get("kind")
-    if explicit:
-        return str(explicit).strip().lower()
-    notes = str(raw.get("notes", ""))
-    m = _KIND_RE.search(notes)
-    if m:
-        return m.group(1).strip().lower()
-    return "uncategorized"
+    """Kind precedence: explicit field > notes regex > default.
+
+    Delegates to :func:`eval_answerable.extract_kind` so the recording path and
+    replay share one definition and cannot drift apart.
+    """
+    return ea.extract_kind(raw)
 
 
 def load_golden_set(path: str) -> list[dict]:

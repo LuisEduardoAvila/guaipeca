@@ -769,6 +769,7 @@ def test_answerable_aggregation_per_mode_kind_and_macro(tmp_path):
 
     assert payload["schema"] == "answerable/1"
     assert [report["mode"] for report in payload["reports"]] == ["dense", "bm25"]
+    assert payload["modes"] == ["dense", "bm25"]
     assert payload["reports"][0]["answerable_rate"] == 0.75
     assert payload["reports"][1]["answerable_rate"] == 1.0
     assert payload["budget"] == {"unit": "chars", "value": 8000, "origin": "config"}
@@ -987,6 +988,7 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
         "bm25",
         "hybrid",
     ]
+    assert payload["modes"] == ["dense", "bm25", "hybrid"]
     assert payload["budget"] == {
         "unit": "chars",
         "value": 8000,
@@ -1068,6 +1070,10 @@ def test_checked_in_answerable_report_replays(tmp_path):
     replayed = ea.replay_answerable_report(str(report_path))
 
     assert replayed["queries"] == report["queries"]
+    # The checked-in record locks the mode set, not only per-mode membership:
+    # the three executed modes appear exactly once each and replay checks it.
+    assert report["modes"] == ["dense", "bm25", "hybrid"]
+    assert report["modes"] == [rep["mode"] for rep in report["reports"]]
     assert len(replayed["reports"]) == len(report["reports"])
     for got, want in zip(replayed["reports"], report["reports"]):
         assert got["mode"] == want["mode"]
@@ -1158,6 +1164,80 @@ def test_replay_rejects_a_dropped_or_duplicated_record(tmp_path):
     no_count_path.write_text(json.dumps(no_count), encoding="utf-8")
     with pytest.raises(SystemExit, match="integer 'queries' count"):
         ea.replay_answerable_report(str(no_count_path))
+
+
+def test_replay_rejects_a_dropped_renamed_or_duplicated_mode(tmp_path):
+    """The mode set is locked: a whole mode cannot silently leave the record."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert len(report["modes"]) == len(report["reports"]) == 3
+
+    # Dropping a whole mode (here dense) must not replay: the report entries
+    # would no longer name every mode the report records as executed.
+    dropped = copy.deepcopy(report)
+    del dropped["reports"][0]
+    dropped_path = tmp_path / "dropped-mode.json"
+    dropped_path.write_text(json.dumps(dropped), encoding="utf-8")
+    with pytest.raises(SystemExit, match="records the executed modes"):
+        ea.replay_answerable_report(str(dropped_path))
+
+    # Renaming a mode keeps the count but changes the set.
+    renamed = copy.deepcopy(report)
+    renamed["reports"][0]["mode"] = "dense-renamed"
+    renamed_path = tmp_path / "renamed-mode.json"
+    renamed_path.write_text(json.dumps(renamed), encoding="utf-8")
+    with pytest.raises(SystemExit, match="records the executed modes"):
+        ea.replay_answerable_report(str(renamed_path))
+
+    # Duplicating a mode must fail even though every query is recorded once in
+    # each copy: one mode cannot be counted twice.
+    duplicated = copy.deepcopy(report)
+    duplicated["reports"].append(copy.deepcopy(duplicated["reports"][0]))
+    duplicated_path = tmp_path / "duplicated-mode.json"
+    duplicated_path.write_text(json.dumps(duplicated), encoding="utf-8")
+    with pytest.raises(SystemExit, match="more than once"):
+        ea.replay_answerable_report(str(duplicated_path))
+
+    # Deleting the mode list must not fall back to the report entries.
+    no_modes = copy.deepcopy(report)
+    del no_modes["modes"]
+    no_modes_path = tmp_path / "no-modes.json"
+    no_modes_path.write_text(json.dumps(no_modes), encoding="utf-8")
+    with pytest.raises(SystemExit, match="executed modes as a non-empty"):
+        ea.replay_answerable_report(str(no_modes_path))
+
+
+def test_replay_derives_kind_from_the_notes_token(tmp_path):
+    """A kind given as ``kind:<value>`` in notes replays like the record does."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    golden_path = ea._resolve_report_path(report["golden_set"])
+    golden = yaml.safe_load(golden_path.read_text(encoding="utf-8"))
+
+    # Move one query's kind from the explicit field to the documented notes
+    # token. The recorded kind is unchanged, so only a replay that applies the
+    # same precedence can recompute the report.
+    chosen = golden["queries"][0]
+    kind = chosen.pop("kind")
+    notes = str(chosen.get("notes", "")).strip()
+    chosen["notes"] = f"{notes}; kind:{kind}" if notes else f"kind:{kind}"
+
+    golden_copy = tmp_path / "golden.yaml"
+    golden_copy.write_text(
+        yaml.safe_dump(golden, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+
+    rewired = copy.deepcopy(report)
+    rewired["golden_set"] = str(golden_copy)
+    rewired["golden_set_sha256"] = ea.sha256_text(
+        golden_copy.read_text(encoding="utf-8")
+    )
+    rewired_path = tmp_path / "notes-kind.json"
+    rewired_path.write_text(json.dumps(rewired), encoding="utf-8")
+
+    replayed = ea.replay_answerable_report(str(rewired_path))
+    assert replayed["queries"] == report["queries"]
 
 
 def test_replay_rejects_a_tampered_headline_or_exclusion(tmp_path):

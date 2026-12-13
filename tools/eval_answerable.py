@@ -50,6 +50,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -1108,10 +1109,18 @@ def build_answerable_payload(
     headline then does not depend on which reading the judge took of an
     ambiguous gold answer. Every mode must cover the same query set exactly
     once, so the headline cannot be built by dropping records.
+
+    The executed mode labels (including ``+toc``) are recorded verbatim as
+    ``modes``. Replay requires each report entry to name a recorded mode
+    exactly once, so a whole mode cannot be dropped, renamed or duplicated.
     """
     _validate_budget(budget)
     if not mode_results:
         raise ValueError("mode_results must contain at least one mode")
+    modes = list(mode_results)
+    for mode in modes:
+        if not isinstance(mode, str) or not mode.strip():
+            raise ValueError("each mode label must be a non-empty string")
     ambiguous = dict(ambiguous or {})
     for query, note in ambiguous.items():
         if (
@@ -1213,6 +1222,7 @@ def build_answerable_payload(
         "model": model_name,
         "dimensions": dimensions,
         "queries": queries_count,
+        "modes": modes,
         "cutoffs": list(cutoffs),
         "headline": {
             "n": len(first_queries) - len(ambiguous),
@@ -1266,6 +1276,28 @@ def _resolve_report_path(value: str) -> Path:
     return _REPO_ROOT / p
 
 
+# ---------------------------------------------------------------------------
+# Golden-set kinds
+# ---------------------------------------------------------------------------
+
+# One definition, shared with ``eval_retrieval`` (which imports this module).
+# The recording path and replay must agree on the precedence below, or a report
+# recorded from a ``kind:<value>`` notes token cannot be replayed.
+_KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
+
+
+def extract_kind(raw: dict) -> str:
+    """Kind precedence: explicit field > notes token > default."""
+    explicit = raw.get("kind")
+    if explicit:
+        return str(explicit).strip().lower()
+    notes = str(raw.get("notes", ""))
+    match = _KIND_RE.search(notes)
+    if match:
+        return match.group(1).strip().lower()
+    return "uncategorized"
+
+
 def _load_golden_kinds(path: Path) -> dict[str, str]:
     """Read only ``query`` and ``kind`` from a golden set (no eval_retrieval import)."""
     if not path.is_file():
@@ -1286,8 +1318,7 @@ def _load_golden_kinds(path: Path) -> dict[str, str]:
         if not isinstance(raw, dict) or not raw.get("query"):
             _fail(f"golden set {display_path(path)} has a query without 'query'")
         query = str(raw["query"]).strip()
-        kind = str(raw.get("kind") or "uncategorized").strip().lower()
-        kinds[query] = kind
+        kinds[query] = extract_kind(raw)
     return kinds
 
 
@@ -1304,7 +1335,9 @@ def replay_answerable_report(
     Membership is locked: every mode must record each golden query exactly once
     (no omissions, no duplicates) and ``n`` must equal the recorded ``queries``
     count and the golden-set size, so a failing record cannot be dropped to
-    raise a rate. The ``headline`` aggregate is recomputed over every query the
+    raise a rate. The recorded ``modes`` list must name every reported mode
+    exactly once, so a whole mode cannot be dropped, renamed or duplicated.
+    The ``headline`` aggregate is recomputed over every query the
     hashed answers file flags ``ambiguous`` removed, and the ``excluded``
     records must match that flagged set exactly.
 
@@ -1407,6 +1440,20 @@ def replay_answerable_report(
             f"{len(golden_kinds)}"
         )
 
+    recorded_modes = report.get("modes")
+    if not isinstance(recorded_modes, list) or not recorded_modes:
+        _fail(
+            "answerable report must record the executed modes as a non-empty "
+            "'modes' list; the mode-set lock has nothing to compare against"
+        )
+    for mode in recorded_modes:
+        if not isinstance(mode, str) or not mode.strip():
+            _fail("answerable report 'modes' must be non-empty strings")
+    if len(set(recorded_modes)) != len(recorded_modes):
+        _fail(
+            f"answerable report records a mode more than once: {recorded_modes}"
+        )
+
     headline = report.get("headline")
     if not isinstance(headline, dict):
         _fail("answerable report is missing the 'headline' block")
@@ -1455,10 +1502,17 @@ def replay_answerable_report(
             )
 
     reports = []
+    report_modes = []
     for mode_report in report.get("reports") or []:
         mode = mode_report.get("mode")
         if not mode:
             _fail("a report entry is missing 'mode'")
+        if mode in report_modes:
+            _fail(
+                f"answerable report records mode {mode!r} more than once; "
+                "each executed mode must appear exactly once"
+            )
+        report_modes.append(mode)
         per_query = mode_report.get("per_query")
         if not isinstance(per_query, list) or not per_query:
             _fail(f"report mode {mode!r} has no per_query records")
@@ -1635,5 +1689,14 @@ def replay_answerable_report(
 
     if not reports:
         _fail(f"report {display_path(report_file)} has no mode reports")
+
+    if set(report_modes) != set(recorded_modes):
+        missing = sorted(set(recorded_modes) - set(report_modes))
+        unexpected = sorted(set(report_modes) - set(recorded_modes))
+        _fail(
+            f"report records the executed modes {recorded_modes} but its "
+            f"report entries name {report_modes}; "
+            f"missing={missing} unexpected={unexpected}"
+        )
 
     return {"queries": len(golden_kinds), "reports": reports}

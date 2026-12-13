@@ -10,6 +10,11 @@
   "model": "all-MiniLM-L6-v2",
   "dimensions": 384,
   "queries": 25,
+  "modes": [
+    "dense",
+    "bm25",
+    "hybrid"
+  ],
   "cutoffs": [
     5,
     10

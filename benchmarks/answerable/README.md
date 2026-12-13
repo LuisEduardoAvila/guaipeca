@@ -130,4 +130,7 @@ the two prompt files; a tampered rate, a tampered verdict or a hash mismatch
 fails them. Replay also locks membership: every mode must record each golden
 query exactly once, `n` must equal the recorded `queries` count and the golden
 set size, and `queries` is required — so a dropped failing record, a duplicated
-record or a deleted count is an error, not a smaller or larger pool.
+record or a deleted count is an error, not a smaller or larger pool. The
+executed mode labels are recorded in the report's `modes` list and each must
+appear exactly once in `reports`, so a whole mode cannot be dropped, renamed or
+duplicated either.
