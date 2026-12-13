@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.2",
-  "generated_at": "2026-12-13T12:38:10.139132+00:00",
+  "schema_version": "1.3",
+  "generated_at": "2026-12-13T18:08:22.501753+00:00",
   "golden_set": "benchmarks/fixture/golden.yaml",
   "config": "benchmarks/fixture/config.yaml",
   "model": "BAAI/bge-small-en-v1.5",
@@ -9,6 +9,14 @@
     5,
     10
   ],
+  "budget": {
+    "unit": "chars",
+    "value": 8000,
+    "origin": "config",
+    "return_mode": "chunks",
+    "evidence": "chunk_text",
+    "rule": "charge results in rank order by full chunk text length; a scored query is a budget hit iff the first result matching any expect is fully delivered (cumulative chars through that result <= value) and every charged result has retrievable text (a missing or empty chunk is a miss, not a 0-char delivery)"
+  },
   "scored_queries": 25,
   "corpora": [
     {
@@ -33,6 +41,7 @@
         "n_scored": 25,
         "recall@5": 0.84,
         "recall@10": 0.92,
+        "recall@budget": 0.92,
         "mrr@10": 0.7235555555555555,
         "ndcg@10": 0.7700308922282167,
         "hit@1": 0.64
@@ -40,6 +49,7 @@
       "macro": {
         "recall@5": 0.8400000000000001,
         "recall@10": 0.9199999999999999,
+        "recall@budget": 0.9199999999999999,
         "mrr@10": 0.7235555555555555,
         "ndcg@10": 0.7700308922282167,
         "hit@1": 0.64,
@@ -50,6 +60,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.8,
           "ndcg@10": 0.8523719014285831,
           "hit@1": 0.6
@@ -58,6 +69,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.8666666666666666,
           "ndcg@10": 0.9,
           "hit@1": 0.8
@@ -66,6 +78,7 @@
           "n_scored": 5,
           "recall@5": 0.6,
           "recall@10": 0.8,
+          "recall@budget": 0.8,
           "mrr@10": 0.4622222222222222,
           "ndcg@10": 0.5375765605797046,
           "hit@1": 0.4
@@ -74,6 +87,7 @@
           "n_scored": 5,
           "recall@5": 0.8,
           "recall@10": 0.8,
+          "recall@budget": 0.8,
           "mrr@10": 0.6666666666666667,
           "ndcg@10": 0.7,
           "hit@1": 0.6
@@ -82,11 +96,13 @@
           "n_scored": 5,
           "recall@5": 0.8,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.8222222222222222,
           "ndcg@10": 0.8602059991327963,
           "hit@1": 0.8
         }
       },
+      "budget_missing_chunks": 0,
       "per_query": [
         {
           "query": "EnablePelimNewLogic flag documentation",
@@ -96,6 +112,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 1040,
+          "delivered_chars": 4285,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "api_reference.md",
@@ -113,6 +132,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 82,
+          "delivered_chars": 2099,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "retention_policy.md",
@@ -130,6 +152,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 169,
+          "delivered_chars": 4286,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "api_reference.md",
@@ -147,6 +172,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 82,
+          "delivered_chars": 2809,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "retention_policy.md",
@@ -164,6 +192,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 1046,
+          "delivered_chars": 2993,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "long_pdf.pdf",
@@ -181,6 +212,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 4556,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -198,6 +232,9 @@
           "notes": "",
           "kind": "table",
           "rank": 3,
+          "chars_to_expected": 2188,
+          "delivered_chars": 3094,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "retention_policy.md",
@@ -215,6 +252,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 3151,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -232,6 +272,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 21,
+          "delivered_chars": 4376,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -249,6 +292,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 3251,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "retention_policy.md",
@@ -266,6 +312,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": null,
+          "chars_to_expected": null,
+          "delivered_chars": 1129,
+          "budget_hit": false,
           "top_files": [
             "overview.md",
             "troubleshooting.md",
@@ -283,6 +332,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 9,
+          "chars_to_expected": 1537,
+          "delivered_chars": 1663,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "retention_policy.md",
@@ -300,6 +352,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 956,
+          "delivered_chars": 5369,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "config_guide.md",
@@ -317,6 +372,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 3774,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -334,6 +392,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 5,
+          "chars_to_expected": 1987,
+          "delivered_chars": 2593,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "changelog.md",
@@ -351,6 +412,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 4683,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "long_pdf.pdf",
@@ -368,6 +432,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 3241,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "troubleshooting.md",
@@ -385,6 +452,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 3677,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -402,6 +472,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 3,
+          "chars_to_expected": 610,
+          "delivered_chars": 2719,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "changelog.md",
@@ -419,6 +492,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": null,
+          "chars_to_expected": null,
+          "delivered_chars": 2283,
+          "budget_hit": false,
           "top_files": [
             "changelog.md",
             "troubleshooting.md",
@@ -436,6 +512,9 @@
           "notes": "concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 \"The pipeline consists of three stages: Ingestion \u2014 documents are converted to Markdown and chunked. Indexing \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.\"; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 341,
+          "delivered_chars": 3648,
+          "budget_hit": true,
           "top_files": [
             "overview.md",
             "changelog.md",
@@ -453,6 +532,9 @@
           "notes": "concept: switching off the keyword/sparse half of search; answer: faq.md:11 \"Yes. Set search.hybrid: false in your configuration to use dense search only.\"; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 103,
+          "delivered_chars": 2339,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "changelog.md",
@@ -470,6 +552,9 @@
           "notes": "concept: what to check when searches are slow; answer: troubleshooting.md:12-13 \"Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed.\"; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 470,
+          "delivered_chars": 1642,
+          "budget_hit": true,
           "top_files": [
             "troubleshooting.md",
             "changelog.md",
@@ -487,6 +572,9 @@
           "notes": "concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 \"Permanently disables the legacy mode. This operation cannot be undone.\"; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility",
           "kind": "semantic",
           "rank": 9,
+          "chars_to_expected": 2676,
+          "delivered_chars": 2758,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "retention_policy.md",
@@ -504,6 +592,9 @@
           "notes": "concept: how long search history is kept; answer: retention_policy.md:14 \"Search logs | 30 days | Rotated daily\"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 448,
+          "delivered_chars": 2144,
+          "budget_hit": true,
           "top_files": [
             "retention_policy.md",
             "faq.md",
@@ -527,6 +618,7 @@
         "n_scored": 25,
         "recall@5": 0.96,
         "recall@10": 0.96,
+        "recall@budget": 0.96,
         "mrr@10": 0.7866666666666667,
         "ndcg@10": 0.8314231408571499,
         "hit@1": 0.64
@@ -534,6 +626,7 @@
       "macro": {
         "recall@5": 0.96,
         "recall@10": 0.96,
+        "recall@budget": 0.96,
         "mrr@10": 0.7866666666666667,
         "ndcg@10": 0.8314231408571497,
         "hit@1": 0.64,
@@ -544,6 +637,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.7,
           "ndcg@10": 0.7785578521428744,
           "hit@1": 0.4
@@ -552,6 +646,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.7666666666666667,
           "ndcg@10": 0.8261859507142916,
           "hit@1": 0.6
@@ -560,6 +655,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 1.0,
           "ndcg@10": 1.0,
           "hit@1": 1.0
@@ -568,6 +664,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 1.0,
           "ndcg@10": 1.0,
           "hit@1": 1.0
@@ -576,11 +673,13 @@
           "n_scored": 5,
           "recall@5": 0.8,
           "recall@10": 0.8,
+          "recall@budget": 0.8,
           "mrr@10": 0.4666666666666667,
           "ndcg@10": 0.5523719014285831,
           "hit@1": 0.2
         }
       },
+      "budget_missing_chunks": 0,
       "per_query": [
         {
           "query": "EnablePelimNewLogic flag documentation",
@@ -590,6 +689,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 1040,
+          "delivered_chars": 3955,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "api_reference.md",
@@ -607,6 +709,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 249,
+          "delivered_chars": 3429,
+          "budget_hit": true,
           "top_files": [
             "retention_policy.md",
             "api_reference.md",
@@ -624,6 +729,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 169,
+          "delivered_chars": 2214,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "faq.md",
@@ -640,6 +748,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 82,
+          "delivered_chars": 3075,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "retention_policy.md",
@@ -657,6 +768,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 1827,
+          "delivered_chars": 2179,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "long_pdf.pdf",
@@ -673,6 +787,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 4981,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -690,6 +807,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 1209,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md"
           ],
@@ -703,6 +823,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 4981,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "faq.md",
@@ -720,6 +843,9 @@
           "notes": "",
           "kind": "table",
           "rank": 3,
+          "chars_to_expected": 2383,
+          "delivered_chars": 4936,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "long_pdf.pdf",
@@ -737,6 +863,9 @@
           "notes": "",
           "kind": "table",
           "rank": 2,
+          "chars_to_expected": 1392,
+          "delivered_chars": 1392,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "config_guide.md"
@@ -751,6 +880,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 3544,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -768,6 +900,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 2753,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "api_reference.md",
@@ -785,6 +920,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 956,
+          "delivered_chars": 4590,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "long_pdf.pdf",
@@ -802,6 +940,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 2072,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -817,6 +958,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 2936,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "faq.md",
@@ -834,6 +978,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 1776,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf"
           ],
@@ -847,6 +994,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 2165,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf"
@@ -861,6 +1011,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 2372,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -876,6 +1029,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 341,
+          "delivered_chars": 1198,
+          "budget_hit": true,
           "top_files": [
             "overview.md",
             "overview.md",
@@ -893,6 +1049,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 3680,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "faq.md",
@@ -910,6 +1069,9 @@
           "notes": "concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 \"The pipeline consists of three stages: Ingestion \u2014 documents are converted to Markdown and chunked. Indexing \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.\"; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline",
           "kind": "semantic",
           "rank": 3,
+          "chars_to_expected": 679,
+          "delivered_chars": 4282,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "faq.md",
@@ -927,6 +1089,9 @@
           "notes": "concept: switching off the keyword/sparse half of search; answer: faq.md:11 \"Yes. Set search.hybrid: false in your configuration to use dense search only.\"; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch",
           "kind": "semantic",
           "rank": 2,
+          "chars_to_expected": 229,
+          "delivered_chars": 4659,
+          "budget_hit": true,
           "top_files": [
             "overview.md",
             "faq.md",
@@ -944,6 +1109,9 @@
           "notes": "concept: what to check when searches are slow; answer: troubleshooting.md:12-13 \"Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed.\"; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 470,
+          "delivered_chars": 4343,
+          "budget_hit": true,
           "top_files": [
             "troubleshooting.md",
             "faq.md",
@@ -961,6 +1129,9 @@
           "notes": "concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 \"Permanently disables the legacy mode. This operation cannot be undone.\"; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility",
           "kind": "semantic",
           "rank": 2,
+          "chars_to_expected": 974,
+          "delivered_chars": 3959,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "api_reference.md",
@@ -977,6 +1148,9 @@
           "notes": "concept: how long search history is kept; answer: retention_policy.md:14 \"Search logs | 30 days | Rotated daily\"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs",
           "kind": "semantic",
           "rank": null,
+          "chars_to_expected": null,
+          "delivered_chars": 4152,
+          "budget_hit": false,
           "top_files": [
             "overview.md",
             "faq.md",
@@ -1000,6 +1174,7 @@
         "n_scored": 25,
         "recall@5": 1.0,
         "recall@10": 1.0,
+        "recall@budget": 1.0,
         "mrr@10": 0.7433333333333333,
         "ndcg@10": 0.8086502031800855,
         "hit@1": 0.56
@@ -1007,6 +1182,7 @@
       "macro": {
         "recall@5": 1.0,
         "recall@10": 1.0,
+        "recall@budget": 1.0,
         "mrr@10": 0.7433333333333334,
         "ndcg@10": 0.8086502031800855,
         "hit@1": 0.5599999999999999,
@@ -1017,6 +1193,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.7,
           "ndcg@10": 0.7785578521428744,
           "hit@1": 0.4
@@ -1025,6 +1202,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.7666666666666667,
           "ndcg@10": 0.8261859507142916,
           "hit@1": 0.6
@@ -1033,6 +1211,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.6666666666666667,
           "ndcg@10": 0.752371901428583,
           "hit@1": 0.4
@@ -1041,6 +1220,7 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.8666666666666666,
           "ndcg@10": 0.9,
           "hit@1": 0.8
@@ -1049,11 +1229,13 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
+          "recall@budget": 1.0,
           "mrr@10": 0.7166666666666667,
           "ndcg@10": 0.7861353116146785,
           "hit@1": 0.6
         }
       },
+      "budget_missing_chunks": 0,
       "per_query": [
         {
           "query": "EnablePelimNewLogic flag documentation",
@@ -1063,6 +1245,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 1040,
+          "delivered_chars": 4285,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "api_reference.md",
@@ -1080,6 +1265,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 249,
+          "delivered_chars": 3749,
+          "budget_hit": true,
           "top_files": [
             "retention_policy.md",
             "api_reference.md",
@@ -1097,6 +1285,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 169,
+          "delivered_chars": 4493,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "api_reference.md",
@@ -1114,6 +1305,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 1,
+          "chars_to_expected": 82,
+          "delivered_chars": 2032,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "retention_policy.md",
@@ -1131,6 +1325,9 @@
           "notes": "",
           "kind": "exact_identifier",
           "rank": 2,
+          "chars_to_expected": 1827,
+          "delivered_chars": 2993,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "long_pdf.pdf",
@@ -1148,6 +1345,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 4556,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -1165,6 +1365,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 3094,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -1182,6 +1385,9 @@
           "notes": "",
           "kind": "table",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 3230,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
@@ -1199,6 +1405,9 @@
           "notes": "",
           "kind": "table",
           "rank": 3,
+          "chars_to_expected": 1195,
+          "delivered_chars": 4638,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "long_pdf.pdf",
@@ -1216,6 +1425,9 @@
           "notes": "",
           "kind": "table",
           "rank": 2,
+          "chars_to_expected": 1392,
+          "delivered_chars": 3251,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "config_guide.md",
@@ -1233,6 +1445,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 3,
+          "chars_to_expected": 2036,
+          "delivered_chars": 2882,
+          "budget_hit": true,
           "top_files": [
             "troubleshooting.md",
             "overview.md",
@@ -1250,6 +1465,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 2,
+          "chars_to_expected": 1858,
+          "delivered_chars": 3313,
+          "budget_hit": true,
           "top_files": [
             "api_reference.md",
             "long_pdf.pdf",
@@ -1267,6 +1485,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 956,
+          "delivered_chars": 5369,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "long_pdf.pdf",
@@ -1284,6 +1505,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 3774,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -1301,6 +1525,9 @@
           "notes": "",
           "kind": "long_pdf",
           "rank": 2,
+          "chars_to_expected": 1955,
+          "delivered_chars": 4507,
+          "budget_hit": true,
           "top_files": [
             "changelog.md",
             "long_pdf.pdf",
@@ -1318,6 +1545,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 4683,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "long_pdf.pdf",
@@ -1335,6 +1565,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1209,
+          "delivered_chars": 3241,
+          "budget_hit": true,
           "top_files": [
             "config_guide.md",
             "troubleshooting.md",
@@ -1352,6 +1585,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 3677,
+          "budget_hit": true,
           "top_files": [
             "long_pdf.pdf",
             "overview.md",
@@ -1369,6 +1605,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 1,
+          "chars_to_expected": 341,
+          "delivered_chars": 2822,
+          "budget_hit": true,
           "top_files": [
             "overview.md",
             "changelog.md",
@@ -1386,6 +1625,9 @@
           "notes": "",
           "kind": "lexical",
           "rank": 3,
+          "chars_to_expected": 2425,
+          "delivered_chars": 3950,
+          "budget_hit": true,
           "top_files": [
             "troubleshooting.md",
             "changelog.md",
@@ -1403,6 +1645,9 @@
           "notes": "concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 \"The pipeline consists of three stages: Ingestion \u2014 documents are converted to Markdown and chunked. Indexing \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.\"; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 292,
+          "delivered_chars": 3756,
+          "budget_hit": true,
           "top_files": [
             "overview.md",
             "faq.md",
@@ -1420,6 +1665,9 @@
           "notes": "concept: switching off the keyword/sparse half of search; answer: faq.md:11 \"Yes. Set search.hybrid: false in your configuration to use dense search only.\"; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 103,
+          "delivered_chars": 2426,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "overview.md",
@@ -1437,6 +1685,9 @@
           "notes": "concept: what to check when searches are slow; answer: troubleshooting.md:12-13 \"Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed.\"; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow",
           "kind": "semantic",
           "rank": 1,
+          "chars_to_expected": 470,
+          "delivered_chars": 1783,
+          "budget_hit": true,
           "top_files": [
             "troubleshooting.md",
             "changelog.md",
@@ -1454,6 +1705,9 @@
           "notes": "concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 \"Permanently disables the legacy mode. This operation cannot be undone.\"; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility",
           "kind": "semantic",
           "rank": 4,
+          "chars_to_expected": 1008,
+          "delivered_chars": 2758,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "changelog.md",
@@ -1471,6 +1725,9 @@
           "notes": "concept: how long search history is kept; answer: retention_policy.md:14 \"Search logs | 30 days | Rotated daily\"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs",
           "kind": "semantic",
           "rank": 3,
+          "chars_to_expected": 744,
+          "delivered_chars": 2242,
+          "budget_hit": true,
           "top_files": [
             "faq.md",
             "overview.md",

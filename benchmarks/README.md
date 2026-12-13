@@ -102,11 +102,46 @@ happen to match. On an uneven set they diverge, and that is the point: the
 macro row answers "does retrieval work across the kinds I care about?" while
 the pooled row answers "what does an average query score?" The macro row is
 printed as its own block with a `k` column (a kind count) so it is never read
-as another query-count row. JSON schema 1.2 adds `reports[].macro`.
+as another query-count row. JSON schema 1.2 adds `reports[].macro`; schema 1.3
+adds the budget metric and provenance block described below.
 
 Macro changes reporting, not the ranking. On the previous 20-query set it
 kept BM25 ahead and widened the gap (MiniLM MRR@10: dense 0.615, bm25 0.900,
 hybrid 0.770 macro, against 0.631 / 0.875 / 0.750 pooled).
+
+### Budget-aware recall
+
+`recall@budget` asks whether the first result matching `expect` is fully
+delivered inside a character budget. Results are charged in rank order by the
+full chunk text returned by `get_chunk(chunk_id)["text"]` — not by `summary` —
+and `chars_to_expected` is the cumulative cost through the matching result:
+
+    chars_to_expected = sum(sizes[:rank])   # None when rank is None
+    budget_hit        = (chars_to_expected is not None
+                         and chars_to_expected <= budget
+                         and all(has_text[:rank]))
+    recall@budget     = |{scored queries: budget_hit}| / |{scored queries}|
+
+A rank-1 chunk larger than the budget is a **budget miss**, not a retrieval
+miss: the rank can stay 1 while `budget_hit` is false. At the same K,
+`recall@budget <= recall@10`; when nothing is truncated the two are equal. The
+budget defaults to `search.max_chars` (8000 here), and `--budget-chars N`
+overrides it. `max_chars` is the auto-mode return-mode threshold (`auto` →
+chunks or documents), not a delivery bound; the eval reuses its value only as
+a convenient default, so treat `--budget-chars` as the measurement knob. The
+JSON `budget` block records `value` and `origin` (`config` or `flag`) so a
+baseline proves it was recorded at the default.
+
+Only chunk delivery is modelled. Documents mode is not modelled, so the JSON
+records `budget.return_mode = "chunks"` and `budget.evidence = "chunk_text"`.
+BM25 results go through the same `get_chunk` lookup. A missing or empty chunk
+(or a failing `get_chunk` lookup) is charged 0 chars but makes the query a
+budget **miss**, so absent evidence cannot read as delivery; only missing
+chunks inside the charged prefix are counted in `budget_missing_chunks` and
+named in a stderr warning.
+
+The pooled, macro and by-kind tables print a `B@<value>` column before `n`/`k`.
+`--verbose` marks a found-but-past-budget rank with `!`; `.` remains a miss.
 
 ### Semantic guard
 
@@ -142,28 +177,30 @@ claim under review; the numbers describe this fixture only.
 Recorded on 2026-12-13 against the 25-query fixture. Rows labelled `macro/...`
 are the macro averages (`k` = number of kinds); the other rows are pooled
 (`n` = scored queries). With five queries per kind the two blocks match.
+`B@8000` is `recall@budget` at the default 8000-char budget, where this fixture
+does not truncate.
 
 ### all-MiniLM-L6-v2 (384d)
 
-| mode         | R@5 | R@10 | MRR@10 | NDCG@10 | hit@1 | n/k |
-|--------------|-----|------|--------|---------|-------|-----|
-| dense        |0.80 | 0.84 | 0.708  | 0.740   | 0.64  | 25  |
-| bm25         |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 25  |
-| hybrid       |1.00 | 1.00 | 0.750  | 0.814   | 0.56  | 25  |
-| macro/dense  |0.80 | 0.84 | 0.708  | 0.740   | 0.64  | 5   |
-| macro/bm25   |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 5   |
-| macro/hybrid |1.00 | 1.00 | 0.750  | 0.814   | 0.56  | 5   |
+| mode         | R@5 | R@10 | MRR@10 | NDCG@10 | hit@1 | B@8000 | n/k |
+|--------------|-----|------|--------|---------|-------|--------|-----|
+| dense        |0.80 | 0.84 | 0.708  | 0.740   | 0.64  | 0.84   | 25  |
+| bm25         |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 0.96   | 25  |
+| hybrid       |1.00 | 1.00 | 0.750  | 0.814   | 0.56  | 1.00   | 25  |
+| macro/dense  |0.80 | 0.84 | 0.708  | 0.740   | 0.64  | 0.84   | 5   |
+| macro/bm25   |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 0.96   | 5   |
+| macro/hybrid |1.00 | 1.00 | 0.750  | 0.814   | 0.56  | 1.00   | 5   |
 
 ### BAAI/bge-small-en-v1.5 (384d)
 
-| mode         | R@5 | R@10 | MRR@10 | NDCG@10 | hit@1 | n/k |
-|--------------|-----|------|--------|---------|-------|-----|
-| dense        |0.84 | 0.92 | 0.724  | 0.770   | 0.64  | 25  |
-| bm25         |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 25  |
-| hybrid       |1.00 | 1.00 | 0.743  | 0.809   | 0.56  | 25  |
-| macro/dense  |0.84 | 0.92 | 0.724  | 0.770   | 0.64  | 5   |
-| macro/bm25   |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 5   |
-| macro/hybrid |1.00 | 1.00 | 0.743  | 0.809   | 0.56  | 5   |
+| mode         | R@5 | R@10 | MRR@10 | NDCG@10 | hit@1 | B@8000 | n/k |
+|--------------|-----|------|--------|---------|-------|--------|-----|
+| dense        |0.84 | 0.92 | 0.724  | 0.770   | 0.64  | 0.92   | 25  |
+| bm25         |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 0.96   | 25  |
+| hybrid       |1.00 | 1.00 | 0.743  | 0.809   | 0.56  | 1.00   | 25  |
+| macro/dense  |0.84 | 0.92 | 0.724  | 0.770   | 0.64  | 0.92   | 5   |
+| macro/bm25   |0.96 | 0.96 | 0.787  | 0.831   | 0.64  | 0.96   | 5   |
+| macro/hybrid |1.00 | 1.00 | 0.743  | 0.809   | 0.56  | 1.00   | 5   |
 
 The previous 20-query baselines were replaced. Relabelling two queries and
 adding five changed the mix, so those numbers are not comparable with these;

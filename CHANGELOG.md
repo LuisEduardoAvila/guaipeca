@@ -7,6 +7,14 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Added
 
+- **Budget-aware retrieval eval (`recall@budget`)** — `tools/eval_retrieval.py`
+  now charges results in rank order by full chunk text and reports whether the
+  first expected result is fully delivered inside a character budget
+  (issue #122). The budget defaults to `search.max_chars`; `--budget-chars`
+  overrides it. Adds a `B@<value>` column to the pooled, macro and by-kind
+  tables, `!` markers in `--verbose` for found-but-past-budget ranks, and a
+  `budget` provenance block in JSON schema 1.3. Chunks only: documents mode is
+  not modelled.
 - **`guaipeca config set <section.key> <value> [--dry-run]`** — replaces the
   value of an existing config key in place (issue #129). Replacement-only: no
   inserts (except uncommenting the `# auth_token:` sample line), no removal.

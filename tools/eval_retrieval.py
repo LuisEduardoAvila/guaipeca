@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Retrieval quality harness for Guaipeca.
 
-Measures recall@k, MRR@K, NDCG@K and hit@1 for a golden query set against a live
-Guaipeca deployment, comparing search modes side by side (dense-only vs BM25 vs
-hybrid vs hybrid+toc_rerank).
+Measures recall@k, MRR@K, NDCG@K, hit@1 and recall@budget for a golden query
+set against a live Guaipeca deployment, comparing search modes side by side
+(dense-only vs BM25 vs hybrid vs hybrid+toc_rerank).
 
 Why this exists
 ---------------
@@ -23,6 +23,18 @@ Design
   the maximum cutoff K.
 - Modes are measured over the SAME loaded index in one process, so the
   comparison is apples-to-apples (same embedding cache, same model).
+
+Budget-aware recall
+-------------------
+``recall@budget`` charges results in rank order by the full chunk text
+(``get_chunk(chunk_id)["text"]``), not by ``summary``. A scored query is a
+budget hit only when the first result matching ``expect`` is fully delivered
+within the budget AND every result charged up to and including that match has
+retrievable text. A missing or empty chunk is a budget miss, not a 0-char
+delivery, so absent evidence cannot inflate the aggregate. This models chunk
+delivery only: documents mode is not modelled and ``budget.return_mode``
+records that limit. BM25 results are charged through the same ``get_chunk``
+lookup.
 
 Golden set format (YAML or JSON)
 --------------------------------
@@ -46,6 +58,7 @@ Usage
     python tools/eval_retrieval.py --queries tools/golden_queries.yaml
     python tools/eval_retrieval.py --queries ... --cutoffs 5,10 --json out.json
     python tools/eval_retrieval.py --queries ... --modes dense,bm25,hybrid
+    python tools/eval_retrieval.py --queries ... --budget-chars 500
 
     # Evaluate with a specific model (isolated index under data_dir/eval/...)
     python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2
@@ -75,6 +88,18 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
+
+RECALL_BUDGET_KEY = "recall@budget"
+BUDGET_UNIT = "chars"
+BUDGET_RETURN_MODE = "chunks"
+BUDGET_EVIDENCE = "chunk_text"
+BUDGET_RULE = (
+    "charge results in rank order by full chunk text length; a scored query "
+    "is a budget hit iff the first result matching any expect is fully "
+    "delivered (cumulative chars through that result <= value) and every "
+    "charged result has retrievable text (a missing or empty chunk is a miss, "
+    "not a 0-char delivery)"
+)
 
 _KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
 
@@ -185,7 +210,11 @@ def first_hit_rank(results: list[dict], expect: list[str]) -> int | None:
     return None
 
 
-def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
+def compute_metrics(
+    ranks: list[int | None],
+    cutoffs: list[int],
+    budget_hits: list[bool] | None = None,
+) -> dict:
     """Aggregate metrics over a list of first-hit ranks.
 
     ``ndcg@K`` is document-level binary with one relevant target per query
@@ -193,10 +222,29 @@ def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
     rank and adds no signal beyond MRR@K, but it is the honest version of
     what the issue asks for.  Graded / per-chunk NDCG needs judgements that
     do not exist in the repo.
+
+    ``budget_hits`` is the aligned per-query budget verdict. When given, the
+    result gains ``recall@budget``; when ``None`` the key is absent, so callers
+    that do not model a budget cannot silently report ``0.0``.
     """
     K = max(cutoffs) if cutoffs else 0
     n = len(ranks)
+    if budget_hits is not None and len(budget_hits) != n:
+        raise ValueError(
+            f"len(budget_hits)={len(budget_hits)} does not match len(ranks)={n}; "
+            "the budget verdicts would be misaligned"
+        )
+    if budget_hits is not None:
+        for i, (rank, hit) in enumerate(zip(ranks, budget_hits)):
+            if hit and (rank is None or rank > K):
+                raise ValueError(
+                    f"budget_hits[{i}]=True with rank={rank!r}; a budget hit "
+                    f"must have a rank within the max cutoff {K} so "
+                    f"recall@budget can never exceed recall@{K}"
+                )
     zeros = {f"recall@{c}": 0.0 for c in cutoffs}
+    if budget_hits is not None:
+        zeros[RECALL_BUDGET_KEY] = 0.0
     zeros.update({f"mrr@{K}": 0.0, f"ndcg@{K}": 0.0, "hit@1": 0.0, "n_scored": n})
     if n == 0:
         return zeros
@@ -210,12 +258,113 @@ def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
     for c in cutoffs:
         hits = sum(1 for r in ranks if r is not None and r <= c)
         out[f"recall@{c}"] = hits / n
+    if budget_hits is not None:
+        out[RECALL_BUDGET_KEY] = sum(1 for h in budget_hits if h) / n
 
     mrr_hits = [r for r in ranks if r is not None and r <= K]
     out[f"mrr@{K}"] = (sum(1.0 / r for r in mrr_hits) / n) if n else 0.0
     out[f"ndcg@{K}"] = (sum(_dcg(r, K) for r in ranks) / n) if n else 0.0
     out["hit@1"] = sum(1 for r in ranks if r == 1) / n
     return out
+
+
+def result_char_sizes(
+    searcher, results: list[dict]
+) -> tuple[list[int], list[str], list[bool]]:
+    """Delivered size of each result: len(get_chunk(chunk_id)['text']).
+
+    Returns (sizes, missing, has_text). A result with no chunk_id, an unknown
+    chunk_id, a ``get_chunk`` failure or empty text gets size 0, its id is
+    recorded in ``missing`` and ``has_text`` is False for its position. A
+    single lookup failure must not abort the whole evaluation: the documented
+    miss semantics already say absent evidence is a budget miss, so a raising
+    searcher is treated exactly like an absent chunk. ``has_text`` is aligned
+    with ``results`` so the budget walk can refuse to score a query whose
+    charged evidence never arrived, instead of charging the absent chunk 0 and
+    calling that a delivery.
+    """
+    sizes: list[int] = []
+    missing: list[str] = []
+    has_text: list[bool] = []
+    for result in results:
+        chunk_id = result.get("chunk_id")
+        text = None
+        if chunk_id:
+            try:
+                chunk = searcher.get_chunk(chunk_id)
+            except Exception:
+                chunk = None
+            if chunk is not None:
+                text = chunk.get("text")
+        if text:
+            sizes.append(len(text))
+            has_text.append(True)
+        else:
+            sizes.append(0)
+            missing.append(str(chunk_id) if chunk_id else "<no chunk_id>")
+            has_text.append(False)
+    return sizes, missing, has_text
+
+
+def _validate_budget(budget: int) -> None:
+    """Refuse a budget that cannot be a positive character count.
+
+    ``bool`` is an ``int`` subclass, so it must be rejected explicitly:
+    ``True`` would silently act as a 1-char budget.
+    """
+    if isinstance(budget, bool) or not isinstance(budget, int):
+        raise ValueError(f"budget must be an int >= 1, got {budget!r}")
+    if budget < 1:
+        raise ValueError(f"budget must be >= 1, got {budget}")
+
+
+def budget_walk(
+    results: list[dict],
+    expect: list[str],
+    sizes: list[int],
+    budget: int,
+    *,
+    has_text: list[bool],
+) -> tuple[int | None, int, bool]:
+    """(chars_to_expected, delivered_chars, budget_hit).
+
+    Reuses first_hit_rank, so the rank metric and the budget verdict cannot
+    disagree. Raises ValueError if the budget is not a positive int, if the
+    sizes or the evidence mask do not align with the results, or if the mask
+    claims text for a zero-sized chunk.
+
+    ``has_text`` is the aligned evidence mask from ``result_char_sizes`` and is
+    required: a charged result (every result through the match, inclusive)
+    without retrievable text makes the query a budget miss. A missing chunk is
+    charged 0 chars, so without this check a zero-delivery query would read as
+    a full recall@budget hit and a missing earlier chunk would understate the
+    cumulative charge and turn a real miss into a hit.
+    """
+    _validate_budget(budget)
+    if len(sizes) != len(results):
+        raise ValueError(
+            f"len(sizes)={len(sizes)} does not match len(results)={len(results)}; "
+            "sizes would charge the wrong chunk"
+        )
+    if len(has_text) != len(results):
+        raise ValueError(
+            f"len(has_text)={len(has_text)} does not match "
+            f"len(results)={len(results)}; the evidence mask would mark the "
+            "wrong chunk missing"
+        )
+    for i, (flag, size) in enumerate(zip(has_text, sizes)):
+        if flag and size <= 0:
+            raise ValueError(
+                f"has_text[{i}] is True but sizes[{i}]={size}; a chunk flagged "
+                "as having text must charge a positive size"
+            )
+    rank = first_hit_rank(results, expect)
+    delivered = sum(sizes)
+    if rank is None:
+        return None, delivered, False
+    chars_to_expected = sum(sizes[:rank])
+    hit = bool(all(has_text[:rank]) and chars_to_expected <= budget)
+    return chars_to_expected, delivered, hit
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +378,8 @@ def evaluate_mode(
     mode: str,
     toc_rerank: bool = False,
     cutoffs: tuple[int, ...] = (5, 10),
+    *,
+    budget: int,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -236,12 +387,20 @@ def evaluate_mode(
     ``toc_rerank`` is toggled by mutating the config object the Searcher already
     holds (the Searcher reads ``config.search.toc_rerank`` at query time), so no
     re-instantiation is needed.
+
+    ``budget`` is the character budget used for ``recall@budget``. It is
+    keyword-only and required so a caller cannot silently record at a default
+    that ignores config or a flag. It must be a positive int, checked here at
+    the public boundary before any config mutation or search work.
     """
+    _validate_budget(budget)
     max_k = max(cutoffs) if cutoffs else 0
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
     try:
-        return _evaluate_mode_inner(searcher, queries, mode, toc_rerank, max_k, cutoffs)
+        return _evaluate_mode_inner(
+            searcher, queries, mode, toc_rerank, max_k, cutoffs, budget=budget
+        )
     finally:
         searcher.config.search.toc_rerank = original_toc
 
@@ -253,8 +412,13 @@ def _evaluate_mode_inner(
     toc_rerank: bool,
     max_k: int,
     cutoffs: tuple[int, ...],
+    *,
+    budget: int,
 ) -> dict:
     ranks: list[int | None] = []
+    budget_hits: list[bool] = []
+    missing_total = 0
+    missing_ids: list[str] = []
     per_query = []
 
     for q in queries:
@@ -267,15 +431,39 @@ def _evaluate_mode_inner(
             )
 
         if mode == "bm25":
+            # search_bm25 always returns chunk results; it has no return_mode.
             res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
         else:
             res = searcher.search(
-                q["query"], top_k=max_k, corpora=corpora, hybrid=(mode == "hybrid")
+                q["query"],
+                top_k=max_k,
+                corpora=corpora,
+                hybrid=(mode == "hybrid"),
+                return_mode=BUDGET_RETURN_MODE,
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
+        sizes, _, has_text = result_char_sizes(searcher, results)
+        chars_to_expected, delivered_chars, budget_hit = budget_walk(
+            results, q["expect"], sizes, budget, has_text=has_text
+        )
+        # Only the charged prefix can make a query a budget miss, so only a
+        # missing chunk inside it is missing evidence. Uncharged results (after
+        # the match, or every result when there is no match) must not inflate
+        # the count: they never contributed to a verdict.
+        charged_missing: list[str] = []
+        if rank is not None:
+            for i in range(rank):
+                if not has_text[i]:
+                    chunk_id = results[i].get("chunk_id")
+                    charged_missing.append(
+                        str(chunk_id) if chunk_id else "<no chunk_id>"
+                    )
+        missing_total += len(charged_missing)
+        missing_ids.extend(charged_missing)
 
         ranks.append(rank)
+        budget_hits.append(budget_hit)
         per_query.append(
             {
                 "query": q["query"],
@@ -283,6 +471,9 @@ def _evaluate_mode_inner(
                 "notes": q["notes"],
                 "kind": q["kind"],
                 "rank": rank,
+                "chars_to_expected": chars_to_expected,
+                "delivered_chars": delivered_chars,
+                "budget_hit": budget_hit,
                 "top_files": [
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
@@ -302,17 +493,24 @@ def _evaluate_mode_inner(
     # Aggregate over scored queries only (expect non-empty)
     scored_mask = [i for i, q in enumerate(queries) if q["expect"]]
     scored_ranks = [ranks[i] for i in scored_mask]
-    overall = compute_metrics(scored_ranks, list(cutoffs))
+    scored_budget_hits = [budget_hits[i] for i in scored_mask]
+    overall = compute_metrics(
+        scored_ranks, list(cutoffs), scored_budget_hits
+    )
 
     # Per-kind metrics
-    by_kind: dict[str, dict] = {}
+    by_kind: dict[str, list[int | None]] = {}
+    by_kind_hits: dict[str, list[bool]] = {}
     for i in scored_mask:
         kind = queries[i]["kind"]
         by_kind.setdefault(kind, []).append(ranks[i])
+        by_kind_hits.setdefault(kind, []).append(budget_hits[i])
 
     by_kind_metrics = {}
     for kind, kind_ranks in by_kind.items():
-        by_kind_metrics[kind] = compute_metrics(kind_ranks, list(cutoffs))
+        by_kind_metrics[kind] = compute_metrics(
+            kind_ranks, list(cutoffs), by_kind_hits[kind]
+        )
 
     # Macro: every kind counts once, regardless of how many queries it has.
     # This is deliberately NOT a mean over queries (that is the pooled row).
@@ -327,6 +525,18 @@ def _evaluate_mode_inner(
     }
     macro["n_kinds"] = n_kinds
 
+    if missing_ids:
+        preview = ", ".join(missing_ids[:5])
+        more = (
+            f" (+{len(missing_ids) - 5} more)" if len(missing_ids) > 5 else ""
+        )
+        print(
+            f"warning: {len(missing_ids)} charged result chunk(s) missing or "
+            f"with empty text; any query whose charged prefix includes one is a "
+            f"budget miss; first ids: {preview}{more}",
+            file=sys.stderr,
+        )
+
     return {
         "mode": mode,
         "toc_rerank": toc_rerank,
@@ -335,6 +545,7 @@ def _evaluate_mode_inner(
         "metrics": overall,
         "macro": macro,
         "by_kind": by_kind_metrics,
+        "budget_missing_chunks": missing_total,
         "per_query": per_query,
     }
 
@@ -345,19 +556,25 @@ def print_report(
     model_name: str,
     dimensions: int,
     config_path: str,
+    *,
+    budget: int,
 ) -> None:
     print()
     print("=" * 70)
     print(f"Guaipeca retrieval eval  (scored queries: {scored_total})")
     print(f"  model: {model_name}  ({dimensions}d)")
     print(f"  config: {config_path}")
+    print(
+        f"  budget: {budget} {BUDGET_UNIT}  "
+        f"(evidence: full chunk text; return_mode: {BUDGET_RETURN_MODE})"
+    )
     print("=" * 70)
 
     cols = reports[0]["cutoffs"] if reports else [5, 10]
     max_k = max(cols) if cols else 0
     labels = (
         [f"R@{c}" for c in cols]
-        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", "n"]
+        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", f"B@{budget}", "n"]
     )
     label_width = 18
     metric_width = 9
@@ -371,6 +588,7 @@ def print_report(
             f"{metrics[f'mrr@{max_k}']:>{metric_width}.3f}",
             f"{metrics[f'ndcg@{max_k}']:>{metric_width}.3f}",
             f"{metrics['hit@1']:>{metric_width}.3f}",
+            f"{metrics[RECALL_BUDGET_KEY]:>{metric_width}.3f}",
             f"{metrics[count_key]:>{n_width}}",
         ])
         return " ".join(cells)
@@ -421,14 +639,21 @@ def print_report(
 
 def print_per_query(reports: list[dict]) -> None:
     print()
-    print("Per-query first-hit rank  ('.' = miss)")
+    print(
+        "Per-query first-hit rank  "
+        "('.' = miss, '!' = found but past the budget)"
+    )
     print("-" * 64)
     queries = reports[0]["per_query"] if reports else []
     for i, q in enumerate(queries):
         rank_cells = []
         for rep in reports:
-            r = rep["per_query"][i]["rank"]
-            rank_cells.append(f"{r}" if r is not None else ".")
+            pq = rep["per_query"][i]
+            r = pq["rank"]
+            if r is None:
+                rank_cells.append(".")
+            else:
+                rank_cells.append(f"{r}!" if not pq["budget_hit"] else f"{r}")
         print(f"  [{' '.join(f'{c:>3}' for c in rank_cells)}]  {q['query'][:52]}")
     print()
     print("  column order: " + " | ".join(rep["mode"] for rep in reports))
@@ -605,6 +830,9 @@ def main(argv: list[str] | None = None) -> int:
                     type=parse_cutoffs,
                     help="Comma-separated k values to report, e.g. 5,10 (default: 5,10). "
                          "--top-k is a deprecated alias.")
+    ap.add_argument("--budget-chars", dest="budget_chars", type=int, default=None,
+                    help="Character budget for recall@budget (default: "
+                         "search.max_chars from config)")
     ap.add_argument("--modes", default="dense,bm25,hybrid",
                     help="Comma-separated modes: dense,bm25,hybrid "
                          "(default: dense,bm25,hybrid)")
@@ -637,6 +865,15 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("error: --queries is required unless --calibrate is used")
     if args.dimensions and not args.model:
         raise SystemExit("error: --dimensions requires --model")
+    if args.budget_chars is not None:
+        if args.calibrate:
+            raise SystemExit(
+                "error: --budget-chars cannot be used with --calibrate"
+            )
+        if args.budget_chars < 1:
+            raise SystemExit(
+                f"error: --budget-chars must be >= 1, got {args.budget_chars}"
+            )
 
     # Validate the golden set before touching any index: a typo'd --queries
     # must not trigger an index build in the configured data_dir.
@@ -648,6 +885,12 @@ def main(argv: list[str] | None = None) -> int:
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
+    if args.budget_chars is not None:
+        budget_chars = args.budget_chars
+        budget_origin = "flag"
+    else:
+        budget_chars = config.search.max_chars
+        budget_origin = "config"
 
     model_name = config.embedding.model
     dimensions = config.embedding.dimensions
@@ -790,7 +1033,14 @@ def main(argv: list[str] | None = None) -> int:
     for mode in mode_specs:
         toc = mode.endswith("+toc")
         base_mode = mode.replace("+toc", "")
-        rep = evaluate_mode(searcher, queries, mode=base_mode, toc_rerank=toc, cutoffs=cutoffs)
+        rep = evaluate_mode(
+            searcher,
+            queries,
+            mode=base_mode,
+            toc_rerank=toc,
+            cutoffs=cutoffs,
+            budget=budget_chars,
+        )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
 
@@ -800,6 +1050,7 @@ def main(argv: list[str] | None = None) -> int:
         model_name=model_name,
         dimensions=dimensions,
         config_path=config_path,
+        budget=budget_chars,
     )
 
     if args.verbose:
@@ -818,13 +1069,21 @@ def main(argv: list[str] | None = None) -> int:
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
         out = {
-            "schema_version": "1.2",
+            "schema_version": "1.3",
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
             "model": model_name,
             "dimensions": dimensions,
             "cutoffs": list(cutoffs),
+            "budget": {
+                "unit": BUDGET_UNIT,
+                "value": budget_chars,
+                "origin": budget_origin,
+                "return_mode": BUDGET_RETURN_MODE,
+                "evidence": BUDGET_EVIDENCE,
+                "rule": BUDGET_RULE,
+            },
             "scored_queries": len(scored),
             "corpora": corpora_info,
             "reports": reports,
