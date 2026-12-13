@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 import json
 import shlex
+import shutil
+import socket
 import sys
 from pathlib import Path
 
@@ -16,10 +18,14 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import eval_answerable as ea
 import eval_retrieval as er
+
+from guaipeca.config import CorpusConfig, GuaipecaConfig
+from guaipeca.search import Searcher
 
 FIXTURE_DIR = ROOT / "benchmarks" / "fixture"
 CORPUS_DIR = FIXTURE_DIR / "corpus"
@@ -27,6 +33,9 @@ ANSWERS = FIXTURE_DIR / "answers.yaml"
 GOLDEN = FIXTURE_DIR / "golden.yaml"
 CANNED_ANSWERER = ROOT / "tests" / "fixtures" / "canned_answerer.py"
 CANNED_JUDGE = ROOT / "tests" / "fixtures" / "canned_judge.py"
+ANSWERER_PROMPT = ROOT / "benchmarks" / "answerable" / "prompts" / "answerer.md"
+JUDGE_PROMPT = ROOT / "benchmarks" / "answerable" / "prompts" / "judge.md"
+CHECKED_IN_REPORT = ROOT / "benchmarks" / "answerable" / "report.json"
 
 STAGE_ID = "provider:model@temp0"
 PROMPT = "Test prompt."
@@ -702,3 +711,298 @@ def test_answerable_aggregation_per_mode_kind_and_macro(tmp_path):
     # A path outside the repository is left absolute.
     outside = tmp_path / "outside.json"
     assert ea.display_path(outside) == outside.as_posix()
+
+
+# ---------------------------------------------------------------------------
+# 22: real-index E2E with canned commands
+# ---------------------------------------------------------------------------
+
+
+def test_answerable_e2e_fixture_index(tmp_path, embedder):
+    """Answer/judge 25 real contexts in three modes; the report round-trips."""
+    cfg = GuaipecaConfig.from_yaml(str(FIXTURE_DIR / "config.yaml"))
+    cfg.corpora = [
+        CorpusConfig(
+            name="benchmark-docs",
+            path=str(CORPUS_DIR),
+            extensions=[".md", ".txt", ".pdf"],
+            weight=1.0,
+        )
+    ]
+    cfg.indexing.data_dir = str(tmp_path / "data")
+
+    searcher = Searcher(config=cfg, embedding_service=embedder)
+    stats = searcher.index_corpus(corpus_name="benchmark-docs", force=True)
+    assert "error" not in stats, stats.get("error")
+    assert not stats.get("errors"), stats.get("errors")
+
+    queries = er.load_golden_set(str(GOLDEN))
+    answers = ea.load_answers(str(ANSWERS))
+    ea.check_answers_cover_golden(answers, queries, ANSWERS)
+
+    # The budget comes from the config (`search.max_chars`), recorded as such.
+    budget = cfg.search.max_chars
+    assert budget == 8000
+
+    cache_dir = tmp_path / "cache"
+    answerer_prompt = ANSWERER_PROMPT.read_text(encoding="utf-8")
+    judge_prompt = JUDGE_PROMPT.read_text(encoding="utf-8")
+    answerer_cmd = _command(CANNED_ANSWERER)
+    judge_cmd = _command(CANNED_JUDGE)
+    judge_id = "provider:judge@temp0"
+
+    mode_results = {}
+    for mode in ("dense", "bm25", "hybrid"):
+        mode_results[mode] = er.answerable_mode(
+            searcher,
+            queries,
+            mode=mode,
+            toc_rerank=False,
+            max_k=max(5, 10),
+            budget=budget,
+            answers=answers,
+            answerer_cmd=answerer_cmd,
+            answerer_id=STAGE_ID,
+            answerer_prompt=answerer_prompt,
+            judge_cmd=judge_cmd,
+            judge_id=judge_id,
+            judge_prompt=judge_prompt,
+            cache_dir=str(cache_dir),
+            readonly=False,
+            cmd_timeout=60,
+            label=mode,
+        )
+
+    kinds = {q["query"]: q["kind"] for q in queries}
+    assert set(kinds.values()) == {
+        "exact_identifier",
+        "table",
+        "long_pdf",
+        "lexical",
+        "semantic",
+    }
+
+    for mode, records in mode_results.items():
+        assert len(records) == len(queries) == 25
+        aggregate = ea.aggregate_answerable(records)
+        # The canned judge misses exactly one designated table query.
+        assert aggregate["answerable_rate"] == pytest.approx(24 / 25)
+        assert aggregate["by_kind"]["table"] == {
+            "n": 5,
+            "answerable_rate": pytest.approx(4 / 5),
+            "context_sufficient_rate": 1.0,
+        }
+        for kind, metrics in aggregate["by_kind"].items():
+            if kind == "table":
+                continue
+            assert metrics["answerable_rate"] == 1.0, (mode, kind)
+        assert aggregate["macro"]["n_kinds"] == 5
+        assert aggregate["macro"]["answerable_rate"] == pytest.approx(0.96)
+
+        by_query = {record["query"]: record for record in records}
+        for query in queries:
+            record = by_query[query["query"]]
+            # Recompute the ranked ids with the same dispatch and require the
+            # delivered set to be a genuine prefix of them.
+            result = er._answerable_search(searcher, query, mode, max(5, 10))
+            assert not result.get("error")
+            results = result.get("results", [])
+            ranked_ids = [item.get("chunk_id") for item in results]
+            delivered = len(record["chunk_ids"])
+            assert record["chunk_ids"] == ranked_ids[:delivered], (
+                mode,
+                query["query"],
+            )
+            assert record["delivered_chars"] <= budget
+            assert record["delivered_chars"] == sum(
+                len(searcher.get_chunk(chunk_id)["text"])
+                for chunk_id in record["chunk_ids"]
+            )
+
+            stop = record["stop"]
+            if stop["reason"] == "end":
+                assert stop["ordinal"] is None
+                assert delivered == len(ranked_ids)
+            elif stop["reason"] == "budget":
+                assert stop["ordinal"] == delivered + 1
+                next_text = searcher.get_chunk(ranked_ids[delivered])["text"]
+                assert record["delivered_chars"] + len(next_text) > budget
+            else:
+                assert stop["reason"] == "missing"
+                assert stop["ordinal"] == delivered + 1
+                assert record["missing_chunk"] == ranked_ids[delivered]
+
+            # #122 relationship: a budget hit means the first expected result
+            # was inside the delivered prefix.
+            sizes, _missing, has_text = er.result_char_sizes(searcher, results)
+            _chars, _total, budget_hit = er.budget_walk(
+                results, query["expect"], sizes, budget, has_text=has_text
+            )
+            if budget_hit:
+                rank = er.first_hit_rank(results, query["expect"])
+                assert rank is not None and rank <= delivered, (
+                    mode,
+                    query["query"],
+                )
+
+    payload = ea.build_answerable_payload(
+        mode_results,
+        answerer_id=STAGE_ID,
+        judge_id=judge_id,
+        answerer_prompt=answerer_prompt,
+        judge_prompt=judge_prompt,
+        answerer_prompt_path=str(ANSWERER_PROMPT),
+        judge_prompt_path=str(JUDGE_PROMPT),
+        answers_path=str(ANSWERS),
+        answers_sha256=ea.sha256_text(ANSWERS.read_text(encoding="utf-8")),
+        golden_set=str(GOLDEN),
+        golden_set_sha256=ea.sha256_text(GOLDEN.read_text(encoding="utf-8")),
+        config_path=str(FIXTURE_DIR / "config.yaml"),
+        model_name=cfg.embedding.model,
+        dimensions=cfg.embedding.dimensions,
+        cutoffs=[5, 10],
+        budget=budget,
+        budget_origin="config",
+        cache_dir=str(cache_dir),
+        cmd_timeout=60,
+        generated_at="2026-12-13T00:00:00+00:00",
+    )
+    assert payload["schema"] == "answerable/1"
+    assert [rep["mode"] for rep in payload["reports"]] == [
+        "dense",
+        "bm25",
+        "hybrid",
+    ]
+    assert payload["budget"] == {
+        "unit": "chars",
+        "value": 8000,
+        "origin": "config",
+    }
+    for rep in payload["reports"]:
+        assert rep["answerable_rate"] == pytest.approx(24 / 25)
+        assert rep["by_kind"]["table"]["answerable_rate"] == pytest.approx(0.8)
+
+    report_path = tmp_path / "report.json"
+    er._write_json(str(report_path), payload)
+
+    replayed = ea.replay_answerable_report(str(report_path))
+    assert replayed["queries"] == 25
+    assert [rep["mode"] for rep in replayed["reports"]] == [
+        rep["mode"] for rep in payload["reports"]
+    ]
+    for replayed_rep, recorded_rep in zip(replayed["reports"], payload["reports"]):
+        assert replayed_rep["answerable_rate"] == recorded_rep["answerable_rate"]
+        assert replayed_rep["context_sufficient_rate"] == (
+            recorded_rep["context_sufficient_rate"]
+        )
+        assert replayed_rep["by_kind"] == recorded_rep["by_kind"]
+        assert replayed_rep["macro"] == recorded_rep["macro"]
+
+
+# ---------------------------------------------------------------------------
+# 23-25: replay of the checked-in Stage B artifact
+# ---------------------------------------------------------------------------
+
+
+def _checked_in_report_or_skip() -> Path:
+    """The Stage B artifact, or a skip that says so out loud."""
+    if not CHECKED_IN_REPORT.is_file():
+        pytest.skip(
+            "Stage B (#123) has not recorded benchmarks/answerable/report.json "
+            "and its cache yet; the replay lock activates when the owner "
+            "checks them in"
+        )
+    return CHECKED_IN_REPORT
+
+
+def test_checked_in_answerable_report_replays(tmp_path):
+    """Recompute the checked-in rates from the frozen cache; detect tampering."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    replayed = ea.replay_answerable_report(str(report_path))
+
+    assert replayed["queries"] == report["queries"]
+    assert len(replayed["reports"]) == len(report["reports"])
+    for got, want in zip(replayed["reports"], report["reports"]):
+        assert got["mode"] == want["mode"]
+        assert got["n"] == want["n"]
+        assert got["answerable_rate"] == want["answerable_rate"]
+        assert got["context_sufficient_rate"] == want["context_sufficient_rate"]
+        assert got["by_kind"] == want["by_kind"]
+        assert got["macro"] == want["macro"]
+
+    # Negative controls on private copies: a tampered rate and a tampered
+    # cached verdict must both abort the replay.
+    cache_source = ea._resolve_report_path(report["cache_dir"])
+    cache_copy = tmp_path / "cache"
+    shutil.copytree(cache_source, cache_copy)
+
+    tampered = copy.deepcopy(report)
+    tampered["cache_dir"] = str(cache_copy)
+    first_rate = tampered["reports"][0]["answerable_rate"]
+    tampered["reports"][0]["answerable_rate"] = (
+        0.0 if first_rate != 0.0 else 1.0
+    )
+    tampered_path = tmp_path / "tampered-rate.json"
+    tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(SystemExit, match="answerable_rate"):
+        ea.replay_answerable_report(str(tampered_path))
+
+    record = tampered["reports"][0]["per_query"][0]
+    judge_path = ea.cache_entry_path(
+        cache_copy, ea.STAGE_JUDGE, record["judge_key"]
+    )
+    entry = json.loads(judge_path.read_text(encoding="utf-8"))
+    entry["response"]["reason"] = entry["response"]["reason"] + " tampered"
+    judge_path.write_text(json.dumps(entry), encoding="utf-8")
+    with pytest.raises(SystemExit, match="does not match the cached verdict"):
+        ea.replay_answerable_report(str(tampered_path))
+
+
+def test_replay_uses_no_network(monkeypatch):
+    """Replay reads only local artifacts: any socket use fails the test."""
+    report_path = _checked_in_report_or_skip()
+
+    def _no_network(*_args, **_kwargs):
+        raise AssertionError("network access during answerable replay")
+
+    monkeypatch.setattr(socket, "socket", _no_network)
+    monkeypatch.setattr(socket, "create_connection", _no_network)
+
+    replayed = ea.replay_answerable_report(str(report_path))
+    assert replayed["queries"] > 0
+    assert replayed["reports"]
+
+
+def test_checked_in_prompt_and_answer_hashes_match_the_report():
+    """Prompt, gold and answers edits without a re-record fail the lock."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    for stage_key, prompt_path in (
+        ("answerer", ANSWERER_PROMPT),
+        ("judge", JUDGE_PROMPT),
+    ):
+        prompt_text = prompt_path.read_text(encoding="utf-8")
+        assert ea.sha256_text(prompt_text) == report[stage_key]["prompt_sha256"], (
+            f"{stage_key} prompt changed without re-recording the report"
+        )
+        assert report[stage_key]["prompt"] == ea.display_path(prompt_path)
+
+    answers_path = ea._resolve_report_path(report["answers"])
+    assert ea.sha256_text(answers_path.read_text(encoding="utf-8")) == (
+        report["answers_sha256"]
+    )
+    golden_path = ea._resolve_report_path(report["golden_set"])
+    assert ea.sha256_text(golden_path.read_text(encoding="utf-8")) == (
+        report["golden_set_sha256"]
+    )
+
+    answers = ea.load_answers(str(answers_path))
+    for mode_report in report["reports"]:
+        for record in mode_report["per_query"]:
+            gold = answers[record["query"]]
+            assert record["gold_sha256"] == ea.gold_sha256(gold), (
+                record["query"],
+                "gold answer changed without re-recording the report",
+            )
