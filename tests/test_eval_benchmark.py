@@ -91,6 +91,28 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
         [p for p in corpus_dir.iterdir() if p.is_file()]
     ), stats
 
+    # ``files_indexed`` only counts files whose conversion and embedding did
+    # not raise. A converter that returns empty text (an image-only PDF, or a
+    # markitdown build that yields "" instead of raising) still bumps the
+    # counter, and every query targeting that file then scores zero while the
+    # new baselines look fine. Prove per-file coverage instead: every corpus
+    # file must own at least one chunk, and the PDF (the only non-text source,
+    # and therefore the only one with a conversion dependency) must be among
+    # them.
+    corpus_idx = searcher.corpora["benchmark-docs"]
+    corpus_files = sorted(
+        p
+        for p in corpus_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in set(cfg.corpora[0].extensions)
+    )
+    assert corpus_files, "fixture corpus has no indexable files"
+    for path in corpus_files:
+        document = corpus_idx.get_document_text(str(path))
+        assert document is not None, f"{path.name} was not indexed"
+        assert document["chunk_count"] >= 1, (
+            f"{path.name} produced no chunks (converter returned empty text?)"
+        )
+
     queries = er.load_golden_set(str(GOLDEN))
     golden_kinds = {q["kind"] for q in queries if q["expect"]}
     for mode in ("dense", "bm25", "hybrid"):
