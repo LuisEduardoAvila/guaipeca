@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a4187e7111ced1fec9f2c5854f91f7290ecf2a4653e9589c31d3b7f5c4efb539",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "40cf2ff819844d19596f43401736338eb66b7aa556ef73c1dfcb6a08ec275852",
+  "response": {
+    "answer": "Error code `E_RESTORE_77` triggers a partial rebuild from the last known good snapshot [1]. It is also described as a recovery mode triggered during partial failure [2]."
+  },
+  "stage": "answer"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "85977a189107edeee91b62a1052b1552027ebb0747b4752b194d86cceb9d7eef",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "ecf8258dc017fd8de67bb590513de793f10da1f7c0e1e5c519fc88d9418a6358",
+  "response": {
+    "answer": "The `workers` parameter (worker thread count) is an int with a default of 4 and allowed limits of 1\u201332 [1][2]. Related hard limits: maximum 1024 concurrent connections and maximum 100MB memory per worker [1]."
+  },
+  "stage": "answer"
+}

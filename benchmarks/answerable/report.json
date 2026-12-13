@@ -1,0 +1,2810 @@
+{
+  "schema": "answerable/1",
+  "protocol": "guaipeca-answerable/1",
+  "generated_at": "2026-12-13T22:06:05.299835+00:00",
+  "golden_set": "benchmarks/fixture/golden.yaml",
+  "golden_set_sha256": "55bdb8156ea87ae4d49522276516d7738f66e1a15eff887f41bfdab059d4b5dc",
+  "answers": "benchmarks/fixture/answers.yaml",
+  "answers_sha256": "16bb951223a46e5ef891e15c50f56b22525fd99929080e00d8ed38c0afbe8cb3",
+  "config": "benchmarks/fixture/config.yaml",
+  "model": "all-MiniLM-L6-v2",
+  "dimensions": 384,
+  "queries": 25,
+  "cutoffs": [
+    5,
+    10
+  ],
+  "budget": {
+    "unit": "chars",
+    "value": 8000,
+    "origin": "config"
+  },
+  "delivery": {
+    "unit": "chars",
+    "evidence": "chunk_text",
+    "return_mode": "chunks",
+    "rule": "walk results in rank order; include a result iff cumulative_chars + len(get_chunk(chunk_id)['text']) <= budget; stop at the first result that would exceed the budget or whose text is missing or empty; the delivered set is a prefix, never a skip; delivered_chars is the sum of included chunk text"
+  },
+  "measures": "end-to-end pipeline (delivered context -> answerer -> judge); not a pure retriever metric and not comparable one-to-one with recall@k",
+  "answerer": {
+    "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+    "prompt": "benchmarks/answerable/prompts/answerer.md",
+    "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a"
+  },
+  "judge": {
+    "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+    "prompt": "benchmarks/answerable/prompts/judge.md",
+    "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340"
+  },
+  "cache_dir": "benchmarks/answerable/cache",
+  "cmd_timeout": 300,
+  "reports": [
+    {
+      "mode": "dense",
+      "n": 25,
+      "answerable_rate": 0.8,
+      "context_sufficient_rate": 0.84,
+      "by_kind": {
+        "exact_identifier": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "lexical": {
+          "n": 5,
+          "answerable_rate": 0.8,
+          "context_sufficient_rate": 0.8
+        },
+        "long_pdf": {
+          "n": 5,
+          "answerable_rate": 0.4,
+          "context_sufficient_rate": 0.4
+        },
+        "semantic": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "table": {
+          "n": 5,
+          "answerable_rate": 0.8,
+          "context_sufficient_rate": 1.0
+        }
+      },
+      "macro": {
+        "n_kinds": 5,
+        "answerable_rate": 0.8,
+        "context_sufficient_rate": 0.8400000000000001
+      },
+      "per_query": [
+        {
+          "query": "EnablePelimNewLogic flag documentation",
+          "kind": "exact_identifier",
+          "gold_sha256": "c1e74bb22d6653e3158bb619f8dfff9203fc97ee8f1d60465dd806b7a8ed41ea",
+          "context_sha256": "2ad3e1032188bce46feb00d92e0402d91f90fc3e5f1600296125e3a3fbcbfa52",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:cd93cbd2cb4caa55"
+          ],
+          "delivered_chars": 3229,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`EnablePelimNewLogic` is documented as an internal migration flag introduced in v1.2.0; most users should leave it at the default (`false`) unless directed by support [1]. The function signature is `EnablePelimNewLogic(flag: bool) -> Result`; it enables the new Pelim logic engine and controls whether the legacy path-matching algorithm or the new trie-based resolver is used [2]. When `flag` is `true`, all incoming requests are routed through the new engine; when `false`, the system falls back to v1 behavior [2]. The documented parameters are `flag` (bool, default `false`), `retry` (int, default `3`), and `ttl` (int, default `60`) [2]. It returns a `Result` object containing the operation status [2].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the function signature, that it enables the new Pelim logic engine and selects between the legacy path-matching algorithm and trie-based resolver, and that the flag defaults to false.",
+          "answer_key": "cc02340f6c041a6ac696eec9db5d64130b1bd8650cd35183558aaa9e55a25645",
+          "judge_key": "c0efcf3057aa0d73d32f1576e877817950f8d992fd2b583837ee7fe0e6811cb3",
+          "answer_request_sha256": "deeb07d58c87dfd83056e0c9ac2dbaa4d56a5739f2db6730b97b5c1b2d62a51c",
+          "judge_request_sha256": "494e4dd440b850a309ba0f986f666410cebe472caca0889873148ed07616da06"
+        },
+        {
+          "query": "E_RESTORE_77 error code meaning",
+          "kind": "exact_identifier",
+          "gold_sha256": "dfbcf261c8674c9ce467cc96c0b09b7295aed21e9ad923672c10346fd34875c2",
+          "context_sha256": "55e0a8f2e1a36576973fd79824345ba72c5747d7dab492ad9d5f4d950db97850",
+          "chunk_ids": [
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:1305e6e739e4cdee"
+          ],
+          "delivered_chars": 1143,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context gives two descriptions: `E_RESTORE_77` is defined as \"Recovery mode triggered during partial failure\" [1], and in the Restoration section it is the error code you give the platform team when contacting them to initiate a point-in-time recovery from backup storage after accidental deletion [2].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states that E_RESTORE_77 means recovery mode was triggered during a partial failure, covering both key points.",
+          "answer_key": "5a28c4c0272b26231f81dc301582ba7c2c5889e819a3fa17c63a4fdb406a26db",
+          "judge_key": "d62cb0d86fe38ada30f1d880363ea654e1d08f3a19f7e72de5f8ae6954a9fe0b",
+          "answer_request_sha256": "89db532525e68ba13ae9b416d5a2f0c5616bd420ad20977b3b25012885ef950e",
+          "judge_request_sha256": "fc7ad0b41cd28d634b6379c434220801f669af64acef9b19b7eca3c98b4e932c"
+        },
+        {
+          "query": "What is the EnablePelimNewLogic setting",
+          "kind": "exact_identifier",
+          "gold_sha256": "8def83d12eea93f2eb585991652450a23cd3493558a836e8f6c7aa53dfd901c3",
+          "context_sha256": "f9cab31fee27ecf8bfb2d7ac6f9175c20458336dbdba3b548888f32903fc7e43",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:cd93cbd2cb4caa55",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 4170,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`EnablePelimNewLogic` is an internal migration flag introduced in v1.2.0. It controls whether the legacy path-matching algorithm or the new trie-based resolver is used: when `true`, incoming requests are routed through the new Pelim logic engine; when `false`, the system falls back to v1 behaviour. It is disabled by default for backward compatibility, and most users should leave it at `false` unless directed by support. Set it to `true` only if the deployment has been certified for the v1.2.0 pipeline. [1][2][4]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all key points without contradiction.",
+          "answer_key": "e2e69f1cf6cc799ddb635e35779fd141e5e56ecff43a59d84c7fb9d7a0436a14",
+          "judge_key": "310753530e9a6e522b44f249583f5b26223447b8ec542b7855c7fa30b3d85e59",
+          "answer_request_sha256": "a8f37f2af9adfea6d6e4696189aed6a8b922fe3cd6db06e9ab1a11158bb6ad48",
+          "judge_request_sha256": "bf57430f0c561a8f3cbd414bd06fb6119daa7005caee72490b54707fc8fc6f41"
+        },
+        {
+          "query": "Recovery mode triggered during partial failure code",
+          "kind": "exact_identifier",
+          "gold_sha256": "3397b0bca6cde887559191a6ce18b6d7cc81b8d106813c98896bee6ff3af0f10",
+          "context_sha256": "e987218a224e98c5819d91d7ab682a40e2baa7e2b86dcb6946e4833cfd329a37",
+          "chunk_ids": [
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:bd9ba7a612afff21"
+          ],
+          "delivered_chars": 2692,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The code is `E_RESTORE_77`, described as \"Recovery mode triggered during partial failure\" [1]. Note that chunk [2] also references `E_RESTORE_77`, but in the context of contacting the platform team to initiate a point-in-time recovery from backup storage after accidental deletion.",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer correctly states the code is `E_RESTORE_77`, fully covering the single key point.",
+          "answer_key": "ad8eaa5c2649d21a4b6a3d7f5163f12b30e7e4b1ea8a2fc821cb6223ab0762bf",
+          "judge_key": "64dd251f67a7225daac05153d5ee14044bd783a32d26cbfe212a3ee28cfe1061",
+          "answer_request_sha256": "d945e36b3470ff0ce204a78359483f364d7c3bc5a63bb7a5cb4a6ac1c2573bb5",
+          "judge_request_sha256": "0924c31e5049b244ec02d414d3dddca03f644c1438f9cb99f0e34597f032f9a6"
+        },
+        {
+          "query": "trie-based resolver flag name",
+          "kind": "exact_identifier",
+          "gold_sha256": "692197c4a3e6be21d527e41b6e1cb8d4354d9554661a9205c0c1f40097ddb78d",
+          "context_sha256": "37807fb15af474f10b821b4f131e43228545b2a2d5cbfa0f8ab7e5fc44fcd23d",
+          "chunk_ids": [
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:ff73d4741dc44199"
+          ],
+          "delivered_chars": 4709,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The flag is `EnablePelimNewLogic(flag: bool)` \u2014 it controls whether the legacy path-matching algorithm or the new trie-based resolver is used [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the flag is named EnablePelimNewLogic, matching the only key point.",
+          "answer_key": "6b262e3ec8420680a20d7b36999e9d353f733b3e43769e879c15db3c749c17de",
+          "judge_key": "ccd205331c0769ae3955f2d90193be6446e50556f4331d51d688b961dfc3317e",
+          "answer_request_sha256": "f15dcaea7c0f346f62e2cca71c21366e026b2f38103fef3eceb2b8b0bcc16af6",
+          "judge_request_sha256": "c61ef2f73f94d9f089b544d6695d81b90d1143f487cfc273327bb31439dcddbb"
+        },
+        {
+          "query": "Default port for the server",
+          "kind": "table",
+          "gold_sha256": "9ea321974bcaaa0f1c1dc52446c5b010e11f85c4821c453ecec916fe88d49bed",
+          "context_sha256": "ad8c418ca357c362ca1e5a0debf55be63e6aa879dca66772c8ca78d26f8a121d",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:a420905921d510d9"
+          ],
+          "delivered_chars": 5261,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The default port is 8080 [1][5].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the only key point, that the default listen port is 8080, with no contradictions.",
+          "answer_key": "61ed85ef5a033c635e3dce44eeb5fa87b4a9751e9dda280343491e8d9df43189",
+          "judge_key": "fd16c9c156ecaa2f8bdfdc3054c292defc6f66095c05481f89660baea07278a7",
+          "answer_request_sha256": "13a6d4649bcccb0bde54f88af9034b4d9a474cc1176e21b50909070334652172",
+          "judge_request_sha256": "8ddb7087168623c9252ea77855bd0a4cf0984d0995b4e695696f5bf7de058e63"
+        },
+        {
+          "query": "Maximum request body size in bytes",
+          "kind": "table",
+          "gold_sha256": "d53606da6d7beabefa1924f369891a3b6af02977dc4d9ebf1ac9ca4a1e46f959",
+          "context_sha256": "10695d9b97f85960ca90316d3daee6a12a519e0b554ff79e268cb0d9c23f8128",
+          "chunk_ids": [
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:0e8e51112a606639"
+          ],
+          "delivered_chars": 4009,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The `max_body` parameter's limit range is 4096\u201310485760 bytes, so the maximum request body size is 10485760 bytes (10MB) [3][4]. The hard limits section likewise states a maximum 10MB upload size [3].",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [
+            "The answer states the maximum request body size is 10485760 bytes, but the default maximum request body size is 1048576 bytes."
+          ],
+          "context_sufficient": true,
+          "reason": "The answer does not state the default maximum request body size of 1048576 bytes and instead contradicts it by giving 10485760 bytes as the maximum.",
+          "answer_key": "7ff986305be1315dca52ab45a7dd0ae97230f51ff1938f2b0d7b3a5caa12c2c5",
+          "judge_key": "7b914fdfec9aa6ebb79c08362332b67eb2ced4fdf2ff5d107985e96bc976d072",
+          "answer_request_sha256": "2979ef568b70fb4a212b1e05d5439cab2d5239870075a7b90991d64fa2fdd130",
+          "judge_request_sha256": "3a54ddbd8924043cc678ccb4657623432f64d595f54532ab7b581d03ca0d433f"
+        },
+        {
+          "query": "Default number of worker threads",
+          "kind": "table",
+          "gold_sha256": "299df819572073b27986805893c344fb33eb9562faff05a8b12c49b58f2f138e",
+          "context_sha256": "fcd03e02e0ee91b2c90132fa7ffa86d32ebfc2d459bb384174a356b8dd273df4",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:4ece982249c79ba2"
+          ],
+          "delivered_chars": 3602,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The default number of worker threads (`workers`) is 4, with allowed limits of 1\u201332 [1][2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the default number of worker threads is 4, matching the key point, with no contradictions.",
+          "answer_key": "b1642de7bfc5a102e5cfa978d902c4c15e84bbb953caa2254a6016d4964b3ad3",
+          "judge_key": "20ffa2727b57a5e4dc025a0b0158251e23b5ca92e071c0911d76d8f61733d55d",
+          "answer_request_sha256": "4105280c63e1b1059a0c92d791d027a4e6e67c167ae39ea561186ff607cc422d",
+          "judge_request_sha256": "875c3d1d04956dda8320768298205d1b5ea57a568be4be196d1452f036829ee1"
+        },
+        {
+          "query": "Supported configuration field types",
+          "kind": "table",
+          "gold_sha256": "41f1cac2dfb1aea20545865f858d57c37b0cdedcab5b0263783b4d736977e5a7",
+          "context_sha256": "e6f119294e8bb337427fae3c03e6f4835e3bc07b0d452d038538bb0275aa7f31",
+          "chunk_ids": [
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:5fb4b3b72a86c26f"
+          ],
+          "delivered_chars": 5560,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Supported configuration field types are `string`, `int`, `bool`, `float`, `enum`, and `list` [4][10].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all six supported field types, covering every key point with no contradictions.",
+          "answer_key": "6ada020ca7aaeeb9cc9a324f17f7ec65cf121d806e1525a783e600b544e6e219",
+          "judge_key": "d6b228903503e302cc0aa8e48792db29a7c88d2efe37d4f0150695b1cc3c6d64",
+          "answer_request_sha256": "990c438340d43b2a2af1577e9e1d130155445c9dc8d9396c2456d4db70d527cf",
+          "judge_request_sha256": "31c68ea911ef73c09e1cc68ce6069626d24908fe06dd0c142e4c4619e22b7677"
+        },
+        {
+          "query": "Upper limit for concurrent connections",
+          "kind": "table",
+          "gold_sha256": "8465b06f6d4ee890e786a81e38c52ac41a4849ae907ccae1f2aad750e6fe3775",
+          "context_sha256": "949ff0b09629d3a5773b10dca91b7351d37c77a172b0b71c1f0cd9e758726511",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:f2cbcce63059789d"
+          ],
+          "delivered_chars": 3643,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The maximum is 1024 concurrent connections, a hard limit that applies regardless of configuration [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the 1024 concurrent connection maximum as a hard limit applying regardless of configuration, matching the key point.",
+          "answer_key": "1e05ed00372a919b8ab7aac1990637027f4a231b80eaa35b8c7246f00865263d",
+          "judge_key": "d401d48f39fb6837431c8396910df5c38dc4b4d3ec851a76d634014ee04f170b",
+          "answer_request_sha256": "c695dce5e634ef2a27e376b09a073ae1aa16e0812863eadd5b02cfefaf156089",
+          "judge_request_sha256": "ab038a06a56a17be9f68fabeaf04ef0ed7243f33f3f49c5507012d27e8591369"
+        },
+        {
+          "query": "Who do I contact for critical issues that cannot be resolved",
+          "kind": "long_pdf",
+          "gold_sha256": "39cbe6d557dd7eb5f32b213f5818578fb20f0098643a99fce7db9f543f2ca15f",
+          "context_sha256": "87001d261f5d1556f3979724bfc039986a1b0ead5123c9f6209f98f118911024",
+          "chunk_ids": [
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:cd93cbd2cb4caa55",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:4583c846e94fa868"
+          ],
+          "delivered_chars": 1855,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Contact the on-call engineer via the escalation runbook [1].",
+          "answerable": false,
+          "covered": [
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": false,
+          "reason": "The answer covers that the escalation contact is the on-call engineer but does not state using the escalation contact listed in the internal runbook; the context also lacks the 'internal runbook' detail.",
+          "answer_key": "7833e0121db835f0a180b5610c8d63234a9f2dfa4c75e024f399af537a2e91a1",
+          "judge_key": "33bf5758d3efb6ee9ce680501a3d71111b549d058e34cf6303f4b4fa4b62c18b",
+          "answer_request_sha256": "c29c084afaacf00ac7049f862bd9b8adeb2b88f8d76bb5b5aa1222c62f97af7b",
+          "judge_request_sha256": "c74f23e09d2a959f0af9a3752fab603399fb91832fe357c70c1c6495646cd536"
+        },
+        {
+          "query": "What triggers a partial rebuild from the last known good snapshot",
+          "kind": "long_pdf",
+          "gold_sha256": "36044d4d464c6e2d8f77e30a47e93b44cdb3460acd60996244e307990b1a8c73",
+          "context_sha256": "54927d8ee21aaf401d9b39c3401666ed8c665d731138e7fce473aa9d93369e50",
+          "chunk_ids": [
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:7cd94be6a3fae895"
+          ],
+          "delivered_chars": 2665,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The provided context does not contain any information about what triggers a partial rebuild from the last known good snapshot. The closest related details are that the FAISS index and BM25 index are retained for 90 days and \"Rebuilt automatically\" [8], and that error code `E_RESTORE_77` indicates recovery mode triggered during partial failure [1], but neither describes a snapshot-based partial rebuild trigger.",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [],
+          "context_sufficient": false,
+          "reason": "The answer does not state that error code `E_RESTORE_77` triggers the partial rebuild, and the context lacks that snapshot-rebuild detail.",
+          "answer_key": "e31fe228408ba1355ed36df726fcc8b06dd1edd1e87af35b27baf1ef2f81fa0b",
+          "judge_key": "2c0dcb90e82cad749778025001d7c44fa0e4fe6a9b5b0f060b48f2f8458283e1",
+          "answer_request_sha256": "64674e691c4a61522e93a0859a08d66b9fb82b67d969c6077c35ef414f05b632",
+          "judge_request_sha256": "8bb9b9a50af24f82356c2f6ba242b2c1af4fe8c9e6ce83e17df7acc8301a2784"
+        },
+        {
+          "query": "Where is the parameter defaults table documented",
+          "kind": "long_pdf",
+          "gold_sha256": "753e1341c3e5fcc660a96ebee474985f7c115d7c22b1f4ad2073b68d8bf21c7d",
+          "context_sha256": "b99f64f80df8831d71887b52f39e07ee5d373663da362913ec1c9fecb873ff5d",
+          "chunk_ids": [
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:f15778c92ecfdc45"
+          ],
+          "delivered_chars": 5567,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The parameter defaults table is documented in Chapter 10 \u00b7 Reference of the System Administration Manual, under \u201cParameter Defaults Table\u201d [4][9].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all key points: Chapter 10, titled Reference, containing the Parameter Defaults Table.",
+          "answer_key": "aea57c1f0675d4c4c7da4b3dbc735a354122a5f5f13e667466819110494c3b7d",
+          "judge_key": "e51476fcd87221b26200277b4fc09e0ec6ed06d0acd2f59327c8b0d3b981841d",
+          "answer_request_sha256": "d52eb7f7296c41283567452c8a1e855ce6fa108684c6f5ad17646a579f20f65b",
+          "judge_request_sha256": "b9746e9764de09d1261468f60a6db839f33f53c08d4bf2584f2081d2432f8880"
+        },
+        {
+          "query": "How to run the installer script as root",
+          "kind": "long_pdf",
+          "gold_sha256": "51e1bea49738863ca37275dd4d16f2396ff50fd7f29e33d34c5ba597ea2d4dad",
+          "context_sha256": "89fd5a12907dece7eb0338916e214bde20d8570cf795dfd455d256e52a5bad77",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 2991,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Run the installer script as root with: `curl -sSL https://example.com/install.sh | bash`. The script will then prompt for the data directory and the default corpus path. [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete and states all key points.",
+          "answer_key": "8500fc272d059c463bb308eb5cb96b4bec0f3dc9093dd7367cab4a051ceca76c",
+          "judge_key": "0fc29d2516d53eb5ca43a5930842d380b6893b922172aaf19247eb81c8ed2260",
+          "answer_request_sha256": "688f9394fd591a882ba3a04f2c85d2a2e7b679efb6d1c5145d954bfa30cee171",
+          "judge_request_sha256": "8ed2ad046e2a4524ed41cb28a8ada2b23e22128014d1cdf87ca78ca5b9be7931"
+        },
+        {
+          "query": "Periodic re-indexing recommendation",
+          "kind": "long_pdf",
+          "gold_sha256": "54d43016ce6be9e07239e3d44354b70a0f7ff36324608dbce8980e75fca54d9e",
+          "context_sha256": "0aa2e5650484514e68abe9426086bf49f1e1198e9e26e8abb981ea800b63c6b0",
+          "chunk_ids": [
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:7cd94be6a3fae895"
+          ],
+          "delivered_chars": 2002,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not contain an explicit periodic re-indexing recommendation. The closest information is in the retention table [4], which lists both the FAISS index and the BM25 index as having a 90-day retention period and being \"Rebuilt automatically.\" Elsewhere, the context only notes that indexed documents are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [3].",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [],
+          "context_sufficient": false,
+          "reason": "The answer states none of the key points: it does not mention re-indexing after model upgrades or corpus migrations, nor using `--force` to rebuild the entire index from scratch, and the context lacks that information.",
+          "answer_key": "4f10edb37bf938366e4122741981f58e1bd5e1c4a145e039f144ebd0ea497cb7",
+          "judge_key": "5bbead4c50257824ec4853a8eb5058a837d097c60f6181d80a001b0cada0e206",
+          "answer_request_sha256": "688053fbc2c72561d5da5fd3e8cad835d4b31e61d797eb674deadca195bfc8ac",
+          "judge_request_sha256": "ba2f8115e73ee52cd94ee732e50eef7a71fe5098095a7637bfb2d6f9edcf16f5"
+        },
+        {
+          "query": "command line operations and YAML syntax",
+          "kind": "lexical",
+          "gold_sha256": "d5844842420ba7d15c375a7b6d719c398b45334c8b102b9b79206a8955dbfac8",
+          "context_sha256": "484b0930b2c62d47e7bd807ac3ec637e8d6e06150ddeacbabfbf9b46a3bc80c6",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:7cd94be6a3fae895"
+          ],
+          "delivered_chars": 4542,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not contain a guide to command-line operations or YAML syntax; it only states that readers of the manual \"should be familiar with basic command-line operations and YAML syntax\" [1]. Related CLI and YAML details it does give: configuration is done by editing ~/.guaipeca/guaipeca.yaml, whose most important fields are embedding.model, indexing.data_dir, and corpora [1]; installation is run as root with `curl -sSL https://example.com/install.sh | bash` [1]; indexing uses `guaipeca index --corpus my-docs`, with incremental indexing enabled by default [1]; search is available via CLI, MCP server, or HTTP API, all accepting query, top_k, and corpora [1]; `--force` rebuilds the entire index from scratch [1]; and a `--config` CLI flag was added for custom configuration paths [10]. No YAML syntax rules are provided.",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer quotes the source sentence stating readers should be familiar with basic command-line operations and YAML syntax, covering both key points without contradiction.",
+          "answer_key": "b643045d3241c1d067ed51cfe33aacd0e782130b56bd199071f4083ee9f92aa3",
+          "judge_key": "4623dc623d8812ae63b6347b546236a3d6e57eefa0a4f5b75f33ace6fa2fc274",
+          "answer_request_sha256": "daf18c2a034823656e09fb1e3b5b02d27cc5ccb53b997dd4e4cda26ccecd2ae4",
+          "judge_request_sha256": "f43f59528fe9bda31d42fa074a91f558b5e99937dad4f4dbe26729c1a4e444da"
+        },
+        {
+          "query": "worker thread count limits",
+          "kind": "lexical",
+          "gold_sha256": "77c566cb54d235297c7c13dc17de5e3cb51a448bb25bd008e6cc3a32cdd9668d",
+          "context_sha256": "7754fdc4bcfa6d4b7cd39f29835c946e2909eb45b42544218df5bc6aac862c38",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:b9b630763d9735fa"
+          ],
+          "delivered_chars": 3971,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The `workers` parameter (worker thread count) is an int with a default of 4 and allowed limits of 1\u201332 [1][2]. Related hard limits: maximum 1024 concurrent connections and maximum 100MB memory per worker [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the allowed range of 1\u201332 worker threads, fully covering the key point.",
+          "answer_key": "85977a189107edeee91b62a1052b1552027ebb0747b4752b194d86cceb9d7eef",
+          "judge_key": "6d5f5b97e0c000d18882be8979947b23dffab69116c9140c594c118876cdae07",
+          "answer_request_sha256": "ecf8258dc017fd8de67bb590513de793f10da1f7c0e1e5c519fc88d9418a6358",
+          "judge_request_sha256": "5313ac9579386957199fd03895acc70a30337ad4d8c0c4504fee1f61e50aa378"
+        },
+        {
+          "query": "curl installer script bash",
+          "kind": "lexical",
+          "gold_sha256": "2959f5024c13ca4e2e7a626e83cd2838247b8c071ea7535bd67562fef7e041cd",
+          "context_sha256": "ef61a32e0e62d4e2e9af57ca0ae126687753834074269e81004ba10838720e43",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:a420905921d510d9"
+          ],
+          "delivered_chars": 4414,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The installation chapter says to run the installer script as root with:\n\ncurl -sSL https://example.com/install.sh | bash\n\nThe script will prompt for the data directory and the default corpus path. [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points: the curl -sSL fetch of the install script, piping it to bash, and running it as root.",
+          "answer_key": "6a11677f14798dbeec7eed503dba7f6f96687576126c15793d8baaf6faf0cc23",
+          "judge_key": "c78b0dcc0c85885ae9f282bf7daa87a966c996d9fd5207e438d5927513244bf6",
+          "answer_request_sha256": "de7a40434bde0632d4d70b1a4cca6a047f9bfefcd8c1690f1e81568867908422",
+          "judge_request_sha256": "7c51632a009886b52868ee00bb2d76ffd0ecdd11d101b06f89da9a63052d6667"
+        },
+        {
+          "query": "how do I convert documents to markdown and chunk them",
+          "kind": "lexical",
+          "gold_sha256": "8aa6632e854fc3960066e80e5dc3283c15e6fd6b39906b8c4fffd0ef1cc5af68",
+          "context_sha256": "fce8338a21c3bc9d788b6456fe91c3d502a2edaa31e6e93c12468df50b80acfc",
+          "chunk_ids": [
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 3347,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context describes this only as the first stage of the pipeline: under \"Architecture,\" the **Ingestion** stage states that \"documents are converted to Markdown and chunked\" [2]. The release notes add that table-aware chunking for Markdown documents was added in version 1.2.0 [1]. Related settings mentioned are the `max_size` chunking parameter, which can be reduced if the indexer uses too much memory [10]. The context does not provide specific commands or steps for performing the conversion or chunking.",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete: it states that documents are converted to Markdown and chunked as the ingestion stage.",
+          "answer_key": "512bc011d4e5432727e038ded9f2083591b6af42e5140fd9847fa558d8b1f6c1",
+          "judge_key": "af7f05e5dace949f9b65e76dee695031716737518e3572fef92c0802bb68bf8f",
+          "answer_request_sha256": "1fec989b99e191b71b0693587d62447e17fd7e58a4fc1d8557e38344a297b950",
+          "judge_request_sha256": "f4f77d6ca8537ee0c8dfe1d705d537fe394a61443b83809125e05db49c49a781"
+        },
+        {
+          "query": "why should I rebuild the index from scratch",
+          "kind": "lexical",
+          "gold_sha256": "88c301ff7a567cd11d85ae217b583ded8e64c93495d581b3bdce14a7fa9f3d25",
+          "context_sha256": "044a00fbdc79ffbc84aadecb8ae25de8471231437bb4f971ab23ed04c8c5ef80",
+          "chunk_ids": [
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:0e8e51112a606639"
+          ],
+          "delivered_chars": 2235,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not explain why you should rebuild the index from scratch. The closest related details are that the FAISS and BM25 indexes have a 90-day retention period and are \"Rebuilt automatically\" [9], and that indexed documents are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [3]. No rationale for a from-scratch rebuild is given.",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [
+            "The answer asserts that no rationale for rebuilding from scratch is given, conflicting with the gold answer that it is recommended after model upgrades or corpus migrations."
+          ],
+          "context_sufficient": false,
+          "reason": "The answer misses all three key points and contradicts the gold answer by denying any rationale for rebuilding from scratch.",
+          "answer_key": "47378963f33b90bc642f21dca6ad86f38b6112c406f7aa197f4f9b39f667a9ad",
+          "judge_key": "17a23c3bd7055c70cd63f76903e19179884caa9d17b87b7039b394bc11a5e41b",
+          "answer_request_sha256": "9c21726e8976fa735930ac57afbaa09b45436f0161d44eb3eb67fecd812d0b2f",
+          "judge_request_sha256": "e2cf00a750274c049ae1841591f527983737ba0b6b4302dcbf55329d13bab124"
+        },
+        {
+          "query": "What are the main phases a document moves through to become searchable",
+          "kind": "semantic",
+          "gold_sha256": "de44b849e2b06919cc55a657522867de38746dc85532ab0ccd4b40622969129e",
+          "context_sha256": "791d7a6fff901aa8684d2e982a5b8e689876d5b96856ef881f7308ac203694dc",
+          "chunk_ids": [
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:0e8e51112a606639"
+          ],
+          "delivered_chars": 2235,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "According to the architecture description, the pipeline has three stages: (1) Ingestion \u2014 documents are converted to Markdown and chunked; (2) Indexing \u2014 each chunk is embedded and stored in FAISS, and BM25 is built from the raw chunk texts; (3) Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion. [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three phases\u2014ingestion with Markdown conversion and chunking, indexing with FAISS embeddings and BM25 from raw chunk texts, and search with query embedding and optional hybrid fusion\u2014with no contradictions.",
+          "answer_key": "f5e4e0a5b3f20f64a3d02d8c3f9cfc9897d2c6611830cadfa89559fc326067e9",
+          "judge_key": "00c5a5e8d2c6aaa05d71ef795f6d7cceed601e890471193445de21e3bb30a3c8",
+          "answer_request_sha256": "b1c0171f60746b96f63ea1de7baf5aa29303dae4564a10c35f29921d6b518c5a",
+          "judge_request_sha256": "18d6cc86c8e9d126d73539859c5038fc6eec3afa7576ee3065832e48d8014693"
+        },
+        {
+          "query": "How do I turn off keyword search and rely only on vector search",
+          "kind": "semantic",
+          "gold_sha256": "b63e6876e3a66e8da8c60ae2d3adc9656c4d3cf7903ea1fdf2b4c27029dbd24c",
+          "context_sha256": "af274dfd4a64c7fb544bde9478552157bc6bf68a24ea82c032b3a60e97d511c9",
+          "chunk_ids": [
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:4583c846e94fa868"
+          ],
+          "delivered_chars": 2804,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Set `search.hybrid: false` in your configuration to use dense (vector) search only [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states both key points: setting `search.hybrid: false` and that this results in dense (vector) search only.",
+          "answer_key": "780551b371400269f2f543dae2d34fc7c9cce4fd2ec29eae1eeaabb776b1819f",
+          "judge_key": "b5e238eaa366013dbed9cc7bf01da44b59288678449640db989fd8f7692b1e82",
+          "answer_request_sha256": "53682d199368851fdf8fd3606081e14011bbf024a31c70e5286d75345d8049f8",
+          "judge_request_sha256": "1e62f3b139209e44502ca44fc12aaff7d9862c0d0f57f421c30347892efdb85f"
+        },
+        {
+          "query": "What should I check when search responses are slow",
+          "kind": "semantic",
+          "gold_sha256": "956a937aebbace38c8ade3d1d0d892081cf6f260e6ee401a20dbb958ebd404fd",
+          "context_sha256": "6235ed82236589cdaa497d47de937e743044b6d5a77d50cc84abe49d0b4ea63a",
+          "chunk_ids": [
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:a8cbb6095174ff2a"
+          ],
+          "delivered_chars": 2517,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Under \"Slow Search\" in Common Issues [1]: check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure `bm25s` is installed (`pip install bm25s`).",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points: checking the FAISS index file exists, that the corpus has been indexed, and installing `bm25s` if BM25 is slow.",
+          "answer_key": "3c3de6b50bdc8d813f2ca7e216dc33dfbcc6e3d9e28efba0f79a4ee263cf15db",
+          "judge_key": "c52889700e1ad47f51442aa4c3dc031affbbcb6ca02504ec9ef727cfc840372b",
+          "answer_request_sha256": "ab1bbb5bc9de8b92b4e00aff582e51df0e332d541ae9d6e6ea4cfea15fb256f3",
+          "judge_request_sha256": "4504635af9da8445a5ad1ed4bc7a6614e941415e6e68edffaa98ea90d4a26ff2"
+        },
+        {
+          "query": "Can switching off the old routing behaviour be reversed later",
+          "kind": "semantic",
+          "gold_sha256": "b1b1e6381dd30533798e4340dc4b80e14c36906199280086b7f3aa04b6c9500d",
+          "context_sha256": "cac2ba3d2c756b2f971dcb1d54be95b3fd324c71175d892d53c30447a7f29b57",
+          "chunk_ids": [
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:cd93cbd2cb4caa55",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:d0e3357a53a4f262"
+          ],
+          "delivered_chars": 2855,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "No. `DisableLegacyMode()` permanently disables the legacy mode, and that operation cannot be undone [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all key points: the operation name, permanent disabling, and that it cannot be undone.",
+          "answer_key": "56bcc3065338632d764fac4a5e7554ab8fbfc870e63964518a6240d3b4c00664",
+          "judge_key": "9b3e6c4df7e4ecbdab4983d7a3c4b42b196339862d84174bea114a35193a1557",
+          "answer_request_sha256": "1c5b513ab43ed2eb1d94c5f6c40b423131937f2b3699f6e0a98d5468f1cc7c01",
+          "judge_request_sha256": "f8a376dd7aa087d84706bdfff7e6140cf26a151164e28649d0d637dfceec21ea"
+        },
+        {
+          "query": "How long does the system keep a record of searches",
+          "kind": "semantic",
+          "gold_sha256": "431b4200f74f121c1436a085e2e0a72f87e0b56abf18543ee305baefe9c04a06",
+          "context_sha256": "9a537a1224c669c22f6a33cd8b04c8c3809b657941345efbe7aa014f2c44379a",
+          "chunk_ids": [
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:ff73d4741dc44199"
+          ],
+          "delivered_chars": 2137,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Search logs are retained for 30 days and rotated daily [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states both key points: search logs are retained for 30 days and rotated daily.",
+          "answer_key": "e8db7429e4535f0964fc1058674c86835f0944bb013b2cbeb3eb47fb38ecc89b",
+          "judge_key": "7abc4d4372bf4a73c2da828a947bec36a23264a743808698109410e7d5f5230a",
+          "answer_request_sha256": "3fe054acc8d3d71af601789397c109e468b3df86f9250734382079f71eb1953a",
+          "judge_request_sha256": "da4fa2a9f56a8e64f854d94e0ff6076cf510042a12809378ad9e8538e7fd95e6"
+        }
+      ]
+    },
+    {
+      "mode": "bm25",
+      "n": 25,
+      "answerable_rate": 0.88,
+      "context_sufficient_rate": 0.92,
+      "by_kind": {
+        "exact_identifier": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "lexical": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "long_pdf": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "semantic": {
+          "n": 5,
+          "answerable_rate": 0.6,
+          "context_sufficient_rate": 0.6
+        },
+        "table": {
+          "n": 5,
+          "answerable_rate": 0.8,
+          "context_sufficient_rate": 1.0
+        }
+      },
+      "macro": {
+        "n_kinds": 5,
+        "answerable_rate": 0.8800000000000001,
+        "context_sufficient_rate": 0.9199999999999999
+      },
+      "per_query": [
+        {
+          "query": "EnablePelimNewLogic flag documentation",
+          "kind": "exact_identifier",
+          "gold_sha256": "c1e74bb22d6653e3158bb619f8dfff9203fc97ee8f1d60465dd806b7a8ed41ea",
+          "context_sha256": "d8a3344d77ed7fae4a1cfc194f2614a70784e806cbd8d253c894898e3dff1bff",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 3955,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`EnablePelimNewLogic` is an internal migration flag introduced in v1.2.0; it is disabled by default (`false`), and most users should leave it at the default unless directed by support [1][4]. It controls whether the legacy path-matching algorithm or the new trie-based resolver is used [2][4]. As a function, `EnablePelimNewLogic(flag: bool) -> Result` enables the new Pelim logic engine: when `flag` is `true`, all incoming requests are routed through the new engine; when `false`, the system falls back to v1 behaviour [2]. Its documented parameters are `flag` (bool, default `false`), `retry` (int, default `3`), and `ttl` (int, default `60`), and it returns a `Result` object containing operation status [2]. Set it to `true` only if the deployment has been certified for the v1.2.0 pipeline [4].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the function signature, its role in enabling the new engine and selecting between legacy path-matching and trie-based resolver, and that the flag defaults to false.",
+          "answer_key": "278bb4e2453e22d678a6b3d387c57ba13f643788ff7a41060b7e5f54fecb68e0",
+          "judge_key": "ff87cb32d880484351c9577d9379742273c8cc7433cc584a2a52851612428941",
+          "answer_request_sha256": "e8ab91ec2460a21198a55420292c11488c40f8115c3c09f94db9a5d995b4234d",
+          "judge_request_sha256": "0d2b9551a080bd049fa1d5e93711b0159939037cb80a9fe41c3fcd11ba88515d"
+        },
+        {
+          "query": "E_RESTORE_77 error code meaning",
+          "kind": "exact_identifier",
+          "gold_sha256": "dfbcf261c8674c9ce467cc96c0b09b7295aed21e9ad923672c10346fd34875c2",
+          "context_sha256": "4ae09158def61e05f415521e350985eb7582d7bde061023dd97be819b624f3f6",
+          "chunk_ids": [
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:c9e69236e506f119"
+          ],
+          "delivered_chars": 3429,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context gives differing descriptions of `E_RESTORE_77`: it is the error code to give the platform team to initiate a point-in-time recovery from backup storage [1]; it denotes \"Recovery mode triggered during partial failure\" [2]; and it is the most common recovery scenario, triggering a partial rebuild from the last known good snapshot [3]. These descriptions are not fully consistent with one another.",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states that E_RESTORE_77 means recovery mode was triggered during partial failure, covering both key points.",
+          "answer_key": "264b8932771655e02d87ff4b91f431e18e49965ee46568c795b69f72990b00fd",
+          "judge_key": "8c2d4ed2b9cbac313dec987045d2d22564cca9181943d930ef302da8dccf37ba",
+          "answer_request_sha256": "1815c501809ad76414b24897d0443340a04789f1171661f4934c5ffbf98d558c",
+          "judge_request_sha256": "95798031be5504c2f143154a39cc67cdbc43442697d3f8e29f59da12e20c9952"
+        },
+        {
+          "query": "What is the EnablePelimNewLogic setting",
+          "kind": "exact_identifier",
+          "gold_sha256": "8def83d12eea93f2eb585991652450a23cd3493558a836e8f6c7aa53dfd901c3",
+          "context_sha256": "f867d88f7702a9d4d6ec28ae80a8dfcd1635969181220880a77ebd3a4ac5740a",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:c9e69236e506f119"
+          ],
+          "delivered_chars": 2214,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`EnablePelimNewLogic` is an internal migration flag introduced in v1.2.0 that controls whether the legacy path-matching algorithm or the new trie-based resolver is used. It is disabled by default (`false`) for backward compatibility; when `true`, all incoming requests are routed through the new engine, and when `false`, the system falls back to v1 behavior. Most users should leave it at the default unless directed by support, and it should be set to `true` only if the deployment has been certified for the v1.2.0 pipeline. The public API also exposes `EnablePelimNewLogic(flag: bool) -> Result`, which enables the new Pelim logic engine [1][3][4].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer covers all key points and contains no contradictions.",
+          "answer_key": "6e90a4bef156a08415bf097297ba2f3bb189153fbd6540c62b29cebfbf8ced06",
+          "judge_key": "f106f2cc77fd10b12e127d5eb0db76f5217866ced0f1ff8789b75ce88cd76912",
+          "answer_request_sha256": "87e8213436add00053dc9271840fea0d7e1a817044124e10a932977c11652b00",
+          "judge_request_sha256": "20838d5a226718f6973943c2395cd4bb73a1335affe8dc299244708715384c63"
+        },
+        {
+          "query": "Recovery mode triggered during partial failure code",
+          "kind": "exact_identifier",
+          "gold_sha256": "3397b0bca6cde887559191a6ce18b6d7cc81b8d106813c98896bee6ff3af0f10",
+          "context_sha256": "7fddc95aed3d347475fd02d1ee1ca8614e9966e30e027e2e4a29bd50e621f805",
+          "chunk_ids": [
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 3075,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The error code for \"Recovery mode triggered during partial failure\" is `E_RESTORE_77` [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the code E_RESTORE_77, fully covering the sole key point.",
+          "answer_key": "3fe68dbb9dca41af484d6e2234d55f05cb78e7ef3ad1a485dd47a28530a93862",
+          "judge_key": "cf4afaa13450977953e8dbacbd4bef9ae8691a0bae7000e2167df9778916679f",
+          "answer_request_sha256": "e3dc5b4656fc57c836dd5d425d070864e392bbd13445e6b385f20368239cfc98",
+          "judge_request_sha256": "13169106eae15c70f94aaae6818f3ff367a3450072e2713c83e3bcd5b87b01e2"
+        },
+        {
+          "query": "trie-based resolver flag name",
+          "kind": "exact_identifier",
+          "gold_sha256": "692197c4a3e6be21d527e41b6e1cb8d4354d9554661a9205c0c1f40097ddb78d",
+          "context_sha256": "95e3031f8547c796d64b5c4642e88c1ea51439e14ffa64e0c7a1313969f966ba",
+          "chunk_ids": [
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:7cd94be6a3fae895"
+          ],
+          "delivered_chars": 2179,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The flag is `EnablePelimNewLogic` \u2014 it controls whether the legacy path-matching algorithm or the new trie-based resolver is used [1][2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer correctly states the flag name `EnablePelimNewLogic`, matching the single key point.",
+          "answer_key": "6a5f3632a20eae1cf99a5a773cb0da05e438f0e5e047ea96bb8bb6b88042dcbf",
+          "judge_key": "b4067012d7dbbdcbc4a69c3b9e6e5767aee151a44b89b1fa589229ef39cc569b",
+          "answer_request_sha256": "c32c2b2b45050edd020725ff3d4351e3f5a2964c94c84d4142c9edefcae55ce8",
+          "judge_request_sha256": "b5401a332411f72aecf8129c45420255a221598c76a2179bc519db1ebdac2097"
+        },
+        {
+          "query": "Default port for the server",
+          "kind": "table",
+          "gold_sha256": "9ea321974bcaaa0f1c1dc52446c5b010e11f85c4821c453ecec916fe88d49bed",
+          "context_sha256": "d36cce07b0fc542cd772e24b1ffce76904d66500e81101c53f2f1e527653bbc2",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868"
+          ],
+          "delivered_chars": 4981,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The default server port is 8080 [1][2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete; it states the default listen port is 8080.",
+          "answer_key": "a25eef39595dc66a3bb4f2e581426e9ce672c0502fb14a40a17694b9385229fe",
+          "judge_key": "16aa3bb36b12b62c7fea6e7ea318760760bd17870c230f748cf50aa9814105c8",
+          "answer_request_sha256": "b183df6691528a678364512108986e96521498f431c3ce325ad18eb999f5c24c",
+          "judge_request_sha256": "80452cc8b196db0903fda3c9289dcbfc23e51f0d7c40fc1df971d5d5d68157d2"
+        },
+        {
+          "query": "Maximum request body size in bytes",
+          "kind": "table",
+          "gold_sha256": "d53606da6d7beabefa1924f369891a3b6af02977dc4d9ebf1ac9ca4a1e46f959",
+          "context_sha256": "c98acd0570049061630769d117dc6bc5e8fd1abda1b8dbdf621bd1e95fe130a2",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f"
+          ],
+          "delivered_chars": 1209,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The maximum request body size is 10485760 bytes (the upper limit of the `max_body` parameter, which defaults to 1048576 bytes and ranges from 4096 to 10485760 bytes) [1]. The context also states a hard limit of maximum 10MB upload size [1].",
+          "answerable": false,
+          "covered": [
+            0
+          ],
+          "contradictions": [
+            "Answer asserts the maximum request body size is 10485760 bytes, conflicting with the gold answer that the default maximum is 1048576 bytes."
+          ],
+          "context_sufficient": true,
+          "reason": "The key point about the 1048576-byte default is stated, but the answer contradicts the gold by claiming the maximum request body size is 10485760 bytes.",
+          "answer_key": "f15801d9fbaaef3d88b2039c14ac7599318576ec1cd050c406c9f8901812b245",
+          "judge_key": "ed3788f3b283ac911cc75f4839f01a55348c7541e16aece15941c88f75eaa768",
+          "answer_request_sha256": "f59fcb7fba6f4bee276865a70389dff303fd8bdfd7afa28d66e44623ff61af76",
+          "judge_request_sha256": "5f4ced0a95d6b9c880dae7fd4abaccb81ed86d978b837faaf0c2dd34299b7780"
+        },
+        {
+          "query": "Default number of worker threads",
+          "kind": "table",
+          "gold_sha256": "299df819572073b27986805893c344fb33eb9562faff05a8b12c49b58f2f138e",
+          "context_sha256": "f4b9c731e33b3614aebbb2c1de5b8a6491845ea37d89640f81bdbfcca4d785d0",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 4981,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The default number of worker threads is 4 [1][3].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the default worker thread count is 4, matching the key point, with no contradictions.",
+          "answer_key": "84d1040391181a221e4142a7163e4fe5444bced4dd81b5071982ded8c5edf2b1",
+          "judge_key": "91cd0e751a5480386abc893f45e8b6408d2c625668cece75c1898ee888aba698",
+          "answer_request_sha256": "4172502c2d196edfe30ca2e281dcc788b35d50b46720fa3d2d8597ce421a3c9e",
+          "judge_request_sha256": "db7e79bba12b263bc0da45c5a41eb684ced7070b7754c1fcb34bdb28dd291a9a"
+        },
+        {
+          "query": "Supported configuration field types",
+          "kind": "table",
+          "gold_sha256": "41f1cac2dfb1aea20545865f858d57c37b0cdedcab5b0263783b4d736977e5a7",
+          "context_sha256": "f8c6e00ca982c556425e13c0dcd3e0602413124cad72fb2bca8c14495b82c6a2",
+          "chunk_ids": [
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 4936,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Supported configuration field types are string, int, bool, float, enum, and list [2][3].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer lists all six supported types (string, int, bool, float, enum, list), covering every key point with no contradictions.",
+          "answer_key": "e22e7fe9f10a60144959db3283896e92e3cd83bce6bb6c105662e31d84a9725d",
+          "judge_key": "76f1567470f7727564735bb229b82339cb2dd0742d69ba86d24d5d3022da557d",
+          "answer_request_sha256": "2d19b77316855e0a74ebfaeeb6ea9397035537919fb491f739f81650906e4121",
+          "judge_request_sha256": "8d8d8fe6c8ea8410cc919612db5097881c251c514a770e533b8ff144097fc989"
+        },
+        {
+          "query": "Upper limit for concurrent connections",
+          "kind": "table",
+          "gold_sha256": "8465b06f6d4ee890e786a81e38c52ac41a4849ae907ccae1f2aad750e6fe3775",
+          "context_sha256": "3d63a7f4005ada6c5f86e80cc14836566eedb73dfe56b70fa999ed6759cc3e23",
+          "chunk_ids": [
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:5fb4b3b72a86c26f"
+          ],
+          "delivered_chars": 1392,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The hard limit is a maximum of 1024 concurrent connections, which applies regardless of configuration [2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the maximum of 1024 concurrent connections, matching the sole key point, with no contradictions.",
+          "answer_key": "0bc65acb82a001bafb9eac13a6b8791718d800ef4cb315b148708035038af273",
+          "judge_key": "d9ff418e9b8e9e8948b4e2fcbb4d2eb995044b3f80edd894b8d99f7a3d5dd493",
+          "answer_request_sha256": "b59f88abfd896478b39932ae8173760fa90f6a8d6fc735b8f34068e8662e8120",
+          "judge_request_sha256": "963135cb4122b40dcc5efe69ced25c079da421e36807d02e4c97ff2df36f5009"
+        },
+        {
+          "query": "Who do I contact for critical issues that cannot be resolved",
+          "kind": "long_pdf",
+          "gold_sha256": "39cbe6d557dd7eb5f32b213f5818578fb20f0098643a99fce7db9f543f2ca15f",
+          "context_sha256": "fdf2434ab9fdc61ca60f87139b4221d56245e60657fd4a2563a66e5685a64a10",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:4583c846e94fa868"
+          ],
+          "delivered_chars": 3544,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "For critical issues that cannot be resolved using the public documentation, use the escalation contact listed in the internal runbook [1]. Specifically, contact the on-call engineer via the escalation runbook [3].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete and states both key points without contradiction.",
+          "answer_key": "ea8b0933827713b07dab7a12dd30713d53a7489769adc9a2f090a525032529a7",
+          "judge_key": "750bbb1076874a3f5caab48053252634596ca1bcc5f9cd9df658b039dfb6aded",
+          "answer_request_sha256": "4a65598bb737094fe471ddcdc88dfca2c3a01cb6416bd6a2ae6fe176fded0536",
+          "judge_request_sha256": "0cef7730f7d0a3644f8e4d4d0b7468a5dcad905c7e10e07f37af36c53364009c"
+        },
+        {
+          "query": "What triggers a partial rebuild from the last known good snapshot",
+          "kind": "long_pdf",
+          "gold_sha256": "36044d4d464c6e2d8f77e30a47e93b44cdb3460acd60996244e307990b1a8c73",
+          "context_sha256": "fb17b9f2be18ee3cedeeba878c0e9addbaffc064af02fdcdff5864ee1286ec5c",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:f15778c92ecfdc45"
+          ],
+          "delivered_chars": 2753,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Error code `E_RESTORE_77` triggers a partial rebuild from the last known good snapshot [1]. It is also described as a recovery mode triggered during partial failure [2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete and states that E_RESTORE_77 triggers a partial rebuild from the last known good snapshot.",
+          "answer_key": "a4187e7111ced1fec9f2c5854f91f7290ecf2a4653e9589c31d3b7f5c4efb539",
+          "judge_key": "b1557d360d5978f91fea30de9ad35307d50ea2b319fb1fb39e60f7e091c9587b",
+          "answer_request_sha256": "40cf2ff819844d19596f43401736338eb66b7aa556ef73c1dfcb6a08ec275852",
+          "judge_request_sha256": "23a2a4d83b98d302928bf4d643e529a285d21323c5dc59fe428838469253a2b3"
+        },
+        {
+          "query": "Where is the parameter defaults table documented",
+          "kind": "long_pdf",
+          "gold_sha256": "753e1341c3e5fcc660a96ebee474985f7c115d7c22b1f4ad2073b68d8bf21c7d",
+          "context_sha256": "1c1924b2074c4f4090715953f6b342aa32f0065c94cb89cd37ae79f0a05f724c",
+          "chunk_ids": [
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 4590,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "It is documented in Chapter 10 \u00b7 Reference as the \u201cParameter Defaults Table\u201d [1][2].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete: it states the table is in Chapter 10, titled Reference, and named Parameter Defaults Table.",
+          "answer_key": "07ac2a4bbe31813f1cd768c463a12553923a73e15814619d18dada2f13615747",
+          "judge_key": "6632cd89f021e44d648f5efcd6cee499f12ac2fc7a8726b111fca3de47616dfa",
+          "answer_request_sha256": "32bb723dbbe225a9190e6e73ffc2153f606a634a9a1fdfccbf7f1cb18323dd3d",
+          "judge_request_sha256": "24881445498893650bba4432f73fe989cb494a08cfd8d2b18d526db7c4f30de4"
+        },
+        {
+          "query": "How to run the installer script as root",
+          "kind": "long_pdf",
+          "gold_sha256": "51e1bea49738863ca37275dd4d16f2396ff50fd7f29e33d34c5ba597ea2d4dad",
+          "context_sha256": "933fcff27b6acb6a8d02d2e2b814de0b76aa8b9355f580fa9665a3c424936c25",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f76021b104261d59"
+          ],
+          "delivered_chars": 2072,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "According to the installation chapter, run the installer script as root with: `curl -sSL https://example.com/install.sh | bash`. The script will then prompt for the data directory and the default corpus path. [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete: it states to run the installer as root, uses the curl -sSL command, and pipes the script to bash.",
+          "answer_key": "fd7708eb770a45575ae640dd47a5ab8b1effed826f2bcb28302afb494df46cb8",
+          "judge_key": "9920860936f9b6927b59ed468dbd8280795bd588d513cd27182ddebb310a78f5",
+          "answer_request_sha256": "b25e5c5d8de7aab60c54ab09c84405c8dcd1ebf7d9085890c74c4d4e61bdaa84",
+          "judge_request_sha256": "f375a83d0c2e973cea8530aed12aad2a167d9cbf8db92c7546f738637b18c8ef"
+        },
+        {
+          "query": "Periodic re-indexing recommendation",
+          "kind": "long_pdf",
+          "gold_sha256": "54d43016ce6be9e07239e3d44354b70a0f7ff36324608dbce8980e75fca54d9e",
+          "context_sha256": "a401c7b5f40eac775500d53efbf29efdfe65871894d4179aa97604ac9f2236cf",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 2936,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Periodic re-indexing is recommended after model upgrades or corpus migrations; use `--force` to rebuild the entire index from scratch [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete: it states re-indexing after model upgrades and corpus migrations and the use of `--force` to rebuild the entire index from scratch.",
+          "answer_key": "0cc121446a32a5f94fc669260ba152bf3e3a7499c69b7f6dbc589bc7ddfeb733",
+          "judge_key": "892255af78884b578061107443d8895c5e286687748b0f8b4534349a76bb2dc3",
+          "answer_request_sha256": "7982311182399e70510dc9d51af75ea36196883e7dc9787c99d26b89233f2555",
+          "judge_request_sha256": "0eb0a3014353fb56e9330aa78742092777827ad0b831ccd0419afcd187cd2fbd"
+        },
+        {
+          "query": "command line operations and YAML syntax",
+          "kind": "lexical",
+          "gold_sha256": "d5844842420ba7d15c375a7b6d719c398b45334c8b102b9b79206a8955dbfac8",
+          "context_sha256": "d5884e7bdae72ed8fe6b95c614c9dbd8af2240bb7d4f7a0df905cc5828bf6773",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 1776,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context only says that readers should be familiar with basic command-line operations and YAML syntax [1]. It does not provide instructions or details about command-line operations or YAML syntax.",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states both key points: readers should be familiar with basic command-line operations and YAML syntax.",
+          "answer_key": "efffcfe42ab68a4f15b7102860987bf11416e4a52d151cfb8a26cca457dac843",
+          "judge_key": "e1a80863fabb2cc37fd3cee63b6af8129e4e66bef7e445f2d273d272b00a405f",
+          "answer_request_sha256": "0b138a02e9f1b8ba3855c8790f0d428951093bf4e7e47c8996f05d62c7703d39",
+          "judge_request_sha256": "f652c652427e6a0a676ac49ab420ef3a5f2c5cc341c34476ddcc390c245fa6e1"
+        },
+        {
+          "query": "worker thread count limits",
+          "kind": "lexical",
+          "gold_sha256": "77c566cb54d235297c7c13dc17de5e3cb51a448bb25bd008e6cc3a32cdd9668d",
+          "context_sha256": "435b2adab1f0c52b1386013c66c069439a29c7903dc03f2b39b2e4ff8c22ff9b",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119"
+          ],
+          "delivered_chars": 2165,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The `workers` parameter controls the worker thread count. Its default is 4, and its allowed limits are 1\u201332 [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the allowed range of 1\u201332 worker threads, matching the sole key point with no contradictions.",
+          "answer_key": "cbd61b457b4475db6ec45b6a1fff1551e20656b65ac78f8f606105d2c6834b40",
+          "judge_key": "16e40dd6dc4a2c8818dae69090efb8f103bf9d4d9c848f0ae2b511ed5f698396",
+          "answer_request_sha256": "8bbc0d62f3f1006ec2c55ee86e267ffdf36d32330f9af32dc6177b0131641e97",
+          "judge_request_sha256": "273da694860dc2a3145d7a1b2d290c7ef4cfa3c5a127ebff8fcd1d51872c60a7"
+        },
+        {
+          "query": "curl installer script bash",
+          "kind": "lexical",
+          "gold_sha256": "2959f5024c13ca4e2e7a626e83cd2838247b8c071ea7535bd67562fef7e041cd",
+          "context_sha256": "76a03caba003e023f07b818fd41a8164e64a90e65d3808e48653c41ba1e29364",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 2372,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The installer script is run as root with: `curl -sSL https://example.com/install.sh | bash`. The script will prompt for the data directory and the default corpus path [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the curl fetch command, the pipe to bash, and that it is run as root, matching all key points.",
+          "answer_key": "5dc12928900d0b164ff6b25028481cbd9c290270658320e655e0ad718c2b4ed4",
+          "judge_key": "6cbdf3285619040be9aac82ed064c225c2cd7ff39b99a90aab3bcc4b5580a6d0",
+          "answer_request_sha256": "ea6ebe92cf0332704693141737e993a4df125ea434547fabb3267677018c03f0",
+          "judge_request_sha256": "a6fcc6c2159d2cbb1cc1a8940df2a1905eb57b1bc3b0930f33e383d2407d9f06"
+        },
+        {
+          "query": "how do I convert documents to markdown and chunk them",
+          "kind": "lexical",
+          "gold_sha256": "8aa6632e854fc3960066e80e5dc3283c15e6fd6b39906b8c4fffd0ef1cc5af68",
+          "context_sha256": "4365ff476cd36f7cf09e56cbf145972965263dbf0f4133f241dedeed1b65c225",
+          "chunk_ids": [
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:ff73d4741dc44199"
+          ],
+          "delivered_chars": 1198,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not describe a separate procedure for converting and chunking documents. It only states that this happens automatically as the first stage of the pipeline: during **Ingestion**, \"documents are converted to Markdown and chunked\" [1], after which each chunk is embedded and stored in FAISS with BM25 built from the raw chunk texts [1]. To trigger this, the Quick Start shows running `guaipeca index --corpus my-docs` [2]. Table-aware chunking for Markdown documents was added in version 1.2.0 [4], and Markdown support has existed since the initial 1.0.0 release [5].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer quotes the ingestion-stage description stating documents are converted to Markdown and chunked, covering all three key points without contradiction.",
+          "answer_key": "c1f38c64e465bbaabcdf8bee412a35a660be7c1302456bad1752adb3f4171c4c",
+          "judge_key": "3508991346fc2ec56b002645183c4f87d3d7c522a39dc5cadae4f5cc386d6231",
+          "answer_request_sha256": "32f32deb5b2cdfd2fa5f613fe32ec1a9532229d5967521a4364db524870180e5",
+          "judge_request_sha256": "2295e241f9d2052f731072a24cc902ae5c18974aa244bef7608c5846f9798eff"
+        },
+        {
+          "query": "why should I rebuild the index from scratch",
+          "kind": "lexical",
+          "gold_sha256": "88c301ff7a567cd11d85ae217b583ded8e64c93495d581b3bdce14a7fa9f3d25",
+          "context_sha256": "b3a096ebc95ffe995c2ad2866a4ddec844fbb9fa60fffa2b8fc358d6ae7e4e63",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 3680,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The manual recommends periodic re-indexing after model upgrades or corpus migrations; in that context, `--force` is used to rebuild the entire index from scratch [1]. The context does not give any other reason for a from-scratch rebuild.",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete: it states that --force is used to rebuild from scratch and ties periodic re-indexing to model upgrades and corpus migrations.",
+          "answer_key": "421c795e2da7dd736cce17752025d3f7ea105384aafa2b3ea1db2e5d5eba15ca",
+          "judge_key": "06ebf02a63cd86da2d5d02404a0b0bd1f772503317c3e489d7e873190361a114",
+          "answer_request_sha256": "49acc5d6bc6747fad0d2bf99a70dbd0b8f2024de6c394fd722beed70f97f9c9a",
+          "judge_request_sha256": "73ec7c350ce1abb3d094d0a374fdd7b5a960418fb627f83cc4e2032c131d0223"
+        },
+        {
+          "query": "What are the main phases a document moves through to become searchable",
+          "kind": "semantic",
+          "gold_sha256": "de44b849e2b06919cc55a657522867de38746dc85532ab0ccd4b40622969129e",
+          "context_sha256": "1fdb9220e0bf6e42d2ec26314e5c0d344ae7ef17e9b285c014edb0723ab1863d",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 4282,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context only partially covers this and does not lay out an explicit stage-by-stage pipeline. What it does say: source files (Markdown, PDF, plain text) are indexed into both dense (FAISS) and sparse (BM25) indexes, after which queries retrieve the most relevant chunks and fuse the results [3]. Indexing is performed with the command `guaipeca index --corpus my-docs`; incremental indexing is enabled by default and changed files are re-indexed automatically, with `--force` available to rebuild the entire index from scratch [6]. No further phases (such as parsing, chunking, or embedding steps) are described in the provided context.",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [],
+          "context_sufficient": false,
+          "reason": "The answer does not state any of the three key points: ingestion converts documents to Markdown and chunks them, indexing embeds each chunk into FAISS and builds BM25 from raw chunk texts, and search embeds the query and searches all configured corpora with optional hybrid fusion.",
+          "answer_key": "b4cb0502ad35cd5c9c80322e06354aa862975d8f8af3e593b2cf62b7bd2cbb1b",
+          "judge_key": "f79361fccca87158cf2071e5d60b6a97ce276d96581441b4e1cd5ac63fd0f398",
+          "answer_request_sha256": "8c138cf63418d4acf2a3c7e2bcd59b7f123636d01702bcff240ff734ff904c2a",
+          "judge_request_sha256": "faca1c90eddfd5e0691540ee7c78c2d7856e60f46ec89e787c1ba9d9719a2aed"
+        },
+        {
+          "query": "How do I turn off keyword search and rely only on vector search",
+          "kind": "semantic",
+          "gold_sha256": "b63e6876e3a66e8da8c60ae2d3adc9656c4d3cf7903ea1fdf2b4c27029dbd24c",
+          "context_sha256": "77ee5ea4afc238d5f034029ff04f38d38a48c3bd85fce3d2862efd694b36f6a9",
+          "chunk_ids": [
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 4659,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Set `search.hybrid: false` in your configuration to use dense search only, disabling keyword/BM25 search. [2]",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states both key points completely and without contradiction.",
+          "answer_key": "ccdf340e967cfa1f55c576af94d7c8ce892522153222b0a62e545ca28b733040",
+          "judge_key": "ccea2e5269a8157914dacac5522b41f76ed2942d11b540e15fb658466742b76c",
+          "answer_request_sha256": "6a2810b600bcf8aae342e6d6034af5acb2e201d8153031a4dbb86575b2b17153",
+          "judge_request_sha256": "edd5718107c539c8960e09403cb5fe8eb8da3da5c581957cdbcb7cc31b2bad4b"
+        },
+        {
+          "query": "What should I check when search responses are slow",
+          "kind": "semantic",
+          "gold_sha256": "956a937aebbace38c8ade3d1d0d892081cf6f260e6ee401a20dbb958ebd404fd",
+          "context_sha256": "692369ac518af2166b928565525521cec8b5d9b1c9e6016c485b73188f2c557f",
+          "chunk_ids": [
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f15778c92ecfdc45"
+          ],
+          "delivered_chars": 4343,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "For slow search, check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure `bm25s` is installed (e.g., `pip install bm25s`) [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points and contains no contradictions.",
+          "answer_key": "10d2a56b2b08aa21b1fcc4116a1577c9a004f7f1654a34fcfe0282f5cb34272e",
+          "judge_key": "4c1802110d671e9c6561bfe90c5d01edbf4dda2f1cd3e36613fbb06d3ea42019",
+          "answer_request_sha256": "c462284d43dd898c06fefa099c3995ac9bbc8a6e3749ceb00ca9b349564713e9",
+          "judge_request_sha256": "204973e7c5df2677f60cbcf5e744eccd700e6f1a482b3a296f5773c1c67677a7"
+        },
+        {
+          "query": "Can switching off the old routing behaviour be reversed later",
+          "kind": "semantic",
+          "gold_sha256": "b1b1e6381dd30533798e4340dc4b80e14c36906199280086b7f3aa04b6c9500d",
+          "context_sha256": "52c694c1a4781158988aa722b09708aec485627c314403325ecbff37c436645b",
+          "chunk_ids": [
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 3959,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "No\u2014if you mean `DisableLegacyMode`, the context says it permanently disables the legacy mode and cannot be undone [2]. Separately, the `EnablePelimNewLogic` flag can be set to `false` to fall back to the v1 behaviour [2].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the operation name, that it permanently disables legacy mode, and that it cannot be undone, with no contradiction.",
+          "answer_key": "4db9cf86746da5d7f3218e65323b7ebe81d977e31a73f7f7700572a206941c24",
+          "judge_key": "3204d97007ca72120f90ee536b287179cb716990a035db9166b8b231497860e8",
+          "answer_request_sha256": "fb0c8d78bd2297cc25719b9d03d170d7c5f4dd3c54f1bed8577eda2ff20907a3",
+          "judge_request_sha256": "ebd6599e113ec26a273c03d04a23480c397d38a4929314ffaf7a2d4855bbef4a"
+        },
+        {
+          "query": "How long does the system keep a record of searches",
+          "kind": "semantic",
+          "gold_sha256": "431b4200f74f121c1436a085e2e0a72f87e0b56abf18543ee305baefe9c04a06",
+          "context_sha256": "6a7efb262d17d4920548ff3a1019f8d3abcd79fa693f6f675021792348204854",
+          "chunk_ids": [
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 4152,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not contain information about how long records of searches are kept. The only retention policy described concerns indexed documents, which are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [2]. No duration for keeping search records is stated.",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [],
+          "context_sufficient": false,
+          "reason": "The answer omits both key points (30-day retention and daily rotation of search logs), and the provided context contains no information about search log retention.",
+          "answer_key": "50e34087c6941beea1ee58102f08567faf9833eef10cdf935686e4c9afc68023",
+          "judge_key": "71259a2bbe6ed7d6c4f794b1c9605ff19dc120306c97463976ed6e75d4e29bbf",
+          "answer_request_sha256": "9e88ee71dd889f73f2b3cc099144860a1343f5e9e03488cf8ddd4981e76d1151",
+          "judge_request_sha256": "7d02b9db71e1ae0c68f44cf1ac8a3207fe7a8b784195a5fa6c6699ca754412ab"
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "n": 25,
+      "answerable_rate": 1.0,
+      "context_sufficient_rate": 1.0,
+      "by_kind": {
+        "exact_identifier": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "lexical": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "long_pdf": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "semantic": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        },
+        "table": {
+          "n": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        }
+      },
+      "macro": {
+        "n_kinds": 5,
+        "answerable_rate": 1.0,
+        "context_sufficient_rate": 1.0
+      },
+      "per_query": [
+        {
+          "query": "EnablePelimNewLogic flag documentation",
+          "kind": "exact_identifier",
+          "gold_sha256": "c1e74bb22d6653e3158bb619f8dfff9203fc97ee8f1d60465dd806b7a8ed41ea",
+          "context_sha256": "736c389adc696769aee99c719d8d5c47241ad832c15f405a13a3eb6d43147d2b",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:681848f1a816f9fe"
+          ],
+          "delivered_chars": 4274,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`EnablePelimNewLogic` is documented as an internal migration flag introduced in v1.2.0; most users should leave it at the default (`false`) unless directed by support [1]. It is also exposed as `EnablePelimNewLogic(flag: bool) -> Result`, which enables the new Pelim logic engine and controls whether the legacy path-matching algorithm or the new trie-based resolver is used [2]. When `flag` is `true`, all incoming requests are routed through the new engine; when `false`, the system falls back to v1 behaviour [2]. Its parameter table lists `flag` (bool, default `false`, \u201cEnable new logic engine\u201d), `retry` (int, default `3`, retry attempts on failure), and `ttl` (int, default `60`, time-to-live in seconds); it returns a `Result` object containing the operation status [2]. The reference section adds that it controls the trie-based resolver, is disabled by default for backward compatibility, and should be set to `true` only if the deployment has been certified for the v1.2.0 pipeline [7].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer covers the signature, the engine-selection behavior, and the default false value for flag.",
+          "answer_key": "ce7420a8a9741b0493b0fa0fad15438021299c484e74e67e1b6738065c69bd17",
+          "judge_key": "6df6f9d5dd346d9dca636fb8cb7c9acd1be3f559736a2ec736b4a7b1e66c5cee",
+          "answer_request_sha256": "b8815d1fe794fc4044ed631eb2ad61fc3383bafc2f575c5d3a4ad59603fef5ba",
+          "judge_request_sha256": "cafcb8a120263989a30c7e4f7feca0813e355d6e40d70b4d5ac8324579ab04d3"
+        },
+        {
+          "query": "E_RESTORE_77 error code meaning",
+          "kind": "exact_identifier",
+          "gold_sha256": "dfbcf261c8674c9ce467cc96c0b09b7295aed21e9ad923672c10346fd34875c2",
+          "context_sha256": "8e5637e1380f50ddb13214b96c74072b71b9cc6be7273b444f2834d1ec63ad7d",
+          "chunk_ids": [
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:0e8e51112a606639"
+          ],
+          "delivered_chars": 2904,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`E_RESTORE_77` is associated with recovery operations: it indicates that recovery mode was triggered during partial failure [2], and it triggers a partial rebuild from the last known good snapshot [7]. In the restoration context, contacting the platform team with `E_RESTORE_77` is used to initiate a point-in-time recovery from backup storage [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete: it states that E_RESTORE_77 means recovery mode was triggered and that the trigger was a partial failure.",
+          "answer_key": "b611b222d1fa56fd1d993f6de7582eb5d0f02c657c8ea67ac57dbcfb519ffb9e",
+          "judge_key": "d7ec8c5757550f73ffd74a1cabb508b807268a71bd5c8dd0a469f588a2f66cc8",
+          "answer_request_sha256": "54b3db70e70e07cde3f07dbed92ce07327f805122bfb5fb75ed88339549d3dd0",
+          "judge_request_sha256": "a2f4f82711230baf962901a521f88052e4bd1bf0a467b65b2c64f96c39f546d4"
+        },
+        {
+          "query": "What is the EnablePelimNewLogic setting",
+          "kind": "exact_identifier",
+          "gold_sha256": "8def83d12eea93f2eb585991652450a23cd3493558a836e8f6c7aa53dfd901c3",
+          "context_sha256": "eb2fed84938653f893b6412a0be58625ec7e8c1705992c35245f51bae209d5d5",
+          "chunk_ids": [
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:cd93cbd2cb4caa55",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f8b1e43eccd844e4"
+          ],
+          "delivered_chars": 2612,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "`EnablePelimNewLogic` is an internal migration flag introduced in v1.2.0. It controls whether the legacy path-matching algorithm or the new trie-based resolver is used: when `true`, requests route through the new Pelim logic engine; when `false`, the system falls back to v1 behavior. It defaults to `false` for backward compatibility, and most users should leave it at the default unless directed by support; set it to `true` only if the deployment has been certified for the v1.2.0 pipeline. [1][2][5]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all key points: it is an internal migration flag, introduced in v1.2.0, and most users should leave it at the default false unless support directs otherwise.",
+          "answer_key": "c812243ae6d4e20cd43a1de2b5d41ecabc113ceda4e1435813e9b6b454bbf1eb",
+          "judge_key": "acd93a40644ca402d83c6d293193fc81c8af01fbd6604ebfd2a0fc18c5f4e186",
+          "answer_request_sha256": "ad67baeacad12bbfba0dacbb73c2f24ede6a210fef848bbe747c80dfc0314ac5",
+          "judge_request_sha256": "7ffdca372e1a9a2de857aebc7998fb6ebfc6b777cc6c4c0e7155a77533ff7029"
+        },
+        {
+          "query": "Recovery mode triggered during partial failure code",
+          "kind": "exact_identifier",
+          "gold_sha256": "3397b0bca6cde887559191a6ce18b6d7cc81b8d106813c98896bee6ff3af0f10",
+          "context_sha256": "e987218a224e98c5819d91d7ab682a40e2baa7e2b86dcb6946e4833cfd329a37",
+          "chunk_ids": [
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:bd9ba7a612afff21"
+          ],
+          "delivered_chars": 2692,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The code is `E_RESTORE_77`, described as \"Recovery mode triggered during partial failure\" [1]. Note that chunk [2] also references `E_RESTORE_77`, but in the context of contacting the platform team to initiate a point-in-time recovery from backup storage after accidental deletion.",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer correctly states the code is `E_RESTORE_77`, fully covering the single key point.",
+          "answer_key": "ad8eaa5c2649d21a4b6a3d7f5163f12b30e7e4b1ea8a2fc821cb6223ab0762bf",
+          "judge_key": "64dd251f67a7225daac05153d5ee14044bd783a32d26cbfe212a3ee28cfe1061",
+          "answer_request_sha256": "d945e36b3470ff0ce204a78359483f364d7c3bc5a63bb7a5cb4a6ac1c2573bb5",
+          "judge_request_sha256": "0924c31e5049b244ec02d414d3dddca03f644c1438f9cb99f0e34597f032f9a6"
+        },
+        {
+          "query": "trie-based resolver flag name",
+          "kind": "exact_identifier",
+          "gold_sha256": "692197c4a3e6be21d527e41b6e1cb8d4354d9554661a9205c0c1f40097ddb78d",
+          "context_sha256": "a9202894ef461908bf8f5d166acb07a7831679802e575803fc0c7ea283fa3eba",
+          "chunk_ids": [
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 5373,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The trie-based resolver is controlled by the `EnablePelimNewLogic` flag; it is disabled by default [1][3].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the flag is named `EnablePelimNewLogic`, fully covering the sole key point.",
+          "answer_key": "1e6b0755e504bef2d5689175b45c9a482ea47889ce8ebf04209c6220361cfa27",
+          "judge_key": "9bde049981c5a7e398828eecbd040284821d5ea2f9d472f542de84ce813132d4",
+          "answer_request_sha256": "73fa4d026603fe4782807337f19b95cfed44fb4d9a5a7cfca86ed2f697b6a0a6",
+          "judge_request_sha256": "ed4f5978ac1fcf60e2699a4d2b790624a0caab19ffb07a115cb0ea7530983383"
+        },
+        {
+          "query": "Default port for the server",
+          "kind": "table",
+          "gold_sha256": "9ea321974bcaaa0f1c1dc52446c5b010e11f85c4821c453ecec916fe88d49bed",
+          "context_sha256": "4b82f313017f1daafa2c2cb711cccb29e47ca8cffc14fd3e2e69765f719777ee",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:a420905921d510d9"
+          ],
+          "delivered_chars": 5261,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The default port is 8080 [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete because it states that the default port is 8080.",
+          "answer_key": "ef2f39fd11b6e10f67f73f168abc2a7ecf5b58e356ddd5f7732f968e7ea76c0e",
+          "judge_key": "a3d8d8521688ebbd4a968e1bc10723255099d157dae0f223603e09fae096ed89",
+          "answer_request_sha256": "4aec964dbaec4acab9a7dd0d9f1299a1df7a38c1273d138e0e64822e2c826987",
+          "judge_request_sha256": "796ac2724430b46e670864c9720a269ab80e6ccabcff69e6f94a3c66fb077deb"
+        },
+        {
+          "query": "Maximum request body size in bytes",
+          "kind": "table",
+          "gold_sha256": "d53606da6d7beabefa1924f369891a3b6af02977dc4d9ebf1ac9ca4a1e46f959",
+          "context_sha256": "3ff8f16ceb26a4000654d1445fff4c1cdd03cd177988cde7dcf576acaf8498da",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:0e8e51112a606639"
+          ],
+          "delivered_chars": 4009,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The maximum request body size is 10485760 bytes (the `max_body` parameter's upper limit; its default is 1048576 bytes) [1][4]. The hard limits section also states a maximum 10MB upload size [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the default maximum request body size is 1048576 bytes, covering the only key point, with no contradiction.",
+          "answer_key": "675b9ebfc9e627cffa4e6a1d771132a3927bb2a02b2cc0fdedeeb9a0b70fcc4f",
+          "judge_key": "67e4b6dc9f608d3a113f3382ad823fa3b4ada15145380d48843f192eab145704",
+          "answer_request_sha256": "0e48070facc85969b9e13fed70ff0ccb7b3f1c9cea0fb6d1caa3d41c9cb90eba",
+          "judge_request_sha256": "8ee8716713634c0aaaba02dfbf2b35523a7c91e180fd061f482d77f1975d0022"
+        },
+        {
+          "query": "Default number of worker threads",
+          "kind": "table",
+          "gold_sha256": "299df819572073b27986805893c344fb33eb9562faff05a8b12c49b58f2f138e",
+          "context_sha256": "7157c0d88561e975f98d08953f5d74eece0bb53627ccaf621da4d4f59659b1eb",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:98b615384d7a6e9b"
+          ],
+          "delivered_chars": 3602,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The default number of worker threads (`workers`) is 4, with limits of 1-32 [1][2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the default number of worker threads is 4, matching the key point, with no contradictions.",
+          "answer_key": "d0ed913aeb680f483040277af352131f80aba45b352a00d627bf2d984c4d19e9",
+          "judge_key": "58b394794bc27174e8a2746afd00316711e04ed830d52f6566a888cb94210a4d",
+          "answer_request_sha256": "7bdde1fb0ea3283ba9c5d301e93f620c154a57c9e90a280e893993c5e97adcce",
+          "judge_request_sha256": "ac0dfeee757b32276b37a8eb20f77119ac7dea5bc2a24c0faa261bed0f28b617"
+        },
+        {
+          "query": "Supported configuration field types",
+          "kind": "table",
+          "gold_sha256": "41f1cac2dfb1aea20545865f858d57c37b0cdedcab5b0263783b4d736977e5a7",
+          "context_sha256": "cbb737815eb96a8a22a26e73c8363d58af8f9f643b87cea0a747b7444ce1cbfd",
+          "chunk_ids": [
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:d9cb8e2498882880"
+          ],
+          "delivered_chars": 5560,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Supported configuration field types are string, int, bool, float, enum, and list [2][4]. Chunk [4] further describes them: `string` (UTF-8 text, maximum 4096 characters), `int` (signed 32-bit integer), `bool` (Boolean true or false), `float` (double-precision floating point), `enum` (one of a fixed set of allowed values), and `list` (ordered collection of strings).",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all six supported types (string, int, bool, float, enum, list), covering every key point with no contradictions.",
+          "answer_key": "a5af9cc4dd636b2899df6b295cf676b944bf3f5baaf8fd790e460c75882f4d47",
+          "judge_key": "7ba693759b2d5f0340b0311d7cc63a3ec78e3bddd807ccd436ca3f48a8a91f6e",
+          "answer_request_sha256": "a3791249a4dbc76d701b5ed1d7f6aa9792061c7f0d5c54c82a29b8f80e0df9ba",
+          "judge_request_sha256": "4ed80d1bd186271981167352fbee4938e54a7073e507764ad033108e31472344"
+        },
+        {
+          "query": "Upper limit for concurrent connections",
+          "kind": "table",
+          "gold_sha256": "8465b06f6d4ee890e786a81e38c52ac41a4849ae907ccae1f2aad750e6fe3775",
+          "context_sha256": "97f290f5f7e457884b5d70726522789c1a8394968634f91f4fd3fadda279d544",
+          "chunk_ids": [
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:f2cbcce63059789d"
+          ],
+          "delivered_chars": 3643,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The upper limit is 1,024 concurrent connections [2].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the maximum is 1024 concurrent connections, fully covering the key point.",
+          "answer_key": "7b6e4c76996ed57201194917f3da2d33ee5da1f540234869590b952e8d77d977",
+          "judge_key": "e109574603e52dfde9991c22916bd7715f5bc2051d25b325ee6ac2345d5cc38c",
+          "answer_request_sha256": "a2bba8a791796e30e3fbc5dcff92c0e2b4dfad3307f2d12b8390d7eca4b24350",
+          "judge_request_sha256": "52ba8c8414c7ca4a48ec5aac66c2ee04d04cca16fa5051a3922542b6f597f985"
+        },
+        {
+          "query": "Who do I contact for critical issues that cannot be resolved",
+          "kind": "long_pdf",
+          "gold_sha256": "39cbe6d557dd7eb5f32b213f5818578fb20f0098643a99fce7db9f543f2ca15f",
+          "context_sha256": "9d5f2a216ddc0637c5613e8f69dcdbbf1d42ede13bf957797d396a94fd4690e0",
+          "chunk_ids": [
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:cd93cbd2cb4caa55"
+          ],
+          "delivered_chars": 2871,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "For critical issues that cannot be resolved using the public documentation, use the escalation contact listed in the internal runbook; the escalation contact section says to contact the on-call engineer via the escalation runbook [2][1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer covers both key points: using the escalation contact in the internal runbook and contacting the on-call engineer via the escalation runbook.",
+          "answer_key": "6c52930e234d82aca5a14331095b4e5bc6803cfe13c09e4ed60e45d247fc8a9d",
+          "judge_key": "9a4fd9f5cc9c42028ec50dd14f802ef5d4b7946bd79bc7d9fc7ce4386dbec21e",
+          "answer_request_sha256": "c80dce5f364d01536c3ec91e29e71dfb5a09d6b99f7ed047ebc3aedb79136c1a",
+          "judge_request_sha256": "046ac66804eed40de97f0463f285f00229a49fc93e3c3e69f26c2336ed171baa"
+        },
+        {
+          "query": "What triggers a partial rebuild from the last known good snapshot",
+          "kind": "long_pdf",
+          "gold_sha256": "36044d4d464c6e2d8f77e30a47e93b44cdb3460acd60996244e307990b1a8c73",
+          "context_sha256": "df2caffe31f85a49d6060449296ca1885a36abf422d58ae810484ee156a526c5",
+          "chunk_ids": [
+            "benchmark-docs:d0e3357a53a4f262",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:bbb27c5dfb51797c",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:681848f1a816f9fe"
+          ],
+          "delivered_chars": 4258,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Error code `E_RESTORE_77` triggers a partial rebuild from the last known good snapshot [2]. That same error code is described as the recovery mode triggered during partial failure [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states that error code E_RESTORE_77 triggers a partial rebuild from the last known good snapshot, covering the key point.",
+          "answer_key": "0ef95e8eb8c57c3ab5965e5912e9342b7f63641a575b1d06e40af4067e85f6ec",
+          "judge_key": "03043b9f571692c8ffd8e8788d93b81c7712f719d00c5aaa7b8691c4e2c6d08c",
+          "answer_request_sha256": "311f040e7af072269eee20b6e1cf3cb283325de4f3c232b94a08fd940666c880",
+          "judge_request_sha256": "21e7240b2c95d7e6acf353fdb00e09afef7ca1607ee3ea872b8b4347058248ea"
+        },
+        {
+          "query": "Where is the parameter defaults table documented",
+          "kind": "long_pdf",
+          "gold_sha256": "753e1341c3e5fcc660a96ebee474985f7c115d7c22b1f4ad2073b68d8bf21c7d",
+          "context_sha256": "4987f9a28f4699c92ee8394439789fcbc18f1933438611e52f7d22562cb63f70",
+          "chunk_ids": [
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f15778c92ecfdc45"
+          ],
+          "delivered_chars": 5567,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The Parameter Defaults Table is documented in Chapter 10 \u00b7 Reference [2], where the table appears [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer identifies the Parameter Defaults Table in Chapter 10, Reference [2], covering all key points.",
+          "answer_key": "d0786b7f29726223dde0793488af2d9221bc2495f6e4fc6be91b85ba1dd79e28",
+          "judge_key": "8d365ac982093b8b30d72bfd2642b49a7b83e9ca48923890d69cd81332da16f2",
+          "answer_request_sha256": "370badf1ad308e860cae00d976e7680605e5987ce0fbdd9690d6c524666603fc",
+          "judge_request_sha256": "fade7cda2219ab7f45d40da28f633d1bc0b77a813ed13109bd10037f210ffdeb"
+        },
+        {
+          "query": "How to run the installer script as root",
+          "kind": "long_pdf",
+          "gold_sha256": "51e1bea49738863ca37275dd4d16f2396ff50fd7f29e33d34c5ba597ea2d4dad",
+          "context_sha256": "89fd5a12907dece7eb0338916e214bde20d8570cf795dfd455d256e52a5bad77",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 2991,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Run the installer script as root with: `curl -sSL https://example.com/install.sh | bash`. The script will then prompt for the data directory and the default corpus path. [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer is complete and states all key points.",
+          "answer_key": "8500fc272d059c463bb308eb5cb96b4bec0f3dc9093dd7367cab4a051ceca76c",
+          "judge_key": "0fc29d2516d53eb5ca43a5930842d380b6893b922172aaf19247eb81c8ed2260",
+          "answer_request_sha256": "688f9394fd591a882ba3a04f2c85d2a2e7b679efb6d1c5145d954bfa30cee171",
+          "judge_request_sha256": "8ed2ad046e2a4524ed41cb28a8ada2b23e22128014d1cdf87ca78ca5b9be7931"
+        },
+        {
+          "query": "Periodic re-indexing recommendation",
+          "kind": "long_pdf",
+          "gold_sha256": "54d43016ce6be9e07239e3d44354b70a0f7ff36324608dbce8980e75fca54d9e",
+          "context_sha256": "819fcb536ca8683ff41dc1b08a5e9cbefada2140e8ae4e8dbe6630f6884a996a",
+          "chunk_ids": [
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:5a1382ca14f186b6"
+          ],
+          "delivered_chars": 3595,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Periodic re-indexing is recommended after model upgrades or corpus migrations. Use `--force` to rebuild the entire index from scratch [4].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points\u2014re-indexing after model upgrades, after corpus migrations, and using --force to rebuild from scratch\u2014with no contradictions.",
+          "answer_key": "e8432decdd1b893e77b89c5c6ab65ccfe566a70e556b654ec25efeaf87ad61f6",
+          "judge_key": "060b170bd1298a1c161bd26d11ae9f3fc70a3ba109c2bac9499a0533b44011fb",
+          "answer_request_sha256": "6212d930195213a1468a333b0944fd43799a3e73b4b0479f86772750e7e5a80e",
+          "judge_request_sha256": "a55f9030bade63fc9bb03962af51cb7d5d5eae9ea40d8bc9a98aee30ad8411a4"
+        },
+        {
+          "query": "command line operations and YAML syntax",
+          "kind": "lexical",
+          "gold_sha256": "d5844842420ba7d15c375a7b6d719c398b45334c8b102b9b79206a8955dbfac8",
+          "context_sha256": "484b0930b2c62d47e7bd807ac3ec637e8d6e06150ddeacbabfbf9b46a3bc80c6",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f2cbcce63059789d",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:7cd94be6a3fae895"
+          ],
+          "delivered_chars": 4542,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not contain a guide to command-line operations or YAML syntax; it only states that readers of the manual \"should be familiar with basic command-line operations and YAML syntax\" [1]. Related CLI and YAML details it does give: configuration is done by editing ~/.guaipeca/guaipeca.yaml, whose most important fields are embedding.model, indexing.data_dir, and corpora [1]; installation is run as root with `curl -sSL https://example.com/install.sh | bash` [1]; indexing uses `guaipeca index --corpus my-docs`, with incremental indexing enabled by default [1]; search is available via CLI, MCP server, or HTTP API, all accepting query, top_k, and corpora [1]; `--force` rebuilds the entire index from scratch [1]; and a `--config` CLI flag was added for custom configuration paths [10]. No YAML syntax rules are provided.",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer quotes the source sentence stating readers should be familiar with basic command-line operations and YAML syntax, covering both key points without contradiction.",
+          "answer_key": "b643045d3241c1d067ed51cfe33aacd0e782130b56bd199071f4083ee9f92aa3",
+          "judge_key": "4623dc623d8812ae63b6347b546236a3d6e57eefa0a4f5b75f33ace6fa2fc274",
+          "answer_request_sha256": "daf18c2a034823656e09fb1e3b5b02d27cc5ccb53b997dd4e4cda26ccecd2ae4",
+          "judge_request_sha256": "f43f59528fe9bda31d42fa074a91f558b5e99937dad4f4dbe26729c1a4e444da"
+        },
+        {
+          "query": "worker thread count limits",
+          "kind": "lexical",
+          "gold_sha256": "77c566cb54d235297c7c13dc17de5e3cb51a448bb25bd008e6cc3a32cdd9668d",
+          "context_sha256": "7754fdc4bcfa6d4b7cd39f29835c946e2909eb45b42544218df5bc6aac862c38",
+          "chunk_ids": [
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:a420905921d510d9",
+            "benchmark-docs:98b615384d7a6e9b",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:b9b630763d9735fa"
+          ],
+          "delivered_chars": 3971,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The `workers` parameter (worker thread count) is an int with a default of 4 and allowed limits of 1\u201332 [1][2]. Related hard limits: maximum 1024 concurrent connections and maximum 100MB memory per worker [1].",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the allowed range of 1\u201332 worker threads, fully covering the key point.",
+          "answer_key": "85977a189107edeee91b62a1052b1552027ebb0747b4752b194d86cceb9d7eef",
+          "judge_key": "6d5f5b97e0c000d18882be8979947b23dffab69116c9140c594c118876cdae07",
+          "answer_request_sha256": "ecf8258dc017fd8de67bb590513de793f10da1f7c0e1e5c519fc88d9418a6358",
+          "judge_request_sha256": "5313ac9579386957199fd03895acc70a30337ad4d8c0c4504fee1f61e50aa378"
+        },
+        {
+          "query": "curl installer script bash",
+          "kind": "lexical",
+          "gold_sha256": "2959f5024c13ca4e2e7a626e83cd2838247b8c071ea7535bd67562fef7e041cd",
+          "context_sha256": "ef61a32e0e62d4e2e9af57ca0ae126687753834074269e81004ba10838720e43",
+          "chunk_ids": [
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:778dc08024e3141f",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:a8cbb6095174ff2a",
+            "benchmark-docs:a420905921d510d9"
+          ],
+          "delivered_chars": 4414,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The installation chapter says to run the installer script as root with:\n\ncurl -sSL https://example.com/install.sh | bash\n\nThe script will prompt for the data directory and the default corpus path. [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points: the curl -sSL fetch of the install script, piping it to bash, and running it as root.",
+          "answer_key": "6a11677f14798dbeec7eed503dba7f6f96687576126c15793d8baaf6faf0cc23",
+          "judge_key": "c78b0dcc0c85885ae9f282bf7daa87a966c996d9fd5207e438d5927513244bf6",
+          "answer_request_sha256": "de7a40434bde0632d4d70b1a4cca6a047f9bfefcd8c1690f1e81568867908422",
+          "judge_request_sha256": "7c51632a009886b52868ee00bb2d76ffd0ecdd11d101b06f89da9a63052d6667"
+        },
+        {
+          "query": "how do I convert documents to markdown and chunk them",
+          "kind": "lexical",
+          "gold_sha256": "8aa6632e854fc3960066e80e5dc3283c15e6fd6b39906b8c4fffd0ef1cc5af68",
+          "context_sha256": "91bb7f712aea91d63c842bb793b7d548124cafc527d7ac5ea86022431e4a0688",
+          "chunk_ids": [
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:7cd94be6a3fae895",
+            "benchmark-docs:c9e69236e506f119",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:b9b630763d9735fa"
+          ],
+          "delivered_chars": 3003,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context does not give explicit instructions for doing this. It only describes it as a pipeline stage: in the **Ingestion** stage, \"documents are converted to Markdown and chunked\" [1]. Related details: version 1.2.0 added \"table-aware chunking for Markdown documents\" [2], and Markdown support (along with dense FAISS search) was present from the initial 1.0.0 release [5]. The Quick Start shows an indexing command, `guaipeca index --corpus my-docs` [4], but the context does not explicitly state that this command performs the Markdown conversion or chunking.",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states that documents are converted to Markdown and chunked during the ingestion stage, covering all key points.",
+          "answer_key": "2f8867d9ad6f683e24ccda7e22ed12a84c456ca584a87209d3bebc5043f8d85e",
+          "judge_key": "f61711ec64bf4fab61672df29378d25a7fb2d1740acfcf1e67dfe3f642123568",
+          "answer_request_sha256": "cc59424d34e98af7f0cb4fbbb56df0302ae4629f00dbbbcb0b7718261ee55c56",
+          "judge_request_sha256": "40d9a45a92cdb64851bd53cb78989dd394d86ddf220e629274bb19ba34726339"
+        },
+        {
+          "query": "why should I rebuild the index from scratch",
+          "kind": "lexical",
+          "gold_sha256": "88c301ff7a567cd11d85ae217b583ded8e64c93495d581b3bdce14a7fa9f3d25",
+          "context_sha256": "ed8a2ed1bfba160080e434ad4e524aa5e2cd46d82574a60f76c6ded9b9bf0408",
+          "chunk_ids": [
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:d9cb8e2498882880",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:4ece982249c79ba2"
+          ],
+          "delivered_chars": 3865,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context gives these reasons: periodic re-indexing is recommended after model upgrades or corpus migrations, and `--force` is used to rebuild the entire index from scratch [2]. Also, indexed documents are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [5]. Additionally, FAISS and BM25 indexes have a 90-day retention and are rebuilt automatically [8].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states that rebuilding from scratch uses `--force` and that re-indexing is recommended after model upgrades or corpus migrations, covering all key points.",
+          "answer_key": "847efe772dcac89a445b0cf75612e55f14192a91d2b4ee56e30fc2ba87c88d59",
+          "judge_key": "7a56f51ca4833df52510d9178bb19bf3d138b075cb5dbdbfc1db4939e7800699",
+          "answer_request_sha256": "921948c5d16465e3254a2bdc02cd4b4a3ba533325c3d138cac1f726933825e5f",
+          "judge_request_sha256": "877d1e7c6d6436270bbc333910ed80a659f12840c2d275b57897ebe0a1bba5e9"
+        },
+        {
+          "query": "What are the main phases a document moves through to become searchable",
+          "kind": "semantic",
+          "gold_sha256": "de44b849e2b06919cc55a657522867de38746dc85532ab0ccd4b40622969129e",
+          "context_sha256": "5eb0ba6f2b5fbe3018088149d643a6beff81949798e1bcc5ceb2ea12822ea91e",
+          "chunk_ids": [
+            "benchmark-docs:ff73d4741dc44199",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:bd9ba7a612afff21"
+          ],
+          "delivered_chars": 2874,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "The context describes a three-stage pipeline [3]:\n\n1. **Ingestion** \u2014 documents are converted to Markdown and chunked.\n2. **Indexing** \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts.\n3. **Search** \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points\u2014ingestion, indexing, and search\u2014without contradiction.",
+          "answer_key": "3e5b330cb1e5882962c179862e1b86d6a828ec915a7c77edf00b6b163e4d0913",
+          "judge_key": "483d59139ae34d6fa2d5f2558bc0169713f645f31c975b29f110fc892ea7cc65",
+          "answer_request_sha256": "af998f5bfc4f5b43dd84071ac2f2565061130a6ef686a7f16d0e02bf01293b3e",
+          "judge_request_sha256": "78d4348c4e5fb645f9d5fe61a74f064e2cd2a66637431cc1db53eb9ec2fc266f"
+        },
+        {
+          "query": "How do I turn off keyword search and rely only on vector search",
+          "kind": "semantic",
+          "gold_sha256": "b63e6876e3a66e8da8c60ae2d3adc9656c4d3cf7903ea1fdf2b4c27029dbd24c",
+          "context_sha256": "63cc1ee885b88f2f28eae3161891c2ff1811f5915cecce467c67e526d74582ce",
+          "chunk_ids": [
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:4ece982249c79ba2"
+          ],
+          "delivered_chars": 2179,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Set `search.hybrid: false` in your configuration to use dense (vector) search only and disable BM25/keyword search [1].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states both key points: setting `search.hybrid: false` and that search then uses dense (vector) search only, disabling keyword/BM25.",
+          "answer_key": "b0c723c00416d5d93b8a666e2e92ecac8fe61de669070900fad048868212dde7",
+          "judge_key": "7c8d2f6354fe956593e126b29e20429519796020e556682363711b9c3e593ff2",
+          "answer_request_sha256": "f350159abd2345cee0b65029b675fd83a818cf53606e7afe48ab7f6789c145e9",
+          "judge_request_sha256": "357853ce456860c3057b64d55542e7ac2d3736263d99c028af83cd63f78be1ed"
+        },
+        {
+          "query": "What should I check when search responses are slow",
+          "kind": "semantic",
+          "gold_sha256": "956a937aebbace38c8ade3d1d0d892081cf6f260e6ee401a20dbb958ebd404fd",
+          "context_sha256": "6a1811372487ee36ae5ca07454c87343cc0fd834329843d26dd252652ba4d960",
+          "chunk_ids": [
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:f15778c92ecfdc45",
+            "benchmark-docs:681848f1a816f9fe",
+            "benchmark-docs:b9b630763d9735fa",
+            "benchmark-docs:ff73d4741dc44199"
+          ],
+          "delivered_chars": 2859,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure `bm25s` is installed (`pip install bm25s`). [1]",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states all three key points completely and without contradiction.",
+          "answer_key": "0215feff00b13ecca210cedeac3e79ef6c1ffea79c73046950e71b6a53766b95",
+          "judge_key": "ac1cd96418a2c77c3f55d2e89c913ff6189080def2fd51c0bf01b56a9bf163da",
+          "answer_request_sha256": "975a96031537e24bbb33ffd66fc4b04c0bc2ab1d0a7a79d3bd4a105442992ca6",
+          "judge_request_sha256": "58545cfd115b5a72bd1739e5ab9d57dcb1c90019b81939f027cc4a9298f8977a"
+        },
+        {
+          "query": "Can switching off the old routing behaviour be reversed later",
+          "kind": "semantic",
+          "gold_sha256": "b1b1e6381dd30533798e4340dc4b80e14c36906199280086b7f3aa04b6c9500d",
+          "context_sha256": "ad0da038a11cf2ec07e6cec4dda7fc68f9962cb30177e575ad12c864b7e2f8fe",
+          "chunk_ids": [
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:4ece982249c79ba2",
+            "benchmark-docs:5fb4b3b72a86c26f",
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:cd93cbd2cb4caa55",
+            "benchmark-docs:4f4ae2973d84e235",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:d0e3357a53a4f262"
+          ],
+          "delivered_chars": 2855,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "It depends on which mechanism is used. The `EnablePelimNewLogic(flag)` flag controls whether the legacy path-matching algorithm or the new trie-based resolver is used: when `flag` is `true` requests go through the new engine, and when `false` the system falls back to the v1 behaviour \u2014 so that switch is reversible by setting the flag back to `false` [2]. However, `DisableLegacyMode()` permanently disables legacy mode: \"This operation cannot be undone\" [2].",
+          "answerable": true,
+          "covered": [
+            0,
+            1,
+            2
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states that DisableLegacyMode() permanently disables legacy mode and cannot be undone, covering all key points.",
+          "answer_key": "0d57f96e378adf044e6211144c7290aa4614d782c128a980ca9f1acff51ff929",
+          "judge_key": "0cdb07bd9b23d57f7d11970c2e75cb40be45f4806f6145f5fb1c1c47ae362aea",
+          "answer_request_sha256": "53d32a8c5036c86a047e4258fe7e9fd61ce2d2fca2153fc530fa80156a1e3109",
+          "judge_request_sha256": "9d2df30ea8ee8a0c94792942f3ab3af26e4596d7617e6d5430612438cbb3215f"
+        },
+        {
+          "query": "How long does the system keep a record of searches",
+          "kind": "semantic",
+          "gold_sha256": "431b4200f74f121c1436a085e2e0a72f87e0b56abf18543ee305baefe9c04a06",
+          "context_sha256": "87ac92a971c244485e13ba024b14f8e59cd717f58ee8d709f89e20d71ec48791",
+          "chunk_ids": [
+            "benchmark-docs:f76021b104261d59",
+            "benchmark-docs:f8b1e43eccd844e4",
+            "benchmark-docs:1305e6e739e4cdee",
+            "benchmark-docs:0e8e51112a606639",
+            "benchmark-docs:5a1382ca14f186b6",
+            "benchmark-docs:4583c846e94fa868",
+            "benchmark-docs:5b42b2d91e05c1cb",
+            "benchmark-docs:bd9ba7a612afff21",
+            "benchmark-docs:e50e2ce0841fdcda",
+            "benchmark-docs:f15778c92ecfdc45"
+          ],
+          "delivered_chars": 2814,
+          "stop": {
+            "ordinal": null,
+            "reason": "end"
+          },
+          "missing_chunk": null,
+          "answer": "Search logs are retained for 30 days, and they are rotated daily [3].",
+          "answerable": true,
+          "covered": [
+            0,
+            1
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states both key points: search logs retained for 30 days and rotated daily.",
+          "answer_key": "88aa64c6a4f471f2ffc0b09cb71e4c4721e5c9eb2ac581491c63b436245c99e9",
+          "judge_key": "cd6311c96c73c8e7b9fff81facc205f46e7bafc8e2a61e326c74631778ccf5b1",
+          "answer_request_sha256": "704948201d25c0b8e6aa6bd82532474c1022df9b765eeed18ac104b87c593923",
+          "judge_request_sha256": "60253d0fccb5c4285e0972f8ce80436d95a7d2e43bc4d88ad58dc2e484abdfd3"
+        }
+      ]
+    }
+  ]
+}

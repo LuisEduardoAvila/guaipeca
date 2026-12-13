@@ -1,0 +1,17 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "33bf5758d3efb6ee9ce680501a3d71111b549d058e34cf6303f4b4fa4b62c18b",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "c74f23e09d2a959f0af9a3752fab603399fb91832fe357c70c1c6495646cd536",
+  "response": {
+    "answerable": false,
+    "context_sufficient": false,
+    "contradictions": [],
+    "covered": [
+      1
+    ],
+    "reason": "The answer covers that the escalation contact is the on-call engineer but does not state using the escalation contact listed in the internal runbook; the context also lacks the 'internal runbook' detail."
+  },
+  "stage": "judge"
+}

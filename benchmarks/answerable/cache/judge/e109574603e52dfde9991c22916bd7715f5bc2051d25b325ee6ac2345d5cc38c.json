@@ -1,0 +1,17 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "e109574603e52dfde9991c22916bd7715f5bc2051d25b325ee6ac2345d5cc38c",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "52ba8c8414c7ca4a48ec5aac66c2ee04d04cca16fa5051a3922542b6f597f985",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer states the maximum is 1024 concurrent connections, fully covering the key point."
+  },
+  "stage": "judge"
+}

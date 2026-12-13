@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "6c52930e234d82aca5a14331095b4e5bc6803cfe13c09e4ed60e45d247fc8a9d",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "c80dce5f364d01536c3ec91e29e71dfb5a09d6b99f7ed047ebc3aedb79136c1a",
+  "response": {
+    "answer": "For critical issues that cannot be resolved using the public documentation, use the escalation contact listed in the internal runbook; the escalation contact section says to contact the on-call engineer via the escalation runbook [2][1]."
+  },
+  "stage": "answer"
+}

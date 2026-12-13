@@ -1,0 +1,17 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "b4067012d7dbbdcbc4a69c3b9e6e5767aee151a44b89b1fa589229ef39cc569b",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "b5401a332411f72aecf8129c45420255a221598c76a2179bc519db1ebdac2097",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer correctly states the flag name `EnablePelimNewLogic`, matching the single key point."
+  },
+  "stage": "judge"
+}

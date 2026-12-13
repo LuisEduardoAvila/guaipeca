@@ -1,0 +1,17 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "17a23c3bd7055c70cd63f76903e19179884caa9d17b87b7039b394bc11a5e41b",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "e2cf00a750274c049ae1841591f527983737ba0b6b4302dcbf55329d13bab124",
+  "response": {
+    "answerable": false,
+    "context_sufficient": false,
+    "contradictions": [
+      "The answer asserts that no rationale for rebuilding from scratch is given, conflicting with the gold answer that it is recommended after model upgrades or corpus migrations."
+    ],
+    "covered": [],
+    "reason": "The answer misses all three key points and contradicts the gold answer by denying any rationale for rebuilding from scratch."
+  },
+  "stage": "judge"
+}

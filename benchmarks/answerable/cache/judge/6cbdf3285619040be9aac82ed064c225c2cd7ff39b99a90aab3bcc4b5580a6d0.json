@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "6cbdf3285619040be9aac82ed064c225c2cd7ff39b99a90aab3bcc4b5580a6d0",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "a6fcc6c2159d2cbb1cc1a8940df2a1905eb57b1bc3b0930f33e383d2407d9f06",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states the curl fetch command, the pipe to bash, and that it is run as root, matching all key points."
+  },
+  "stage": "judge"
+}

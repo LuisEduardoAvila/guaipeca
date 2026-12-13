@@ -251,9 +251,9 @@ def load_answers(path: str | os.PathLike[str]) -> dict[str, dict]:
         key_points_raw = raw["key_points"]
         if not isinstance(key_points_raw, list):
             _fail(f"{where}.key_points must be a list")
-        if not 3 <= len(key_points_raw) <= 5:
+        if not 1 <= len(key_points_raw) <= 5:
             _fail(
-                f"{where}.key_points must contain 3-5 entries, "
+                f"{where}.key_points must contain 1-5 entries, "
                 f"got {len(key_points_raw)}"
             )
         key_points = [

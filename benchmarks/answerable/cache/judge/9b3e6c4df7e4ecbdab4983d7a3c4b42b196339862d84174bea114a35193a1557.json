@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "9b3e6c4df7e4ecbdab4983d7a3c4b42b196339862d84174bea114a35193a1557",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "f8a376dd7aa087d84706bdfff7e6140cf26a151164e28649d0d637dfceec21ea",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all key points: the operation name, permanent disabling, and that it cannot be undone."
+  },
+  "stage": "judge"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "e22e7fe9f10a60144959db3283896e92e3cd83bce6bb6c105662e31d84a9725d",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "2d19b77316855e0a74ebfaeeb6ea9397035537919fb491f739f81650906e4121",
+  "response": {
+    "answer": "Supported configuration field types are string, int, bool, float, enum, and list [2][3]."
+  },
+  "stage": "answer"
+}

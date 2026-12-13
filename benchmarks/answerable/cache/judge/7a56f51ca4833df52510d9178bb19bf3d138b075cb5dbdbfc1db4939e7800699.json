@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "7a56f51ca4833df52510d9178bb19bf3d138b075cb5dbdbfc1db4939e7800699",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "877d1e7c6d6436270bbc333910ed80a659f12840c2d275b57897ebe0a1bba5e9",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states that rebuilding from scratch uses `--force` and that re-indexing is recommended after model upgrades or corpus migrations, covering all key points."
+  },
+  "stage": "judge"
+}

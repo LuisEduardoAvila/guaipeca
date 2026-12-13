@@ -17,10 +17,12 @@ Notable changes to Guaipeca. Format loosely follows
   `answerable/1` schema and `--answerable-json` path. Commands are
   content-addressed under `--judge-cache` and re-validated on reuse;
   `--judge-cache-readonly` replays without running a command. A malformed
-  verdict is a hard error, never `answerable=false`. Stage A ships the
-  instrument and 25 gold answers; the recorded rate is Stage B with a pinned
-  model, so the replay tests skip until that report and cache are checked in.
-  There is no model dependency or network use in tests.
+  verdict is a hard error, never `answerable=false`. The recorded run uses one
+  pinned identity at temperature 0 (both stages) and is checked in as
+  `benchmarks/answerable/report.json` plus its cache; on the fixture it scores
+  dense 0.800, bm25 0.880, hybrid 1.000, and the replay tests recompute those
+  numbers from the files without a model or a network call. There is no model
+  dependency or network use in tests.
 - **Budget-aware retrieval eval (`recall@budget`)** — `tools/eval_retrieval.py`
   now charges results in rank order by full chunk text and reports whether the
   first expected result is fully delivered inside a character budget

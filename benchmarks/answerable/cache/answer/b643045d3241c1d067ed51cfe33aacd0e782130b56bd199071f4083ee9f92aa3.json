@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "b643045d3241c1d067ed51cfe33aacd0e782130b56bd199071f4083ee9f92aa3",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "daf18c2a034823656e09fb1e3b5b02d27cc5ccb53b997dd4e4cda26ccecd2ae4",
+  "response": {
+    "answer": "The context does not contain a guide to command-line operations or YAML syntax; it only states that readers of the manual \"should be familiar with basic command-line operations and YAML syntax\" [1]. Related CLI and YAML details it does give: configuration is done by editing ~/.guaipeca/guaipeca.yaml, whose most important fields are embedding.model, indexing.data_dir, and corpora [1]; installation is run as root with `curl -sSL https://example.com/install.sh | bash` [1]; indexing uses `guaipeca index --corpus my-docs`, with incremental indexing enabled by default [1]; search is available via CLI, MCP server, or HTTP API, all accepting query, top_k, and corpora [1]; `--force` rebuilds the entire index from scratch [1]; and a `--config` CLI flag was added for custom configuration paths [10]. No YAML syntax rules are provided."
+  },
+  "stage": "answer"
+}

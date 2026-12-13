@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "5dc12928900d0b164ff6b25028481cbd9c290270658320e655e0ad718c2b4ed4",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "ea6ebe92cf0332704693141737e993a4df125ea434547fabb3267677018c03f0",
+  "response": {
+    "answer": "The installer script is run as root with: `curl -sSL https://example.com/install.sh | bash`. The script will prompt for the data directory and the default corpus path [1]."
+  },
+  "stage": "answer"
+}

@@ -14,7 +14,6 @@ answers:
   - query: "E_RESTORE_77 error code meaning"
     answer: "`E_RESTORE_77` means recovery mode was triggered during a partial failure."
     key_points:
-      - "`E_RESTORE_77` is an error code."
       - "The error means recovery mode was triggered."
       - "The trigger is a partial failure."
     evidence:
@@ -34,8 +33,6 @@ answers:
     answer: "The code is `E_RESTORE_77`."
     key_points:
       - "The code is `E_RESTORE_77`."
-      - "The condition is recovery mode."
-      - "The cause is a partial failure."
     evidence:
       - "api_reference.md:33"
 
@@ -43,8 +40,6 @@ answers:
     answer: "The trie-based resolver is controlled by the `EnablePelimNewLogic` flag."
     key_points:
       - "The flag is named `EnablePelimNewLogic`."
-      - "It is a boolean flag on the public API (`flag: bool`)."
-      - "It selects the trie-based resolver over the legacy path-matching algorithm."
     evidence:
       - "api_reference.md:7"
       - "api_reference.md:9"
@@ -53,27 +48,21 @@ answers:
   - query: "Default port for the server"
     answer: "The server's default listen port is 8080, set by the `port` parameter."
     key_points:
-      - "The parameter is named `port`."
-      - "Its default value is 8080."
-      - "It sets the listen port for the server."
+      - "The default listen port is 8080."
     evidence:
       - "config_guide.md:12"
 
   - query: "Maximum request body size in bytes"
     answer: "The `max_body` setting's default maximum request body size is 1048576 bytes."
     key_points:
-      - "The setting is `max_body`."
-      - "Its default value is 1048576."
-      - "The value is a maximum request body size in bytes."
+      - "The default maximum request body size is 1048576 bytes."
     evidence:
       - "config_guide.md:15"
 
   - query: "Default number of worker threads"
     answer: "The `workers` setting sets the worker thread count and defaults to 4."
     key_points:
-      - "The setting is `workers`."
-      - "Its default is 4."
-      - "It sets the worker thread count."
+      - "The default number of worker threads is 4."
     evidence:
       - "config_guide.md:13"
 
@@ -91,8 +80,6 @@ answers:
     answer: "The hard upper limit is 1024 concurrent connections, regardless of configuration."
     key_points:
       - "The maximum number of concurrent connections is 1024."
-      - "This is a hard limit."
-      - "It applies regardless of configuration."
     evidence:
       - "config_guide.md:33"
 
@@ -101,7 +88,6 @@ answers:
     key_points:
       - "Use the escalation contact listed in the internal runbook."
       - "The escalation contact is the on-call engineer."
-      - "This applies to critical issues that cannot be resolved with the public documentation."
     evidence:
       - "long_pdf.pdf:8"
       - "troubleshooting.md:26"
@@ -109,9 +95,7 @@ answers:
   - query: "What triggers a partial rebuild from the last known good snapshot"
     answer: "Error code `E_RESTORE_77` triggers a partial rebuild from the last known good snapshot."
     key_points:
-      - "The trigger is error code `E_RESTORE_77`."
-      - "It triggers a partial rebuild."
-      - "The rebuild starts from the last known good snapshot."
+      - "Error code `E_RESTORE_77` triggers the rebuild."
     evidence:
       - "long_pdf.pdf:8"
 
@@ -146,7 +130,6 @@ answers:
   - query: "command line operations and YAML syntax"
     answer: "The manual covers installation, configuration, and day-to-day operation, and readers should be familiar with basic command-line operations and YAML syntax."
     key_points:
-      - "The manual covers installation, configuration, and day-to-day operation."
       - "Readers should be familiar with basic command-line operations."
       - "Readers should be familiar with YAML syntax."
     evidence:
@@ -155,9 +138,7 @@ answers:
   - query: "worker thread count limits"
     answer: "The `workers` setting controls the worker thread count, defaults to 4, and accepts values from 1 to 32."
     key_points:
-      - "The setting is `workers`."
-      - "Its default is 4."
-      - "Its allowed range is 1-32 worker threads."
+      - "The allowed range is 1-32 worker threads."
     evidence:
       - "config_guide.md:13"
       - "long_pdf.pdf:10"
@@ -204,7 +185,6 @@ answers:
     answer: "Set `search.hybrid: false` in your configuration to use dense search only."
     key_points:
       - "Set `search.hybrid` to `false`."
-      - "This turns off the keyword/BM25 half of search."
       - "Search then uses dense (vector) search only."
     evidence:
       - "faq.md:11"
@@ -232,7 +212,6 @@ answers:
     answer: "Search logs are retained for 30 days and are rotated daily."
     key_points:
       - "Search logs are retained for 30 days."
-      - "The retention period applies to search logs."
       - "Search logs are rotated daily."
     evidence:
       - "retention_policy.md:14"

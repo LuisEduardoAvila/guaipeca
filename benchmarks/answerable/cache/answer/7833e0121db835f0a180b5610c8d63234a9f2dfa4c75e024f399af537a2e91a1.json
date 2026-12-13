@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "7833e0121db835f0a180b5610c8d63234a9f2dfa4c75e024f399af537a2e91a1",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "c29c084afaacf00ac7049f862bd9b8adeb2b88f8d76bb5b5aa1222c62f97af7b",
+  "response": {
+    "answer": "Contact the on-call engineer via the escalation runbook [1]."
+  },
+  "stage": "answer"
+}

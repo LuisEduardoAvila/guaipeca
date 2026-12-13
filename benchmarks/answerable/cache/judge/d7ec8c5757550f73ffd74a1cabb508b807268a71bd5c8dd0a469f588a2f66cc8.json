@@ -1,0 +1,18 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "d7ec8c5757550f73ffd74a1cabb508b807268a71bd5c8dd0a469f588a2f66cc8",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "a2f4f82711230baf962901a521f88052e4bd1bf0a467b65b2c64f96c39f546d4",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer is complete: it states that E_RESTORE_77 means recovery mode was triggered and that the trigger was a partial failure."
+  },
+  "stage": "judge"
+}

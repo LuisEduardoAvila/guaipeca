@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "acd93a40644ca402d83c6d293193fc81c8af01fbd6604ebfd2a0fc18c5f4e186",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "7ffdca372e1a9a2de857aebc7998fb6ebfc6b777cc6c4c0e7155a77533ff7029",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all key points: it is an internal migration flag, introduced in v1.2.0, and most users should leave it at the default false unless support directs otherwise."
+  },
+  "stage": "judge"
+}

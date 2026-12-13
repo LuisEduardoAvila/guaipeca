@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "8d365ac982093b8b30d72bfd2642b49a7b83e9ca48923890d69cd81332da16f2",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "fade7cda2219ab7f45d40da28f633d1bc0b77a813ed13109bd10037f210ffdeb",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer identifies the Parameter Defaults Table in Chapter 10, Reference [2], covering all key points."
+  },
+  "stage": "judge"
+}

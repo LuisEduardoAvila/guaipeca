@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "47378963f33b90bc642f21dca6ad86f38b6112c406f7aa197f4f9b39f667a9ad",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "9c21726e8976fa735930ac57afbaa09b45436f0161d44eb3eb67fecd812d0b2f",
+  "response": {
+    "answer": "The context does not explain why you should rebuild the index from scratch. The closest related details are that the FAISS and BM25 indexes have a 90-day retention period and are \"Rebuilt automatically\" [9], and that indexed documents are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [3]. No rationale for a from-scratch rebuild is given."
+  },
+  "stage": "answer"
+}

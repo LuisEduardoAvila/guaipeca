@@ -1,0 +1,17 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "b1557d360d5978f91fea30de9ad35307d50ea2b319fb1fb39e60f7e091c9587b",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "23a2a4d83b98d302928bf4d643e529a285d21323c5dc59fe428838469253a2b3",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0
+    ],
+    "reason": "The answer is complete and states that E_RESTORE_77 triggers a partial rebuild from the last known good snapshot."
+  },
+  "stage": "judge"
+}

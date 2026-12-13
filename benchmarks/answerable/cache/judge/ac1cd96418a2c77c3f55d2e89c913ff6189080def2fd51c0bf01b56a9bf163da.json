@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "ac1cd96418a2c77c3f55d2e89c913ff6189080def2fd51c0bf01b56a9bf163da",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "58545cfd115b5a72bd1739e5ab9d57dcb1c90019b81939f027cc4a9298f8977a",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all three key points completely and without contradiction."
+  },
+  "stage": "judge"
+}

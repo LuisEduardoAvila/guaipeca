@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "d6b228903503e302cc0aa8e48792db29a7c88d2efe37d4f0150695b1cc3c6d64",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "31c68ea911ef73c09e1cc68ce6069626d24908fe06dd0c142e4c4619e22b7677",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all six supported field types, covering every key point with no contradictions."
+  },
+  "stage": "judge"
+}

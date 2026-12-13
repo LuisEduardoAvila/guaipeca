@@ -1,0 +1,15 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "71259a2bbe6ed7d6c4f794b1c9605ff19dc120306c97463976ed6e75d4e29bbf",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "7d02b9db71e1ae0c68f44cf1ac8a3207fe7a8b784195a5fa6c6699ca754412ab",
+  "response": {
+    "answerable": false,
+    "context_sufficient": false,
+    "contradictions": [],
+    "covered": [],
+    "reason": "The answer omits both key points (30-day retention and daily rotation of search logs), and the provided context contains no information about search log retention."
+  },
+  "stage": "judge"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "ce7420a8a9741b0493b0fa0fad15438021299c484e74e67e1b6738065c69bd17",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "b8815d1fe794fc4044ed631eb2ad61fc3383bafc2f575c5d3a4ad59603fef5ba",
+  "response": {
+    "answer": "`EnablePelimNewLogic` is documented as an internal migration flag introduced in v1.2.0; most users should leave it at the default (`false`) unless directed by support [1]. It is also exposed as `EnablePelimNewLogic(flag: bool) -> Result`, which enables the new Pelim logic engine and controls whether the legacy path-matching algorithm or the new trie-based resolver is used [2]. When `flag` is `true`, all incoming requests are routed through the new engine; when `false`, the system falls back to v1 behaviour [2]. Its parameter table lists `flag` (bool, default `false`, \u201cEnable new logic engine\u201d), `retry` (int, default `3`, retry attempts on failure), and `ttl` (int, default `60`, time-to-live in seconds); it returns a `Result` object containing the operation status [2]. The reference section adds that it controls the trie-based resolver, is disabled by default for backward compatibility, and should be set to `true` only if the deployment has been certified for the v1.2.0 pipeline [7]."
+  },
+  "stage": "answer"
+}

@@ -36,10 +36,10 @@ def main() -> int:
     if request.get("query") == MISS_QUERY:
         verdict = {
             "answerable": False,
-            "covered": [0] if key_points else [],
+            "covered": [],
             "contradictions": [],
             "context_sufficient": True,
-            "reason": "canned miss for the designated query",
+            "reason": "canned miss: the answer states no key point",
         }
     else:
         verdict = {

@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "06ebf02a63cd86da2d5d02404a0b0bd1f772503317c3e489d7e873190361a114",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "73ec7c350ce1abb3d094d0a374fdd7b5a960418fb627f83cc4e2032c131d0223",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer is complete: it states that --force is used to rebuild from scratch and ties periodic re-indexing to model upgrades and corpus migrations."
+  },
+  "stage": "judge"
+}

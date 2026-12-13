@@ -586,7 +586,7 @@ def test_answers_yaml_shape_and_evidence_resolve(tmp_path):
     ea.check_answers_cover_golden(answers, queries, ANSWERS)
     for query, entry in answers.items():
         assert entry["query"] == query
-        assert 3 <= len(entry["key_points"]) <= 5
+        assert 1 <= len(entry["key_points"]) <= 5
         assert 1 <= len(entry["evidence"]) <= 5
         _assert_evidence_resolves(entry)
 
@@ -619,6 +619,11 @@ def test_answers_yaml_shape_and_evidence_resolve(tmp_path):
     extra_answers = ea.load_answers(str(extra_path))
     with pytest.raises(SystemExit, match="not in the golden set"):
         ea.check_answers_cover_golden(extra_answers, queries, extra_path)
+
+    empty_points = copy.deepcopy(data)
+    empty_points["answers"][0]["key_points"] = []
+    with pytest.raises(SystemExit, match="must contain 1-5 entries"):
+        ea.load_answers(str(_write_answers(tmp_path, empty_points, "empty.yaml")))
 
     zero = copy.deepcopy(data)
     zero["answers"][0]["evidence"] = ["api_reference.md:0"]

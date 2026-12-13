@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "264b8932771655e02d87ff4b91f431e18e49965ee46568c795b69f72990b00fd",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "1815c501809ad76414b24897d0443340a04789f1171661f4934c5ffbf98d558c",
+  "response": {
+    "answer": "The context gives differing descriptions of `E_RESTORE_77`: it is the error code to give the platform team to initiate a point-in-time recovery from backup storage [1]; it denotes \"Recovery mode triggered during partial failure\" [2]; and it is the most common recovery scenario, triggering a partial rebuild from the last known good snapshot [3]. These descriptions are not fully consistent with one another."
+  },
+  "stage": "answer"
+}

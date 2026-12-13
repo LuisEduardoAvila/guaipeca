@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "7ba693759b2d5f0340b0311d7cc63a3ec78e3bddd807ccd436ca3f48a8a91f6e",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "4ed80d1bd186271981167352fbee4938e54a7073e507764ad033108e31472344",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states all six supported types (string, int, bool, float, enum, list), covering every key point with no contradictions."
+  },
+  "stage": "judge"
+}

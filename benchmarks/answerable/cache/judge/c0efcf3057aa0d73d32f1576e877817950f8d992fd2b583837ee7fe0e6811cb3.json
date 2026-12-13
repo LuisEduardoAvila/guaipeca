@@ -1,0 +1,19 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "c0efcf3057aa0d73d32f1576e877817950f8d992fd2b583837ee7fe0e6811cb3",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "494e4dd440b850a309ba0f986f666410cebe472caca0889873148ed07616da06",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1,
+      2
+    ],
+    "reason": "The answer states the function signature, that it enables the new Pelim logic engine and selects between the legacy path-matching algorithm and trie-based resolver, and that the flag defaults to false."
+  },
+  "stage": "judge"
+}

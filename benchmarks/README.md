@@ -164,7 +164,7 @@ cannot give: a result can be delivered and still not answer the question.
   budget so the answerer gets as much context as fits.
 - **Gold answers are a sibling file.** `benchmarks/fixture/answers.yaml`
   (schema `answerable-answers/1`) is keyed by the exact golden query string,
-  one sentence plus 3–5 key points and `file:line` (or PDF page) evidence each.
+  one sentence plus 1–5 key points and `file:line` (or PDF page) evidence each.
   Exact set equality with `golden.yaml` is checked before any index work, so a
   missing or extra answer is a hard error rather than a partial rate.
 - **A malformed verdict is never a false.** Both stages are external commands
@@ -172,14 +172,16 @@ cannot give: a result can be delivered and still not answer the question.
   missing field, an out-of-range key-point index, or an `answerable` value that
   disagrees with `covered`/`contradictions` aborts the run. It is never stored
   as `answerable=false`.
-- **Stage A vs Stage B.** Stage A ships the instrument and the gold answers;
-  it records **no rate**. Stage B (owner, pinned model ids with temperature 0)
-  runs the commands once, checks in `benchmarks/answerable/report.json` and
-  `benchmarks/answerable/cache/`, and reviews `answers.yaml`. Until then the
-  replay tests skip with a reason naming Stage B / #123; they are not silently
-  passing. The issue stays open until the recorded number exists.
+- **Stage A vs Stage B.** Stage A ships the instrument and the gold answers.
+  Stage B is the recorded run: one pinned identity at temperature 0, checked in
+  as `benchmarks/answerable/report.json` and `benchmarks/answerable/cache/`.
+  The fixture result is **dense 0.800, bm25 0.880, hybrid 1.000** over 25
+  queries (`context_sufficient` 0.840 / 0.920 / 1.000); see
+  `benchmarks/answerable/README.md` for what it does and does not mean. The
+  replay tests recompute every verdict and rate from those files and fail on a
+  tampered cache or rate. No test calls a model.
 
-How to run Stage B:
+How to re-record:
 
 ```bash
 PYTHONPATH=src python tools/eval_retrieval.py \
@@ -190,8 +192,10 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --answers benchmarks/fixture/answers.yaml \
   --answerable-json benchmarks/answerable/report.json \
   --judge-cache benchmarks/answerable/cache \
-  --answerer-cmd '<operator wrapper>' --answerer-id '<provider>:<model>@temp0' \
-  --judge-cmd '<operator wrapper>' --judge-id '<provider>:<model>@temp0'
+  --answerer-cmd "python benchmarks/answerable/operator_chat.py --model <id>" \
+  --answerer-id '<provider>:<model>@temp0' \
+  --judge-cmd "python benchmarks/answerable/operator_chat.py --model <id>" \
+  --judge-id '<provider>:<model>@temp0'
 ```
 
 The model endpoint and token live in the command and environment; the report

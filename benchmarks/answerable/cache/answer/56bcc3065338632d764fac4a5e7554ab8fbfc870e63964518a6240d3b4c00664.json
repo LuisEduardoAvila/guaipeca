@@ -1,0 +1,11 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "56bcc3065338632d764fac4a5e7554ab8fbfc870e63964518a6240d3b4c00664",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/1",
+  "request_sha256": "1c5b513ab43ed2eb1d94c5f6c40b423131937f2b3699f6e0a98d5468f1cc7c01",
+  "response": {
+    "answer": "No. `DisableLegacyMode()` permanently disables the legacy mode, and that operation cannot be undone [1]."
+  },
+  "stage": "answer"
+}
