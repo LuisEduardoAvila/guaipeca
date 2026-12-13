@@ -366,6 +366,7 @@ def _evaluate_mode_inner(
             )
 
         if mode == "bm25":
+            # search_bm25 always returns chunk results; it has no return_mode.
             res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
         else:
             res = searcher.search(
