@@ -246,6 +246,47 @@ def test_result_char_sizes_records_missing_or_empty_chunk():
     assert "docs:absent" in missing
 
 
+# ---------------------------------------------------------------------------
+# Budget metric (#122)
+# ---------------------------------------------------------------------------
+
+
+def test_compute_metrics_adds_recall_budget():
+    """Budget hits add recall@budget and leave every other key unchanged."""
+    ranks = [1, 3, 7, None]
+    hits = [True, False, True, False]
+    base = er.compute_metrics(ranks, cutoffs=[5, 10])
+    with_budget = er.compute_metrics(ranks, cutoffs=[5, 10], budget_hits=hits)
+    assert with_budget[er.RECALL_BUDGET_KEY] == pytest.approx(0.5)
+    assert set(with_budget) == set(base) | {er.RECALL_BUDGET_KEY}
+    for key, value in base.items():
+        assert with_budget[key] == value
+
+
+def test_compute_metrics_without_budget_hits_omits_the_key():
+    """No budget_hits means no key, not a silent zero."""
+    m = er.compute_metrics([1, None], cutoffs=[5, 10])
+    assert er.RECALL_BUDGET_KEY not in m
+    assert er.RECALL_BUDGET_KEY not in er.compute_metrics([], cutoffs=[5, 10])
+
+
+def test_compute_metrics_budget_length_mismatch_raises():
+    """Budget verdicts must align with ranks."""
+    with pytest.raises(ValueError, match="does not match"):
+        er.compute_metrics([1, 2], cutoffs=[5, 10], budget_hits=[True])
+
+
+def test_recall_budget_diverges_from_rank_recall():
+    """Holding ranks fixed, moving the budget changes only recall@budget."""
+    ranks = [1]
+    miss = er.compute_metrics(ranks, cutoffs=[5, 10], budget_hits=[False])
+    hit = er.compute_metrics(ranks, cutoffs=[5, 10], budget_hits=[True])
+    assert miss["recall@10"] == hit["recall@10"] == 1.0
+    assert miss[er.RECALL_BUDGET_KEY] == 0.0
+    assert hit[er.RECALL_BUDGET_KEY] == 1.0
+
+
+
 
 # ---------------------------------------------------------------------------
 # Kind parsing (#118)

@@ -195,7 +195,11 @@ def first_hit_rank(results: list[dict], expect: list[str]) -> int | None:
     return None
 
 
-def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
+def compute_metrics(
+    ranks: list[int | None],
+    cutoffs: list[int],
+    budget_hits: list[bool] | None = None,
+) -> dict:
     """Aggregate metrics over a list of first-hit ranks.
 
     ``ndcg@K`` is document-level binary with one relevant target per query
@@ -203,10 +207,21 @@ def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
     rank and adds no signal beyond MRR@K, but it is the honest version of
     what the issue asks for.  Graded / per-chunk NDCG needs judgements that
     do not exist in the repo.
+
+    ``budget_hits`` is the aligned per-query budget verdict. When given, the
+    result gains ``recall@budget``; when ``None`` the key is absent, so callers
+    that do not model a budget cannot silently report ``0.0``.
     """
     K = max(cutoffs) if cutoffs else 0
     n = len(ranks)
+    if budget_hits is not None and len(budget_hits) != n:
+        raise ValueError(
+            f"len(budget_hits)={len(budget_hits)} does not match len(ranks)={n}; "
+            "the budget verdicts would be misaligned"
+        )
     zeros = {f"recall@{c}": 0.0 for c in cutoffs}
+    if budget_hits is not None:
+        zeros[RECALL_BUDGET_KEY] = 0.0
     zeros.update({f"mrr@{K}": 0.0, f"ndcg@{K}": 0.0, "hit@1": 0.0, "n_scored": n})
     if n == 0:
         return zeros
@@ -220,6 +235,8 @@ def compute_metrics(ranks: list[int | None], cutoffs: list[int]) -> dict:
     for c in cutoffs:
         hits = sum(1 for r in ranks if r is not None and r <= c)
         out[f"recall@{c}"] = hits / n
+    if budget_hits is not None:
+        out[RECALL_BUDGET_KEY] = sum(1 for h in budget_hits if h) / n
 
     mrr_hits = [r for r in ranks if r is not None and r <= K]
     out[f"mrr@{K}"] = (sum(1.0 / r for r in mrr_hits) / n) if n else 0.0
