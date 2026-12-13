@@ -414,13 +414,12 @@ class TestConfigValidation:
 
     # max_body_size warning for > 100 MB
 
-    def test_max_body_size_warning_above_100mb(self, tmp_path, caplog):
+    def test_max_body_size_warning_above_100mb(self, tmp_path):
         data = {"corpora": [{"name": "t", "path": str(tmp_path)}],
                 "server": {"max_body_size": 200 * 1024 * 1024}}
-        with caplog.at_level(logging.WARNING, logger="guaipeca.config"):
-            cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
-        messages = _warnings(caplog)
-        assert any("max_body_size" in m and "100 MB" in m for m in messages)
+        cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
+        warnings = cfg.validate()
+        assert any("max_body_size" in w and "100 MB" in w for w in warnings)
 
     # #109 N5(a) - upload.allow element types at parse time
 

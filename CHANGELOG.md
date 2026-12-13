@@ -18,6 +18,25 @@ Notable changes to Guaipeca. Format loosely follows
   field. `--dry-run` shows the unified diff
   and writes nothing; every refusal is one `Error:` line, exit 1, file
   byte-identical.
+- **`guaipeca config validate` and `guaipeca config get <section.key>`**
+  (issue #71). `validate` loads the file as `serve` does (including
+  `GUAIPECA_AUTH_TOKEN`), aggregates every type violation through the new
+  `GuaipecaConfig.type_errors()` — `_validate_types()` raises the first message
+  from that list (message texts unchanged; a file failing both an upload check
+  and an earlier-section check surfaces the earlier section first, because the
+  upload checks moved into the aggregate) — and runs the same HTTP startup
+  guards (bind exposure, allowed origins, allowed hosts) for the effective
+  transport (`transport: http`/`both`, or `validate --transport`, resolved as
+  `serve` resolves it). Failures are `Error:` lines with exit 1;
+  `GuaipecaConfig.validate()` warnings are `Warning:` lines with exit 0. A file
+  that cannot be decoded stops with one redacted `Error: could not load config:`
+  line. `get` prints the effective value alone (scalars bare, `null`,
+  `true`/`false`, one-line JSON for lists/mappings), resolves only
+  `section.field`, and prints `server.auth_token` as `(set, value hidden)` or
+  `null`, never the token. `server.host` is now type-checked: a non-string used
+  to raise `AttributeError` from the bind guard, and `null` was misreported as
+  an unauthenticated public bind. YAML parser errors are reduced to line/column
+  so file text is never echoed.
 - **Retrieval-quality benchmark (`tools/eval_retrieval.py`).** Adds `recall@k`,
   `MRR@K`, `NDCG@K` (document-level binary, IDCG=1), `hit@1`, and per-kind
   breakdowns. Supports `dense`, `bm25`, and `hybrid` modes side-by-side.
@@ -75,6 +94,11 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **`guaipeca serve` names `guaipeca config validate` when startup is
+  refused.** A config that fails to load (including a type error, which used to
+  print a traceback) is now one `Error:` line plus a hint naming
+  `guaipeca config validate`; the same hint follows a startup-guard refusal.
+  Guard message text is unchanged.
 - **MRR is now bounded by the maximum cutoff (`MRR@K`).** Previously the harness
   reported an unbounded MRR that could include ranks beyond the reported `k`.
   The new `MRR@K` metric only counts first-hit ranks `≤ K`, matching the

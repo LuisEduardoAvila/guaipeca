@@ -18,11 +18,13 @@ Commands:
                                        Adopt pre-existing files into the manifest
   guaipeca config set <section.key> <value> [--dry-run]
                                         Replace the value of an existing config key
+  guaipeca config validate             Check the config and print every failure
+  guaipeca config get <section.key>    Print an effective config value
   guaipeca --check-model              Check/download embedding model
 
 The MCP server exposes the same read/write capabilities as tools; the CLI
-subcommands intentionally mirror them one-for-one (except ``serve``, which is
-CLI-only). See ``MCP_TOOL_TO_CLI`` below for the mapping.
+subcommands intentionally mirror them one-for-one (except ``serve`` and
+``config``, which are CLI-only). See ``MCP_TOOL_TO_CLI`` below for the mapping.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__
+from . import __version__, config_cli
 from .config import GuaipecaConfig
 from .config_editor import write_config_value
 
@@ -473,9 +475,30 @@ def cmd_status(args):
     print()
 
 
+_CONFIG_VALIDATE_HINT = (
+    "Run 'guaipeca config validate' to check the configuration."
+)
+
+
 def cmd_serve(args):
     """Start MCP server."""
-    config = _load_config(args.config)
+    try:
+        config = _load_config(args.config)
+    except ValueError as exc:
+        # A type violation: the message is validate's own Error: line.
+        print(f"Error: {exc}", file=sys.stderr)
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
+    except (KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
+        # A structurally broken file raises something other than ValueError.
+        # Without this it printed a traceback; config_cli.decode_detail renders
+        # the same value-free one-liner `config validate` shows.
+        print(
+            f"Error: could not load config: {config_cli.decode_detail(exc)}",
+            file=sys.stderr,
+        )
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
 
     # CLI overrides config
     transport = args.transport or config.server.transport
@@ -511,6 +534,7 @@ def cmd_serve(args):
             _validate_allowed_hosts(config.server.allowed_hosts)
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
+            print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
             sys.exit(1)
 
     server = GuaipecaMCPServer(config)
@@ -876,6 +900,59 @@ def cmd_config_set(args):
         print(f"{section}.{key} = {result}")
 
 
+def cmd_config_validate(args):
+    """Check the config and print every failure (issue #71).
+
+    Loads the file the way ``serve`` does, including ``GUAIPECA_AUTH_TOKEN``.
+    Type violations and the three HTTP startup guards are ``Error:`` lines with
+    exit 1; :meth:`GuaipecaConfig.validate` items are ``Warning:`` lines with
+    exit 0. A file that cannot be decoded stops with one redacted error.
+
+    ``--transport`` is resolved exactly as ``serve --transport`` does, so a config
+    whose file says ``stdio`` is still judged against the HTTP guards when the
+    command being checked would run ``http`` (and the reverse). The effective
+    transport decides the guards; every other field is judged as written, which
+    matches ``serve`` because a file it can load already has valid values there.
+    """
+    path = _find_config(args.config)
+    try:
+        config = config_cli.decode_config(path)
+    except config_cli.ConfigDecodeError as exc:
+        print(f"Error: could not load config: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    errors, warnings = config_cli.validate_config(config, transport=args.transport)
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+    for error in errors:
+        print(f"Error: {error}", file=sys.stderr)
+    if errors:
+        sys.exit(1)
+    print(f"Config is valid: {path}")
+
+
+def cmd_config_get(args):
+    """Print one effective config value (issue #71).
+
+    Reads YAML plus ``GUAIPECA_AUTH_TOKEN`` without validating, so a config
+    ``config set`` is repairing can still be read. The value is printed alone:
+    scalars bare, ``null`` for None, and compact JSON for a list or mapping.
+    """
+    path = _find_config(args.config)
+    try:
+        config = config_cli.decode_config(path)
+    except config_cli.ConfigDecodeError as exc:
+        print(f"Error: could not load config: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        value = config_cli.get_value(config, args.key)
+    except config_cli.ConfigKeyError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level argument parser.
 
@@ -1076,10 +1153,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_uploads_adopt.set_defaults(func=cmd_uploads_adopt)
 
-    # config (issue #129): the replacement-only value editor. `config
-    # validate` and `config get` belong to #71 and are deliberately absent;
-    # only `set` is wired here.
-    p_config = subparsers.add_parser("config", help="Edit configuration values")
+    # config (issue #129 + #71): `set` is the replacement-only value editor
+    # in config_editor.py; `validate` and `get` are the read surface.
+    p_config = subparsers.add_parser(
+        "config", help="Inspect and edit configuration values"
+    )
     config_subparsers = p_config.add_subparsers(
         dest="config_command", help="Config subcommand to run"
     )
@@ -1103,6 +1181,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the diff the write would make, without writing",
     )
     p_config_set.set_defaults(func=cmd_config_set)
+
+    p_config_validate = config_subparsers.add_parser(
+        "validate", help="Check the config and print every failure"
+    )
+    p_config_validate.add_argument(
+        "--transport",
+        choices=["stdio", "http", "both"],
+        help="Transport to judge, as for serve (default: the file's value)",
+    )
+    p_config_validate.set_defaults(func=cmd_config_validate)
+
+    p_config_get = config_subparsers.add_parser(
+        "get", help="Print an effective config value"
+    )
+    p_config_get.add_argument("key", help="Dotted section.key to read")
+    p_config_get.set_defaults(func=cmd_config_get)
 
     return parser
 

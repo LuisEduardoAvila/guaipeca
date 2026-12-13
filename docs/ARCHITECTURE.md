@@ -349,7 +349,29 @@ All config is loaded from a single YAML file. Sections:
 | `upload` | Allowed corpora, max file size, allowed extensions, auto-index |
 | `search` | Hybrid mode, BM25/dense weights, RRF constant |
 
-Type validation is performed in `_validate_types()` — numeric fields are checked for correct types, corpus weights default to 1.0 if non-numeric. Search config validates that `hybrid` is boolean, weights are non-negative numbers, and `rrf_k` is a positive integer.
+Type validation lives in `GuaipecaConfig.type_errors()`, which returns every
+violation in order; `_validate_types()` raises `ValueError(type_errors()[0])`, so
+`from_yaml()` still fails with one message. Every message text is unchanged from
+the old single-raise path. The first *surfaced* message differs from it only
+when a file fails both an upload check (`allow`, `max_file_size`, `replace`) and
+an earlier-section check: those upload checks moved into `type_errors()` so
+`validate` can aggregate and `get` can still read the file, so the earlier
+section now sorts first. `from_yaml(validate_types=False)`
+is used by the config CLI, which reports the whole list. Corpus weights must be
+numbers `>= 0` (rejected, not defaulted); `server.host` must be a string.
+`GuaipecaConfig.validate()` is separate: it returns warnings (duplicate names,
+missing paths, a `server.max_body_size` above 100 MB), printed as `Warning:` and
+never a failure.
+
+**Config CLI.** `config_cli.py` implements `config validate` and `config get`.
+`validate` calls `_check_bind_exposure_and_announce(..., announce=False)` — the
+announce=True wrapper `_check_bind_exposure` is what `cmd_serve` uses — plus
+`_allowed_origin_patterns` / `_validate_allowed_hosts`, so the refusal text is
+shared; it resolves the effective transport from
+`--transport` the same way `serve` does, so the guard set matches the process
+being checked. `cli.py` holds the parser entries and thin
+`cmd_config_*` wrappers. `config set` stays in `config_editor.py` and addresses
+the file, while `get` addresses the merged YAML plus environment config.
 
 ## Container Architecture
 
