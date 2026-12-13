@@ -7,6 +7,20 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Added
 
+- **Answerable-rate harness (`--answerable`, part of #123)** —
+  `tools/eval_retrieval.py` can now run a second pass over the delivered
+  context: the rank-order prefix that fits the character budget is sent to an
+  answerer command, its answer is judged against reviewed gold answers in
+  `benchmarks/fixture/answers.yaml`, and an `Ans` column reports
+  `answerable_rate` pooled, macro and by kind. The retrieval JSON stays
+  `schema_version: "1.3"`; the answerable artifact has its own
+  `answerable/1` schema and `--answerable-json` path. Commands are
+  content-addressed under `--judge-cache` and re-validated on reuse;
+  `--judge-cache-readonly` replays without running a command. A malformed
+  verdict is a hard error, never `answerable=false`. Stage A ships the
+  instrument and 25 gold answers; the recorded rate is Stage B with a pinned
+  model, so the replay tests skip until that report and cache are checked in.
+  There is no model dependency or network use in tests.
 - **Budget-aware retrieval eval (`recall@budget`)** — `tools/eval_retrieval.py`
   now charges results in rank order by full chunk text and reports whether the
   first expected result is fully delivered inside a character budget

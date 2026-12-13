@@ -143,6 +143,78 @@ named in a stderr warning.
 The pooled, macro and by-kind tables print a `B@<value>` column before `n`/`k`.
 `--verbose` marks a found-but-past-budget rank with `!`; `.` remains a miss.
 
+### Answerable rate (pipeline)
+
+`--answerable` adds a second measurement over the *same* delivered context:
+the rank-order prefix that fits the budget is handed to an answerer command,
+its answer is graded by a judge command against a reviewed gold answer, and an
+`Ans` column reports `answerable_rate`. This is the metric `recall@budget` alone
+cannot give: a result can be delivered and still not answer the question.
+
+- **It measures the pipeline, not the retriever.** The number covers chunk
+  delivery → answerer → judge. It is not comparable one-to-one with
+  `recall@k`, and it moves when the model or prompt moves, not only when the
+  index does. The report records that in `measures`.
+- **The delivered set is a prefix.** Results are walked in rank order and
+  charged their full `get_chunk(chunk_id)["text"]` length, exactly like
+  `recall@budget`. The walk **stops** at the first over-budget or
+  missing/empty chunk; it never skips ahead, so `delivered_chars <= budget` by
+  construction. The two walks differ after the first `expect` match:
+  `recall@budget` stops caring, while the answerable walk keeps filling the
+  budget so the answerer gets as much context as fits.
+- **Gold answers are a sibling file.** `benchmarks/fixture/answers.yaml`
+  (schema `answerable-answers/1`) is keyed by the exact golden query string,
+  one sentence plus 3–5 key points and `file:line` (or PDF page) evidence each.
+  Exact set equality with `golden.yaml` is checked before any index work, so a
+  missing or extra answer is a hard error rather than a partial rate.
+- **A malformed verdict is never a false.** Both stages are external commands
+  speaking one JSON object on stdin/stdout. A non-zero exit, invalid JSON, a
+  missing field, an out-of-range key-point index, or an `answerable` value that
+  disagrees with `covered`/`contradictions` aborts the run. It is never stored
+  as `answerable=false`.
+- **Stage A vs Stage B.** Stage A ships the instrument and the gold answers;
+  it records **no rate**. Stage B (owner, pinned model ids with temperature 0)
+  runs the commands once, checks in `benchmarks/answerable/report.json` and
+  `benchmarks/answerable/cache/`, and reviews `answers.yaml`. Until then the
+  replay tests skip with a reason naming Stage B / #123; they are not silently
+  passing. The issue stays open until the recorded number exists.
+
+How to run Stage B:
+
+```bash
+PYTHONPATH=src python tools/eval_retrieval.py \
+  --config benchmarks/fixture/config.yaml \
+  --queries benchmarks/fixture/golden.yaml \
+  --modes dense,bm25,hybrid \
+  --answerable \
+  --answers benchmarks/fixture/answers.yaml \
+  --answerable-json benchmarks/answerable/report.json \
+  --judge-cache benchmarks/answerable/cache \
+  --answerer-cmd '<operator wrapper>' --answerer-id '<provider>:<model>@temp0' \
+  --judge-cmd '<operator wrapper>' --judge-id '<provider>:<model>@temp0'
+```
+
+The model endpoint and token live in the command and environment; the report
+records the stage ids and the prompt hashes, never the command or a hostname.
+The retrieval JSON stays `schema_version: "1.3"` and unchanged; the answerable
+artifact has its own schema, `answerable/1`.
+
+Cache and replay:
+
+    benchmarks/answerable/cache/<stage>/<key>.json
+
+One file per answer/judge call, keyed by sha256 of the canonical request, the
+stage, the stage id and the prompt hash. A hit is re-validated before reuse.
+`--judge-cache-readonly` re-runs retrieval to rebuild the requests, never runs
+a command, and errors on a miss. To re-record, delete the entry or change the
+id: the id is the model identity, so a floating tag without a new id is an
+operator error. The replay test recomputes every per-query verdict and every
+rate from the report, the cache, `answers.yaml`, `golden.yaml` and the two
+prompt files only, with no index, model, network or subprocess.
+
+`--answerable` is printed only when requested: without it the tables are
+byte-identical to the retrieval-only output.
+
 ### Semantic guard
 
 A `semantic` query is a question phrased without the answering document's
@@ -213,3 +285,8 @@ MiniLM model. The semantic guard and shape tests are model-free. The
 two-model sweep documented above is an offline run because re-index cost does
 not belong in every PR. `bge-base` is excluded because it is not downloaded in
 this environment.
+
+The answerable-rate replay tests are model-free too: they read the checked-in
+report and cache and never call a generation model. Until Stage B checks those
+artifacts in, the three replay tests skip with a reason naming Stage B / #123.
+No CI job runs an answerer or a judge.
