@@ -38,7 +38,7 @@ def _one_line(text: str) -> str:
     return collapsed or "unknown error"
 
 
-def _decode_detail(exc: BaseException) -> str:
+def decode_detail(exc: BaseException) -> str:
     """Turn a loader exception into a value-free, one-line explanation.
 
     A YAML parser message quotes the offending line, which can carry a token,
@@ -70,7 +70,7 @@ def decode_config(path: str) -> GuaipecaConfig:
     try:
         return GuaipecaConfig.from_yaml(path, validate_types=False)
     except (ValueError, KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
-        raise ConfigDecodeError(_decode_detail(exc)) from None
+        raise ConfigDecodeError(decode_detail(exc)) from None
 
 
 def _type_ok(values) -> bool:

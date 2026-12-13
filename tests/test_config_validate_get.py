@@ -372,3 +372,26 @@ def test_serve_guard_error_names_validate(tmp_path):
     assert "refusing to serve" in r.stderr
     assert "guaipeca config validate" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def test_serve_malformed_yaml_is_one_line_and_names_validate(tmp_path):
+    """A structural decode failure used to print a traceback from serve."""
+    cfg = _write(tmp_path, "server:\n  allowed_origins: [MARKER-SECRET\n")
+    r = _run_cli("--config", str(cfg), "serve")
+    assert r.returncode == 1
+    lines = r.stderr.splitlines()
+    assert len(lines) == 2, r.stderr
+    assert lines[0].startswith("Error: could not load config: invalid YAML at line")
+    assert lines[1] == "Run 'guaipeca config validate' to check the configuration."
+    assert "MARKER-SECRET" not in r.stderr
+    assert "Traceback" not in r.stderr
+
+
+def test_serve_corpus_missing_name_is_one_line(tmp_path):
+    cfg = _write(tmp_path, f"corpora:\n  - path: {tmp_path}\n")
+    r = _run_cli("--config", str(cfg), "serve")
+    assert r.returncode == 1
+    lines = r.stderr.splitlines()
+    assert len(lines) == 2, r.stderr
+    assert "missing the required key 'name'" in lines[0]
+    assert "Traceback" not in r.stderr
