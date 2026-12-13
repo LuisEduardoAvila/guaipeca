@@ -130,6 +130,15 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
 
     queries = er.load_golden_set(str(GOLDEN))
     golden_kinds = {q["kind"] for q in queries if q["expect"]}
+
+    # The live run uses the MiniLM embedder fixture, so its pooled numbers must
+    # stay close to the checked-in MiniLM baseline (see the tolerance below).
+    minilm_path = ROOT / "benchmarks" / "baseline-all-MiniLM-L6-v2.json"
+    minilm_baseline = json.loads(minilm_path.read_text(encoding="utf-8"))
+    minilm_recorded = {
+        r["mode"]: r["metrics"] for r in minilm_baseline["reports"]
+    }
+
     for mode in ("dense", "bm25", "hybrid"):
         rep = er.evaluate_mode(searcher, queries, mode=mode, cutoffs=(5, 10))
         m = rep["metrics"]
@@ -151,6 +160,37 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
             )
             assert rep["macro"][key] == pytest.approx(expected)
         assert len(rep["per_query"]) == len(queries)
+
+        # Behavioural floor: require at least one actual hit per mode. Every
+        # structural assertion above still passes on a zero-result run, where
+        # all ranks are ``None``, all metrics are ``0``, the keys and counts
+        # match and the macro averages are consistently zero.
+        assert any(pq["rank"] is not None for pq in rep["per_query"]), (
+            f"{mode}: no query hit anything; the retriever returned nothing"
+        )
+
+        # Compare the live pooled numbers to the checked-in baseline with a
+        # tolerance rather than exact per-query rank equality: the ONNX runtime
+        # build and platform can differ between the recording box and CI, and
+        # near-ties can flip rank. A flaky gate would be worse than a loose one,
+        # and this tolerance still catches a swapped model, a zero-result run
+        # and a large regression.
+        assert abs(m["recall@10"] - minilm_recorded[mode]["recall@10"]) <= 0.2, (
+            f"{mode}: recall@10 {m['recall@10']:.4f} deviates from the recorded "
+            f"MiniLM baseline {minilm_recorded[mode]['recall@10']:.4f} by more "
+            "than 0.2; re-record or investigate the model/runtime change"
+        )
+        assert abs(m["mrr@10"] - minilm_recorded[mode]["mrr@10"]) <= 0.2, (
+            f"{mode}: mrr@10 {m['mrr@10']:.4f} deviates from the recorded "
+            f"MiniLM baseline {minilm_recorded[mode]['mrr@10']:.4f} by more "
+            "than 0.2; re-record or investigate the model/runtime change"
+        )
+
+        # Absolute floors well below the recorded baselines (recall@10
+        # 0.84/0.96/1.00, MRR@10 0.708/0.787/0.750). Regression tripwires, not
+        # quality targets.
+        assert m["recall@10"] >= 0.5, (mode, m["recall@10"])
+        assert m["mrr@10"] > 0, (mode, m["mrr@10"])
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +257,14 @@ BASELINES = [
     ROOT / "benchmarks" / "baseline-bge-small-en-v1.5.json",
 ]
 
+# Derive the expected embedding model from the baseline filename so a re-record
+# with the wrong ``--model`` cannot stay green. The filename is the contract
+# the README and the harness point at, so it is the right source of truth.
+MODEL_BY_BASENAME = {
+    "baseline-all-MiniLM-L6-v2.json": "all-MiniLM-L6-v2",
+    "baseline-bge-small-en-v1.5.json": "BAAI/bge-small-en-v1.5",
+}
+
 
 @pytest.mark.parametrize("path", BASELINES, ids=lambda p: p.name)
 def test_checked_in_baselines_are_current(path):
@@ -228,6 +276,26 @@ def test_checked_in_baselines_are_current(path):
     assert payload["schema_version"] == "1.2"
     assert payload["scored_queries"] == len(scored)
     assert len(payload["reports"]) == 3
+
+    # Recomputing the aggregates below only proves internal consistency: a
+    # baseline re-recorded with the wrong model (or a swapped file) stays
+    # self-consistent. Tying the metadata to the filename catches that.
+    assert payload["model"] == MODEL_BY_BASENAME[path.name], (
+        f"{path.name} records model {payload['model']!r}, expected "
+        f"{MODEL_BY_BASENAME[path.name]!r}; re-record the baseline"
+    )
+    assert payload["dimensions"] == 384, (
+        f"{path.name} records dimensions {payload['dimensions']!r}, expected 384"
+    )
+    assert payload["cutoffs"] == [5, 10], (
+        f"{path.name} records cutoffs {payload['cutoffs']!r}, expected [5, 10]"
+    )
+    assert payload["golden_set"].endswith("benchmarks/fixture/golden.yaml"), (
+        f"{path.name} records golden_set {payload['golden_set']!r}"
+    )
+    assert payload["config"].endswith("benchmarks/fixture/config.yaml"), (
+        f"{path.name} records config {payload['config']!r}"
+    )
 
     # Compare the frozen query text/expectation/kind/notes against the golden
     # set, not just the counts. Mutating a query's ``expect`` (or swapping its
