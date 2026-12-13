@@ -237,6 +237,8 @@ def test_checked_in_baselines_are_current(path):
         (q["query"], q["expect"], q["kind"], q["notes"]) for q in queries
     ]
 
+    cutoffs = payload["cutoffs"]
+    max_k = max(cutoffs)
     for rep in payload["reports"]:
         recorded_tuples = [
             (pq["query"], pq["expect"], pq["kind"], pq["notes"])
@@ -248,6 +250,71 @@ def test_checked_in_baselines_are_current(path):
         )
         assert rep["metrics"]["n_scored"] == len(scored)
         assert len(rep["per_query"]) == len(queries)
+
+        # Recompute the aggregates from the recorded per-query ranks, so a
+        # mutated rank cannot stay green just because the tuple check above
+        # only compares text/expectation/kind/notes.
+        ranks = []
+        grouped: dict[str, list[int | None]] = {}
+        for pq, q in zip(rep["per_query"], queries):
+            if not q["expect"]:
+                continue
+            rank = pq["rank"]
+            assert rank is None or (
+                isinstance(rank, int)
+                and not isinstance(rank, bool)
+                and 1 <= rank <= max_k
+            ), (
+                f"{path.name} {rep['mode']} {pq['query']!r} has invalid rank "
+                f"{rank!r}; expected None or 1..{max_k}"
+            )
+            if rank is not None and rank <= len(pq["top_files"]):
+                hit = pq["top_files"][rank - 1]
+                assert any(er._matches({"filename": hit}, e) for e in q["expect"]), (
+                    f"{path.name} {rep['mode']} {pq['query']!r} records rank {rank} "
+                    f"but top_files[{rank - 1}]={hit!r} matches none of "
+                    f"{q['expect']!r}"
+                )
+            ranks.append(rank)
+            grouped.setdefault(q["kind"], []).append(rank)
+
+        recomputed = er.compute_metrics(ranks, cutoffs)
+        assert set(recomputed) == set(rep["metrics"]), (
+            f"{path.name} {rep['mode']} metrics keys do not match"
+        )
+        for key, value in recomputed.items():
+            if key == "n_scored":
+                assert rep["metrics"][key] == value, (
+                    f"{path.name} {rep['mode']} {key} does not recompute"
+                )
+            else:
+                assert rep["metrics"][key] == pytest.approx(value), (
+                    f"{path.name} {rep['mode']} {key} does not recompute from "
+                    "per_query ranks"
+                )
+
+        assert set(grouped) == set(rep["by_kind"]), (
+            f"{path.name} {rep['mode']} by_kind kinds do not match the scored "
+            "per_query kinds"
+        )
+        for kind, kind_ranks in grouped.items():
+            kind_metrics = er.compute_metrics(kind_ranks, cutoffs)
+            recorded = rep["by_kind"][kind]
+            assert set(kind_metrics) == set(recorded), (
+                f"{path.name} {rep['mode']} by_kind[{kind!r}] keys do not match"
+            )
+            for key, value in kind_metrics.items():
+                if key == "n_scored":
+                    assert recorded[key] == value, (
+                        f"{path.name} {rep['mode']} by_kind[{kind!r}] {key} "
+                        "does not recompute"
+                    )
+                else:
+                    assert recorded[key] == pytest.approx(value), (
+                        f"{path.name} {rep['mode']} by_kind[{kind!r}] {key} does "
+                        "not recompute from per_query ranks"
+                    )
+
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
         for key, value in rep["macro"].items():
             if key == "n_kinds":

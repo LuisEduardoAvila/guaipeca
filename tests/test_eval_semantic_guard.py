@@ -11,17 +11,22 @@ the golden set carry the part the guard cannot.
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 from pathlib import Path
 
 import pymupdf
 import yaml
 
-# The tool lives outside the package; import it explicitly.
+# The package and the tool live outside tests/; import them explicitly.
 ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import eval_retrieval as er
+
+from guaipeca.config import GuaipecaConfig
+from guaipeca.index import CorpusIndex
 
 FIXTURE_DIR = ROOT / "benchmarks" / "fixture"
 GOLDEN = FIXTURE_DIR / "golden.yaml"
@@ -35,7 +40,7 @@ _STOPWORDS = frozenset(
     how i if in into is it its may me might must my no nor not of on or our ours
     should so than that the their them then there these they this those to too
     was we were what when where which who why will with would you your
-    """.split()
+    """.split()  # noqa: SIM905
 )
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -63,16 +68,43 @@ def _ngrams(tokens: list[str], n: int = 2) -> set[tuple[str, ...]]:
     return {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
 
 
-def _read_corpus() -> dict[str, str]:
+def _load_config() -> GuaipecaConfig:
+    return GuaipecaConfig.from_yaml(str(FIXTURE_DIR / "config.yaml"))
+
+
+def _scan_files(cfg: GuaipecaConfig) -> list[str]:
+    # _scan_files only reads .corpus/.indexing; __new__ avoids __init__'s
+    # index_dir mkdir side effect in a test.
+    index = CorpusIndex.__new__(CorpusIndex)
+    index.corpus = cfg.corpora[0]
+    index.indexing = cfg.indexing
+    return index._scan_files()
+
+
+def _read_corpus(corpus_dir: Path | None = None) -> dict[str, str]:
+    cfg = _load_config()
+    # Use the indexer's own predicate (recursion, lowercase extensions,
+    # exclude_dirs, max_file_size) instead of reimplementing file selection.
+    cfg.corpora[0].path = str(corpus_dir if corpus_dir is not None else CORPUS_DIR)
+    paths = _scan_files(cfg)
+    assert paths, "fixture corpus has no indexable files"
+
+    root = Path(cfg.corpora[0].path).resolve()
     corpus: dict[str, str] = {}
-    for path in sorted(CORPUS_DIR.iterdir()):
-        if path.suffix in {".md", ".txt"}:
-            corpus[path.name] = path.read_text(encoding="utf-8")
-        elif path.suffix == ".pdf":
+    for raw in paths:
+        path = Path(raw)
+        name = path.resolve().relative_to(root).as_posix()
+        suffix = path.suffix.lower()
+        if suffix in {".md", ".txt"}:
+            corpus[name] = path.read_text(encoding="utf-8", errors="replace")
+        elif suffix == ".pdf":
             with pymupdf.open(path) as doc:
-                corpus[path.name] = "\n".join(page.get_text() for page in doc)
+                corpus[name] = "\n".join(page.get_text() for page in doc)
         else:
-            raise AssertionError(f"unhandled corpus suffix: {path.name}")
+            raise AssertionError(f"unhandled indexed suffix: {name}")
+
+    assert "long_pdf.pdf" in corpus, "fixture corpus is missing long_pdf.pdf"
+    assert corpus["long_pdf.pdf"].strip(), "PDF extraction returned empty text"
     return corpus
 
 
@@ -110,6 +142,21 @@ def test_semantic_queries_share_no_corpus_bigram():
     assert violations == [], "\n".join(
         f"{query!r} shares {gram!r} with {name}" for query, name, gram in violations
     )
+
+
+def test_guard_ignores_non_corpus_files(tmp_path):
+    """Stray artefacts follow the indexer predicate: ignored, not fatal."""
+    corpus_dir = tmp_path / "corpus"
+    shutil.copytree(CORPUS_DIR, corpus_dir)
+    (corpus_dir / ".DS_Store").write_bytes(b"\x00not a corpus file")
+    (corpus_dir / "sub").mkdir()
+    (corpus_dir / "sub" / ".DS_Store").write_bytes(b"\x00not a corpus file")
+
+    corpus = _read_corpus(corpus_dir)
+    assert ".DS_Store" not in corpus
+    assert "sub/.DS_Store" not in corpus
+    assert "long_pdf.pdf" in corpus
+    assert _violations(er.load_golden_set(str(GOLDEN)), corpus) == []
 
 
 def test_guard_rejects_relabelled_lexical_query(tmp_path):
