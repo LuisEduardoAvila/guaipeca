@@ -13,6 +13,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import eval_helpers
 import eval_retrieval as er
 
 from guaipeca.config import CorpusConfig, GuaipecaConfig
@@ -58,6 +59,21 @@ def test_fixture_golden_set_shape():
         }
     assert len({q["query"] for q in queries}) == len(queries)
 
+    # An ``expect`` entry that names no corpus file can never score, so a typo
+    # or a renamed file becomes a guaranteed miss that a re-record freezes in.
+    # Use the same case-insensitive substring rule as ``_matches`` and name both
+    # the offending entry and the files that do exist.
+    basenames = sorted({path.name for path in eval_helpers.scan_corpus_files()})
+    assert basenames, "fixture corpus has no indexable files"
+    for q in queries:
+        for entry in q["expect"]:
+            assert any(
+                er._matches({"filename": name}, entry) for name in basenames
+            ), (
+                f"{GOLDEN.name}: {q['query']!r} expects {entry!r}, which matches "
+                f"none of the fixture corpus basenames {basenames}"
+            )
+
 
 # ---------------------------------------------------------------------------
 # Harness end-to-end
@@ -98,11 +114,11 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
     # them.
     corpus_idx = searcher.corpora["benchmark-docs"]
     # Compare against the set the indexer actually scans, not every flat file
-    # in the directory: ``_scan_files`` filters by extension, recurses,
-    # honours ``exclude_dirs`` and skips oversized files. A stray ``.DS_Store``
-    # or a valid nested corpus file must not make a correct index look
-    # incomplete.
-    corpus_files = [Path(p) for p in corpus_idx._scan_files()]
+    # in the directory: the shared helper applies ``_scan_files``, which filters
+    # by extension, recurses, honours ``exclude_dirs`` and skips oversized
+    # files. A stray ``.DS_Store`` or a valid nested corpus file must not make a
+    # correct index look incomplete.
+    corpus_files = eval_helpers.scan_corpus_files()
     assert corpus_files, "fixture corpus has no indexable files"
     assert stats["files_indexed"] == len(corpus_files), stats
     for path in corpus_files:

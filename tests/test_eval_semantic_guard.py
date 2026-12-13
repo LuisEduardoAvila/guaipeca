@@ -15,7 +15,6 @@ import shutil
 import sys
 from pathlib import Path
 
-import pymupdf
 import yaml
 
 # The package and the tool live outside tests/; import them explicitly.
@@ -23,10 +22,10 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+import eval_helpers
 import eval_retrieval as er
 
-from guaipeca.config import GuaipecaConfig
-from guaipeca.index import CorpusIndex
+from guaipeca.converter import Converter
 
 FIXTURE_DIR = ROOT / "benchmarks" / "fixture"
 GOLDEN = FIXTURE_DIR / "golden.yaml"
@@ -68,40 +67,29 @@ def _ngrams(tokens: list[str], n: int = 2) -> set[tuple[str, ...]]:
     return {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
 
 
-def _load_config() -> GuaipecaConfig:
-    return GuaipecaConfig.from_yaml(str(FIXTURE_DIR / "config.yaml"))
-
-
-def _scan_files(cfg: GuaipecaConfig) -> list[str]:
-    # _scan_files only reads .corpus/.indexing; __new__ avoids __init__'s
-    # index_dir mkdir side effect in a test.
-    index = CorpusIndex.__new__(CorpusIndex)
-    index.corpus = cfg.corpora[0]
-    index.indexing = cfg.indexing
-    return index._scan_files()
-
-
 def _read_corpus(corpus_dir: Path | None = None) -> dict[str, str]:
-    cfg = _load_config()
+    """Corpus text exactly as the indexer produces it.
+
+    Every file goes through ``Converter.convert``, the code path the indexer
+    embeds: Markdown/text pass through, and the fixture PDF goes through the
+    heading detector and falls back to markitdown/pdfminer. Reading the source
+    with another extractor would guard a proxy corpus, and the token streams
+    would match only by accident.
+    """
     # Use the indexer's own predicate (recursion, lowercase extensions,
     # exclude_dirs, max_file_size) instead of reimplementing file selection.
-    cfg.corpora[0].path = str(corpus_dir if corpus_dir is not None else CORPUS_DIR)
-    paths = _scan_files(cfg)
+    paths = eval_helpers.scan_corpus_files(corpus_dir)
     assert paths, "fixture corpus has no indexable files"
 
-    root = Path(cfg.corpora[0].path).resolve()
+    root = Path(corpus_dir if corpus_dir is not None else CORPUS_DIR).resolve()
+    converter = Converter()
     corpus: dict[str, str] = {}
-    for raw in paths:
-        path = Path(raw)
+    for path in paths:
         name = path.resolve().relative_to(root).as_posix()
         suffix = path.suffix.lower()
-        if suffix in {".md", ".txt"}:
-            corpus[name] = path.read_text(encoding="utf-8", errors="replace")
-        elif suffix == ".pdf":
-            with pymupdf.open(path) as doc:
-                corpus[name] = "\n".join(page.get_text() for page in doc)
-        else:
+        if suffix not in {".md", ".txt", ".pdf"}:
             raise AssertionError(f"unhandled indexed suffix: {name}")
+        corpus[name] = converter.convert(str(path))
 
     assert "long_pdf.pdf" in corpus, "fixture corpus is missing long_pdf.pdf"
     assert corpus["long_pdf.pdf"].strip(), "PDF extraction returned empty text"
@@ -142,6 +130,36 @@ def test_semantic_queries_share_no_corpus_bigram():
     assert violations == [], "\n".join(
         f"{query!r} shares {gram!r} with {name}" for query, name, gram in violations
     )
+
+
+def test_guard_reads_corpus_through_the_converter(monkeypatch):
+    """The guard reads the text the indexer embeds, not a raw PDF extraction.
+
+    The index embeds ``Converter().convert`` output, so the guard must call it
+    too. Spy on the converter: if the guard ever goes back to reading the PDF
+    with ``pymupdf`` directly, this fails even when the two texts happen to be
+    identical. A raw read is wrong by construction because that text is never
+    embedded.
+    """
+    seen: list[str] = []
+
+    def fake_convert(self, file_path):
+        seen.append(str(file_path))
+        return "sentinel conversion output"
+
+    monkeypatch.setattr(Converter, "convert", fake_convert)
+    corpus = _read_corpus()
+    assert seen, "_read_corpus did not call Converter.convert"
+    assert "long_pdf.pdf" in corpus
+    assert all(text == "sentinel conversion output" for text in corpus.values())
+
+
+def test_converted_pdf_has_a_token_stream():
+    """The converted PDF is non-empty and tokenises, so the guard cannot pass
+    vacuously against an empty or unreadable conversion."""
+    text = Converter().convert(str(CORPUS_DIR / "long_pdf.pdf"))
+    assert text.strip()
+    assert _ngrams(_tokens(text)), "converted PDF yields no token 2-grams"
 
 
 def test_guard_ignores_non_corpus_files(tmp_path):
