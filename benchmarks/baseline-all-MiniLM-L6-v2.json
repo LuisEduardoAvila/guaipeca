@@ -15,7 +15,7 @@
     "origin": "config",
     "return_mode": "chunks",
     "evidence": "chunk_text",
-    "rule": "charge results in rank order by full chunk text length; a scored query is a budget hit iff the first result matching any expect is fully delivered (cumulative chars through that result <= value)"
+    "rule": "charge results in rank order by full chunk text length; a scored query is a budget hit iff the first result matching any expect is fully delivered (cumulative chars through that result <= value) and every charged result has retrievable text (a missing or empty chunk is a miss, not a 0-char delivery)"
   },
   "scored_queries": 25,
   "corpora": [

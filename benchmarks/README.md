@@ -117,7 +117,9 @@ full chunk text returned by `get_chunk(chunk_id)["text"]` â€” not by `summary` â
 and `chars_to_expected` is the cumulative cost through the matching result:
 
     chars_to_expected = sum(sizes[:rank])   # None when rank is None
-    budget_hit        = chars_to_expected is not None and chars_to_expected <= budget
+    budget_hit        = (chars_to_expected is not None
+                         and chars_to_expected <= budget
+                         and all(has_text[:rank]))
     recall@budget     = |{scored queries: budget_hit}| / |{scored queries}|
 
 A rank-1 chunk larger than the budget is a **budget miss**, not a retrieval
@@ -130,8 +132,9 @@ overrides it. The JSON `budget` block records `value` and `origin` (`config` or
 Only chunk delivery is modelled. Documents mode is not modelled, so the JSON
 records `budget.return_mode = "chunks"` and `budget.evidence = "chunk_text"`.
 BM25 results go through the same `get_chunk` lookup. A missing or empty chunk
-is charged 0 chars, counted in `budget_missing_chunks`, and named in a stderr
-warning rather than silently inflating recall.
+is charged 0 chars but makes the query a budget **miss**, so absent evidence
+cannot read as delivery; it is counted in `budget_missing_chunks` and named in
+a stderr warning.
 
 The pooled, macro and by-kind tables print a `B@<value>` column before `n`/`k`.
 `--verbose` marks a found-but-past-budget rank with `!`; `.` remains a miss.

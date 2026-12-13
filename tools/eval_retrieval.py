@@ -29,9 +29,12 @@ Budget-aware recall
 ``recall@budget`` charges results in rank order by the full chunk text
 (``get_chunk(chunk_id)["text"]``), not by ``summary``. A scored query is a
 budget hit only when the first result matching ``expect`` is fully delivered
-within the budget. This models chunk delivery only: documents mode is not
-modelled and ``budget.return_mode`` records that limit. BM25 results are
-charged through the same ``get_chunk`` lookup.
+within the budget AND every result charged up to and including that match has
+retrievable text. A missing or empty chunk is a budget miss, not a 0-char
+delivery, so absent evidence cannot inflate the aggregate. This models chunk
+delivery only: documents mode is not modelled and ``budget.return_mode``
+records that limit. BM25 results are charged through the same ``get_chunk``
+lookup.
 
 Golden set format (YAML or JSON)
 --------------------------------
@@ -93,7 +96,9 @@ BUDGET_EVIDENCE = "chunk_text"
 BUDGET_RULE = (
     "charge results in rank order by full chunk text length; a scored query "
     "is a budget hit iff the first result matching any expect is fully "
-    "delivered (cumulative chars through that result <= value)"
+    "delivered (cumulative chars through that result <= value) and every "
+    "charged result has retrievable text (a missing or empty chunk is a miss, "
+    "not a 0-char delivery)"
 )
 
 _KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
@@ -257,15 +262,19 @@ def compute_metrics(
 
 def result_char_sizes(
     searcher, results: list[dict]
-) -> tuple[list[int], list[str]]:
+) -> tuple[list[int], list[str], list[bool]]:
     """Delivered size of each result: len(get_chunk(chunk_id)['text']).
 
-    Returns (sizes, missing). A result with no chunk_id, an unknown chunk_id
-    or empty text gets size 0 AND its id is recorded, so a zero cannot pass
-    as real evidence.
+    Returns (sizes, missing, has_text). A result with no chunk_id, an unknown
+    chunk_id or empty text gets size 0, its id is recorded in ``missing`` and
+    ``has_text`` is False for its position. ``has_text`` is aligned with
+    ``results`` so the budget walk can refuse to score a query whose charged
+    evidence never arrived, instead of charging the absent chunk 0 and calling
+    that a delivery.
     """
     sizes: list[int] = []
     missing: list[str] = []
+    has_text: list[bool] = []
     for result in results:
         chunk_id = result.get("chunk_id")
         text = None
@@ -275,10 +284,12 @@ def result_char_sizes(
                 text = chunk.get("text")
         if text:
             sizes.append(len(text))
+            has_text.append(True)
         else:
             sizes.append(0)
             missing.append(str(chunk_id) if chunk_id else "<no chunk_id>")
-    return sizes, missing
+            has_text.append(False)
+    return sizes, missing, has_text
 
 
 def budget_walk(
@@ -286,21 +297,39 @@ def budget_walk(
     expect: list[str],
     sizes: list[int],
     budget: int,
+    *,
+    has_text: list[bool],
 ) -> tuple[int | None, int, bool]:
     """(chars_to_expected, delivered_chars, budget_hit).
 
     Reuses first_hit_rank, so the rank metric and the budget verdict cannot
-    disagree. Raises ValueError if len(sizes) != len(results).
+    disagree. Raises ValueError if the sizes or the evidence mask do not align
+    with the results.
+
+    ``has_text`` is the aligned evidence mask from ``result_char_sizes`` and is
+    required: a charged result (every result through the match, inclusive)
+    without retrievable text makes the query a budget miss. A missing chunk is
+    charged 0 chars, so without this check a zero-delivery query would read as
+    a full recall@budget hit and a missing earlier chunk would understate the
+    cumulative charge and turn a real miss into a hit.
     """
     if len(sizes) != len(results):
         raise ValueError(
             f"len(sizes)={len(sizes)} does not match len(results)={len(results)}; "
             "sizes would charge the wrong chunk"
         )
+    if len(has_text) != len(results):
+        raise ValueError(
+            f"len(has_text)={len(has_text)} does not match "
+            f"len(results)={len(results)}; the evidence mask would mark the "
+            "wrong chunk missing"
+        )
     rank = first_hit_rank(results, expect)
     delivered = sum(sizes)
-    chars_to_expected = sum(sizes[:rank]) if rank is not None else None
-    hit = chars_to_expected is not None and chars_to_expected <= budget
+    if rank is None:
+        return None, delivered, False
+    chars_to_expected = sum(sizes[:rank])
+    hit = bool(all(has_text[:rank]) and chars_to_expected <= budget)
     return chars_to_expected, delivered, hit
 
 
@@ -378,9 +407,9 @@ def _evaluate_mode_inner(
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
-        sizes, missing = result_char_sizes(searcher, results)
+        sizes, missing, has_text = result_char_sizes(searcher, results)
         chars_to_expected, delivered_chars, budget_hit = budget_walk(
-            results, q["expect"], sizes, budget
+            results, q["expect"], sizes, budget, has_text=has_text
         )
         missing_total += len(missing)
         missing_ids.extend(missing)
@@ -455,7 +484,8 @@ def _evaluate_mode_inner(
         )
         print(
             f"warning: {len(missing_ids)} result chunk(s) missing or with empty "
-            f"text were charged 0 {BUDGET_UNIT}; first ids: {preview}{more}",
+            f"text; any query whose charged results include one is a budget "
+            f"miss; first ids: {preview}{more}",
             file=sys.stderr,
         )
 

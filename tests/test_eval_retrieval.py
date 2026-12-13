@@ -225,44 +225,85 @@ def _docs(*names):
 def test_budget_walk_charges_in_rank_order():
     """Earlier results are charged, not only the matching result's own size."""
     results = _docs("a.md", "b.md", "c.md")
-    assert er.budget_walk(results, ["c.md"], [10, 20, 30], 60) == (60, 60, True)
+    assert er.budget_walk(
+        results, ["c.md"], [10, 20, 30], 60, has_text=[True, True, True]
+    ) == (60, 60, True)
 
 
 def test_budget_walk_exact_budget_is_a_hit():
     """Cumulative chars equal to the budget still count (the ``<=``)."""
     results = _docs("a.md", "b.md")
-    assert er.budget_walk(results, ["b.md"], [10, 20], 30) == (30, 30, True)
+    assert er.budget_walk(
+        results, ["b.md"], [10, 20], 30, has_text=[True, True]
+    ) == (30, 30, True)
 
 
 def test_budget_walk_one_char_over_is_a_miss():
     """The same inputs, one char less budget, flip the verdict."""
     results = _docs("a.md", "b.md")
-    assert er.budget_walk(results, ["b.md"], [10, 20], 29) == (30, 30, False)
+    assert er.budget_walk(
+        results, ["b.md"], [10, 20], 29, has_text=[True, True]
+    ) == (30, 30, False)
 
 
 def test_budget_walk_absent_expect_is_a_miss():
     """No match and no expect entry: (None, delivered, False)."""
     results = _docs("a.md", "b.md", "c.md")
-    assert er.budget_walk(results, [], [10, 20, 30], 999) == (None, 60, False)
+    assert er.budget_walk(
+        results, [], [10, 20, 30], 999, has_text=[True, True, True]
+    ) == (None, 60, False)
 
 
 def test_budget_walk_rank1_chunk_larger_than_budget():
     """A rank-1 hit larger than the budget is a miss, not a partial hit."""
     results = _docs("a.md")
-    assert er.budget_walk(results, ["a.md"], [1209], 500) == (1209, 1209, False)
+    assert er.budget_walk(
+        results, ["a.md"], [1209], 500, has_text=[True]
+    ) == (1209, 1209, False)
 
 
-def test_budget_walk_zero_size_chunks_do_not_consume_budget():
-    """A missing/empty chunk is charged 0, so it cannot exhaust the budget."""
+def test_budget_walk_missing_matched_chunk_is_a_miss():
+    """Zero delivered evidence must not read as a full recall@budget hit."""
+    results = _docs("a.md")
+    assert er.budget_walk(
+        results, ["a.md"], [0], 25, has_text=[False]
+    ) == (0, 0, False)
+
+
+def test_budget_walk_missing_earlier_chunk_is_a_miss():
+    """A 0-charged earlier chunk must not understate the charge into a hit."""
     results = _docs("a.md", "b.md", "c.md")
-    assert er.budget_walk(results, ["c.md"], [0, 0, 5], 5) == (5, 5, True)
+    # The rank-1 chunk is absent; charging it 0 would otherwise leave only
+    # 5 chars against a 25-char budget and call the query a hit.
+    assert er.budget_walk(
+        results, ["c.md"], [0, 0, 5], 25, has_text=[False, False, True]
+    ) == (5, 5, False)
+
+
+def test_budget_walk_missing_after_match_is_irrelevant():
+    """Evidence after the matching result is not charged and cannot flip it."""
+    results = _docs("a.md", "b.md", "c.md")
+    assert er.budget_walk(
+        results, ["a.md"], [10, 0, 0], 10, has_text=[True, False, False]
+    ) == (10, 10, True)
 
 
 def test_budget_walk_rejects_misaligned_sizes():
     """Sizes that do not align with results must not silently charge a chunk."""
     results = _docs("a.md", "b.md")
     with pytest.raises(ValueError, match="does not match"):
-        er.budget_walk(results, ["b.md"], [10], 100)
+        er.budget_walk(
+            results, ["b.md"], [10], 100, has_text=[True, True]
+        )
+
+
+def test_budget_walk_rejects_misaligned_evidence_mask():
+    """An evidence mask that does not align must not mark the wrong chunk."""
+    results = _docs("a.md", "b.md")
+    with pytest.raises(ValueError, match="does not match"):
+        er.budget_walk(
+            results, ["b.md"], [10, 20], 100, has_text=[True]
+        )
 
 
 class _ChunkSearcher:
@@ -279,9 +320,10 @@ def test_result_char_sizes_uses_full_chunk_text_not_summary():
         {"docs:a": {"text": "x" * 40, "summary": "s" * 5}}
     )
     results = [{"chunk_id": "docs:a", "summary": "s" * 5}]
-    sizes, missing = er.result_char_sizes(searcher, results)
+    sizes, missing, has_text = er.result_char_sizes(searcher, results)
     assert sizes == [40]
     assert missing == []
+    assert has_text == [True]
 
 
 def test_result_char_sizes_records_missing_or_empty_chunk():
@@ -297,11 +339,12 @@ def test_result_char_sizes_records_missing_or_empty_chunk():
         {"chunk_id": "docs:empty"},
         {"chunk_id": "docs:absent"},
     ]
-    sizes, missing = er.result_char_sizes(searcher, results)
+    sizes, missing, has_text = er.result_char_sizes(searcher, results)
     assert sizes == [0, 0, 0]
     assert len(missing) == 3
     assert "docs:empty" in missing
     assert "docs:absent" in missing
+    assert has_text == [False, False, False]
 
 
 # ---------------------------------------------------------------------------
@@ -570,7 +613,7 @@ def test_evaluate_mode_reports_budget_fields_per_kind_and_macro():
 
 
 def test_evaluate_mode_flags_missing_chunk_text(capsys):
-    """A missing chunk is charged 0, counted, reported on stderr, and still scored."""
+    """A missing chunk is charged 0, counted, reported, and scored a budget miss."""
     searcher = _ChunkSizeSearcher(
         {
             "q": [
@@ -590,6 +633,9 @@ def test_evaluate_mode_flags_missing_chunk_text(capsys):
     assert rep["budget_missing_chunks"] == 1
     assert rep["per_query"][0]["rank"] == 1
     assert rep["per_query"][0]["chars_to_expected"] == 0
+    # Zero delivered evidence is a budget miss, not a full recall@budget hit.
+    assert rep["per_query"][0]["budget_hit"] is False
+    assert rep["metrics"][er.RECALL_BUDGET_KEY] == 0.0
     err = capsys.readouterr().err
     assert "warning" in err
     assert "docs:gone" in err
