@@ -1,0 +1,1385 @@
+#!/usr/bin/env python3
+"""Answerable-rate harness for Guaipeca (part of #123).
+
+This module is the instrument, not a recorded result. It answers one question:
+
+    given the context a retrieval pipeline actually delivers, can an answerer
+    answer the golden query correctly, as judged against a reviewed gold answer?
+
+It deliberately does **not** import ``eval_retrieval``. ``eval_retrieval`` is a
+``__main__`` script, and importing it from here would either double-import it or
+create a cycle once the CLI wires this module in. The CLI imports this module;
+this module imports only the standard library (plus PyYAML, lazily, for the two
+data files).
+
+Pipeline and protocol
+----------------------
+Both stages are external commands:
+
+* **answer** receives ``query`` plus the delivered ``context`` chunks and returns
+  ``{"answer": "..."}``.
+* **judge** receives ``query``, the gold ``answer``/``key_points``, the
+  answerer's ``answer`` and the same ``context``, and returns a structured
+  verdict.
+
+One JSON object goes in on stdin, one comes out on stdout. The prompt text is
+sent in every request, so the recorded prompt hash is verifiably the prompt the
+command saw. Malformed output is a hard error: it is never laundered into
+``answerable=false``.
+
+Delivery set
+------------
+The delivered context is a rank-order **prefix** of the retrieval results. A
+result is charged its full ``get_chunk(chunk_id)["text"]`` length, the same unit
+used by ``recall@budget`` (#122). The walk stops at the first result that would
+exceed the budget or whose text is missing/empty; it never skips ahead to a
+later smaller chunk. That keeps the delivered set a prefix, and makes
+``delivered_chars <= budget`` true by construction.
+
+Cache
+-----
+One JSON file per ``<cache_dir>/<stage>/<key>.json``. The key is the sha256 of a
+canonical object covering the canonical request, the stage, the configured
+stage id and the prompt hash. Writes are atomic (``tmp`` + ``os.replace``). A
+cache hit is re-validated before reuse, so a corrupt or substituted entry is a
+hard error rather than a silent score change.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import NoReturn
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+PROTOCOL = "guaipeca-answerable/1"
+CACHE_PROTOCOL = "guaipeca-answerable-cache/1"
+REPORT_SCHEMA = "answerable/1"
+ANSWERS_SCHEMA = "answerable-answers/1"
+
+STAGE_ANSWER = "answer"
+STAGE_JUDGE = "judge"
+STAGES = (STAGE_ANSWER, STAGE_JUDGE)
+
+DELIVERY_UNIT = "chars"
+DELIVERY_EVIDENCE = "chunk_text"
+DELIVERY_RETURN_MODE = "chunks"
+DELIVERY_RULE = (
+    "walk results in rank order; include a result iff cumulative_chars + "
+    "len(get_chunk(chunk_id)['text']) <= budget; stop at the first result that "
+    "would exceed the budget or whose text is missing or empty; the delivered "
+    "set is a prefix, never a skip; delivered_chars is the sum of included "
+    "chunk text"
+)
+
+MEASURES = (
+    "end-to-end pipeline (delivered context -> answerer -> judge); not a pure "
+    "retriever metric and not comparable one-to-one with recall@k"
+)
+
+DEFAULT_CMD_TIMEOUT = 300
+
+ANSWER_REQUEST_KEYS = frozenset(
+    {"protocol", "stage", "prompt", "query", "context"}
+)
+JUDGE_REQUEST_KEYS = frozenset(
+    {"protocol", "stage", "prompt", "query", "gold", "answer", "context"}
+)
+CONTEXT_ITEM_KEYS = frozenset({"ordinal", "text"})
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+
+def _fail(message: str) -> NoReturn:
+    """Abort the whole run with one named error line."""
+    raise SystemExit(f"error: {message}")
+
+
+def display_path(path: str | os.PathLike[str]) -> str:
+    """Return a repository-relative path when possible.
+
+    A checked-in report must not carry a machine path. Paths under this
+    repository become relative; everything else is left as given (a caller
+    that points at ``/tmp`` during a test gets the absolute path, as it should).
+    """
+    p = Path(path)
+    if not p.is_absolute():
+        return p.as_posix()
+    try:
+        return p.resolve().relative_to(_REPO_ROOT).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def canonical_json(obj) -> bytes:
+    """Canonical UTF-8 JSON: sorted keys, no whitespace, non-ASCII preserved."""
+    return json.dumps(
+        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+
+
+def sha256_text(text: str) -> str:
+    """Hex sha256 of the UTF-8 bytes of ``text``."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def request_sha256(request: dict) -> str:
+    """Hex sha256 of the canonical request object."""
+    return hashlib.sha256(canonical_json(request)).hexdigest()
+
+
+def context_sha256(context: list[dict]) -> str:
+    """Hex sha256 of the canonical ``[{ordinal, text}]`` context array."""
+    return hashlib.sha256(canonical_json(context)).hexdigest()
+
+
+def gold_sha256(gold: dict) -> str:
+    """Hex sha256 of the canonical ``{answer, key_points}`` gold object."""
+    return hashlib.sha256(
+        canonical_json(
+            {"answer": gold["answer"], "key_points": list(gold["key_points"])}
+        )
+    ).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Gold answers (schema answerable-answers/1)
+# ---------------------------------------------------------------------------
+
+_ANSWER_KEYS = frozenset({"query", "answer", "key_points", "evidence"})
+_ANSWERS_TOP_KEYS = frozenset({"schema", "answers"})
+
+
+def _single_line(value, where: str) -> str:
+    if not isinstance(value, str):
+        _fail(f"{where} must be a string")
+    if "\n" in value or "\r" in value:
+        _fail(f"{where} must be a single line")
+    stripped = value.strip()
+    if not stripped:
+        _fail(f"{where} must not be empty")
+    return stripped
+
+
+def _parse_evidence(value, where: str) -> str:
+    if not isinstance(value, str):
+        _fail(f"{where} must be a string of the form <file>:<line-or-page>")
+    text = value.strip()
+    file_part, sep, num_part = text.rpartition(":")
+    if not sep or not file_part or not num_part.isdigit():
+        _fail(
+            f"{where} must be '<corpus-relative file>:<positive integer>', "
+            f"got {value!r}"
+        )
+    if int(num_part) < 1:
+        _fail(f"{where} line/page must be >= 1, got {value!r}")
+    return text
+
+
+def load_answers(path: str | os.PathLike[str]) -> dict[str, dict]:
+    """Load and strictly validate ``answers.yaml``.
+
+    Returns a mapping keyed by the exact (stripped) query string. The schema is
+    deliberately strict unlike ``load_golden_set``: an unknown key, a duplicate
+    query, a short key-point list or a malformed evidence entry is a hard error,
+    because a recorded rate is only meaningful over exactly the reviewed set.
+    """
+    p = Path(path)
+    if not p.is_file():
+        _fail(f"answers file not found: {display_path(p)}")
+    text = p.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        _fail("PyYAML not installed; the answers file must be YAML")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        _fail(f"answers file {display_path(p)} is not valid YAML: {exc}")
+
+    if not isinstance(data, dict):
+        _fail(f"{display_path(p)}: top level must be a mapping")
+    if set(data) != _ANSWERS_TOP_KEYS:
+        unexpected = sorted(set(data) - _ANSWERS_TOP_KEYS)
+        missing = sorted(_ANSWERS_TOP_KEYS - set(data))
+        _fail(
+            f"{display_path(p)}: top level keys must be exactly "
+            f"{sorted(_ANSWERS_TOP_KEYS)}; unexpected={unexpected} missing={missing}"
+        )
+    if data["schema"] != ANSWERS_SCHEMA:
+        _fail(
+            f"{display_path(p)}: schema must be {ANSWERS_SCHEMA!r}, "
+            f"got {data['schema']!r}"
+        )
+
+    raw_answers = data["answers"]
+    if not isinstance(raw_answers, list) or not raw_answers:
+        _fail(f"{display_path(p)}: 'answers' must be a non-empty list")
+
+    answers: dict[str, dict] = {}
+    for i, raw in enumerate(raw_answers):
+        where = f"{display_path(p)}: answers[{i}]"
+        if not isinstance(raw, dict):
+            _fail(f"{where} must be a mapping")
+        if set(raw) != _ANSWER_KEYS:
+            unexpected = sorted(set(raw) - _ANSWER_KEYS)
+            missing = sorted(_ANSWER_KEYS - set(raw))
+            _fail(
+                f"{where} keys must be exactly {sorted(_ANSWER_KEYS)}; "
+                f"unexpected={unexpected} missing={missing}"
+            )
+
+        query = _single_line(raw["query"], f"{where}.query")
+        if query in answers:
+            _fail(f"{where}.query duplicates an earlier answer: {query!r}")
+
+        answer = _single_line(raw["answer"], f"{where}.answer")
+
+        key_points_raw = raw["key_points"]
+        if not isinstance(key_points_raw, list):
+            _fail(f"{where}.key_points must be a list")
+        if not 3 <= len(key_points_raw) <= 5:
+            _fail(
+                f"{where}.key_points must contain 3-5 entries, "
+                f"got {len(key_points_raw)}"
+            )
+        key_points = [
+            _single_line(point, f"{where}.key_points[{j}]")
+            for j, point in enumerate(key_points_raw)
+        ]
+
+        evidence_raw = raw["evidence"]
+        if not isinstance(evidence_raw, list):
+            _fail(f"{where}.evidence must be a list")
+        if not 1 <= len(evidence_raw) <= 5:
+            _fail(
+                f"{where}.evidence must contain 1-5 entries, "
+                f"got {len(evidence_raw)}"
+            )
+        evidence = [
+            _parse_evidence(item, f"{where}.evidence[{j}]")
+            for j, item in enumerate(evidence_raw)
+        ]
+
+        answers[query] = {
+            "query": query,
+            "answer": answer,
+            "key_points": key_points,
+            "evidence": evidence,
+        }
+
+    return answers
+
+
+def check_answers_cover_golden(
+    answers: dict[str, dict],
+    queries: list[dict],
+    path: str | os.PathLike[str],
+) -> None:
+    """Require exact set equality between gold answers and golden queries."""
+    golden = [str(q["query"]).strip() for q in queries]
+    golden_set = set(golden)
+    for query in golden:
+        if query not in answers:
+            _fail(
+                f"query {query!r} has no gold answer in {display_path(path)}"
+            )
+    for query in answers:
+        if query not in golden_set:
+            _fail(
+                f"answer for query {query!r} is not in the golden set "
+                f"(answers file {display_path(path)})"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Delivery walk
+# ---------------------------------------------------------------------------
+
+
+def _validate_budget(budget: int) -> None:
+    if isinstance(budget, bool) or not isinstance(budget, int):
+        raise ValueError(f"budget must be an int >= 1, got {budget!r}")
+    if budget < 1:
+        raise ValueError(f"budget must be >= 1, got {budget}")
+
+
+def deliver_context(searcher, results: list[dict], budget: int) -> dict:
+    """Build the rank-order prefix context for one query.
+
+    Returns::
+
+        {
+          "context": [{"ordinal": 1, "text": "..."}],
+          "chunk_ids": ["...", ...],
+          "delivered_chars": 812,
+          "stop": {"ordinal": 3, "reason": "budget"|"missing"|"end"},
+          "missing_chunk": None | "<chunk id>",
+        }
+
+    ``ordinal`` is the 1-based rank. The walk stops (never skips) at the first
+    result that would exceed the budget or whose chunk text is absent or empty.
+    A raising ``get_chunk`` is treated as an absent chunk, matching the
+    ``result_char_sizes`` semantics it mirrors.
+    """
+    _validate_budget(budget)
+
+    context: list[dict] = []
+    chunk_ids: list[str] = []
+    delivered = 0
+    stop: dict = {"ordinal": None, "reason": "end"}
+    missing_chunk: str | None = None
+
+    for ordinal, result in enumerate(results, start=1):
+        chunk_id = result.get("chunk_id") if isinstance(result, dict) else None
+        if not chunk_id:
+            missing_chunk = "<no chunk_id>"
+            stop = {"ordinal": ordinal, "reason": "missing"}
+            break
+
+        chunk = None
+        try:
+            chunk = searcher.get_chunk(chunk_id)
+        except Exception:
+            chunk = None
+        text = chunk.get("text") if isinstance(chunk, dict) else None
+        if not isinstance(text, str) or not text:
+            missing_chunk = str(chunk_id)
+            stop = {"ordinal": ordinal, "reason": "missing"}
+            break
+
+        if delivered + len(text) > budget:
+            stop = {"ordinal": ordinal, "reason": "budget"}
+            break
+
+        context.append({"ordinal": ordinal, "text": text})
+        chunk_ids.append(str(chunk_id))
+        delivered += len(text)
+
+    return {
+        "context": context,
+        "chunk_ids": chunk_ids,
+        "delivered_chars": delivered,
+        "stop": stop,
+        "missing_chunk": missing_chunk,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Request builders
+# ---------------------------------------------------------------------------
+
+
+def _clean_context(context: list[dict]) -> list[dict]:
+    """Keep only ``ordinal`` and ``text``; never forward source metadata."""
+    clean = []
+    for i, item in enumerate(context, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"context[{i - 1}] must be a mapping")
+        if "ordinal" not in item or "text" not in item:
+            raise ValueError(
+                f"context[{i - 1}] must contain 'ordinal' and 'text'"
+            )
+        ordinal = item["ordinal"]
+        if isinstance(ordinal, bool) or not isinstance(ordinal, int):
+            raise ValueError(f"context[{i - 1}].ordinal must be an int")
+        text = item["text"]
+        if not isinstance(text, str):
+            raise ValueError(f"context[{i - 1}].text must be a string")
+        clean.append({"ordinal": ordinal, "text": text})
+    return clean
+
+
+def build_answer_request(prompt: str, query: str, context: list[dict]) -> dict:
+    """The answerer request: query + delivered context, nothing else."""
+    return {
+        "protocol": PROTOCOL,
+        "stage": STAGE_ANSWER,
+        "prompt": prompt,
+        "query": query,
+        "context": _clean_context(context),
+    }
+
+
+def build_judge_request(
+    prompt: str,
+    query: str,
+    gold: dict,
+    answer: str,
+    context: list[dict],
+) -> dict:
+    """The judge request: query, gold answer/key points, answer, context."""
+    return {
+        "protocol": PROTOCOL,
+        "stage": STAGE_JUDGE,
+        "prompt": prompt,
+        "query": query,
+        "gold": {
+            "answer": gold["answer"],
+            "key_points": list(gold["key_points"]),
+        },
+        "answer": answer,
+        "context": _clean_context(context),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Protocol validation
+# ---------------------------------------------------------------------------
+
+
+def validate_answer_response(response) -> dict:
+    """Validate an answerer response; return the normalised ``{answer}``."""
+    if not isinstance(response, dict):
+        raise ValueError("response must be a JSON object")
+    if "answer" not in response:
+        raise ValueError("response is missing field 'answer'")
+    answer = response["answer"]
+    if not isinstance(answer, str):
+        raise ValueError("field 'answer' must be a string")
+    return {"answer": answer}
+
+
+def validate_judge_response(response, key_points: list[str]) -> dict:
+    """Validate a judge verdict and enforce the pass rule.
+
+    ``answerable`` must equal ``all key points covered and no contradictions``.
+    A mismatch is a malformed verdict, never a score.
+    """
+    if not isinstance(response, dict):
+        raise ValueError("response must be a JSON object")
+    for field in (
+        "answerable",
+        "covered",
+        "contradictions",
+        "context_sufficient",
+        "reason",
+    ):
+        if field not in response:
+            raise ValueError(f"response is missing field '{field}'")
+
+    answerable = response["answerable"]
+    if not isinstance(answerable, bool):
+        raise ValueError("field 'answerable' must be a boolean")
+
+    raw_covered = response["covered"]
+    if not isinstance(raw_covered, list):
+        raise ValueError("field 'covered' must be a list")
+    covered: list[int] = []
+    for index in raw_covered:
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise ValueError(
+                f"field 'covered' contains non-integer index {index!r}"
+            )
+        if index < 0 or index >= len(key_points):
+            raise ValueError(
+                f"'covered' index {index} outside 0..{len(key_points) - 1}"
+            )
+        if index in covered:
+            raise ValueError(f"'covered' contains duplicate index {index}")
+        covered.append(index)
+    covered.sort()
+
+    contradictions = response["contradictions"]
+    if not isinstance(contradictions, list):
+        raise ValueError("field 'contradictions' must be a list")
+    for item in contradictions:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(
+                "field 'contradictions' must contain non-empty strings"
+            )
+
+    context_sufficient = response["context_sufficient"]
+    if not isinstance(context_sufficient, bool):
+        raise ValueError("field 'context_sufficient' must be a boolean")
+
+    reason = response["reason"]
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("field 'reason' must be a non-empty string")
+
+    expected = len(covered) == len(key_points) and not contradictions
+    if answerable != expected:
+        if answerable:
+            missing = [
+                str(i) for i in range(len(key_points)) if i not in covered
+            ]
+            if missing:
+                raise ValueError(
+                    "sets answerable=true but key point(s) "
+                    f"{', '.join(missing)} are not covered"
+                )
+            raise ValueError(
+                "sets answerable=true but lists contradictions"
+            )
+        raise ValueError(
+            "sets answerable=false but every key point is covered and there "
+            "are no contradictions"
+        )
+
+    return {
+        "answerable": answerable,
+        "covered": covered,
+        "contradictions": list(contradictions),
+        "context_sufficient": context_sufficient,
+        "reason": reason,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Subprocess protocol
+# ---------------------------------------------------------------------------
+
+
+def _where(stage: str, query: str | None, mode: str | None) -> str:
+    bits = [f"stage={stage}"]
+    if query is not None:
+        bits.append(f"query={query!r}")
+    if mode is not None:
+        bits.append(f"mode={mode}")
+    return " ".join(bits)
+
+
+def _first_line(text: str | None, limit: int = 200) -> str:
+    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    return line[:limit]
+
+
+def _parse_command(command: str, stage: str) -> list[str]:
+    try:
+        argv = shlex.split(command)
+    except ValueError as exc:
+        _fail(f"{stage} command could not be split: {exc}")
+    if not argv:
+        _fail(f"{stage} command is empty")
+    return argv
+
+
+def run_stage(
+    stage: str,
+    request: dict,
+    command: str,
+    *,
+    timeout: float = DEFAULT_CMD_TIMEOUT,
+    query: str | None = None,
+    mode: str | None = None,
+) -> dict:
+    """Run one stage and return its validated response.
+
+    The request is written as canonical JSON on stdin. Any non-zero exit,
+    timeout, empty output, invalid JSON, non-object payload or invalid field is
+    a hard ``SystemExit`` naming the stage and query. Nothing is ever recorded
+    as ``answerable=false`` because the command misbehaved.
+    """
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
+    if query is None:
+        query = request.get("query")
+
+    argv = _parse_command(command, stage)
+    payload = canonical_json(request).decode("utf-8")
+
+    try:
+        proc = subprocess.run(
+            argv,
+            input=payload,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        _fail(
+            f"{stage} command timed out after {timeout}s "
+            f"({_where(stage, query, mode)})"
+        )
+    except FileNotFoundError:
+        _fail(
+            f"{stage} command not found: {argv[0]!r} "
+            f"({_where(stage, query, mode)})"
+        )
+    except OSError as exc:
+        _fail(
+            f"{stage} command could not run: {exc} "
+            f"({_where(stage, query, mode)})"
+        )
+
+    if proc.returncode != 0:
+        stderr = _first_line(proc.stderr)
+        _fail(
+            f"{stage} command exited {proc.returncode} "
+            f"({_where(stage, query, mode)}); stderr: {stderr}"
+        )
+
+    stdout = (proc.stdout or "").strip()
+    if not stdout:
+        _fail(
+            f"{stage} command returned invalid JSON (empty stdout) "
+            f"({_where(stage, query, mode)})"
+        )
+    try:
+        response = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        _fail(
+            f"{stage} command returned invalid JSON ({exc}) "
+            f"({_where(stage, query, mode)})"
+        )
+    if not isinstance(response, dict):
+        _fail(
+            f"{stage} command returned invalid JSON (not an object) "
+            f"({_where(stage, query, mode)})"
+        )
+
+    try:
+        if stage == STAGE_ANSWER:
+            return validate_answer_response(response)
+        key_points = list(
+            (request.get("gold") or {}).get("key_points") or []
+        )
+        return validate_judge_response(response, key_points)
+    except ValueError as exc:
+        _fail(
+            f"{stage} response invalid ({_where(stage, query, mode)}): {exc}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Content-addressed cache
+# ---------------------------------------------------------------------------
+
+
+def _cache_key_from_hashes(
+    stage: str, stage_id: str, request_hash: str, prompt_hash: str
+) -> str:
+    return hashlib.sha256(
+        canonical_json(
+            {
+                "protocol": CACHE_PROTOCOL,
+                "stage": stage,
+                "id": stage_id,
+                "request_sha256": request_hash,
+                "prompt_sha256": prompt_hash,
+            }
+        )
+    ).hexdigest()
+
+
+def cache_key(
+    stage: str, stage_id: str, request: dict, prompt: str
+) -> str:
+    """The content-addressed key for one stage/request/id/prompt tuple."""
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
+    return _cache_key_from_hashes(
+        stage, stage_id, request_sha256(request), sha256_text(prompt)
+    )
+
+
+def cache_entry_path(
+    cache_dir: str | os.PathLike[str], stage: str, key: str
+) -> Path:
+    return Path(cache_dir) / stage / f"{key}.json"
+
+
+def _validate_cache_payload(
+    data,
+    *,
+    path: Path,
+    stage: str,
+    stage_id: str,
+    request_hash: str,
+    prompt_hash: str,
+    key_points: list[str] | None,
+) -> dict:
+    if not isinstance(data, dict):
+        _fail(f"cache entry {display_path(path)} is not a JSON object")
+    if data.get("protocol") != CACHE_PROTOCOL:
+        _fail(
+            f"cache entry {display_path(path)} has protocol "
+            f"{data.get('protocol')!r}, expected {CACHE_PROTOCOL!r}"
+        )
+    if data.get("stage") != stage:
+        _fail(
+            f"cache entry {display_path(path)} has stage "
+            f"{data.get('stage')!r}, expected {stage!r}"
+        )
+    if data.get("id") != stage_id:
+        _fail(
+            f"cache entry {display_path(path)} has id {data.get('id')!r}, "
+            f"expected {stage_id!r}"
+        )
+    if data.get("request_sha256") != request_hash:
+        _fail(
+            f"cache entry {display_path(path)} has request_sha256 "
+            f"{data.get('request_sha256')!r}, expected {request_hash!r}"
+        )
+    if data.get("prompt_sha256") != prompt_hash:
+        _fail(
+            f"cache entry {display_path(path)} has prompt_sha256 "
+            f"{data.get('prompt_sha256')!r}, expected {prompt_hash!r}"
+        )
+
+    expected_key = _cache_key_from_hashes(
+        stage, stage_id, request_hash, prompt_hash
+    )
+    if data.get("key") != expected_key:
+        _fail(
+            f"cache entry {display_path(path)} has key {data.get('key')!r}, "
+            f"expected {expected_key!r}"
+        )
+    if path.stem != expected_key:
+        _fail(
+            f"cache entry {display_path(path)} is filed under "
+            f"{path.stem!r}, expected {expected_key!r}"
+        )
+
+    response = data.get("response")
+    try:
+        if stage == STAGE_ANSWER:
+            return validate_answer_response(response)
+        return validate_judge_response(response, list(key_points or []))
+    except ValueError as exc:
+        _fail(f"cache entry {display_path(path)} is invalid: {exc}")
+
+
+def read_cache_entry_by_key(
+    path: str | os.PathLike[str],
+    *,
+    stage: str,
+    stage_id: str,
+    request_hash: str,
+    prompt_hash: str,
+    key_points: list[str] | None = None,
+) -> dict:
+    """Load, verify and re-validate one cache entry by its file path."""
+    p = Path(path)
+    if not p.is_file():
+        _fail(f"cache entry not found: {display_path(p)}")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        _fail(f"cache entry {display_path(p)} is not valid JSON: {exc}")
+    return _validate_cache_payload(
+        data,
+        path=p,
+        stage=stage,
+        stage_id=stage_id,
+        request_hash=request_hash,
+        prompt_hash=prompt_hash,
+        key_points=key_points,
+    )
+
+
+def read_cache_entry(
+    cache_dir: str | os.PathLike[str],
+    *,
+    stage: str,
+    stage_id: str,
+    request: dict,
+    prompt: str,
+    key_points: list[str] | None = None,
+) -> dict | None:
+    """Return a verified cache response, or ``None`` on a miss."""
+    key = cache_key(stage, stage_id, request, prompt)
+    path = cache_entry_path(cache_dir, stage, key)
+    if not path.is_file():
+        return None
+    return read_cache_entry_by_key(
+        path,
+        stage=stage,
+        stage_id=stage_id,
+        request_hash=request_sha256(request),
+        prompt_hash=sha256_text(prompt),
+        key_points=key_points,
+    )
+
+
+def write_cache_entry(
+    cache_dir: str | os.PathLike[str],
+    *,
+    stage: str,
+    stage_id: str,
+    request: dict,
+    prompt: str,
+    response: dict,
+) -> str:
+    """Write one verified cache entry atomically and return its key."""
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
+    try:
+        if stage == STAGE_ANSWER:
+            normalised = validate_answer_response(response)
+        else:
+            key_points = list(
+                (request.get("gold") or {}).get("key_points") or []
+            )
+            normalised = validate_judge_response(response, key_points)
+    except ValueError as exc:
+        _fail(f"refusing to cache a malformed {stage} response: {exc}")
+
+    req_hash = request_sha256(request)
+    prompt_hash = sha256_text(prompt)
+    key = _cache_key_from_hashes(stage, stage_id, req_hash, prompt_hash)
+    payload = {
+        "protocol": CACHE_PROTOCOL,
+        "stage": stage,
+        "id": stage_id,
+        "key": key,
+        "request_sha256": req_hash,
+        "prompt_sha256": prompt_hash,
+        "response": normalised,
+    }
+
+    path = cache_entry_path(cache_dir, stage, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{key}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return key
+
+
+def run_stage_cached(
+    stage: str,
+    request: dict,
+    *,
+    stage_id: str,
+    prompt: str,
+    cache_dir: str | os.PathLike[str],
+    command: str | None,
+    readonly: bool = False,
+    timeout: float = DEFAULT_CMD_TIMEOUT,
+    query: str | None = None,
+    mode: str | None = None,
+) -> tuple[dict, str]:
+    """Cache-aware ``run_stage``; returns ``(response, key)``.
+
+    A hit never runs the command. In ``readonly`` mode a miss is a hard error
+    and the command is never executed, even if one was supplied.
+    """
+    if stage not in STAGES:
+        raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
+    if query is None:
+        query = request.get("query")
+    if cache_dir is None:
+        _fail(f"{stage} cache directory is required")
+
+    key = cache_key(stage, stage_id, request, prompt)
+    path = cache_entry_path(cache_dir, stage, key)
+    cached = read_cache_entry(
+        cache_dir,
+        stage=stage,
+        stage_id=stage_id,
+        request=request,
+        prompt=prompt,
+        key_points=(
+            list((request.get("gold") or {}).get("key_points") or [])
+            if stage == STAGE_JUDGE
+            else None
+        ),
+    )
+    if cached is not None:
+        return cached, key
+
+    if readonly:
+        _fail(
+            f"cache miss for query {query!r} at {display_path(path)}; "
+            "--judge-cache-readonly refuses to run the command"
+        )
+    if not command:
+        _fail(
+            f"{stage} command is required on a cache miss "
+            f"({_where(stage, query, mode)})"
+        )
+
+    response = run_stage(
+        stage, request, command, timeout=timeout, query=query, mode=mode
+    )
+    written_key = write_cache_entry(
+        cache_dir,
+        stage=stage,
+        stage_id=stage_id,
+        request=request,
+        prompt=prompt,
+        response=response,
+    )
+    if written_key != key:
+        _fail(
+            f"{stage} cache key changed between read and write "
+            f"({key} != {written_key})"
+        )
+    return response, key
+
+
+# ---------------------------------------------------------------------------
+# Aggregation
+# ---------------------------------------------------------------------------
+
+
+def _rate(values: list[bool], label: str) -> float:
+    if not values:
+        raise ValueError(f"cannot compute {label} over zero records")
+    return sum(1 for value in values if value) / len(values)
+
+
+def aggregate_answerable(per_query: list[dict]) -> dict:
+    """Aggregate per-query verdicts.
+
+    ``per_query`` records need ``kind`` (non-empty str), ``answerable`` (bool)
+    and ``context_sufficient`` (bool). Pooled rates are over all queries; the
+    macro rate is the unweighted mean over kinds, mirroring the retrieval macro
+    rule. A rate is never emitted for ``n == 0``.
+    """
+    n = len(per_query)
+    if n == 0:
+        raise ValueError("cannot aggregate answerable verdicts: n == 0")
+
+    by_kind: dict[str, list[dict]] = {}
+    for i, record in enumerate(per_query):
+        kind = record.get("kind")
+        if not isinstance(kind, str) or not kind.strip():
+            raise ValueError(f"per_query[{i}].kind must be a non-empty string")
+        answerable = record.get("answerable")
+        if not isinstance(answerable, bool):
+            raise ValueError(f"per_query[{i}].answerable must be a boolean")
+        sufficient = record.get("context_sufficient")
+        if not isinstance(sufficient, bool):
+            raise ValueError(
+                f"per_query[{i}].context_sufficient must be a boolean"
+            )
+        by_kind.setdefault(kind, []).append(record)
+
+    by_kind_metrics = {}
+    for kind in sorted(by_kind):
+        records = by_kind[kind]
+        by_kind_metrics[kind] = {
+            "n": len(records),
+            "answerable_rate": _rate(
+                [r["answerable"] for r in records], "answerable_rate"
+            ),
+            "context_sufficient_rate": _rate(
+                [r["context_sufficient"] for r in records],
+                "context_sufficient_rate",
+            ),
+        }
+
+    n_kinds = len(by_kind_metrics)
+    macro = {
+        "n_kinds": n_kinds,
+        "answerable_rate": sum(
+            m["answerable_rate"] for m in by_kind_metrics.values()
+        )
+        / n_kinds,
+        "context_sufficient_rate": sum(
+            m["context_sufficient_rate"] for m in by_kind_metrics.values()
+        )
+        / n_kinds,
+    }
+
+    return {
+        "n": n,
+        "answerable_rate": _rate(
+            [r["answerable"] for r in per_query], "answerable_rate"
+        ),
+        "context_sufficient_rate": _rate(
+            [r["context_sufficient"] for r in per_query],
+            "context_sufficient_rate",
+        ),
+        "by_kind": by_kind_metrics,
+        "macro": macro,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Report payload
+# ---------------------------------------------------------------------------
+
+
+def build_answerable_payload(
+    mode_results: dict[str, list[dict]],
+    *,
+    answerer_id: str,
+    judge_id: str,
+    answerer_prompt: str,
+    judge_prompt: str,
+    answerer_prompt_path: str,
+    judge_prompt_path: str,
+    answers_path: str,
+    answers_sha256: str,
+    golden_set: str,
+    golden_set_sha256: str,
+    config_path: str,
+    model_name: str,
+    dimensions: int,
+    cutoffs: list[int],
+    budget: int,
+    budget_origin: str,
+    cache_dir: str,
+    cmd_timeout: int,
+    queries_count: int | None = None,
+    generated_at: str | None = None,
+) -> dict:
+    """Build the ``answerable/1`` report payload.
+
+    ``mode_results`` maps a full mode label (``dense``, ``hybrid+toc`` ...) to
+    its per-query verdict records. Each record must carry the report fields
+    (``query``, ``kind``, ``gold_sha256``, ``context_sha256``, ``chunk_ids``,
+    ``delivered_chars``, ``stop``, ``missing_chunk``, ``answer``,
+    ``answerable``, ``covered``, ``contradictions``, ``context_sufficient``,
+    ``reason``, ``answer_key``, ``judge_key``, ``answer_request_sha256``,
+    ``judge_request_sha256``).
+    """
+    _validate_budget(budget)
+    if not mode_results:
+        raise ValueError("mode_results must contain at least one mode")
+
+    reports = []
+    first_n = None
+    for mode, mode_records in mode_results.items():
+        records = list(mode_records)
+        aggregate = aggregate_answerable(records)
+        if first_n is None:
+            first_n = aggregate["n"]
+        elif aggregate["n"] != first_n:
+            raise ValueError(
+                f"mode {mode!r} has {aggregate['n']} verdicts, expected {first_n}"
+            )
+        reports.append(
+            {
+                "mode": mode,
+                "n": aggregate["n"],
+                "answerable_rate": aggregate["answerable_rate"],
+                "context_sufficient_rate": aggregate[
+                    "context_sufficient_rate"
+                ],
+                "by_kind": aggregate["by_kind"],
+                "macro": aggregate["macro"],
+                "per_query": [dict(record) for record in records],
+            }
+        )
+
+    if queries_count is None:
+        queries_count = first_n or 0
+
+    return {
+        "schema": REPORT_SCHEMA,
+        "protocol": PROTOCOL,
+        "generated_at": generated_at or datetime.now(UTC).isoformat(),
+        "golden_set": display_path(golden_set),
+        "golden_set_sha256": golden_set_sha256,
+        "answers": display_path(answers_path),
+        "answers_sha256": answers_sha256,
+        "config": display_path(config_path),
+        "model": model_name,
+        "dimensions": dimensions,
+        "queries": queries_count,
+        "cutoffs": list(cutoffs),
+        "budget": {
+            "unit": DELIVERY_UNIT,
+            "value": budget,
+            "origin": budget_origin,
+        },
+        "delivery": {
+            "unit": DELIVERY_UNIT,
+            "evidence": DELIVERY_EVIDENCE,
+            "return_mode": DELIVERY_RETURN_MODE,
+            "rule": DELIVERY_RULE,
+        },
+        "measures": MEASURES,
+        "answerer": {
+            "id": answerer_id,
+            "prompt": display_path(answerer_prompt_path),
+            "prompt_sha256": sha256_text(answerer_prompt),
+        },
+        "judge": {
+            "id": judge_id,
+            "prompt": display_path(judge_prompt_path),
+            "prompt_sha256": sha256_text(judge_prompt),
+        },
+        "cache_dir": display_path(cache_dir),
+        "cmd_timeout": cmd_timeout,
+        "reports": reports,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Replay (no index, no model, no subprocess)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_report_path(value: str) -> Path:
+    p = Path(value)
+    if p.is_absolute():
+        return p
+    return _REPO_ROOT / p
+
+
+def _load_golden_kinds(path: Path) -> dict[str, str]:
+    """Read only ``query`` and ``kind`` from a golden set (no eval_retrieval import)."""
+    if not path.is_file():
+        _fail(f"golden set not found: {display_path(path)}")
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        _fail("PyYAML not installed; the golden set must be YAML")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        _fail(f"golden set {display_path(path)} is not valid YAML: {exc}")
+    queries = data.get("queries") if isinstance(data, dict) else data
+    if not isinstance(queries, list):
+        _fail(f"golden set {display_path(path)} has no query list")
+    kinds = {}
+    for raw in queries:
+        if not isinstance(raw, dict) or not raw.get("query"):
+            _fail(f"golden set {display_path(path)} has a query without 'query'")
+        query = str(raw["query"]).strip()
+        kind = str(raw.get("kind") or "uncategorized").strip().lower()
+        kinds[query] = kind
+    return kinds
+
+
+def replay_answerable_report(
+    report_path: str | os.PathLike[str],
+) -> dict:
+    """Recompute an ``answerable/1`` report from its cache and data files.
+
+    Reads only the report, the cache entries, ``answers.yaml``, ``golden.yaml``
+    and the two prompt files. It never builds an index, calls a model or spawns
+    a command. Any metadata mismatch, malformed cached verdict, tampered rate or
+    hash mismatch is a hard error.
+
+    Returns ``{"queries": <n>, "reports": [<recomputed mode aggregates>]}``.
+    """
+    report_file = Path(report_path)
+    if not report_file.is_file():
+        _fail(f"answerable report not found: {display_path(report_file)}")
+    try:
+        report = json.loads(report_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        _fail(f"answerable report {display_path(report_file)} is not JSON: {exc}")
+    if not isinstance(report, dict):
+        _fail(f"answerable report {display_path(report_file)} is not an object")
+    if report.get("schema") != REPORT_SCHEMA:
+        _fail(
+            f"answerable report schema {report.get('schema')!r}, "
+            f"expected {REPORT_SCHEMA!r}"
+        )
+    if report.get("protocol") != PROTOCOL:
+        _fail(
+            f"answerable report protocol {report.get('protocol')!r}, "
+            f"expected {PROTOCOL!r}"
+        )
+
+    for key in (
+        "answers",
+        "answers_sha256",
+        "golden_set",
+        "golden_set_sha256",
+        "cache_dir",
+        "answerer",
+        "judge",
+    ):
+        if key not in report:
+            _fail(f"answerable report is missing {key!r}")
+    for stage_key in ("answerer", "judge"):
+        for field in ("id", "prompt", "prompt_sha256"):
+            if field not in report[stage_key]:
+                _fail(
+                    f"answerable report {stage_key} block is missing {field!r}"
+                )
+
+    answers_path = _resolve_report_path(report["answers"])
+    golden_path = _resolve_report_path(report["golden_set"])
+    cache_dir = _resolve_report_path(report["cache_dir"])
+
+    if not answers_path.is_file():
+        _fail(f"answers file not found: {display_path(answers_path)}")
+    actual_answers_hash = sha256_text(answers_path.read_text(encoding="utf-8"))
+    if actual_answers_hash != report["answers_sha256"]:
+        _fail(
+            f"answers file {display_path(answers_path)} has sha256 "
+            f"{actual_answers_hash}, report records {report['answers_sha256']}"
+        )
+
+    if not golden_path.is_file():
+        _fail(f"golden set not found: {display_path(golden_path)}")
+    actual_golden_hash = sha256_text(golden_path.read_text(encoding="utf-8"))
+    if actual_golden_hash != report["golden_set_sha256"]:
+        _fail(
+            f"golden set {display_path(golden_path)} has sha256 "
+            f"{actual_golden_hash}, report records "
+            f"{report['golden_set_sha256']}"
+        )
+
+    prompt_texts = {}
+    for stage_key in ("answerer", "judge"):
+        prompt_path = _resolve_report_path(report[stage_key]["prompt"])
+        if not prompt_path.is_file():
+            _fail(f"prompt not found: {display_path(prompt_path)}")
+        prompt_text = prompt_path.read_text(encoding="utf-8")
+        prompt_hash = sha256_text(prompt_text)
+        if prompt_hash != report[stage_key]["prompt_sha256"]:
+            _fail(
+                f"{stage_key} prompt {display_path(prompt_path)} has sha256 "
+                f"{prompt_hash}, report records "
+                f"{report[stage_key]['prompt_sha256']}"
+            )
+        prompt_texts[stage_key] = prompt_text
+
+    answers = load_answers(str(answers_path))
+    golden_kinds = _load_golden_kinds(golden_path)
+    check_answers_cover_golden(
+        answers,
+        [{"query": query} for query in golden_kinds],
+        answers_path,
+    )
+
+    expected_queries = report.get("queries")
+    if expected_queries is not None and expected_queries != len(golden_kinds):
+        _fail(
+            f"report records {expected_queries} queries but the golden set has "
+            f"{len(golden_kinds)}"
+        )
+
+    reports = []
+    for mode_report in report.get("reports") or []:
+        mode = mode_report.get("mode")
+        if not mode:
+            _fail("a report entry is missing 'mode'")
+        per_query = mode_report.get("per_query")
+        if not isinstance(per_query, list) or not per_query:
+            _fail(f"report mode {mode!r} has no per_query records")
+
+        recomputed = []
+        for i, record in enumerate(per_query):
+            where = f"report mode {mode!r} per_query[{i}]"
+            query = record.get("query")
+            if query not in answers:
+                _fail(f"{where}: query {query!r} has no gold answer")
+            gold = answers[query]
+            kind = golden_kinds.get(query)
+            if kind is None:
+                _fail(f"{where}: query {query!r} is not in the golden set")
+            if record.get("kind") != kind:
+                _fail(
+                    f"{where}: kind {record.get('kind')!r} does not match "
+                    f"the golden kind {kind!r}"
+                )
+
+            recorded_gold_hash = record.get("gold_sha256")
+            actual_gold_hash = gold_sha256(gold)
+            if recorded_gold_hash != actual_gold_hash:
+                _fail(
+                    f"{where}: gold_sha256 does not match the current "
+                    f"answers.yaml ({recorded_gold_hash!r} != "
+                    f"{actual_gold_hash!r})"
+                )
+
+            answer_key = record.get("answer_key")
+            judge_key = record.get("judge_key")
+            if not isinstance(answer_key, str) or not isinstance(judge_key, str):
+                _fail(f"{where}: answer_key/judge_key are missing")
+
+            answer_response = read_cache_entry_by_key(
+                cache_entry_path(cache_dir, STAGE_ANSWER, answer_key),
+                stage=STAGE_ANSWER,
+                stage_id=report["answerer"]["id"],
+                request_hash=record.get("answer_request_sha256", ""),
+                prompt_hash=report["answerer"]["prompt_sha256"],
+            )
+            if answer_response["answer"] != record.get("answer"):
+                _fail(
+                    f"{where}: cached answer does not match the recorded "
+                    "answer"
+                )
+
+            judge_response = read_cache_entry_by_key(
+                cache_entry_path(cache_dir, STAGE_JUDGE, judge_key),
+                stage=STAGE_JUDGE,
+                stage_id=report["judge"]["id"],
+                request_hash=record.get("judge_request_sha256", ""),
+                prompt_hash=report["judge"]["prompt_sha256"],
+                key_points=gold["key_points"],
+            )
+            for field in (
+                "answerable",
+                "covered",
+                "contradictions",
+                "context_sufficient",
+                "reason",
+            ):
+                if record.get(field) != judge_response[field]:
+                    _fail(
+                        f"{where}: recorded {field} "
+                        f"{record.get(field)!r} does not match the cached "
+                        f"verdict {judge_response[field]!r}"
+                    )
+
+            recomputed.append(
+                {
+                    "query": query,
+                    "kind": kind,
+                    "answerable": judge_response["answerable"],
+                    "context_sufficient": judge_response[
+                        "context_sufficient"
+                    ],
+                }
+            )
+
+        aggregate = aggregate_answerable(recomputed)
+        for field in (
+            "n",
+            "answerable_rate",
+            "context_sufficient_rate",
+            "by_kind",
+            "macro",
+        ):
+            if mode_report.get(field) != aggregate[field]:
+                _fail(
+                    f"report mode {mode!r}: recorded {field} "
+                    f"{mode_report.get(field)!r} does not match the replay "
+                    f"{aggregate[field]!r}"
+                )
+        reports.append(
+            {
+                "mode": mode,
+                "n": aggregate["n"],
+                "answerable_rate": aggregate["answerable_rate"],
+                "context_sufficient_rate": aggregate[
+                    "context_sufficient_rate"
+                ],
+                "by_kind": aggregate["by_kind"],
+                "macro": aggregate["macro"],
+            }
+        )
+
+    if not reports:
+        _fail(f"report {display_path(report_file)} has no mode reports")
+
+    return {"queries": len(golden_kinds), "reports": reports}

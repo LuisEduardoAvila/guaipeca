@@ -1,0 +1,238 @@
+schema: answerable-answers/1
+answers:
+  - query: "EnablePelimNewLogic flag documentation"
+    answer: "`EnablePelimNewLogic(flag: bool) -> Result` is documented in the API reference; it enables the new Pelim logic engine, choosing between the legacy path-matching algorithm and the new trie-based resolver, and its `flag` parameter defaults to `false`."
+    key_points:
+      - "The function signature is `EnablePelimNewLogic(flag: bool) -> Result`."
+      - "It enables the new Pelim logic engine and selects the legacy path-matching algorithm or the new trie-based resolver."
+      - "The `flag` parameter defaults to `false`."
+    evidence:
+      - "api_reference.md:7"
+      - "api_reference.md:9"
+      - "api_reference.md:19"
+
+  - query: "E_RESTORE_77 error code meaning"
+    answer: "`E_RESTORE_77` means recovery mode was triggered during a partial failure."
+    key_points:
+      - "`E_RESTORE_77` is an error code."
+      - "The error means recovery mode was triggered."
+      - "The trigger is a partial failure."
+    evidence:
+      - "api_reference.md:33"
+
+  - query: "What is the EnablePelimNewLogic setting"
+    answer: "`EnablePelimNewLogic` is an internal migration flag introduced in v1.2.0; most users should leave it at the default `false` unless directed by support."
+    key_points:
+      - "`EnablePelimNewLogic` is an internal migration flag."
+      - "It was introduced in v1.2.0."
+      - "Most users should leave it at the default `false` unless support directs otherwise."
+    evidence:
+      - "faq.md:18"
+      - "faq.md:20"
+
+  - query: "Recovery mode triggered during partial failure code"
+    answer: "The code is `E_RESTORE_77`."
+    key_points:
+      - "The code is `E_RESTORE_77`."
+      - "The condition is recovery mode."
+      - "The cause is a partial failure."
+    evidence:
+      - "api_reference.md:33"
+
+  - query: "trie-based resolver flag name"
+    answer: "The trie-based resolver is controlled by the `EnablePelimNewLogic` flag."
+    key_points:
+      - "The flag is named `EnablePelimNewLogic`."
+      - "It is a boolean flag on the public API (`flag: bool`)."
+      - "It selects the trie-based resolver over the legacy path-matching algorithm."
+    evidence:
+      - "api_reference.md:7"
+      - "api_reference.md:9"
+      - "long_pdf.pdf:10"
+
+  - query: "Default port for the server"
+    answer: "The server's default listen port is 8080, set by the `port` parameter."
+    key_points:
+      - "The parameter is named `port`."
+      - "Its default value is 8080."
+      - "It sets the listen port for the server."
+    evidence:
+      - "config_guide.md:12"
+
+  - query: "Maximum request body size in bytes"
+    answer: "The `max_body` setting's default maximum request body size is 1048576 bytes."
+    key_points:
+      - "The setting is `max_body`."
+      - "Its default value is 1048576."
+      - "The value is a maximum request body size in bytes."
+    evidence:
+      - "config_guide.md:15"
+
+  - query: "Default number of worker threads"
+    answer: "The `workers` setting sets the worker thread count and defaults to 4."
+    key_points:
+      - "The setting is `workers`."
+      - "Its default is 4."
+      - "It sets the worker thread count."
+    evidence:
+      - "config_guide.md:13"
+
+  - query: "Supported configuration field types"
+    answer: "The supported configuration field types are `string`, `int`, `bool`, `float`, `enum`, and `list`."
+    key_points:
+      - "Supported types include `string` and `int`."
+      - "Supported types include `bool` and `float`."
+      - "Supported types include `enum` and `list`."
+    evidence:
+      - "config_guide.md:20"
+      - "long_pdf.pdf:10"
+
+  - query: "Upper limit for concurrent connections"
+    answer: "The hard upper limit is 1024 concurrent connections, regardless of configuration."
+    key_points:
+      - "The maximum number of concurrent connections is 1024."
+      - "This is a hard limit."
+      - "It applies regardless of configuration."
+    evidence:
+      - "config_guide.md:33"
+
+  - query: "Who do I contact for critical issues that cannot be resolved"
+    answer: "Use the escalation contact listed in the internal runbook; the troubleshooting guide names the on-call engineer via the escalation runbook."
+    key_points:
+      - "Use the escalation contact listed in the internal runbook."
+      - "The escalation contact is the on-call engineer."
+      - "This applies to critical issues that cannot be resolved with the public documentation."
+    evidence:
+      - "long_pdf.pdf:8"
+      - "troubleshooting.md:26"
+
+  - query: "What triggers a partial rebuild from the last known good snapshot"
+    answer: "Error code `E_RESTORE_77` triggers a partial rebuild from the last known good snapshot."
+    key_points:
+      - "The trigger is error code `E_RESTORE_77`."
+      - "It triggers a partial rebuild."
+      - "The rebuild starts from the last known good snapshot."
+    evidence:
+      - "long_pdf.pdf:8"
+
+  - query: "Where is the parameter defaults table documented"
+    answer: "The Parameter Defaults Table is in Chapter 10, Reference, of the System Administration Manual; the configuration guide has a matching connection table."
+    key_points:
+      - "It is in Chapter 10 of the manual."
+      - "Chapter 10 is titled Reference."
+      - "The table is titled Parameter Defaults Table."
+    evidence:
+      - "long_pdf.pdf:10"
+      - "config_guide.md:9"
+
+  - query: "How to run the installer script as root"
+    answer: "Run the installer as root with `curl -sSL https://example.com/install.sh | bash`; it then prompts for the data directory and default corpus path."
+    key_points:
+      - "Run the installer as root."
+      - "Fetch the installer with `curl -sSL https://example.com/install.sh`."
+      - "Pipe the script to `bash`."
+    evidence:
+      - "long_pdf.pdf:2"
+
+  - query: "Periodic re-indexing recommendation"
+    answer: "Periodic re-indexing is recommended after model upgrades or corpus migrations, using `--force` to rebuild the entire index from scratch."
+    key_points:
+      - "Periodic re-indexing is recommended after model upgrades."
+      - "It is also recommended after corpus migrations."
+      - "Use `--force` to rebuild the entire index from scratch."
+    evidence:
+      - "long_pdf.pdf:7"
+
+  - query: "command line operations and YAML syntax"
+    answer: "The manual covers installation, configuration, and day-to-day operation, and readers should be familiar with basic command-line operations and YAML syntax."
+    key_points:
+      - "The manual covers installation, configuration, and day-to-day operation."
+      - "Readers should be familiar with basic command-line operations."
+      - "Readers should be familiar with YAML syntax."
+    evidence:
+      - "long_pdf.pdf:1"
+
+  - query: "worker thread count limits"
+    answer: "The `workers` setting controls the worker thread count, defaults to 4, and accepts values from 1 to 32."
+    key_points:
+      - "The setting is `workers`."
+      - "Its default is 4."
+      - "Its allowed range is 1-32 worker threads."
+    evidence:
+      - "config_guide.md:13"
+      - "long_pdf.pdf:10"
+
+  - query: "curl installer script bash"
+    answer: "Run the installer as root with `curl -sSL https://example.com/install.sh | bash`."
+    key_points:
+      - "The installer is fetched with `curl -sSL https://example.com/install.sh`."
+      - "The script is piped to `bash`."
+      - "The command is run as root."
+    evidence:
+      - "long_pdf.pdf:2"
+
+  - query: "how do I convert documents to markdown and chunk them"
+    answer: "This is the ingestion stage: documents are converted to Markdown and chunked."
+    key_points:
+      - "Documents are converted to Markdown."
+      - "The converted documents are chunked."
+      - "Conversion and chunking make up the ingestion stage."
+    evidence:
+      - "overview.md:10"
+      - "overview.md:12"
+
+  - query: "why should I rebuild the index from scratch"
+    answer: "Rebuild the entire index from scratch with `--force` after model upgrades or corpus migrations, as part of periodic re-indexing."
+    key_points:
+      - "Rebuilding from scratch uses `--force`."
+      - "It is recommended after model upgrades."
+      - "It is recommended after corpus migrations."
+    evidence:
+      - "long_pdf.pdf:7"
+      - "faq.md:16"
+
+  - query: "What are the main phases a document moves through to become searchable"
+    answer: "The pipeline has three stages: ingestion (convert documents to Markdown and chunk them), indexing (embed each chunk into FAISS and build BM25 from the raw chunk texts), and search (embed the query and search all configured corpora with optional hybrid fusion)."
+    key_points:
+      - "Ingestion converts documents to Markdown and chunks them."
+      - "Indexing embeds each chunk into FAISS and builds BM25 from the raw chunk texts."
+      - "Search embeds the query and searches all configured corpora with optional hybrid fusion."
+    evidence:
+      - "overview.md:10"
+
+  - query: "How do I turn off keyword search and rely only on vector search"
+    answer: "Set `search.hybrid: false` in your configuration to use dense search only."
+    key_points:
+      - "Set `search.hybrid` to `false`."
+      - "This turns off the keyword/BM25 half of search."
+      - "Search then uses dense (vector) search only."
+    evidence:
+      - "faq.md:11"
+
+  - query: "What should I check when search responses are slow"
+    answer: "Check that the FAISS index file exists and that the corpus has been indexed; if BM25 is slow, ensure `bm25s` is installed."
+    key_points:
+      - "Check that the FAISS index file exists."
+      - "Check that the corpus has been indexed."
+      - "If BM25 is slow, ensure `bm25s` is installed."
+    evidence:
+      - "troubleshooting.md:12"
+      - "troubleshooting.md:13"
+
+  - query: "Can switching off the old routing behaviour be reversed later"
+    answer: "No. `DisableLegacyMode()` permanently disables the legacy mode and cannot be undone."
+    key_points:
+      - "The operation is `DisableLegacyMode()`."
+      - "It permanently disables the legacy mode."
+      - "It cannot be undone."
+    evidence:
+      - "api_reference.md:29"
+
+  - query: "How long does the system keep a record of searches"
+    answer: "Search logs are retained for 30 days and are rotated daily."
+    key_points:
+      - "Search logs are retained for 30 days."
+      - "The retention period applies to search logs."
+      - "Search logs are rotated daily."
+    evidence:
+      - "retention_policy.md:14"
