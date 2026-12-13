@@ -126,7 +126,21 @@ def test_semantic_queries_share_no_corpus_bigram():
     # The guard must not pass vacuously if PDF extraction silently returns "".
     assert corpus["long_pdf.pdf"].strip()
 
-    violations = _violations(er.load_golden_set(str(GOLDEN)), corpus)
+    queries = er.load_golden_set(str(GOLDEN))
+    # The guard must not pass vacuously if the kind is renamed/mistyped or a
+    # query tokenises to fewer than two words.
+    semantic = [q for q in queries if q["kind"] == "semantic"]
+    assert len(semantic) >= 5, (
+        f"golden set has {len(semantic)} semantic queries; the guard needs at "
+        "least five to check anything"
+    )
+    for q in semantic:
+        assert _ngrams(_tokens(q["query"])), (
+            f"semantic query {q['query']!r} yields no 2-gram; the guard would "
+            "skip it"
+        )
+
+    violations = _violations(queries, corpus)
     assert violations == [], "\n".join(
         f"{query!r} shares {gram!r} with {name}" for query, name, gram in violations
     )

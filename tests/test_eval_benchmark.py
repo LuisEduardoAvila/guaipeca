@@ -59,6 +59,19 @@ def test_fixture_golden_set_shape():
         }
     assert len({q["query"] for q in queries}) == len(queries)
 
+    # The semantic evidence notes carry the concept, the answering passage and
+    # the near misses; an empty or marker-less note means the review claim is
+    # not backed by the golden set.
+    for q in queries:
+        if q["kind"] != "semantic":
+            continue
+        notes = q["notes"].strip()
+        assert notes, f"semantic query {q['query']!r} has empty notes"
+        for marker in ("concept:", "answer:"):
+            assert marker in notes, (
+                f"semantic query {q['query']!r} notes lack {marker!r}"
+            )
+
     # An ``expect`` entry that names no corpus file can never score, so a typo
     # or a renamed file becomes a guaranteed miss that a re-record freezes in.
     # Use the same case-insensitive substring rule as ``_matches`` and name both
@@ -188,9 +201,11 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
         # Compare the live pooled numbers to the checked-in baseline with a
         # tolerance rather than exact per-query rank equality: the ONNX runtime
         # build and platform can differ between the recording box and CI, and
-        # near-ties can flip rank. A flaky gate would be worse than a loose one,
-        # and this tolerance still catches a swapped model, a zero-result run
-        # and a large regression.
+        # near-ties can flip rank. A flaky gate would be worse than a loose one.
+        # The ±0.2 band catches a large regression or a zero-result run, not a
+        # swapped model: the two checked-in models differ by less than 0.2 on
+        # every pooled metric. Model identity is pinned by the baseline metadata
+        # test and the ``embedder`` fixture, not by this tolerance.
         assert abs(m["recall@10"] - minilm_recorded[mode]["recall@10"]) <= 0.2, (
             f"{mode}: recall@10 {m['recall@10']:.4f} deviates from the recorded "
             f"MiniLM baseline {minilm_recorded[mode]['recall@10']:.4f} by more "

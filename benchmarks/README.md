@@ -114,10 +114,11 @@ A `semantic` query is a question phrased without the answering document's
 distinctive wording. The model-free guard in
 `tests/test_eval_semantic_guard.py` lowercases, splits on non-alphanumeric
 runs, drops a fixed list of closed-class English stopwords, forms 2-grams, and
-fails if any semantic query shares a 2-gram with **any** corpus file (`.md`
-and `.txt` as UTF-8, `.pdf` text through `pymupdf`). A negative control
-relabels a known verbatim query and asserts the guard reports it against
-`long_pdf.pdf`.
+fails if any semantic query shares a 2-gram with **any** corpus file. Every
+corpus file is read through the same `Converter` the indexer embeds: Markdown
+and text pass through, and the PDF takes the heading path with a markitdown
+fallback. A negative control relabels a known verbatim query and asserts the
+guard reports it against `long_pdf.pdf`.
 
 The guard is **necessary, not sufficient**. It proves the test ran, that it
 can see the PDF, and that it rejects a verbatim query; it does not prove a
