@@ -178,7 +178,14 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
         assert "mrr@10" in m
         assert "ndcg@10" in m
         assert "hit@1" in m
+        assert er.RECALL_BUDGET_KEY in m
         assert m["n_scored"] == len(queries)
+        # At the default 8000-char config budget this fixture never truncates,
+        # so budget recall equals rank recall here. That equality is a property
+        # of this corpus, not an invariant; require only the true-by-construction
+        # bound so a future legitimate chunking change does not fail it.
+        assert m[er.RECALL_BUDGET_KEY] <= m["recall@10"]
+        assert rep["budget_missing_chunks"] == 0
         assert set(rep["by_kind"]) == golden_kinds
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
         assert set(rep["macro"]) == (set(m) - {"n_scored"}) | {"n_kinds"}
@@ -224,6 +231,63 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
         # quality targets.
         assert m["recall@10"] >= 0.5, (mode, m["recall@10"])
         assert m["mrr@10"] > 0, (mode, m["mrr@10"])
+
+
+def test_budget_recall_fits_and_misses_in_every_mode(tmp_path, embedder):
+    """Acceptance: at 500 chars a fitting hit lands, a rank-1 hit misses the budget."""
+    corpus_dir = FIXTURE_DIR / "corpus"
+    cfg = GuaipecaConfig.from_yaml(str(FIXTURE_DIR / "config.yaml"))
+    cfg.corpora = [
+        CorpusConfig(
+            name="benchmark-docs",
+            path=str(corpus_dir),
+            extensions=[".md", ".txt", ".pdf"],
+            weight=1.0,
+        )
+    ]
+    cfg.indexing.data_dir = str(tmp_path / "data")
+
+    searcher = Searcher(config=cfg, embedding_service=embedder)
+    stats = searcher.index_corpus(corpus_name="benchmark-docs", force=True)
+    assert "error" not in stats, stats.get("error")
+    assert not stats.get("errors"), stats.get("errors")
+
+    queries = er.load_golden_set(str(GOLDEN))
+    fit_query = "What is the EnablePelimNewLogic setting"
+    miss_query = "Default port for the server"
+    deep_query = "trie-based resolver flag name"
+    names = {q["query"] for q in queries}
+    assert {fit_query, miss_query, deep_query} <= names
+
+    key = er.RECALL_BUDGET_KEY
+    for mode in ("dense", "bm25", "hybrid"):
+        rep = er.evaluate_mode(
+            searcher, queries, mode=mode, cutoffs=(5, 10), budget=500
+        )
+        per_query = {pq["query"]: pq for pq in rep["per_query"]}
+
+        fit = per_query[fit_query]
+        assert fit["rank"] == 1, (mode, fit)
+        assert fit["budget_hit"] is True, (mode, fit)
+        assert fit["chars_to_expected"] <= 500, (mode, fit)
+
+        miss = per_query[miss_query]
+        assert miss["rank"] == 1, (mode, miss)
+        assert miss["budget_hit"] is False, (mode, miss)
+        assert miss["chars_to_expected"] > 500, (mode, miss)
+
+        # The trie query is a retrieval hit whose chunk does not fit: dense
+        # ranks it past the cutoff edge, so only assert it was found.
+        deep = per_query[deep_query]
+        assert deep["rank"] is not None, (mode, deep)
+        assert deep["budget_hit"] is False, (mode, deep)
+        assert deep["chars_to_expected"] > 500, (mode, deep)
+
+        assert key in rep["metrics"]
+        assert key in rep["macro"]
+        for kind_metrics in rep["by_kind"].values():
+            assert key in kind_metrics
+        assert rep["metrics"][key] < rep["metrics"]["recall@10"], (mode, rep["metrics"])
 
 
 # ---------------------------------------------------------------------------
@@ -317,14 +381,23 @@ MODEL_BY_BASENAME = {
 
 @pytest.mark.parametrize("path", BASELINES, ids=lambda p: p.name)
 def test_checked_in_baselines_are_current(path):
-    """Both baselines use schema 1.2 and match the frozen golden set."""
+    """Both baselines use schema 1.3 and match the frozen golden set."""
     payload = json.loads(path.read_text(encoding="utf-8"))
     queries = er.load_golden_set(str(GOLDEN))
     scored = [q for q in queries if q["expect"]]
 
-    assert payload["schema_version"] == "1.2"
+    assert payload["schema_version"] == "1.3"
     assert payload["scored_queries"] == len(scored)
     assert len(payload["reports"]) == 3
+
+    # The baselines were recorded at the config default, not a flag override.
+    budget = payload["budget"]
+    assert budget["unit"] == "chars"
+    assert budget["value"] == 8000
+    assert budget["origin"] == "config"
+    assert budget["return_mode"] == "chunks"
+    assert budget["evidence"] == "chunk_text"
+    assert budget["rule"] == er.BUDGET_RULE
 
     # Recomputing the aggregates below only proves internal consistency: a
     # baseline re-recorded with the wrong model (or a swapped file) stays
@@ -367,12 +440,18 @@ def test_checked_in_baselines_are_current(path):
         )
         assert rep["metrics"]["n_scored"] == len(scored)
         assert len(rep["per_query"]) == len(queries)
+        assert rep["budget_missing_chunks"] == 0, (
+            f"{path.name} {rep['mode']} records missing chunk evidence; the "
+            "budget recall is understated"
+        )
 
-        # Recompute the aggregates from the recorded per-query ranks, so a
-        # mutated rank cannot stay green just because the tuple check above
-        # only compares text/expectation/kind/notes.
+        # Recompute the aggregates from the recorded per-query ranks and budget
+        # verdicts, so a mutated rank or verdict cannot stay green just because
+        # the tuple check above only compares text/expectation/kind/notes.
         ranks = []
+        hits = []
         grouped: dict[str, list[int | None]] = {}
+        grouped_hits: dict[str, list[bool]] = {}
         for pq, q in zip(rep["per_query"], queries):
             if not q["expect"]:
                 continue
@@ -392,10 +471,38 @@ def test_checked_in_baselines_are_current(path):
                     f"but top_files[{rank - 1}]={hit!r} matches none of "
                     f"{q['expect']!r}"
                 )
-            ranks.append(rank)
-            grouped.setdefault(q["kind"], []).append(rank)
 
-        recomputed = er.compute_metrics(ranks, cutoffs)
+            # Per-query budget coherence: a rank and chars_to_expected appear
+            # together, the charge never exceeds what was delivered, and the
+            # verdict is exactly the rule at the recorded default.
+            cte = pq["chars_to_expected"]
+            delivered = pq["delivered_chars"]
+            budget_hit = pq["budget_hit"]
+            assert isinstance(delivered, int) and not isinstance(delivered, bool)
+            assert delivered >= 0
+            assert (cte is None) == (rank is None), (
+                f"{path.name} {rep['mode']} {pq['query']!r} has rank {rank!r} "
+                f"but chars_to_expected {cte!r}"
+            )
+            if cte is not None:
+                assert isinstance(cte, int) and not isinstance(cte, bool)
+                assert 0 <= cte <= delivered, (
+                    f"{path.name} {rep['mode']} {pq['query']!r} charges {cte} "
+                    f"against {delivered} delivered chars"
+                )
+            assert isinstance(budget_hit, bool)
+            assert budget_hit == (cte is not None and cte <= budget["value"]), (
+                f"{path.name} {rep['mode']} {pq['query']!r} records budget_hit "
+                f"{budget_hit!r} for chars_to_expected {cte!r} at "
+                f"{budget['value']}"
+            )
+
+            ranks.append(rank)
+            hits.append(budget_hit)
+            grouped.setdefault(q["kind"], []).append(rank)
+            grouped_hits.setdefault(q["kind"], []).append(budget_hit)
+
+        recomputed = er.compute_metrics(ranks, cutoffs, hits)
         assert set(recomputed) == set(rep["metrics"]), (
             f"{path.name} {rep['mode']} metrics keys do not match"
         )
@@ -415,7 +522,9 @@ def test_checked_in_baselines_are_current(path):
             "per_query kinds"
         )
         for kind, kind_ranks in grouped.items():
-            kind_metrics = er.compute_metrics(kind_ranks, cutoffs)
+            kind_metrics = er.compute_metrics(
+                kind_ranks, cutoffs, grouped_hits[kind]
+            )
             recorded = rep["by_kind"][kind]
             assert set(kind_metrics) == set(recorded), (
                 f"{path.name} {rep['mode']} by_kind[{kind!r}] keys do not match"
