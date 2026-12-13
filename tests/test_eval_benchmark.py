@@ -259,26 +259,42 @@ def test_cli_fixture_runs(tmp_path, capsys):
             "--model",
             "all-MiniLM-L6-v2",
             "--reindex",
+            "--budget-chars",
+            "500",
             "--json",
             str(out),
         ]
     )
     assert rc == 0
     captured = capsys.readouterr()
-    # stdout should contain the three mode rows
+    # stdout should contain the three mode rows and the budget column
     assert "dense" in captured.out
     assert "bm25" in captured.out
     assert "hybrid" in captured.out
     assert "macro/dense" in captured.out
+    assert "budget: 500 chars" in captured.out
+    assert "B@500" in captured.out
 
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "1.2"
+    assert payload["schema_version"] == "1.3"
     assert payload["model"] == "all-MiniLM-L6-v2"
     assert payload["dimensions"] == 384
+    budget = payload["budget"]
+    assert budget["unit"] == "chars"
+    assert budget["value"] == 500
+    assert budget["origin"] == "flag"
+    assert budget["return_mode"] == "chunks"
+    assert budget["evidence"] == "chunk_text"
+    assert budget["rule"]
     assert len(payload["reports"]) == 3
+    key = er.RECALL_BUDGET_KEY
     for rep in payload["reports"]:
         assert "macro" in rep
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
+        assert key in rep["metrics"]
+        assert key in rep["macro"]
+        for kind_metrics in rep["by_kind"].values():
+            assert key in kind_metrics
 
 
 # ---------------------------------------------------------------------------

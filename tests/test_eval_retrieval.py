@@ -92,9 +92,12 @@ def test_queries_json_writes_scoring_payload(tmp_path):
     )
     assert rc == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "1.2"
+    assert payload["schema_version"] == "1.3"
     assert "golden_set" in payload
     assert "reports" in payload
+    assert payload["budget"]["unit"] == "chars"
+    assert payload["budget"]["value"] == 5000
+    assert payload["budget"]["origin"] == "config"
     for rep in payload["reports"]:
         assert "macro" in rep
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
@@ -104,6 +107,61 @@ def test_no_args_exits_nonzero():
     """Without --queries or --calibrate main exits with a clear message."""
     with pytest.raises(SystemExit, match="--queries is required unless --calibrate is used"):
         er.main([])
+
+
+def test_budget_value_defaults_to_config_max_chars(tmp_path):
+    """Without a flag the budget comes from config and is marked as such."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = er.main(
+        ["--queries", str(golden), "--json", str(out), "--config", str(tmp_path / "cfg.yaml")]
+    )
+    assert rc == 0
+    budget = json.loads(out.read_text(encoding="utf-8"))["budget"]
+    assert budget["value"] == 5000
+    assert budget["origin"] == "config"
+    assert budget["unit"] == "chars"
+    assert budget["return_mode"] == "chunks"
+    assert budget["evidence"] == "chunk_text"
+    assert budget["rule"] == er.BUDGET_RULE
+
+
+def test_budget_chars_flag_overrides_config(tmp_path):
+    """--budget-chars wins over config and is marked as a flag override."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8")
+    out = tmp_path / "out.json"
+    rc = er.main(
+        [
+            "--queries",
+            str(golden),
+            "--json",
+            str(out),
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--budget-chars",
+            "500",
+        ]
+    )
+    assert rc == 0
+    budget = json.loads(out.read_text(encoding="utf-8"))["budget"]
+    assert budget["value"] == 500
+    assert budget["origin"] == "flag"
+
+
+def test_budget_chars_rejects_non_positive_value(tmp_path):
+    """--budget-chars 0 exits before any index work."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text('queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match="budget-chars"):
+        er.main(["--queries", str(golden), "--budget-chars", "0"])
+
+
+def test_budget_chars_rejected_with_calibrate():
+    """--budget-chars is not a silent no-op under --calibrate."""
+    with pytest.raises(SystemExit, match="budget-chars"):
+        er.main(["--calibrate", "--on-topic", "x", "--budget-chars", "500"])
 
 
 def test_calibrate_writes_calibration_json(tmp_path):

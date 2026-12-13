@@ -55,6 +55,7 @@ Usage
     python tools/eval_retrieval.py --queries tools/golden_queries.yaml
     python tools/eval_retrieval.py --queries ... --cutoffs 5,10 --json out.json
     python tools/eval_retrieval.py --queries ... --modes dense,bm25,hybrid
+    python tools/eval_retrieval.py --queries ... --budget-chars 500
 
     # Evaluate with a specific model (isolated index under data_dir/eval/...)
     python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2
@@ -750,6 +751,9 @@ def main(argv: list[str] | None = None) -> int:
                     type=parse_cutoffs,
                     help="Comma-separated k values to report, e.g. 5,10 (default: 5,10). "
                          "--top-k is a deprecated alias.")
+    ap.add_argument("--budget-chars", dest="budget_chars", type=int, default=None,
+                    help="Character budget for recall@budget (default: "
+                         "search.max_chars from config)")
     ap.add_argument("--modes", default="dense,bm25,hybrid",
                     help="Comma-separated modes: dense,bm25,hybrid "
                          "(default: dense,bm25,hybrid)")
@@ -782,6 +786,15 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("error: --queries is required unless --calibrate is used")
     if args.dimensions and not args.model:
         raise SystemExit("error: --dimensions requires --model")
+    if args.budget_chars is not None:
+        if args.calibrate:
+            raise SystemExit(
+                "error: --budget-chars cannot be used with --calibrate"
+            )
+        if args.budget_chars < 1:
+            raise SystemExit(
+                f"error: --budget-chars must be >= 1, got {args.budget_chars}"
+            )
 
     # Validate the golden set before touching any index: a typo'd --queries
     # must not trigger an index build in the configured data_dir.
@@ -793,7 +806,12 @@ def main(argv: list[str] | None = None) -> int:
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
-    budget_chars = config.search.max_chars
+    if args.budget_chars is not None:
+        budget_chars = args.budget_chars
+        budget_origin = "flag"
+    else:
+        budget_chars = config.search.max_chars
+        budget_origin = "config"
 
     model_name = config.embedding.model
     dimensions = config.embedding.dimensions
@@ -972,13 +990,21 @@ def main(argv: list[str] | None = None) -> int:
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
         out = {
-            "schema_version": "1.2",
+            "schema_version": "1.3",
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
             "model": model_name,
             "dimensions": dimensions,
             "cutoffs": list(cutoffs),
+            "budget": {
+                "unit": BUDGET_UNIT,
+                "value": budget_chars,
+                "origin": budget_origin,
+                "return_mode": BUDGET_RETURN_MODE,
+                "evidence": BUDGET_EVIDENCE,
+                "rule": BUDGET_RULE,
+            },
             "scored_queries": len(scored),
             "corpora": corpora_info,
             "reports": reports,
