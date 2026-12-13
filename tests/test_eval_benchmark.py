@@ -87,9 +87,6 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
     # as if the retriever had failed. Fail loudly instead; the checked-in
     # baselines are recorded with the PDF present.
     assert not stats.get("errors"), stats.get("errors")
-    assert stats["files_indexed"] == len(
-        [p for p in corpus_dir.iterdir() if p.is_file()]
-    ), stats
 
     # ``files_indexed`` only counts files whose conversion and embedding did
     # not raise. A converter that returns empty text (an image-only PDF, or a
@@ -100,17 +97,35 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
     # and therefore the only one with a conversion dependency) must be among
     # them.
     corpus_idx = searcher.corpora["benchmark-docs"]
-    corpus_files = sorted(
-        p
-        for p in corpus_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in set(cfg.corpora[0].extensions)
-    )
+    # Compare against the set the indexer actually scans, not every flat file
+    # in the directory: ``_scan_files`` filters by extension, recurses,
+    # honours ``exclude_dirs`` and skips oversized files. A stray ``.DS_Store``
+    # or a valid nested corpus file must not make a correct index look
+    # incomplete.
+    corpus_files = [Path(p) for p in corpus_idx._scan_files()]
     assert corpus_files, "fixture corpus has no indexable files"
+    assert stats["files_indexed"] == len(corpus_files), stats
     for path in corpus_files:
         document = corpus_idx.get_document_text(str(path))
         assert document is not None, f"{path.name} was not indexed"
         assert document["chunk_count"] >= 1, (
             f"{path.name} produced no chunks (converter returned empty text?)"
+        )
+
+    # The checked-in baselines record how many chunks this corpus produced.
+    # Counting files is not enough: adding, removing or changing an indexable
+    # file can change the chunk set (and therefore every recorded rank) while
+    # the per-file loop still passes. Compare the live chunk count to the
+    # frozen baselines so a stale corpus state cannot stay green.
+    live_chunks = len(corpus_idx._chunks)
+    for baseline in BASELINES:
+        payload = json.loads(baseline.read_text(encoding="utf-8"))
+        recorded = {
+            corpus["name"]: corpus["chunks"] for corpus in payload["corpora"]
+        }
+        assert recorded.get("benchmark-docs") == live_chunks, (
+            f"{baseline.name} records {recorded.get('benchmark-docs')} chunks "
+            f"but the fixture indexes {live_chunks}; re-record the baseline"
         )
 
     queries = er.load_golden_set(str(GOLDEN))
@@ -214,7 +229,23 @@ def test_checked_in_baselines_are_current(path):
     assert payload["scored_queries"] == len(scored)
     assert len(payload["reports"]) == 3
 
+    # Compare the frozen query text/expectation/kind/notes against the golden
+    # set, not just the counts. Mutating a query's ``expect`` (or swapping its
+    # kind/notes) changes what the recorded ranks mean while every count-based
+    # assertion above stays green, so lock the tuples themselves.
+    golden_tuples = [
+        (q["query"], q["expect"], q["kind"], q["notes"]) for q in queries
+    ]
+
     for rep in payload["reports"]:
+        recorded_tuples = [
+            (pq["query"], pq["expect"], pq["kind"], pq["notes"])
+            for pq in rep["per_query"]
+        ]
+        assert recorded_tuples == golden_tuples, (
+            f"{path.name} {rep['mode']} per_query does not match the golden set; "
+            "re-record the baseline"
+        )
         assert rep["metrics"]["n_scored"] == len(scored)
         assert len(rep["per_query"]) == len(queries)
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
