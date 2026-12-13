@@ -160,3 +160,38 @@ def test_cli_fixture_runs(tmp_path, capsys):
     for rep in payload["reports"]:
         assert "macro" in rep
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
+
+
+# ---------------------------------------------------------------------------
+# Checked-in baselines
+# ---------------------------------------------------------------------------
+
+BASELINES = [
+    ROOT / "benchmarks" / "baseline-all-MiniLM-L6-v2.json",
+    ROOT / "benchmarks" / "baseline-bge-small-en-v1.5.json",
+]
+
+
+@pytest.mark.parametrize("path", BASELINES, ids=lambda p: p.name)
+def test_checked_in_baselines_are_current(path):
+    """Both baselines use schema 1.2 and match the frozen golden set."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    queries = er.load_golden_set(str(GOLDEN))
+    scored = [q for q in queries if q["expect"]]
+
+    assert payload["schema_version"] == "1.2"
+    assert payload["scored_queries"] == len(scored)
+    assert len(payload["reports"]) == 3
+
+    for rep in payload["reports"]:
+        assert rep["metrics"]["n_scored"] == len(scored)
+        assert len(rep["per_query"]) == len(queries)
+        assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
+        for key, value in rep["macro"].items():
+            if key == "n_kinds":
+                continue
+            expected = (
+                sum(kind[key] for kind in rep["by_kind"].values())
+                / len(rep["by_kind"])
+            )
+            assert value == pytest.approx(expected)

@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.1",
-  "generated_at": "2026-12-01T09:38:35.747031+00:00",
+  "schema_version": "1.2",
+  "generated_at": "2026-12-13T12:38:05.812321+00:00",
   "golden_set": "benchmarks/fixture/golden.yaml",
   "config": "benchmarks/fixture/config.yaml",
   "model": "all-MiniLM-L6-v2",
@@ -9,7 +9,7 @@
     5,
     10
   ],
-  "scored_queries": 20,
+  "scored_queries": 25,
   "corpora": [
     {
       "name": "benchmark-docs",
@@ -30,28 +30,36 @@
         10
       ],
       "metrics": {
-        "n_scored": 20,
-        "recall@5": 0.75,
-        "recall@10": 0.8,
-        "mrr@10": 0.63125,
-        "ndcg@10": 0.6719338750037716,
-        "hit@1": 0.55
+        "n_scored": 25,
+        "recall@5": 0.8,
+        "recall@10": 0.84,
+        "mrr@10": 0.7077777777777777,
+        "ndcg@10": 0.7397426424352116,
+        "hit@1": 0.64
+      },
+      "macro": {
+        "recall@5": 0.8,
+        "recall@10": 0.8400000000000001,
+        "mrr@10": 0.7077777777777777,
+        "ndcg@10": 0.7397426424352116,
+        "hit@1": 0.64,
+        "n_kinds": 5
       },
       "by_kind": {
         "exact_identifier": {
           "n_scored": 5,
           "recall@5": 0.8,
           "recall@10": 1.0,
-          "mrr@10": 0.725,
-          "ndcg@10": 0.7892789260714372,
+          "mrr@10": 0.7222222222222222,
+          "ndcg@10": 0.7863919498470877,
           "hit@1": 0.6
         },
         "table": {
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.85,
-          "ndcg@10": 0.8861353116146786,
+          "mrr@10": 0.8666666666666666,
+          "ndcg@10": 0.9,
           "hit@1": 0.8
         },
         "long_pdf": {
@@ -63,20 +71,20 @@
           "hit@1": 0.2
         },
         "lexical": {
-          "n_scored": 3,
+          "n_scored": 5,
+          "recall@5": 0.8,
+          "recall@10": 0.8,
+          "mrr@10": 0.7,
+          "ndcg@10": 0.7261859507142916,
+          "hit@1": 0.6
+        },
+        "semantic": {
+          "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
           "mrr@10": 1.0,
           "ndcg@10": 1.0,
           "hit@1": 1.0
-        },
-        "semantic": {
-          "n_scored": 2,
-          "recall@5": 0.5,
-          "recall@10": 0.5,
-          "mrr@10": 0.25,
-          "ndcg@10": 0.31546487678572877,
-          "hit@1": 0.0
         }
       },
       "per_query": [
@@ -126,8 +134,8 @@
             "faq.md",
             "api_reference.md",
             "config_guide.md",
-            "changelog.md",
-            "overview.md"
+            "long_pdf.pdf",
+            "changelog.md"
           ],
           "error": null
         },
@@ -155,7 +163,7 @@
           ],
           "notes": "",
           "kind": "exact_identifier",
-          "rank": 8,
+          "rank": 9,
           "top_files": [
             "api_reference.md",
             "api_reference.md",
@@ -177,8 +185,8 @@
             "config_guide.md",
             "config_guide.md",
             "long_pdf.pdf",
-            "long_pdf.pdf",
-            "overview.md"
+            "overview.md",
+            "long_pdf.pdf"
           ],
           "error": null
         },
@@ -189,12 +197,12 @@
           ],
           "notes": "",
           "kind": "table",
-          "rank": 4,
+          "rank": 3,
           "top_files": [
-            "long_pdf.pdf",
             "overview.md",
             "faq.md",
             "config_guide.md",
+            "long_pdf.pdf",
             "changelog.md"
           ],
           "error": null
@@ -347,8 +355,8 @@
             "long_pdf.pdf",
             "overview.md",
             "overview.md",
-            "long_pdf.pdf",
-            "api_reference.md"
+            "api_reference.md",
+            "faq.md"
           ],
           "error": null
         },
@@ -381,8 +389,8 @@
             "long_pdf.pdf",
             "overview.md",
             "changelog.md",
-            "long_pdf.pdf",
-            "troubleshooting.md"
+            "troubleshooting.md",
+            "retention_policy.md"
           ],
           "error": null
         },
@@ -392,7 +400,7 @@
             "overview.md"
           ],
           "notes": "",
-          "kind": "semantic",
+          "kind": "lexical",
           "rank": 2,
           "top_files": [
             "changelog.md",
@@ -409,7 +417,7 @@
             "long_pdf.pdf"
           ],
           "notes": "",
-          "kind": "semantic",
+          "kind": "lexical",
           "rank": null,
           "top_files": [
             "troubleshooting.md",
@@ -417,6 +425,91 @@
             "faq.md",
             "overview.md",
             "retention_policy.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What are the main phases a document moves through to become searchable",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 \"The pipeline consists of three stages: Ingestion \u2014 documents are converted to Markdown and chunked. Indexing \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.\"; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "overview.md",
+            "changelog.md",
+            "faq.md",
+            "retention_policy.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How do I turn off keyword search and rely only on vector search",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "concept: switching off the keyword/sparse half of search; answer: faq.md:11 \"Yes. Set search.hybrid: false in your configuration to use dense search only.\"; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "faq.md",
+            "changelog.md",
+            "troubleshooting.md",
+            "retention_policy.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What should I check when search responses are slow",
+          "expect": [
+            "troubleshooting.md"
+          ],
+          "notes": "concept: what to check when searches are slow; answer: troubleshooting.md:12-13 \"Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed.\"; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "troubleshooting.md",
+            "faq.md",
+            "changelog.md",
+            "overview.md",
+            "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Can switching off the old routing behaviour be reversed later",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 \"Permanently disables the legacy mode. This operation cannot be undone.\"; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "api_reference.md",
+            "faq.md",
+            "faq.md",
+            "changelog.md",
+            "troubleshooting.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How long does the system keep a record of searches",
+          "expect": [
+            "retention_policy.md"
+          ],
+          "notes": "concept: how long search history is kept; answer: retention_policy.md:14 \"Search logs | 30 days | Rotated daily\"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "retention_policy.md",
+            "faq.md",
+            "retention_policy.md",
+            "troubleshooting.md",
+            "changelog.md"
           ],
           "error": null
         }
@@ -431,12 +524,20 @@
         10
       ],
       "metrics": {
-        "n_scored": 20,
-        "recall@5": 1.0,
-        "recall@10": 1.0,
-        "mrr@10": 0.875,
-        "ndcg@10": 0.9077324383928644,
-        "hit@1": 0.75
+        "n_scored": 25,
+        "recall@5": 0.96,
+        "recall@10": 0.96,
+        "mrr@10": 0.7866666666666667,
+        "ndcg@10": 0.8314231408571499,
+        "hit@1": 0.64
+      },
+      "macro": {
+        "recall@5": 0.96,
+        "recall@10": 0.96,
+        "mrr@10": 0.7866666666666667,
+        "ndcg@10": 0.8314231408571497,
+        "hit@1": 0.64,
+        "n_kinds": 5
       },
       "by_kind": {
         "exact_identifier": {
@@ -451,8 +552,8 @@
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.8,
-          "ndcg@10": 0.8523719014285831,
+          "mrr@10": 0.7666666666666667,
+          "ndcg@10": 0.8261859507142916,
           "hit@1": 0.6
         },
         "long_pdf": {
@@ -464,7 +565,7 @@
           "hit@1": 1.0
         },
         "lexical": {
-          "n_scored": 3,
+          "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
           "mrr@10": 1.0,
@@ -472,12 +573,12 @@
           "hit@1": 1.0
         },
         "semantic": {
-          "n_scored": 2,
-          "recall@5": 1.0,
-          "recall@10": 1.0,
-          "mrr@10": 1.0,
-          "ndcg@10": 1.0,
-          "hit@1": 1.0
+          "n_scored": 5,
+          "recall@5": 0.8,
+          "recall@10": 0.8,
+          "mrr@10": 0.4666666666666667,
+          "ndcg@10": 0.5523719014285831,
+          "hit@1": 0.2
         }
       },
       "per_query": [
@@ -575,8 +676,8 @@
           "top_files": [
             "config_guide.md",
             "long_pdf.pdf",
-            "faq.md",
             "long_pdf.pdf",
+            "faq.md",
             "api_reference.md"
           ],
           "error": null
@@ -618,11 +719,11 @@
           ],
           "notes": "",
           "kind": "table",
-          "rank": 2,
+          "rank": 3,
           "top_files": [
             "faq.md",
-            "config_guide.md",
             "long_pdf.pdf",
+            "config_guide.md",
             "config_guide.md",
             "faq.md"
           ],
@@ -773,7 +874,7 @@
             "overview.md"
           ],
           "notes": "",
-          "kind": "semantic",
+          "kind": "lexical",
           "rank": 1,
           "top_files": [
             "overview.md",
@@ -790,7 +891,7 @@
             "long_pdf.pdf"
           ],
           "notes": "",
-          "kind": "semantic",
+          "kind": "lexical",
           "rank": 1,
           "top_files": [
             "long_pdf.pdf",
@@ -798,6 +899,90 @@
             "retention_policy.md",
             "retention_policy.md",
             "overview.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What are the main phases a document moves through to become searchable",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 \"The pipeline consists of three stages: Ingestion \u2014 documents are converted to Markdown and chunked. Indexing \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.\"; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline",
+          "kind": "semantic",
+          "rank": 3,
+          "top_files": [
+            "faq.md",
+            "faq.md",
+            "overview.md",
+            "api_reference.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "How do I turn off keyword search and rely only on vector search",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "concept: switching off the keyword/sparse half of search; answer: faq.md:11 \"Yes. Set search.hybrid: false in your configuration to use dense search only.\"; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch",
+          "kind": "semantic",
+          "rank": 2,
+          "top_files": [
+            "overview.md",
+            "faq.md",
+            "changelog.md",
+            "faq.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What should I check when search responses are slow",
+          "expect": [
+            "troubleshooting.md"
+          ],
+          "notes": "concept: what to check when searches are slow; answer: troubleshooting.md:12-13 \"Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed.\"; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "troubleshooting.md",
+            "faq.md",
+            "faq.md",
+            "api_reference.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "Can switching off the old routing behaviour be reversed later",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 \"Permanently disables the legacy mode. This operation cannot be undone.\"; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility",
+          "kind": "semantic",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "config_guide.md",
+            "long_pdf.pdf"
+          ],
+          "error": null
+        },
+        {
+          "query": "How long does the system keep a record of searches",
+          "expect": [
+            "retention_policy.md"
+          ],
+          "notes": "concept: how long search history is kept; answer: retention_policy.md:14 \"Search logs | 30 days | Rotated daily\"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs",
+          "kind": "semantic",
+          "rank": null,
+          "top_files": [
+            "overview.md",
+            "faq.md",
+            "api_reference.md",
+            "config_guide.md",
+            "long_pdf.pdf"
           ],
           "error": null
         }
@@ -812,28 +997,36 @@
         10
       ],
       "metrics": {
-        "n_scored": 20,
+        "n_scored": 25,
         "recall@5": 1.0,
         "recall@10": 1.0,
         "mrr@10": 0.75,
-        "ndcg@10": 0.8138930695573494,
-        "hit@1": 0.55
+        "ndcg@10": 0.8138873933229438,
+        "hit@1": 0.56
+      },
+      "macro": {
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr@10": 0.75,
+        "ndcg@10": 0.8138873933229439,
+        "hit@1": 0.5599999999999999,
+        "n_kinds": 5
       },
       "by_kind": {
         "exact_identifier": {
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.65,
-          "ndcg@10": 0.7385072130432616,
+          "mrr@10": 0.6666666666666667,
+          "ndcg@10": 0.752371901428583,
           "hit@1": 0.4
         },
         "table": {
           "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.8,
-          "ndcg@10": 0.8523719014285831,
+          "mrr@10": 0.7666666666666667,
+          "ndcg@10": 0.8261859507142916,
           "hit@1": 0.6
         },
         "long_pdf": {
@@ -845,20 +1038,20 @@
           "hit@1": 0.4
         },
         "lexical": {
-          "n_scored": 3,
+          "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 1.0,
-          "ndcg@10": 1.0,
-          "hit@1": 1.0
+          "mrr@10": 0.9,
+          "ndcg@10": 0.9261859507142916,
+          "hit@1": 0.8
         },
         "semantic": {
-          "n_scored": 2,
+          "n_scored": 5,
           "recall@5": 1.0,
           "recall@10": 1.0,
-          "mrr@10": 0.75,
-          "ndcg@10": 0.8154648767857288,
-          "hit@1": 0.5
+          "mrr@10": 0.7666666666666667,
+          "ndcg@10": 0.8261859507142916,
+          "hit@1": 0.6
         }
       },
       "per_query": [
@@ -891,8 +1084,8 @@
             "retention_policy.md",
             "api_reference.md",
             "faq.md",
-            "retention_policy.md",
-            "troubleshooting.md"
+            "troubleshooting.md",
+            "retention_policy.md"
           ],
           "error": null
         },
@@ -937,12 +1130,12 @@
           ],
           "notes": "",
           "kind": "exact_identifier",
-          "rank": 4,
+          "rank": 3,
           "top_files": [
             "api_reference.md",
             "faq.md",
-            "api_reference.md",
             "long_pdf.pdf",
+            "api_reference.md",
             "config_guide.md"
           ],
           "error": null
@@ -974,9 +1167,9 @@
           "rank": 1,
           "top_files": [
             "config_guide.md",
-            "long_pdf.pdf",
             "overview.md",
             "faq.md",
+            "long_pdf.pdf",
             "changelog.md"
           ],
           "error": null
@@ -991,8 +1184,8 @@
           "rank": 1,
           "top_files": [
             "config_guide.md",
-            "faq.md",
             "long_pdf.pdf",
+            "faq.md",
             "config_guide.md",
             "faq.md"
           ],
@@ -1005,12 +1198,12 @@
           ],
           "notes": "",
           "kind": "table",
-          "rank": 2,
+          "rank": 3,
           "top_files": [
             "faq.md",
-            "config_guide.md",
-            "config_guide.md",
             "long_pdf.pdf",
+            "config_guide.md",
+            "config_guide.md",
             "overview.md"
           ],
           "error": null
@@ -1129,8 +1322,8 @@
             "long_pdf.pdf",
             "overview.md",
             "overview.md",
-            "long_pdf.pdf",
-            "api_reference.md"
+            "api_reference.md",
+            "faq.md"
           ],
           "error": null
         },
@@ -1164,7 +1357,7 @@
             "overview.md",
             "changelog.md",
             "troubleshooting.md",
-            "long_pdf.pdf"
+            "retention_policy.md"
           ],
           "error": null
         },
@@ -1174,7 +1367,7 @@
             "overview.md"
           ],
           "notes": "",
-          "kind": "semantic",
+          "kind": "lexical",
           "rank": 1,
           "top_files": [
             "overview.md",
@@ -1191,7 +1384,7 @@
             "long_pdf.pdf"
           ],
           "notes": "",
-          "kind": "semantic",
+          "kind": "lexical",
           "rank": 2,
           "top_files": [
             "troubleshooting.md",
@@ -1199,6 +1392,91 @@
             "changelog.md",
             "overview.md",
             "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What are the main phases a document moves through to become searchable",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 \"The pipeline consists of three stages: Ingestion \u2014 documents are converted to Markdown and chunked. Indexing \u2014 each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search \u2014 queries are embedded and searched across all configured corpora with optional hybrid fusion.\"; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "overview.md",
+            "faq.md",
+            "overview.md",
+            "faq.md",
+            "changelog.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How do I turn off keyword search and rely only on vector search",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "concept: switching off the keyword/sparse half of search; answer: faq.md:11 \"Yes. Set search.hybrid: false in your configuration to use dense search only.\"; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "faq.md",
+            "overview.md",
+            "changelog.md",
+            "troubleshooting.md",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "What should I check when search responses are slow",
+          "expect": [
+            "troubleshooting.md"
+          ],
+          "notes": "concept: what to check when searches are slow; answer: troubleshooting.md:12-13 \"Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed.\"; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow",
+          "kind": "semantic",
+          "rank": 1,
+          "top_files": [
+            "troubleshooting.md",
+            "faq.md",
+            "faq.md",
+            "changelog.md",
+            "api_reference.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "Can switching off the old routing behaviour be reversed later",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 \"Permanently disables the legacy mode. This operation cannot be undone.\"; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility",
+          "kind": "semantic",
+          "rank": 2,
+          "top_files": [
+            "faq.md",
+            "api_reference.md",
+            "faq.md",
+            "config_guide.md",
+            "faq.md"
+          ],
+          "error": null
+        },
+        {
+          "query": "How long does the system keep a record of searches",
+          "expect": [
+            "retention_policy.md"
+          ],
+          "notes": "concept: how long search history is kept; answer: retention_policy.md:14 \"Search logs | 30 days | Rotated daily\"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs",
+          "kind": "semantic",
+          "rank": 3,
+          "top_files": [
+            "faq.md",
+            "overview.md",
+            "retention_policy.md",
+            "retention_policy.md",
+            "troubleshooting.md"
           ],
           "error": null
         }
