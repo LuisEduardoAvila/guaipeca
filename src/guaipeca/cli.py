@@ -475,9 +475,19 @@ def cmd_status(args):
     print()
 
 
+_CONFIG_VALIDATE_HINT = (
+    "Run 'guaipeca config validate' to check the configuration."
+)
+
+
 def cmd_serve(args):
     """Start MCP server."""
-    config = _load_config(args.config)
+    try:
+        config = _load_config(args.config)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
 
     # CLI overrides config
     transport = args.transport or config.server.transport
@@ -513,6 +523,7 @@ def cmd_serve(args):
             _validate_allowed_hosts(config.server.allowed_hosts)
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
+            print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
             sys.exit(1)
 
     server = GuaipecaMCPServer(config)

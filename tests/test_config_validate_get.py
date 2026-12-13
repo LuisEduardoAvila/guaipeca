@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).parent.parent
 
 
@@ -333,3 +335,40 @@ def test_get_ignores_type_errors(tmp_path):
     r = _run_cli("--config", str(cfg), "config", "get", "server.port")
     assert r.returncode == 0, r.stderr
     assert r.stdout == "abc\n"
+
+
+# ---------------------------------------------------------------------------
+# serve hint (issue #71)
+# ---------------------------------------------------------------------------
+
+def test_serve_type_error_names_validate(tmp_path, capsys):
+    from guaipeca import cli
+
+    cfg = _write(tmp_path, "server:\n  transport: stdio\n  port: abc\n")
+    args = type(
+        "Args", (), {"config": str(cfg), "transport": None, "port": None}
+    )()
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_serve(args)
+
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: server.port must be an integer 1-65535, got: 'abc'" in err
+    assert "guaipeca config validate" in err
+    assert "Traceback" not in err
+
+
+def test_serve_guard_error_names_validate(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n",
+    )
+    r = _run_cli("--config", str(cfg), "serve")
+    assert r.returncode == 1
+    assert "refusing to serve" in r.stderr
+    assert "guaipeca config validate" in r.stderr
+    assert "Traceback" not in r.stderr
