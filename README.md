@@ -411,10 +411,12 @@ python tools/eval_retrieval.py --queries tools/golden_queries.yaml --modes dense
 python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2 --reindex
 ```
 
-A reproducible fixture benchmark lives in `benchmarks/fixture/` (20 scored
-queries, five each of `exact_identifier`, `table`, and `long_pdf`). See
-`benchmarks/README.md` for the full documentation, baseline results, and the
-NDCG definition/caveat.
+A reproducible fixture benchmark lives in `benchmarks/fixture/` (25 scored
+queries, five each of `exact_identifier`, `table`, `long_pdf`, `lexical`, and
+`semantic`). It reports pooled averages over queries and macro averages over
+kinds. See `benchmarks/README.md` for the full documentation, baseline
+results, the macro definition, the semantic-query guard, and the NDCG
+definition/caveat.
 
 > **Note:** `dedup_sections` is **not** an MCP tool argument. It is an option on the internal `Searcher.search()` method (`dedup_sections=true`), available when using Guaipeca as a Python library — it collapses results sharing a `section_id`, keeping only the best-scoring chunk per section. It is not exposed over MCP, and the `search` tool does not accept it.
 
