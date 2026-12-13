@@ -360,7 +360,9 @@ missing paths), printed as `Warning:` and never a failure.
 **Config CLI.** `config_cli.py` implements `config validate` and `config get`.
 `validate` calls the same `_check_bind_exposure` / `_allowed_origin_patterns` /
 `_validate_allowed_hosts` as `serve` (the bind check with `announce=False`), so
-the refusal text is shared; `cli.py` holds the parser entries and thin
+the refusal text is shared; it resolves the effective transport from
+`--transport` the same way `serve` does, so the guard set matches the process
+being checked. `cli.py` holds the parser entries and thin
 `cmd_config_*` wrappers. `config set` stays in `config_editor.py` and addresses
 the file, while `get` addresses the merged YAML plus environment config.
 

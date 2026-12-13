@@ -79,7 +79,9 @@ def _type_ok(values) -> bool:
     )
 
 
-def validate_config(config: GuaipecaConfig) -> tuple[list[str], list[str]]:
+def validate_config(
+    config: GuaipecaConfig, transport: str | None = None
+) -> tuple[list[str], list[str]]:
     """Return ``(errors, warnings)`` for *config*, mirroring what ``serve`` checks.
 
     Type errors come first, then the three HTTP startup guards. Guards run only
@@ -87,11 +89,17 @@ def validate_config(config: GuaipecaConfig) -> tuple[list[str], list[str]]:
     one refusal does not hide another. A guard is skipped when its input is the
     wrong type: the type error above already names it, and calling the guard
     would turn that report into a crash.
+
+    *transport* is the ``serve --transport`` override when one was given; it is
+    resolved with the same ``override or config.server.transport`` expression
+    ``serve`` uses, so ``validate --transport http`` judges the process that
+    command would actually start rather than the file as written.
     """
     errors = config.type_errors()
     warnings = config.validate()
 
-    if config.server.transport in ("http", "both"):
+    effective_transport = transport or config.server.transport
+    if effective_transport in ("http", "both"):
         from .mcp_sdk.http import (
             _allowed_origin_patterns,
             _check_bind_exposure_and_announce,
@@ -137,7 +145,15 @@ def _field_names(section) -> list[str]:
 
 
 def _render(value) -> str:
-    """Render an effective value for a script: bare scalar, JSON composite."""
+    """Render an effective value for a script: bare scalar, JSON composite.
+
+    Total on every value PyYAML can decode. ``json.dumps`` alone is not: YAML
+    turns an unquoted date into ``datetime.date`` (a ``TypeError``), and a
+    recursive anchor makes the structure itself unencodable (``ValueError``).
+    A read-only command must not answer either with a traceback, so non-JSON
+    leaves render as their string form and a cycle falls back to ``repr``,
+    which marks the loop with ``[...]`` and stays on one line.
+    """
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -147,7 +163,10 @@ def _render(value) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, (list, dict)):
-        return json.dumps(value)
+        try:
+            return json.dumps(value, default=str)
+        except (TypeError, ValueError):
+            return repr(value)
     return str(value)
 
 

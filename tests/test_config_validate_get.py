@@ -153,6 +153,43 @@ def test_validate_stdio_skips_bind_guard(tmp_path):
     assert "refusing to serve" not in r.stderr
 
 
+def test_validate_transport_override_enables_http_guard(tmp_path):
+    """A stdio file judged as http: validate must agree with serve (J1)."""
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: stdio\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n",
+    )
+    validate = _run_cli("--config", str(cfg), "config", "validate", "--transport", "http")
+    serve = _run_cli("--config", str(cfg), "serve", "--transport", "http")
+    assert validate.returncode == 1, validate.stderr
+    assert serve.returncode == 1
+    errors = _error_lines(validate.stderr)
+    assert len(errors) == 1
+    assert "refusing to serve" in errors[0]
+    # serve appends its hint; validate's refusal block is otherwise identical.
+    assert validate.stderr.rstrip("\n") in serve.stderr
+
+
+def test_validate_transport_override_disables_http_guard(tmp_path):
+    """An http file judged as stdio: serve skips the guard, so validate must too."""
+    cfg = _write(
+        tmp_path,
+        "server:\n"
+        "  transport: http\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8090\n",
+    )
+    plain = _run_cli("--config", str(cfg), "config", "validate")
+    override = _run_cli("--config", str(cfg), "config", "validate", "--transport", "stdio")
+    assert plain.returncode == 1
+    assert override.returncode == 0, override.stderr
+    assert override.stdout == f"Config is valid: {cfg}\n"
+    assert "refusing to serve" not in override.stderr
+
+
 def test_validate_bad_origins_and_hosts_are_collected(tmp_path):
     cfg = _write(
         tmp_path,
@@ -335,6 +372,28 @@ def test_get_mapping_renders_json(tmp_path):
     r = _run_cli("--config", str(cfg), "config", "get", "upload.replace")
     assert r.returncode == 0, r.stderr
     assert r.stdout == '{"docs": true}\n'
+
+
+def test_get_yaml_date_mapping_is_rendered_not_crashed(tmp_path):
+    """PyYAML decodes an unquoted date; `get` must not traceback on it (J2)."""
+    cfg = _write(tmp_path, "upload:\n  replace:\n    docs: 2024-01-01\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "upload.replace")
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stderr
+    assert r.stderr == ""
+    assert r.stdout.count("\n") == 1
+    assert json.loads(r.stdout) == {"docs": "2024-01-01"}
+
+
+def test_get_recursive_anchor_is_one_line_not_traceback(tmp_path):
+    """A self-referencing anchor is not JSON-encodable; `get` must stay total."""
+    cfg = _write(tmp_path, "server:\n  allowed_origins: &x [*x]\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "server.allowed_origins")
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stderr
+    assert r.stderr == ""
+    # repr marks the cycle with [...] and keeps the output on one line.
+    assert r.stdout == "[[...]]\n"
 
 
 def test_get_bool_renders_true_false(tmp_path):

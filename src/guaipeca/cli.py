@@ -907,6 +907,12 @@ def cmd_config_validate(args):
     Type violations and the three HTTP startup guards are ``Error:`` lines with
     exit 1; :meth:`GuaipecaConfig.validate` items are ``Warning:`` lines with
     exit 0. A file that cannot be decoded stops with one redacted error.
+
+    ``--transport`` is resolved exactly as ``serve --transport`` does, so a config
+    whose file says ``stdio`` is still judged against the HTTP guards when the
+    command being checked would run ``http`` (and the reverse). The effective
+    transport decides the guards; every other field is judged as written, which
+    matches ``serve`` because a file it can load already has valid values there.
     """
     path = _find_config(args.config)
     try:
@@ -915,7 +921,7 @@ def cmd_config_validate(args):
         print(f"Error: could not load config: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    errors, warnings = config_cli.validate_config(config)
+    errors, warnings = config_cli.validate_config(config, transport=args.transport)
     for warning in warnings:
         print(f"Warning: {warning}", file=sys.stderr)
     for error in errors:
@@ -1178,6 +1184,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_config_validate = config_subparsers.add_parser(
         "validate", help="Check the config and print every failure"
+    )
+    p_config_validate.add_argument(
+        "--transport",
+        choices=["stdio", "http", "both"],
+        help="Transport to judge, as for serve (default: the file's value)",
     )
     p_config_validate.set_defaults(func=cmd_config_validate)
 

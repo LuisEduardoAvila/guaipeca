@@ -23,7 +23,8 @@ Notable changes to Guaipeca. Format loosely follows
   `GUAIPECA_AUTH_TOKEN`), aggregates every type violation through the new
   `GuaipecaConfig.type_errors()` — `_validate_types()` still raises the first
   message — and runs the same HTTP startup guards (bind exposure, allowed
-  origins, allowed hosts) for `transport: http`/`both`. Failures are `Error:`
+  origins, allowed hosts) for the effective transport (`transport: http`/
+  `both`, or `validate --transport`, resolved as `serve` resolves it). Failures are `Error:`
   lines with exit 1; `GuaipecaConfig.validate()` warnings are `Warning:` lines
   with exit 0. A file that cannot be decoded stops with one redacted
   `Error: could not load config:` line. `get` prints the effective value alone

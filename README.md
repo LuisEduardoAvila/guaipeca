@@ -235,8 +235,10 @@ Loads the file the way `guaipeca serve` does, including the
 `GUAIPECA_AUTH_TOKEN` environment override, and reports every problem in one
 run. Type errors and the HTTP startup guards (a public bind without a token,
 a `server.allowed_origins` wildcard, an unmatchable `server.allowed_hosts`
-entry) print as `Error:` lines and exit 1; the guards run only for
-`transport: http` or `both`. Warnings — a corpus path that does not exist, a
+entry) print as `Error:` lines and exit 1; the guards run only for a
+transport that opens a socket — `transport: http` or `both`, or the value
+passed to `--transport`, resolved exactly as `serve --transport` resolves
+it. Warnings — a corpus path that does not exist, a
 duplicate corpus name — print as `Warning:` and still exit 0, and the bundled
 sample config is not refused. On success it prints `Config is valid: <path>`.
 
@@ -522,7 +524,7 @@ guaipeca uploads-status --corpus C [--json]  # Show upload manifest status
 guaipeca uploads-prune --corpus C [--apply] [--json]  # Prune stale manifest entries
 guaipeca uploads-adopt --corpus C (--from-index | --all) [--apply] [--json]  # Adopt pre-existing files
 guaipeca config set <section.key> <value> [--dry-run]  # Replace the value of an existing config key
-guaipeca config validate               # Check the config and print every failure
+guaipeca config validate [--transport stdio|http|both]  # Check the config and print every failure
 guaipeca config get <section.key>      # Print an effective config value
 guaipeca serve [--transport both] [--port 8090]  # Start MCP server
 ```
