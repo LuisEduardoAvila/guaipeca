@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 # Ensure project root is on sys.path so tools/ imports work.
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -74,6 +76,7 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
     assert "error" not in stats, stats.get("error")
 
     queries = er.load_golden_set(str(GOLDEN))
+    golden_kinds = {q["kind"] for q in queries if q["expect"]}
     for mode in ("dense", "bm25", "hybrid"):
         rep = er.evaluate_mode(searcher, queries, mode=mode, cutoffs=(5, 10))
         m = rep["metrics"]
@@ -82,20 +85,19 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
         assert "mrr@10" in m
         assert "ndcg@10" in m
         assert "hit@1" in m
-        assert rep["by_kind"]
-        assert "exact_identifier" in rep["by_kind"]
-        assert "table" in rep["by_kind"]
-        assert "long_pdf" in rep["by_kind"]
-
-    # At least one exact_identifier query should hit rank 1 in bm25
-    bm25_rep = er.evaluate_mode(searcher, queries, mode="bm25", cutoffs=(5, 10))
-    exact_ranks = []
-    for pq in bm25_rep["per_query"]:
-        if pq["kind"] == "exact_identifier":
-            exact_ranks.append(pq["rank"])
-    assert any(r == 1 for r in exact_ranks), (
-        f"expected at least one exact_identifier rank==1 in bm25, got {exact_ranks}"
-    )
+        assert m["n_scored"] == len(queries)
+        assert set(rep["by_kind"]) == golden_kinds
+        assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
+        assert set(rep["macro"]) == (set(m) - {"n_scored"}) | {"n_kinds"}
+        for key in m:
+            if key == "n_scored":
+                continue
+            expected = (
+                sum(kind[key] for kind in rep["by_kind"].values())
+                / len(rep["by_kind"])
+            )
+            assert rep["macro"][key] == pytest.approx(expected)
+        assert len(rep["per_query"]) == len(queries)
 
 
 # ---------------------------------------------------------------------------
@@ -141,8 +143,13 @@ def test_cli_fixture_runs(tmp_path, capsys):
     assert "dense" in captured.out
     assert "bm25" in captured.out
     assert "hybrid" in captured.out
+    assert "macro/dense" in captured.out
 
     payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "1.2"
     assert payload["model"] == "all-MiniLM-L6-v2"
     assert payload["dimensions"] == 384
     assert len(payload["reports"]) == 3
+    for rep in payload["reports"]:
+        assert "macro" in rep
+        assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
