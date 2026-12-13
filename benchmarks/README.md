@@ -166,7 +166,11 @@ cannot give: a result can be delivered and still not answer the question.
   (schema `answerable-answers/1`) is keyed by the exact golden query string,
   one sentence plus 1–5 key points and `file:line` (or PDF page) evidence each.
   Exact set equality with `golden.yaml` is checked before any index work, so a
-  missing or extra answer is a hard error rather than a partial rate.
+  missing or extra answer is a hard error rather than a partial rate. An
+  optional `ambiguous` note flags a gold answer with more than one defensible
+  reading; the flagged query is still judged and recorded, but it is kept out
+  of the pooled headline and listed in the report's `excluded` records, so the
+  headline does not depend on which reading the judge took.
 - **A malformed verdict is never a false.** Both stages are external commands
   speaking one JSON object on stdin/stdout. A non-zero exit, invalid JSON, a
   missing field, an out-of-range key-point index, or an `answerable` value that
@@ -175,8 +179,9 @@ cannot give: a result can be delivered and still not answer the question.
 - **Stage A vs Stage B.** Stage A ships the instrument and the gold answers.
   Stage B is the recorded run: one pinned identity at temperature 0, checked in
   as `benchmarks/answerable/report.json` and `benchmarks/answerable/cache/`.
-  The fixture result is **dense 0.800, bm25 0.880, hybrid 1.000** over 25
-  queries (`context_sufficient` 0.840 / 0.920 / 1.000); see
+  The fixture headline is **dense 0.833, bm25 0.917, hybrid 1.000** over the 24
+  unambiguous queries (`context_sufficient` 0.833 / 0.917 / 1.000); counting the
+  one ambiguous gold gives 0.800 / 0.880 / 1.000 over all 25. See
   `benchmarks/answerable/README.md` for what it does and does not mean. The
   replay tests recompute every verdict and rate from those files and fail on a
   tampered cache or rate. No test calls a model.

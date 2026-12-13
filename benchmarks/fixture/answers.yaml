@@ -58,6 +58,7 @@ answers:
       - "The default maximum request body size is 1048576 bytes."
     evidence:
       - "config_guide.md:15"
+    ambiguous: "config_guide.md states a 1,048,576-byte default and a 4,096-10,485,760-byte range; 'the maximum request body size' can be read as either, so a verdict on this gold is a reading, not a fact."
 
   - query: "Default number of worker threads"
     answer: "The `workers` setting sets the worker thread count and defaults to 4."

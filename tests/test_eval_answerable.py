@@ -97,6 +97,57 @@ def _answers_data() -> dict:
     return yaml.safe_load(ANSWERS.read_text(encoding="utf-8"))
 
 
+def _build_payload(mode_results, **overrides) -> dict:
+    """A payload builder with the test defaults; overrides win."""
+    kwargs = {
+        "answerer_id": STAGE_ID,
+        "judge_id": "provider:judge@temp0",
+        "answerer_prompt": "answerer prompt",
+        "judge_prompt": "judge prompt",
+        "answerer_prompt_path": str(ANSWERER_PROMPT),
+        "judge_prompt_path": str(JUDGE_PROMPT),
+        "answers_path": str(ANSWERS),
+        "answers_sha256": "a" * 64,
+        "golden_set": str(GOLDEN),
+        "golden_set_sha256": "b" * 64,
+        "config_path": str(FIXTURE_DIR / "config.yaml"),
+        "model_name": "all-MiniLM-L6-v2",
+        "dimensions": 384,
+        "cutoffs": [5, 10],
+        "budget": 8000,
+        "budget_origin": "config",
+        "cache_dir": "cache",
+        "cmd_timeout": 300,
+        "generated_at": "2026-12-13T00:00:00+00:00",
+    }
+    kwargs.update(overrides)
+    return ea.build_answerable_payload(mode_results, **kwargs)
+
+
+def _full_record(query: str, kind: str, *, answerable: bool = True) -> dict:
+    """One complete per-query record, as ``answerable_mode`` writes it."""
+    return {
+        "query": query,
+        "kind": kind,
+        "gold_sha256": "0" * 64,
+        "context_sha256": "0" * 64,
+        "chunk_ids": ["chunk-1"],
+        "delivered_chars": 2,
+        "stop": {"ordinal": None, "reason": "end"},
+        "missing_chunk": None,
+        "answer": "an answer",
+        "answerable": answerable,
+        "covered": [0] if answerable else [],
+        "contradictions": [] if answerable else ["a contradiction"],
+        "context_sufficient": True,
+        "reason": "because",
+        "answer_key": "a" * 64,
+        "judge_key": "b" * 64,
+        "answer_request_sha256": "c" * 64,
+        "judge_request_sha256": "d" * 64,
+    }
+
+
 def _write_answers(tmp_path: Path, data: dict, name: str = "answers.yaml") -> Path:
     path = tmp_path / name
     path.write_text(
@@ -590,6 +641,13 @@ def test_answers_yaml_shape_and_evidence_resolve(tmp_path):
         assert 1 <= len(entry["evidence"]) <= 5
         _assert_evidence_resolves(entry)
 
+    # Exactly one gold answer is flagged ambiguous, and the flag is a note.
+    ambiguous = ea.ambiguous_gold(answers)
+    assert list(ambiguous) == ["Maximum request body size in bytes"]
+    assert "1,048,576" in ambiguous["Maximum request body size in bytes"]
+    for query, entry in answers.items():
+        assert (entry["ambiguous"] is not None) == (query in ambiguous)
+
     # Negative control: an unknown entry key, a duplicate query, a missing
     # answer, an extra answer and a bad line/page are all rejected.
     data = _answers_data()
@@ -629,6 +687,11 @@ def test_answers_yaml_shape_and_evidence_resolve(tmp_path):
     zero["answers"][0]["evidence"] = ["api_reference.md:0"]
     with pytest.raises(SystemExit, match="line/page must be >= 1"):
         ea.load_answers(str(_write_answers(tmp_path, zero, "zero.yaml")))
+
+    blank_note = copy.deepcopy(data)
+    blank_note["answers"][0]["ambiguous"] = "   "
+    with pytest.raises(SystemExit, match="answers\\[0\\]\\.ambiguous must not be empty"):
+        ea.load_answers(str(_write_answers(tmp_path, blank_note, "blank.yaml")))
 
     beyond = copy.deepcopy(data)
     beyond["answers"][0]["evidence"] = ["api_reference.md:99999"]
@@ -716,6 +779,51 @@ def test_answerable_aggregation_per_mode_kind_and_macro(tmp_path):
     # A path outside the repository is left absolute.
     outside = tmp_path / "outside.json"
     assert ea.display_path(outside) == outside.as_posix()
+
+
+# ---------------------------------------------------------------------------
+# 21b: headline excludes a flagged gold answer, never a record
+# ---------------------------------------------------------------------------
+
+
+def test_headline_excludes_flagged_gold_and_locks_membership():
+    """An ambiguous gold leaves the headline; its record stays, and so does n."""
+    records = [
+        _full_record("q1", "a", answerable=False),
+        _full_record("q2", "a"),
+        _full_record("q3", "b"),
+    ]
+    payload = _build_payload(
+        {"dense": records, "bm25": copy.deepcopy(records)},
+        ambiguous={"q1": "two readings"},
+        queries_count=3,
+    )
+
+    assert payload["headline"]["n"] == 2
+    assert payload["headline"]["excluded"] == [
+        {"query": "q1", "kind": "a", "reason": "two readings"}
+    ]
+    for rep in payload["reports"]:
+        # The flagged query is still recorded and still counted in n.
+        assert rep["n"] == 3
+        assert rep["answerable_rate"] == pytest.approx(2 / 3)
+        assert rep["by_kind"]["a"]["n"] == 2
+        # Only the headline drops it.
+        assert rep["headline"]["n"] == 2
+        assert rep["headline"]["answerable_rate"] == 1.0
+        assert [item["query"] for item in rep["excluded"]] == ["q1"]
+        assert rep["excluded"][0]["answerable"] is False
+        assert rep["excluded"][0]["contradictions"] == ["a contradiction"]
+
+    # Negative controls on the writer side: one mode cannot silently drop a
+    # query, the count must match the records, and an ambiguous query must
+    # actually be recorded.
+    with pytest.raises(ValueError, match="does not cover the same queries"):
+        _build_payload({"dense": records, "bm25": records[1:]})
+    with pytest.raises(ValueError, match="does not match the 3 verdicts"):
+        _build_payload({"dense": records}, queries_count=4)
+    with pytest.raises(ValueError, match="ambiguous gold queries"):
+        _build_payload({"dense": records}, ambiguous={"q9": "not recorded"})
 
 
 # ---------------------------------------------------------------------------
@@ -870,6 +978,7 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
         budget_origin="config",
         cache_dir=str(cache_dir),
         cmd_timeout=60,
+        ambiguous=ea.ambiguous_gold(answers),
         generated_at="2026-12-13T00:00:00+00:00",
     )
     assert payload["schema"] == "answerable/1"
@@ -883,9 +992,39 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
         "value": 8000,
         "origin": "config",
     }
+    # The full set still counts the one ambiguous gold answer, and still holds
+    # the canned judge's designated miss; the headline drops only that gold,
+    # so the miss remains visible there too.
+    assert payload["headline"]["n"] == 24
+    assert [item["query"] for item in payload["headline"]["excluded"]] == [
+        "Maximum request body size in bytes"
+    ]
     for rep in payload["reports"]:
+        assert rep["n"] == 25
         assert rep["answerable_rate"] == pytest.approx(24 / 25)
         assert rep["by_kind"]["table"]["answerable_rate"] == pytest.approx(0.8)
+        assert rep["headline"]["n"] == 24
+        assert rep["headline"]["answerable_rate"] == pytest.approx(23 / 24)
+        assert rep["headline"]["by_kind"]["table"] == {
+            "n": 4,
+            "answerable_rate": pytest.approx(3 / 4),
+            "context_sufficient_rate": 1.0,
+        }
+        assert [item["query"] for item in rep["excluded"]] == [
+            "Maximum request body size in bytes"
+        ]
+        # The excluded record is the raw recorded verdict, not a re-reading.
+        by_query = {record["query"]: record for record in rep["per_query"]}
+        excluded_record = rep["excluded"][0]
+        for field in (
+            "kind",
+            "answerable",
+            "covered",
+            "contradictions",
+            "context_sufficient",
+            "reason",
+        ):
+            assert excluded_record[field] == by_query[excluded_record["query"]][field]
 
     report_path = tmp_path / "report.json"
     er._write_json(str(report_path), payload)
@@ -902,6 +1041,8 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
         )
         assert replayed_rep["by_kind"] == recorded_rep["by_kind"]
         assert replayed_rep["macro"] == recorded_rep["macro"]
+        assert replayed_rep["headline"] == recorded_rep["headline"]
+        assert replayed_rep["excluded"] == recorded_rep["excluded"]
 
 
 # ---------------------------------------------------------------------------
@@ -935,6 +1076,8 @@ def test_checked_in_answerable_report_replays(tmp_path):
         assert got["context_sufficient_rate"] == want["context_sufficient_rate"]
         assert got["by_kind"] == want["by_kind"]
         assert got["macro"] == want["macro"]
+        assert got["headline"] == want["headline"]
+        assert got["excluded"] == want["excluded"]
 
     # Negative controls on private copies: a tampered rate and a tampered
     # cached verdict must both abort the replay.
@@ -962,6 +1105,90 @@ def test_checked_in_answerable_report_replays(tmp_path):
     judge_path.write_text(json.dumps(entry), encoding="utf-8")
     with pytest.raises(SystemExit, match="does not match the cached verdict"):
         ea.replay_answerable_report(str(tampered_path))
+
+
+def test_replay_rejects_a_dropped_or_duplicated_record(tmp_path):
+    """Membership is locked: dropping a failing record cannot raise a rate."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    # The attack: delete the dense record with the most recorded failures,
+    # then rebuild n/rates so only the membership lock can catch it.
+    dropped = copy.deepcopy(report)
+    dense_records = dropped["reports"][0]["per_query"]
+    failing = [i for i, r in enumerate(dense_records) if not r["answerable"]]
+    assert failing, "the recording must have a failing dense query"
+    del dense_records[failing[0]]
+    aggregate = ea.aggregate_answerable(dense_records)
+    for field in (
+        "n",
+        "answerable_rate",
+        "context_sufficient_rate",
+        "by_kind",
+        "macro",
+    ):
+        dropped["reports"][0][field] = aggregate[field]
+    dropped_path = tmp_path / "dropped.json"
+    dropped_path.write_text(json.dumps(dropped), encoding="utf-8")
+    with pytest.raises(SystemExit, match="does not cover the golden set"):
+        ea.replay_answerable_report(str(dropped_path))
+
+    # Duplicating a passing record must fail the same way, not inflate n.
+    duplicated = copy.deepcopy(report)
+    doubled = duplicated["reports"][0]["per_query"]
+    doubled.append(copy.deepcopy(doubled[0]))
+    aggregate = ea.aggregate_answerable(doubled)
+    for field in (
+        "n",
+        "answerable_rate",
+        "context_sufficient_rate",
+        "by_kind",
+        "macro",
+    ):
+        duplicated["reports"][0][field] = aggregate[field]
+    duplicated_path = tmp_path / "duplicated.json"
+    duplicated_path.write_text(json.dumps(duplicated), encoding="utf-8")
+    with pytest.raises(SystemExit, match="appears more than once"):
+        ea.replay_answerable_report(str(duplicated_path))
+
+    # Deleting the queries count must not fall back to the per-mode total.
+    no_count = copy.deepcopy(report)
+    del no_count["queries"]
+    no_count_path = tmp_path / "no-count.json"
+    no_count_path.write_text(json.dumps(no_count), encoding="utf-8")
+    with pytest.raises(SystemExit, match="integer 'queries' count"):
+        ea.replay_answerable_report(str(no_count_path))
+
+
+def test_replay_rejects_a_tampered_headline_or_exclusion(tmp_path):
+    """The headline is recomputed, and exclusions must match the gold flags."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    inflated = copy.deepcopy(report)
+    inflated["reports"][0]["headline"]["answerable_rate"] = 1.0
+    inflated_path = tmp_path / "inflated.json"
+    inflated_path.write_text(json.dumps(inflated), encoding="utf-8")
+    with pytest.raises(SystemExit, match="recorded headline answerable_rate"):
+        ea.replay_answerable_report(str(inflated_path))
+
+    # Moving a query into the excluded list is refused: the flag lives in the
+    # hashed answers file, not in the report.
+    moved = copy.deepcopy(report)
+    extra = copy.deepcopy(moved["reports"][0]["excluded"][0])
+    extra["query"] = "Default port for the server"
+    moved["reports"][0]["excluded"].append(extra)
+    moved["headline"]["excluded"].append(
+        {
+            "query": "Default port for the server",
+            "kind": extra["kind"],
+            "reason": extra["reason"],
+        }
+    )
+    moved_path = tmp_path / "moved.json"
+    moved_path.write_text(json.dumps(moved), encoding="utf-8")
+    with pytest.raises(SystemExit, match="answers file flags"):
+        ea.replay_answerable_report(str(moved_path))
 
 
 def test_replay_uses_no_network(monkeypatch):

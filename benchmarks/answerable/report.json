@@ -5,7 +5,7 @@
   "golden_set": "benchmarks/fixture/golden.yaml",
   "golden_set_sha256": "55bdb8156ea87ae4d49522276516d7738f66e1a15eff887f41bfdab059d4b5dc",
   "answers": "benchmarks/fixture/answers.yaml",
-  "answers_sha256": "16bb951223a46e5ef891e15c50f56b22525fd99929080e00d8ed38c0afbe8cb3",
+  "answers_sha256": "7a1e861cced720c5c7d55c7efb2814d4d4ed7e0aa268c231fe31b5950474673f",
   "config": "benchmarks/fixture/config.yaml",
   "model": "all-MiniLM-L6-v2",
   "dimensions": 384,
@@ -14,6 +14,17 @@
     5,
     10
   ],
+  "headline": {
+    "n": 24,
+    "excluded": [
+      {
+        "query": "Maximum request body size in bytes",
+        "kind": "table",
+        "reason": "config_guide.md states a 1,048,576-byte default and a 4,096-10,485,760-byte range; 'the maximum request body size' can be read as either, so a verdict on this gold is a reading, not a fact."
+      }
+    ],
+    "rule": "pooled answerable_rate, context_sufficient_rate, by_kind and macro are computed over every golden query whose gold answer is not flagged 'ambiguous' in answers.yaml; each flagged query's recorded verdict is listed in the mode's 'excluded' records and never enters the headline; each mode's 'n' and by-kind counts still cover every golden query"
+  },
   "budget": {
     "unit": "chars",
     "value": 8000,
@@ -76,6 +87,56 @@
         "answerable_rate": 0.8,
         "context_sufficient_rate": 0.8400000000000001
       },
+      "headline": {
+        "n": 24,
+        "answerable_rate": 0.8333333333333334,
+        "context_sufficient_rate": 0.8333333333333334,
+        "by_kind": {
+          "exact_identifier": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "lexical": {
+            "n": 5,
+            "answerable_rate": 0.8,
+            "context_sufficient_rate": 0.8
+          },
+          "long_pdf": {
+            "n": 5,
+            "answerable_rate": 0.4,
+            "context_sufficient_rate": 0.4
+          },
+          "semantic": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "table": {
+            "n": 4,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          }
+        },
+        "macro": {
+          "n_kinds": 5,
+          "answerable_rate": 0.8400000000000001,
+          "context_sufficient_rate": 0.8400000000000001
+        }
+      },
+      "excluded": [
+        {
+          "query": "Maximum request body size in bytes",
+          "kind": "table",
+          "answerable": false,
+          "covered": [],
+          "contradictions": [
+            "The answer states the maximum request body size is 10485760 bytes, but the default maximum request body size is 1048576 bytes."
+          ],
+          "context_sufficient": true,
+          "reason": "The answer does not state the default maximum request body size of 1048576 bytes and instead contradicts it by giving 10485760 bytes as the maximum."
+        }
+      ],
       "per_query": [
         {
           "query": "EnablePelimNewLogic flag documentation",
@@ -1036,6 +1097,58 @@
         "answerable_rate": 0.8800000000000001,
         "context_sufficient_rate": 0.9199999999999999
       },
+      "headline": {
+        "n": 24,
+        "answerable_rate": 0.9166666666666666,
+        "context_sufficient_rate": 0.9166666666666666,
+        "by_kind": {
+          "exact_identifier": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "lexical": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "long_pdf": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "semantic": {
+            "n": 5,
+            "answerable_rate": 0.6,
+            "context_sufficient_rate": 0.6
+          },
+          "table": {
+            "n": 4,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          }
+        },
+        "macro": {
+          "n_kinds": 5,
+          "answerable_rate": 0.9199999999999999,
+          "context_sufficient_rate": 0.9199999999999999
+        }
+      },
+      "excluded": [
+        {
+          "query": "Maximum request body size in bytes",
+          "kind": "table",
+          "answerable": false,
+          "covered": [
+            0
+          ],
+          "contradictions": [
+            "Answer asserts the maximum request body size is 10485760 bytes, conflicting with the gold answer that the default maximum is 1048576 bytes."
+          ],
+          "context_sufficient": true,
+          "reason": "The key point about the 1048576-byte default is stated, but the answer contradicts the gold by claiming the maximum request body size is 10485760 bytes."
+        }
+      ],
       "per_query": [
         {
           "query": "EnablePelimNewLogic flag documentation",
@@ -1874,6 +1987,56 @@
         "answerable_rate": 1.0,
         "context_sufficient_rate": 1.0
       },
+      "headline": {
+        "n": 24,
+        "answerable_rate": 1.0,
+        "context_sufficient_rate": 1.0,
+        "by_kind": {
+          "exact_identifier": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "lexical": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "long_pdf": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "semantic": {
+            "n": 5,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          },
+          "table": {
+            "n": 4,
+            "answerable_rate": 1.0,
+            "context_sufficient_rate": 1.0
+          }
+        },
+        "macro": {
+          "n_kinds": 5,
+          "answerable_rate": 1.0,
+          "context_sufficient_rate": 1.0
+        }
+      },
+      "excluded": [
+        {
+          "query": "Maximum request body size in bytes",
+          "kind": "table",
+          "answerable": true,
+          "covered": [
+            0
+          ],
+          "contradictions": [],
+          "context_sufficient": true,
+          "reason": "The answer states the default maximum request body size is 1048576 bytes, covering the only key point, with no contradiction."
+        }
+      ],
       "per_query": [
         {
           "query": "EnablePelimNewLogic flag documentation",

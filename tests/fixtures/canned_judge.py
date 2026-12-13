@@ -4,14 +4,17 @@
 Reads one JSON request from stdin and prints one JSON verdict. It imports only
 ``json`` and ``sys``. Every query passes except ``MISS_QUERY``: the E2E uses that
 single designated miss to assert 24/25, so a canned all-pass judge cannot hide a
-wiring error that drops a query.
+wiring error that drops a query. ``MISS_QUERY`` is deliberately *not* the one
+gold query flagged ``ambiguous`` in answers.yaml, so the miss stays visible in
+the headline aggregate as well as the full one.
 """
 
 import json
 import sys
 
-# The one designated miss. Keep the query string identical to answers.yaml.
-MISS_QUERY = "Maximum request body size in bytes"
+# The one designated miss, a table-kind query that is not the ambiguous gold.
+# Keep the query string identical to answers.yaml.
+MISS_QUERY = "Default number of worker threads"
 
 
 def main() -> int:

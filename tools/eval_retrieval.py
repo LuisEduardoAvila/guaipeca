@@ -1385,6 +1385,7 @@ def main(argv: list[str] | None = None) -> int:
             cache_dir=cache_dir,
             cmd_timeout=int(args.cmd_timeout),
             queries_count=len(queries),
+            ambiguous=ea.ambiguous_gold(answers),
         )
         answerable_print = {
             report["mode"]: report for report in answerable_payload["reports"]
@@ -1393,6 +1394,14 @@ def main(argv: list[str] | None = None) -> int:
             f"answerable: {args.answerer_id} -> {args.judge_id}  "
             f"(pipeline metric; report schema {ea.REPORT_SCHEMA})"
         )
+        excluded = answerable_payload["headline"]["excluded"]
+        if excluded:
+            print(
+                "answerable: headline (n="
+                f"{answerable_payload['headline']['n']}) excludes "
+                "ambiguous gold: "
+                + ", ".join(f"{item['query']!r}" for item in excluded)
+            )
 
     print_report(
         reports,

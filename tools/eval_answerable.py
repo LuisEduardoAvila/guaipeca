@@ -86,6 +86,14 @@ MEASURES = (
     "retriever metric and not comparable one-to-one with recall@k"
 )
 
+HEADLINE_RULE = (
+    "pooled answerable_rate, context_sufficient_rate, by_kind and macro are "
+    "computed over every golden query whose gold answer is not flagged "
+    "'ambiguous' in answers.yaml; each flagged query's recorded verdict is "
+    "listed in the mode's 'excluded' records and never enters the headline; "
+    "each mode's 'n' and by-kind counts still cover every golden query"
+)
+
 DEFAULT_CMD_TIMEOUT = 300
 
 ANSWER_REQUEST_KEYS = frozenset(
@@ -159,7 +167,9 @@ def gold_sha256(gold: dict) -> str:
 # Gold answers (schema answerable-answers/1)
 # ---------------------------------------------------------------------------
 
-_ANSWER_KEYS = frozenset({"query", "answer", "key_points", "evidence"})
+_ANSWER_REQUIRED_KEYS = frozenset({"query", "answer", "key_points", "evidence"})
+_ANSWER_OPTIONAL_KEYS = frozenset({"ambiguous"})
+_ANSWER_KEYS = _ANSWER_REQUIRED_KEYS | _ANSWER_OPTIONAL_KEYS
 _ANSWERS_TOP_KEYS = frozenset({"schema", "answers"})
 
 
@@ -196,6 +206,14 @@ def load_answers(path: str | os.PathLike[str]) -> dict[str, dict]:
     deliberately strict unlike ``load_golden_set``: an unknown key, a duplicate
     query, a short key-point list or a malformed evidence entry is a hard error,
     because a recorded rate is only meaningful over exactly the reviewed set.
+
+    One optional key, ``ambiguous``, carries a one-line note explaining why a
+    gold answer has more than one defensible reading. A flagged query is still
+    judged and its verdict is still recorded per query, but it is kept out of
+    the pooled headline (see ``HEADLINE_RULE``) so the headline does not depend
+    on which reading the judge happened to take. The flag lives in the reviewed,
+    hashed answers file rather than in the report, so an operator cannot
+    retroactively exclude a failing query.
     """
     p = Path(path)
     if not p.is_file():
@@ -234,11 +252,13 @@ def load_answers(path: str | os.PathLike[str]) -> dict[str, dict]:
         where = f"{display_path(p)}: answers[{i}]"
         if not isinstance(raw, dict):
             _fail(f"{where} must be a mapping")
-        if set(raw) != _ANSWER_KEYS:
-            unexpected = sorted(set(raw) - _ANSWER_KEYS)
-            missing = sorted(_ANSWER_KEYS - set(raw))
+        unexpected = sorted(set(raw) - _ANSWER_KEYS)
+        missing = sorted(_ANSWER_REQUIRED_KEYS - set(raw))
+        if unexpected or missing:
             _fail(
-                f"{where} keys must be exactly {sorted(_ANSWER_KEYS)}; "
+                f"{where} keys must be exactly "
+                f"{sorted(_ANSWER_REQUIRED_KEYS)} plus optional "
+                f"{sorted(_ANSWER_OPTIONAL_KEYS)}; "
                 f"unexpected={unexpected} missing={missing}"
             )
 
@@ -279,9 +299,23 @@ def load_answers(path: str | os.PathLike[str]) -> dict[str, dict]:
             "answer": answer,
             "key_points": key_points,
             "evidence": evidence,
+            "ambiguous": (
+                _single_line(raw["ambiguous"], f"{where}.ambiguous")
+                if "ambiguous" in raw
+                else None
+            ),
         }
 
     return answers
+
+
+def ambiguous_gold(answers: dict[str, dict]) -> dict[str, str]:
+    """The queries whose gold answer is flagged ``ambiguous``, with the note."""
+    return {
+        query: entry["ambiguous"]
+        for query, entry in answers.items()
+        if entry.get("ambiguous")
+    }
 
 
 def check_answers_cover_golden(
@@ -1020,6 +1054,19 @@ def aggregate_answerable(per_query: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _excluded_fields(record: dict) -> dict:
+    """The recorded verdict of one ambiguous-gold query, in headline order."""
+    return {
+        "query": record["query"],
+        "kind": record["kind"],
+        "answerable": record["answerable"],
+        "covered": list(record["covered"]),
+        "contradictions": list(record["contradictions"]),
+        "context_sufficient": record["context_sufficient"],
+        "reason": record["reason"],
+    }
+
+
 def build_answerable_payload(
     mode_results: dict[str, list[dict]],
     *,
@@ -1041,6 +1088,7 @@ def build_answerable_payload(
     budget_origin: str,
     cache_dir: str,
     cmd_timeout: int,
+    ambiguous: dict[str, str] | None = None,
     queries_count: int | None = None,
     generated_at: str | None = None,
 ) -> dict:
@@ -1053,15 +1101,43 @@ def build_answerable_payload(
     ``answerable``, ``covered``, ``contradictions``, ``context_sufficient``,
     ``reason``, ``answer_key``, ``judge_key``, ``answer_request_sha256``,
     ``judge_request_sha256``).
+
+    ``ambiguous`` maps a query to the note from ``answers.yaml``. Each flagged
+    query stays in ``per_query`` and in the full-set aggregates, but is kept out
+    of the mode's ``headline`` aggregate and shown once in ``excluded``: the
+    headline then does not depend on which reading the judge took of an
+    ambiguous gold answer. Every mode must cover the same query set exactly
+    once, so the headline cannot be built by dropping records.
     """
     _validate_budget(budget)
     if not mode_results:
         raise ValueError("mode_results must contain at least one mode")
+    ambiguous = dict(ambiguous or {})
+    for query, note in ambiguous.items():
+        if (
+            not isinstance(query, str)
+            or not isinstance(note, str)
+            or not note.strip()
+        ):
+            raise ValueError(
+                "ambiguous must map a query string to a non-empty note"
+            )
 
     reports = []
     first_n = None
+    first_queries: list[str] = []
     for mode, mode_records in mode_results.items():
         records = list(mode_records)
+        queries_in_mode = [record.get("query") for record in records]
+        if len(set(queries_in_mode)) != len(queries_in_mode):
+            raise ValueError(f"mode {mode!r} repeats a query")
+        if not first_queries:
+            first_queries = list(queries_in_mode)
+        elif set(queries_in_mode) != set(first_queries):
+            raise ValueError(
+                f"mode {mode!r} does not cover the same queries as the "
+                "first mode"
+            )
         aggregate = aggregate_answerable(records)
         if first_n is None:
             first_n = aggregate["n"]
@@ -1069,6 +1145,25 @@ def build_answerable_payload(
             raise ValueError(
                 f"mode {mode!r} has {aggregate['n']} verdicts, expected {first_n}"
             )
+
+        missing_ambiguous = sorted(set(ambiguous) - set(queries_in_mode))
+        if missing_ambiguous:
+            raise ValueError(
+                f"mode {mode!r} has no record for ambiguous gold queries "
+                f"{missing_ambiguous}"
+            )
+        included = [
+            record for record in records if record["query"] not in ambiguous
+        ]
+        if not included:
+            raise ValueError("every query is flagged ambiguous; no headline")
+        headline = aggregate_answerable(included)
+        excluded = [
+            _excluded_fields(record)
+            for record in records
+            if record["query"] in ambiguous
+        ]
+
         reports.append(
             {
                 "mode": mode,
@@ -1079,12 +1174,32 @@ def build_answerable_payload(
                 ],
                 "by_kind": aggregate["by_kind"],
                 "macro": aggregate["macro"],
+                "headline": {
+                    "n": headline["n"],
+                    "answerable_rate": headline["answerable_rate"],
+                    "context_sufficient_rate": headline[
+                        "context_sufficient_rate"
+                    ],
+                    "by_kind": headline["by_kind"],
+                    "macro": headline["macro"],
+                },
+                "excluded": excluded,
                 "per_query": [dict(record) for record in records],
             }
         )
 
     if queries_count is None:
         queries_count = first_n or 0
+    elif first_n is not None and queries_count != first_n:
+        raise ValueError(
+            f"queries count {queries_count} does not match the {first_n} "
+            "verdicts recorded per mode"
+        )
+
+    first_kinds = {}
+    for mode_records in mode_results.values():
+        for record in mode_records:
+            first_kinds.setdefault(record["query"], record["kind"])
 
     return {
         "schema": REPORT_SCHEMA,
@@ -1099,6 +1214,18 @@ def build_answerable_payload(
         "dimensions": dimensions,
         "queries": queries_count,
         "cutoffs": list(cutoffs),
+        "headline": {
+            "n": len(first_queries) - len(ambiguous),
+            "excluded": [
+                {
+                    "query": query,
+                    "kind": first_kinds[query],
+                    "reason": ambiguous[query],
+                }
+                for query in sorted(ambiguous)
+            ],
+            "rule": HEADLINE_RULE,
+        },
         "budget": {
             "unit": DELIVERY_UNIT,
             "value": budget,
@@ -1173,6 +1300,13 @@ def replay_answerable_report(
     and the two prompt files. It never builds an index, calls a model or spawns
     a command. Any metadata mismatch, malformed cached verdict, tampered rate or
     hash mismatch is a hard error.
+
+    Membership is locked: every mode must record each golden query exactly once
+    (no omissions, no duplicates) and ``n`` must equal the recorded ``queries``
+    count and the golden-set size, so a failing record cannot be dropped to
+    raise a rate. The ``headline`` aggregate is recomputed over every query the
+    hashed answers file flags ``ambiguous`` removed, and the ``excluded``
+    records must match that flagged set exactly.
 
     Returns ``{"queries": <n>, "reports": [<recomputed mode aggregates>]}``.
     """
@@ -1259,13 +1393,66 @@ def replay_answerable_report(
         [{"query": query} for query in golden_kinds],
         answers_path,
     )
+    ambiguous = ambiguous_gold(answers)
 
     expected_queries = report.get("queries")
-    if expected_queries is not None and expected_queries != len(golden_kinds):
+    if isinstance(expected_queries, bool) or not isinstance(expected_queries, int):
+        _fail(
+            "answerable report must record an integer 'queries' count; the "
+            "membership lock has nothing to compare against"
+        )
+    if expected_queries != len(golden_kinds):
         _fail(
             f"report records {expected_queries} queries but the golden set has "
             f"{len(golden_kinds)}"
         )
+
+    headline = report.get("headline")
+    if not isinstance(headline, dict):
+        _fail("answerable report is missing the 'headline' block")
+    if headline.get("rule") != HEADLINE_RULE:
+        _fail(
+            f"answerable report headline rule {headline.get('rule')!r}, "
+            f"expected {HEADLINE_RULE!r}"
+        )
+    expected_headline_n = len(golden_kinds) - len(ambiguous)
+    if headline.get("n") != expected_headline_n:
+        _fail(
+            f"report headline records n={headline.get('n')!r} but "
+            f"{expected_headline_n} golden queries are not flagged ambiguous"
+        )
+    reported_excluded = {}
+    raw_excluded = headline.get("excluded")
+    if not isinstance(raw_excluded, list):
+        _fail("answerable report headline 'excluded' must be a list")
+    for i, item in enumerate(raw_excluded):
+        where = f"report headline excluded[{i}]"
+        if not isinstance(item, dict):
+            _fail(f"{where} is not an object")
+        query = item.get("query")
+        if not isinstance(query, str):
+            _fail(f"{where} has no string 'query'")
+        if query in reported_excluded:
+            _fail(f"{where}: query {query!r} is listed more than once")
+        reported_excluded[query] = item
+    if sorted(reported_excluded) != sorted(ambiguous):
+        _fail(
+            f"report headline excludes {sorted(reported_excluded)} but the "
+            f"answers file flags {sorted(ambiguous)} as ambiguous"
+        )
+    for query, note in sorted(ambiguous.items()):
+        item = reported_excluded[query]
+        if item.get("reason") != note:
+            _fail(
+                f"report headline exclusion for {query!r} records reason "
+                f"{item.get('reason')!r}, answers.yaml says {note!r}"
+            )
+        if item.get("kind") != golden_kinds.get(query):
+            _fail(
+                f"report headline exclusion for {query!r} records kind "
+                f"{item.get('kind')!r}, golden set says "
+                f"{golden_kinds.get(query)!r}"
+            )
 
     reports = []
     for mode_report in report.get("reports") or []:
@@ -1277,9 +1464,20 @@ def replay_answerable_report(
             _fail(f"report mode {mode!r} has no per_query records")
 
         recomputed = []
+        seen = []
         for i, record in enumerate(per_query):
             where = f"report mode {mode!r} per_query[{i}]"
+            if not isinstance(record, dict):
+                _fail(f"{where} is not an object")
             query = record.get("query")
+            if not isinstance(query, str):
+                _fail(f"{where} has no string 'query'")
+            if query in seen:
+                _fail(
+                    f"{where}: query {query!r} appears more than once in mode "
+                    f"{mode!r}; each golden query must be recorded exactly once"
+                )
+            seen.append(query)
             if query not in answers:
                 _fail(f"{where}: query {query!r} has no gold answer")
             gold = answers[query]
@@ -1346,10 +1544,27 @@ def replay_answerable_report(
                     "query": query,
                     "kind": kind,
                     "answerable": judge_response["answerable"],
+                    "covered": list(judge_response["covered"]),
+                    "contradictions": list(judge_response["contradictions"]),
                     "context_sufficient": judge_response[
                         "context_sufficient"
                     ],
+                    "reason": judge_response["reason"],
                 }
+            )
+
+        extra = sorted(set(seen) - set(golden_kinds))
+        missing = sorted(set(golden_kinds) - set(seen))
+        if missing or extra:
+            _fail(
+                f"report mode {mode!r} does not cover the golden set exactly "
+                f"once; missing={missing} unexpected={extra}"
+            )
+        if mode_report.get("n") != len(per_query) or len(per_query) != expected_queries:
+            _fail(
+                f"report mode {mode!r}: n {mode_report.get('n')!r} does not "
+                f"match {len(per_query)} records and {expected_queries} golden "
+                "queries"
             )
 
         aggregate = aggregate_answerable(recomputed)
@@ -1366,6 +1581,35 @@ def replay_answerable_report(
                     f"{mode_report.get(field)!r} does not match the replay "
                     f"{aggregate[field]!r}"
                 )
+
+        included = [r for r in recomputed if r["query"] not in ambiguous]
+        if not included:
+            _fail(f"report mode {mode!r}: every query is flagged ambiguous")
+        headline_replay = aggregate_answerable(included)
+        recorded_headline = mode_report.get("headline")
+        if not isinstance(recorded_headline, dict):
+            _fail(f"report mode {mode!r} is missing its 'headline' block")
+        for field in (
+            "n",
+            "answerable_rate",
+            "context_sufficient_rate",
+            "by_kind",
+            "macro",
+        ):
+            if recorded_headline.get(field) != headline_replay[field]:
+                _fail(
+                    f"report mode {mode!r}: recorded headline {field} "
+                    f"{recorded_headline.get(field)!r} does not match the "
+                    f"replay {headline_replay[field]!r}"
+                )
+        expected_excluded = [
+            _excluded_fields(r) for r in recomputed if r["query"] in ambiguous
+        ]
+        if mode_report.get("excluded") != expected_excluded:
+            _fail(
+                f"report mode {mode!r}: recorded 'excluded' records do not "
+                "match the ambiguous-gold verdicts in the cache"
+            )
         reports.append(
             {
                 "mode": mode,
@@ -1376,6 +1620,16 @@ def replay_answerable_report(
                 ],
                 "by_kind": aggregate["by_kind"],
                 "macro": aggregate["macro"],
+                "headline": {
+                    "n": headline_replay["n"],
+                    "answerable_rate": headline_replay["answerable_rate"],
+                    "context_sufficient_rate": headline_replay[
+                        "context_sufficient_rate"
+                    ],
+                    "by_kind": headline_replay["by_kind"],
+                    "macro": headline_replay["macro"],
+                },
+                "excluded": expected_excluded,
             }
         )
 

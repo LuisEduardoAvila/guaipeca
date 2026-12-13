@@ -27,11 +27,15 @@ identity for both stages (answers and grading):
     judge:    ollama-cloud:deepseek-v4.1-flash@temp0
     prompts:  prompts/answerer.md, prompts/judge.md (hashed in the report)
 
-| mode   | answerable_rate | context_sufficient_rate |
-|--------|-----------------|-------------------------|
-| dense  | 0.800           | 0.840                   |
-| bm25   | 0.880           | 0.920                   |
-| hybrid | 1.000           | 1.000                   |
+The **headline** rate leaves out the one gold answer whose verdict is a reading
+rather than a fact (see the `max_body` bullet below). It is the number to
+quote; the all-25 column is the same pool with that query counted.
+
+| mode   | headline answerable_rate | headline context_sufficient_rate | all 25 answerable_rate |
+|--------|--------------------------|----------------------------------|------------------------|
+| dense  | 0.833 (20/24)            | 0.833                            | 0.800                  |
+| bm25   | 0.917 (22/24)            | 0.917                            | 0.880                  |
+| hybrid | 1.000 (24/24)            | 1.000                            | 1.000                  |
 
 What the number says:
 
@@ -44,9 +48,16 @@ What the number says:
   not answering.
 - **`Maximum request body size in bytes` is ambiguous in the corpus.** The
   config guide gives both a `max_body` default (1,048,576) and a range
-  (4,096–10,485,760). The gold treats the default as the answer; an answer that
-  reports the range maximum is recorded as a contradiction. This is the one
-  query whose verdict is a reading, not a fact.
+  (4,096–10,485,760), so reporting either one as "the maximum" is defensible.
+  The recorded verdicts disagree for answers that say the same thing: dense and
+  bm25 are `answerable=false` with a contradiction, hybrid is
+  `answerable=true` with the key point covered and no contradiction. The entry
+  therefore carries an `ambiguous` note in `answers.yaml` (the reviewed file,
+  hashed into the report) and is kept out of the pooled headline; it stays in
+  `per_query` and in each mode's `excluded` list with all three verdicts, and
+  `n`/`by_kind` still count it. Nothing is re-read or re-judged: the headline is
+  the same recorded pool minus that one query, so it cannot depend on which way
+  the judge read it.
 - **Gold answers set the bar.** A key point must be a fact the question asks
   for; the first recording used 3–5 points per query and demanded parameter
   names and functions the questions never asked, which marked correct answers
@@ -74,12 +85,17 @@ PYTHONPATH=src python tools/eval_retrieval.py \
 Re-running is cheap and resumable: a cache hit never runs a command, so a run
 that fails mid-way continues where it stopped. To re-record deliberately,
 delete the cache or change the id — the id is the model identity, so a floating
-tag without a new id is an operator error. Changing `answers.yaml` or a prompt
+tag without a new id is an operator error. Editing a gold answer or a prompt
 invalidates the affected entries; the replay test fails until the report is
-re-recorded.
+re-recorded. An `ambiguous` note is the exception: it is not part of the judge
+request, so it changes only `answers_sha256` and the headline; the recorded
+verdicts stand and no stage is re-run.
 
 The report records the two ids and the two prompt hashes, never the command,
-the endpoint or a hostname.
+the endpoint or a hostname. Its `headline.rule` states the exclusion rule, and
+`headline.excluded` names each flagged gold query with the note from
+`answers.yaml`; replay refuses a report whose exclusions do not match the
+hashed answers file.
 
 ## The operator wrapper
 
@@ -111,4 +127,7 @@ checked-in cache holds exactly the entries the report references.
 No CI job runs an answerer or a judge, and no test touches the network. The
 replay tests read only the report, the cache, `answers.yaml`, `golden.yaml` and
 the two prompt files; a tampered rate, a tampered verdict or a hash mismatch
-fails them.
+fails them. Replay also locks membership: every mode must record each golden
+query exactly once, `n` must equal the recorded `queries` count and the golden
+set size, and `queries` is required — so a dropped failing record, a duplicated
+record or a deleted count is an error, not a smaller or larger pool.
