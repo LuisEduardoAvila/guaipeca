@@ -228,7 +228,7 @@ traceback.
 ### Checking a config with `guaipeca config validate`
 
 ```bash
-guaipeca config validate
+guaipeca config validate [--transport stdio|http|both]
 ```
 
 Loads the file the way `guaipeca serve` does, including the

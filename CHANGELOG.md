@@ -25,18 +25,18 @@ Notable changes to Guaipeca. Format loosely follows
   from that list (message texts unchanged; a file failing both an upload check
   and an earlier-section check surfaces the earlier section first, because the
   upload checks moved into the aggregate) — and runs the same HTTP startup
-  guards (bind exposure, allowed
-  origins, allowed hosts) for the effective transport (`transport: http`/
-  `both`, or `validate --transport`, resolved as `serve` resolves it). Failures are `Error:`
-  lines with exit 1; `GuaipecaConfig.validate()` warnings are `Warning:` lines
-  with exit 0. A file that cannot be decoded stops with one redacted
-  `Error: could not load config:` line. `get` prints the effective value alone
-  (scalars bare, `null`, `true`/`false`, one-line JSON for lists/mappings),
-  resolves only `section.field`, and prints `server.auth_token` as
-  `(set, value hidden)` or `null`, never the token. `server.host` is now
-  type-checked: a non-string used to raise `AttributeError` from the bind
-  guard, and `null` was misreported as an unauthenticated public bind. YAML
-  parser errors are reduced to line/column so file text is never echoed.
+  guards (bind exposure, allowed origins, allowed hosts) for the effective
+  transport (`transport: http`/`both`, or `validate --transport`, resolved as
+  `serve` resolves it). Failures are `Error:` lines with exit 1;
+  `GuaipecaConfig.validate()` warnings are `Warning:` lines with exit 0. A file
+  that cannot be decoded stops with one redacted `Error: could not load config:`
+  line. `get` prints the effective value alone (scalars bare, `null`,
+  `true`/`false`, one-line JSON for lists/mappings), resolves only
+  `section.field`, and prints `server.auth_token` as `(set, value hidden)` or
+  `null`, never the token. `server.host` is now type-checked: a non-string used
+  to raise `AttributeError` from the bind guard, and `null` was misreported as
+  an unauthenticated public bind. YAML parser errors are reduced to line/column
+  so file text is never echoed.
 - **Retrieval-quality benchmark (`tools/eval_retrieval.py`).** Adds `recall@k`,
   `MRR@K`, `NDCG@K` (document-level binary, IDCG=1), `hit@1`, and per-kind
   breakdowns. Supports `dense`, `bm25`, and `hybrid` modes side-by-side.
