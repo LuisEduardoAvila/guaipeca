@@ -126,15 +126,19 @@ A rank-1 chunk larger than the budget is a **budget miss**, not a retrieval
 miss: the rank can stay 1 while `budget_hit` is false. At the same K,
 `recall@budget <= recall@10`; when nothing is truncated the two are equal. The
 budget defaults to `search.max_chars` (8000 here), and `--budget-chars N`
-overrides it. The JSON `budget` block records `value` and `origin` (`config` or
-`flag`) so a baseline proves it was recorded at the default.
+overrides it. `max_chars` is the auto-mode return-mode threshold (`auto` →
+chunks or documents), not a delivery bound; the eval reuses its value only as
+a convenient default, so treat `--budget-chars` as the measurement knob. The
+JSON `budget` block records `value` and `origin` (`config` or `flag`) so a
+baseline proves it was recorded at the default.
 
 Only chunk delivery is modelled. Documents mode is not modelled, so the JSON
 records `budget.return_mode = "chunks"` and `budget.evidence = "chunk_text"`.
 BM25 results go through the same `get_chunk` lookup. A missing or empty chunk
-is charged 0 chars but makes the query a budget **miss**, so absent evidence
-cannot read as delivery; it is counted in `budget_missing_chunks` and named in
-a stderr warning.
+(or a failing `get_chunk` lookup) is charged 0 chars but makes the query a
+budget **miss**, so absent evidence cannot read as delivery; only missing
+chunks inside the charged prefix are counted in `budget_missing_chunks` and
+named in a stderr warning.
 
 The pooled, macro and by-kind tables print a `B@<value>` column before `n`/`k`.
 `--verbose` marks a found-but-past-budget rank with `!`; `.` remains a miss.

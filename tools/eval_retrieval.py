@@ -234,6 +234,14 @@ def compute_metrics(
             f"len(budget_hits)={len(budget_hits)} does not match len(ranks)={n}; "
             "the budget verdicts would be misaligned"
         )
+    if budget_hits is not None:
+        for i, (rank, hit) in enumerate(zip(ranks, budget_hits)):
+            if hit and (rank is None or rank > K):
+                raise ValueError(
+                    f"budget_hits[{i}]=True with rank={rank!r}; a budget hit "
+                    f"must have a rank within the max cutoff {K} so "
+                    f"recall@budget can never exceed recall@{K}"
+                )
     zeros = {f"recall@{c}": 0.0 for c in cutoffs}
     if budget_hits is not None:
         zeros[RECALL_BUDGET_KEY] = 0.0
@@ -266,11 +274,14 @@ def result_char_sizes(
     """Delivered size of each result: len(get_chunk(chunk_id)['text']).
 
     Returns (sizes, missing, has_text). A result with no chunk_id, an unknown
-    chunk_id or empty text gets size 0, its id is recorded in ``missing`` and
-    ``has_text`` is False for its position. ``has_text`` is aligned with
-    ``results`` so the budget walk can refuse to score a query whose charged
-    evidence never arrived, instead of charging the absent chunk 0 and calling
-    that a delivery.
+    chunk_id, a ``get_chunk`` failure or empty text gets size 0, its id is
+    recorded in ``missing`` and ``has_text`` is False for its position. A
+    single lookup failure must not abort the whole evaluation: the documented
+    miss semantics already say absent evidence is a budget miss, so a raising
+    searcher is treated exactly like an absent chunk. ``has_text`` is aligned
+    with ``results`` so the budget walk can refuse to score a query whose
+    charged evidence never arrived, instead of charging the absent chunk 0 and
+    calling that a delivery.
     """
     sizes: list[int] = []
     missing: list[str] = []
@@ -279,7 +290,10 @@ def result_char_sizes(
         chunk_id = result.get("chunk_id")
         text = None
         if chunk_id:
-            chunk = searcher.get_chunk(chunk_id)
+            try:
+                chunk = searcher.get_chunk(chunk_id)
+            except Exception:
+                chunk = None
             if chunk is not None:
                 text = chunk.get("text")
         if text:
@@ -290,6 +304,18 @@ def result_char_sizes(
             missing.append(str(chunk_id) if chunk_id else "<no chunk_id>")
             has_text.append(False)
     return sizes, missing, has_text
+
+
+def _validate_budget(budget: int) -> None:
+    """Refuse a budget that cannot be a positive character count.
+
+    ``bool`` is an ``int`` subclass, so it must be rejected explicitly:
+    ``True`` would silently act as a 1-char budget.
+    """
+    if isinstance(budget, bool) or not isinstance(budget, int):
+        raise ValueError(f"budget must be an int >= 1, got {budget!r}")
+    if budget < 1:
+        raise ValueError(f"budget must be >= 1, got {budget}")
 
 
 def budget_walk(
@@ -303,8 +329,9 @@ def budget_walk(
     """(chars_to_expected, delivered_chars, budget_hit).
 
     Reuses first_hit_rank, so the rank metric and the budget verdict cannot
-    disagree. Raises ValueError if the sizes or the evidence mask do not align
-    with the results.
+    disagree. Raises ValueError if the budget is not a positive int, if the
+    sizes or the evidence mask do not align with the results, or if the mask
+    claims text for a zero-sized chunk.
 
     ``has_text`` is the aligned evidence mask from ``result_char_sizes`` and is
     required: a charged result (every result through the match, inclusive)
@@ -313,6 +340,7 @@ def budget_walk(
     a full recall@budget hit and a missing earlier chunk would understate the
     cumulative charge and turn a real miss into a hit.
     """
+    _validate_budget(budget)
     if len(sizes) != len(results):
         raise ValueError(
             f"len(sizes)={len(sizes)} does not match len(results)={len(results)}; "
@@ -324,6 +352,12 @@ def budget_walk(
             f"len(results)={len(results)}; the evidence mask would mark the "
             "wrong chunk missing"
         )
+    for i, (flag, size) in enumerate(zip(has_text, sizes)):
+        if flag and size <= 0:
+            raise ValueError(
+                f"has_text[{i}] is True but sizes[{i}]={size}; a chunk flagged "
+                "as having text must charge a positive size"
+            )
     rank = first_hit_rank(results, expect)
     delivered = sum(sizes)
     if rank is None:
@@ -356,8 +390,10 @@ def evaluate_mode(
 
     ``budget`` is the character budget used for ``recall@budget``. It is
     keyword-only and required so a caller cannot silently record at a default
-    that ignores config or a flag.
+    that ignores config or a flag. It must be a positive int, checked here at
+    the public boundary before any config mutation or search work.
     """
+    _validate_budget(budget)
     max_k = max(cutoffs) if cutoffs else 0
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
@@ -407,12 +443,24 @@ def _evaluate_mode_inner(
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
-        sizes, missing, has_text = result_char_sizes(searcher, results)
+        sizes, _, has_text = result_char_sizes(searcher, results)
         chars_to_expected, delivered_chars, budget_hit = budget_walk(
             results, q["expect"], sizes, budget, has_text=has_text
         )
-        missing_total += len(missing)
-        missing_ids.extend(missing)
+        # Only the charged prefix can make a query a budget miss, so only a
+        # missing chunk inside it is missing evidence. Uncharged results (after
+        # the match, or every result when there is no match) must not inflate
+        # the count: they never contributed to a verdict.
+        charged_missing: list[str] = []
+        if rank is not None:
+            for i in range(rank):
+                if not has_text[i]:
+                    chunk_id = results[i].get("chunk_id")
+                    charged_missing.append(
+                        str(chunk_id) if chunk_id else "<no chunk_id>"
+                    )
+        missing_total += len(charged_missing)
+        missing_ids.extend(charged_missing)
 
         ranks.append(rank)
         budget_hits.append(budget_hit)
@@ -483,9 +531,9 @@ def _evaluate_mode_inner(
             f" (+{len(missing_ids) - 5} more)" if len(missing_ids) > 5 else ""
         )
         print(
-            f"warning: {len(missing_ids)} result chunk(s) missing or with empty "
-            f"text; any query whose charged results include one is a budget "
-            f"miss; first ids: {preview}{more}",
+            f"warning: {len(missing_ids)} charged result chunk(s) missing or "
+            f"with empty text; any query whose charged prefix includes one is a "
+            f"budget miss; first ids: {preview}{more}",
             file=sys.stderr,
         )
 

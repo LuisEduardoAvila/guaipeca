@@ -306,6 +306,25 @@ def test_budget_walk_rejects_misaligned_evidence_mask():
         )
 
 
+def test_budget_walk_rejects_incoherent_evidence_mask():
+    """A mask flag without a positive charge is an incoherent delivery."""
+    results = _docs("a.md")
+    with pytest.raises(ValueError, match=r"has_text\[0\]"):
+        er.budget_walk(
+            results, ["a.md"], [0], 25, has_text=[True]
+        )
+
+
+def test_budget_walk_rejects_non_positive_or_non_int_budget():
+    """A budget must be a positive int; bool is not silently 1 char."""
+    results = _docs("a.md")
+    for bad in (0, -1, True, False, 1.5, "10", None):
+        with pytest.raises(ValueError, match="budget"):
+            er.budget_walk(
+                results, ["a.md"], [10], bad, has_text=[True]
+            )
+
+
 class _ChunkSearcher:
     def __init__(self, chunks):
         self.chunks = chunks
@@ -347,6 +366,21 @@ def test_result_char_sizes_records_missing_or_empty_chunk():
     assert has_text == [False, False, False]
 
 
+class _RaisingChunkSearcher:
+    def get_chunk(self, chunk_id):
+        raise RuntimeError("index closed mid-evaluation")
+
+
+def test_result_char_sizes_treats_get_chunk_exception_as_missing():
+    """One failing lookup is missing evidence, not an aborted evaluation."""
+    searcher = _RaisingChunkSearcher()
+    results = [{"chunk_id": "docs:a"}]
+    sizes, missing, has_text = er.result_char_sizes(searcher, results)
+    assert sizes == [0]
+    assert missing == ["docs:a"]
+    assert has_text == [False]
+
+
 # ---------------------------------------------------------------------------
 # Budget metric (#122)
 # ---------------------------------------------------------------------------
@@ -375,6 +409,18 @@ def test_compute_metrics_budget_length_mismatch_raises():
     """Budget verdicts must align with ranks."""
     with pytest.raises(ValueError, match="does not match"):
         er.compute_metrics([1, 2], cutoffs=[5, 10], budget_hits=[True])
+
+
+def test_compute_metrics_rejects_budget_hit_without_rank():
+    """A True verdict with no rank would make recall@budget exceed rank recall."""
+    with pytest.raises(ValueError, match=r"budget_hits\[0\]"):
+        er.compute_metrics([None], cutoffs=[5, 10], budget_hits=[True])
+
+
+def test_compute_metrics_rejects_budget_hit_beyond_cutoff():
+    """A True verdict past the max cutoff is incoherent with recall@K."""
+    with pytest.raises(ValueError, match=r"budget_hits\[0\]"):
+        er.compute_metrics([11], cutoffs=[5, 10], budget_hits=[True])
 
 
 def test_recall_budget_diverges_from_rank_recall():
@@ -478,6 +524,14 @@ def test_evaluate_mode_dispatch_and_by_kind():
     # bm25 mode
     rep = er.evaluate_mode(searcher, queries, mode="bm25", cutoffs=(5, 10), budget=8000)
     assert any(c[0] == "search_bm25" for c in calls)
+
+
+def test_evaluate_mode_rejects_invalid_budget():
+    """The public boundary validates the budget before touching the searcher."""
+    searcher = _RankSearcher({})
+    for bad in (0, -1, True, 1.5, "8000"):
+        with pytest.raises(ValueError, match="budget"):
+            er.evaluate_mode(searcher, [], mode="dense", budget=bad)
 
 
 class _RankSearcher:
@@ -641,6 +695,83 @@ def test_evaluate_mode_flags_missing_chunk_text(capsys):
     assert "docs:gone" in err
 
 
+def test_evaluate_mode_counts_only_missing_chunks_in_charged_prefix(capsys):
+    """Uncharged results (after the match, or with no match) are not counted."""
+    searcher = _ChunkSizeSearcher(
+        {
+            "hit first": [
+                {"source_path": "/docs/a.md", "chunk_id": "docs:a"},
+                {"source_path": "/docs/x.md", "chunk_id": "docs:gone-after"},
+            ],
+            "no hit": [
+                {"source_path": "/docs/x.md", "chunk_id": "docs:gone-no-hit"},
+            ],
+        },
+        {"docs:a": "a" * 10},
+    )
+    queries = [
+        {"query": "hit first", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "alpha"},
+        {"query": "no hit", "corpus": None, "expect": ["z.md"], "notes": "", "kind": "alpha"},
+    ]
+
+    rep = er.evaluate_mode(
+        searcher, queries, mode="dense", cutoffs=(5, 10), budget=25
+    )
+
+    # The first query matches rank 1, so the second result is never charged;
+    # the second query never matches, so nothing is charged at all.
+    assert rep["budget_missing_chunks"] == 0
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_evaluate_mode_counts_missing_chunks_inside_the_charged_prefix(capsys):
+    """A missing chunk before the match is charged-prefix evidence and counts."""
+    searcher = _ChunkSizeSearcher(
+        {
+            "q": [
+                {"source_path": "/docs/x.md", "chunk_id": "docs:gone"},
+                {"source_path": "/docs/b.md", "chunk_id": "docs:b"},
+            ],
+        },
+        {"docs:b": "b" * 10},
+    )
+    queries = [
+        {"query": "q", "corpus": None, "expect": ["b.md"], "notes": "", "kind": "alpha"},
+    ]
+
+    rep = er.evaluate_mode(
+        searcher, queries, mode="dense", cutoffs=(5, 10), budget=25
+    )
+
+    assert rep["per_query"][0]["rank"] == 2
+    assert rep["budget_missing_chunks"] == 1
+    err = capsys.readouterr().err
+    assert "warning" in err
+    assert "docs:gone" in err
+
+
+class _RaisingSearcher(_RankSearcher):
+    def get_chunk(self, chunk_id):
+        raise RuntimeError("index closed mid-evaluation")
+
+
+def test_evaluate_mode_survives_get_chunk_exception(capsys):
+    """A raising lookup is recorded as missing evidence, not an abort."""
+    searcher = _RaisingSearcher({"q": [{"source_path": "/docs/a.md"}]})
+    queries = [
+        {"query": "q", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "alpha"},
+    ]
+
+    rep = er.evaluate_mode(
+        searcher, queries, mode="dense", cutoffs=(5, 10), budget=25
+    )
+
+    assert rep["per_query"][0]["rank"] == 1
+    assert rep["per_query"][0]["budget_hit"] is False
+    assert rep["budget_missing_chunks"] == 1
+    assert "warning" in capsys.readouterr().err
+
+
 
 def test_print_report_prints_macro_rows(capsys):
     """The macro block is labelled, uses macro/<mode>, and ends in k."""
@@ -691,6 +822,26 @@ def test_print_report_prints_macro_rows(capsys):
     assert "macro" not in next(
         line for line in out.splitlines() if line.startswith("dense ")
     )
+
+
+def test_print_per_query_marks_hit_budget_miss_and_miss(capsys):
+    """A rank in budget prints bare, past budget prints ``!``, no rank prints ``.``."""
+    rep = {
+        "mode": "dense",
+        "per_query": [
+            {"query": "fits", "rank": 1, "budget_hit": True},
+            {"query": "too big", "rank": 2, "budget_hit": False},
+            {"query": "absent", "rank": None, "budget_hit": False},
+        ],
+    }
+
+    er.print_per_query([rep])
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if line.strip().startswith("[")]
+    assert "  1]" in lines[0]
+    assert " 2!]" in lines[1]
+    assert "  .]" in lines[2]
+    assert "'!' = found but past the budget" in out
 
 
 def test_unknown_mode_still_errors(tmp_path):
