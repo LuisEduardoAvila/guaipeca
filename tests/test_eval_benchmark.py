@@ -81,6 +81,15 @@ def test_harness_end_to_end_fixture(tmp_path, embedder):
     searcher = Searcher(config=cfg, embedding_service=embedder)
     stats = searcher.index_corpus(corpus_name="benchmark-docs", force=True)
     assert "error" not in stats, stats.get("error")
+    # A corpus file that fails conversion is silently absent from the index, and
+    # every query targeting it scores zero. Without MarkItDown's ``[pdf]`` extra
+    # ``long_pdf.pdf`` is dropped here, which zeroes the whole ``long_pdf`` kind
+    # as if the retriever had failed. Fail loudly instead; the checked-in
+    # baselines are recorded with the PDF present.
+    assert not stats.get("errors"), stats.get("errors")
+    assert stats["files_indexed"] == len(
+        [p for p in corpus_dir.iterdir() if p.is_file()]
+    ), stats
 
     queries = er.load_golden_set(str(GOLDEN))
     golden_kinds = {q["kind"] for q in queries if q["expect"]}
