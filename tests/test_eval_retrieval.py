@@ -92,8 +92,12 @@ def test_queries_json_writes_scoring_payload(tmp_path):
     )
     assert rc == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "1.2"
     assert "golden_set" in payload
     assert "reports" in payload
+    for rep in payload["reports"]:
+        assert "macro" in rep
+        assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
 
 
 def test_no_args_exits_nonzero():
@@ -237,6 +241,120 @@ def test_evaluate_mode_dispatch_and_by_kind():
     # bm25 mode
     rep = er.evaluate_mode(searcher, queries, mode="bm25", cutoffs=(5, 10))
     assert any(c[0] == "search_bm25" for c in calls)
+
+
+class _RankSearcher:
+    """FakeSearcher returning per-query results to pin first-hit ranks."""
+
+    class config:
+        class search:
+            toc_rerank = False
+
+    def __init__(self, results_by_query):
+        self.results_by_query = results_by_query
+
+    def search(self, query, top_k, corpora, hybrid):
+        return {"results": self.results_by_query.get(query, [])}
+
+    def search_bm25(self, query, top_k, corpora):
+        return {"results": self.results_by_query.get(query, [])}
+
+
+def test_macro_is_unweighted_mean_over_kinds():
+    """Macro averages kinds, not queries: unequal sizes and singletons count once."""
+    searcher = _RankSearcher(
+        {
+            "a hit": [{"source_path": "/docs/a.md"}],
+            "a miss": [{"source_path": "/docs/x.md"}],
+            "b hit": [{"source_path": "/docs/b.md"}],
+            "c hit": [{"source_path": "/docs/c.md"}],
+        }
+    )
+    queries = [
+        {"query": "a hit", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "alpha"},
+        {"query": "a miss", "corpus": None, "expect": ["a.md"], "notes": "", "kind": "alpha"},
+        {"query": "b hit", "corpus": None, "expect": ["b.md"], "notes": "", "kind": "beta"},
+        {"query": "c hit", "corpus": None, "expect": ["c.md"], "notes": "", "kind": "gamma"},
+    ]
+
+    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10))
+
+    assert rep["macro"]["n_kinds"] == 3
+    # alpha (2 queries) averages 0.5 on recall@5; beta and gamma are 1.0 each.
+    assert rep["macro"]["recall@5"] == pytest.approx((0.5 + 1.0 + 1.0) / 3)
+    # Pooled is a query-weighted mean: (1 + 0 + 1 + 1) / 4 = 0.75.
+    assert rep["metrics"]["recall@5"] == pytest.approx(0.75)
+    assert rep["macro"]["recall@5"] != pytest.approx(rep["metrics"]["recall@5"])
+
+    for key in rep["metrics"]:
+        if key == "n_scored":
+            continue
+        expected = sum(
+            m[key] for m in rep["by_kind"].values()
+        ) / len(rep["by_kind"])
+        assert rep["macro"][key] == pytest.approx(expected)
+
+
+def test_macro_empty_when_nothing_scored():
+    """No scored queries yields zeroed macro metrics and n_kinds 0, not a crash."""
+    searcher = _RankSearcher({})
+    queries = [
+        {"query": "skip", "corpus": None, "expect": [], "notes": "", "kind": "alpha"},
+    ]
+
+    rep = er.evaluate_mode(searcher, queries, mode="dense", cutoffs=(5, 10))
+
+    assert rep["by_kind"] == {}
+    assert rep["macro"]["n_kinds"] == 0
+    for key, value in rep["macro"].items():
+        if key != "n_kinds":
+            assert value == 0.0
+
+
+def test_print_report_prints_macro_rows(capsys):
+    """The macro block is labelled, uses macro/<mode>, and ends in k."""
+    rep = {
+        "mode": "dense",
+        "cutoffs": [5, 10],
+        "metrics": {
+            "recall@5": 0.5,
+            "recall@10": 0.75,
+            "mrr@10": 0.5,
+            "ndcg@10": 0.5,
+            "hit@1": 0.5,
+            "n_scored": 2,
+        },
+        "macro": {
+            "recall@5": 0.6,
+            "recall@10": 0.8,
+            "mrr@10": 0.6,
+            "ndcg@10": 0.6,
+            "hit@1": 0.6,
+            "n_kinds": 2,
+        },
+        "by_kind": {
+            "alpha": {
+                "recall@5": 0.5,
+                "recall@10": 0.75,
+                "mrr@10": 0.5,
+                "ndcg@10": 0.5,
+                "hit@1": 0.5,
+                "n_scored": 2,
+            },
+        },
+    }
+
+    er.print_report(
+        [rep], scored_total=2, model_name="fake-model", dimensions=384,
+        config_path="fake.yaml",
+    )
+    out = capsys.readouterr().out
+    assert "Macro average (each kind counts once; k = number of kinds)" in out
+    macro_line = next(line for line in out.splitlines() if line.startswith("macro/dense"))
+    assert macro_line.rstrip().endswith("2")
+    assert "macro" not in next(
+        line for line in out.splitlines() if line.startswith("dense ")
+    )
 
 
 def test_unknown_mode_still_errors(tmp_path):

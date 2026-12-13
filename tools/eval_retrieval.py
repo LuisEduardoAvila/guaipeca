@@ -314,12 +314,26 @@ def _evaluate_mode_inner(
     for kind, kind_ranks in by_kind.items():
         by_kind_metrics[kind] = compute_metrics(kind_ranks, list(cutoffs))
 
+    # Macro: every kind counts once, regardless of how many queries it has.
+    # This is deliberately NOT a mean over queries (that is the pooled row).
+    n_kinds = len(by_kind_metrics)
+    macro = {
+        key: (
+            sum(m[key] for m in by_kind_metrics.values()) / n_kinds
+            if n_kinds else 0.0
+        )
+        for key in overall
+        if key != "n_scored"
+    }
+    macro["n_kinds"] = n_kinds
+
     return {
         "mode": mode,
         "toc_rerank": toc_rerank,
         "max_k": max_k,
         "cutoffs": list(cutoffs),
         "metrics": overall,
+        "macro": macro,
         "by_kind": by_kind_metrics,
         "per_query": per_query,
     }
@@ -349,7 +363,7 @@ def print_report(
     metric_width = 9
     n_width = 4
 
-    def _row(name: str, metrics: dict) -> str:
+    def _row(name: str, metrics: dict, count_key: str = "n_scored") -> str:
         cells = [f"{name:<{label_width}}"]
         for c in cols:
             cells.append(f"{metrics[f'recall@{c}']:>{metric_width}.3f}")
@@ -357,31 +371,44 @@ def print_report(
             f"{metrics[f'mrr@{max_k}']:>{metric_width}.3f}",
             f"{metrics[f'ndcg@{max_k}']:>{metric_width}.3f}",
             f"{metrics['hit@1']:>{metric_width}.3f}",
-            f"{metrics['n_scored']:>{n_width}}",
+            f"{metrics[count_key]:>{n_width}}",
         ])
         return " ".join(cells)
 
-    header = " ".join(
-        [f"{'mode':<{label_width}}"]
-        + [f"{lbl:>{metric_width}}" for lbl in labels[:-1]]
-        + [f"{labels[-1]:>{n_width}}"]
-    )
+    def _header(first_label: str, count_label: str) -> str:
+        return " ".join(
+            [f"{first_label:<{label_width}}"]
+            + [f"{lbl:>{metric_width}}" for lbl in labels[:-1]]
+            + [f"{count_label:>{n_width}}"]
+        )
+
+    header = _header("mode", "n")
     print(header)
     print("-" * len(header))
     for rep in reports:
         print(_row(rep["mode"], rep["metrics"]))
     print("-" * len(header))
 
+    # Macro table (separate from the pooled one: pooled ``n`` is a query count,
+    # macro ``k`` is a kind count).
+    if any("macro" in rep for rep in reports):
+        print()
+        print("Macro average (each kind counts once; k = number of kinds)")
+        macro_header = _header("macro", "k")
+        print(macro_header)
+        print("-" * len(macro_header))
+        for rep in reports:
+            if "macro" not in rep:
+                continue
+            print(_row(f"macro/{rep['mode']}", rep["macro"], count_key="n_kinds"))
+        print("-" * len(macro_header))
+
     # By-kind table
     kinds = sorted({k for rep in reports for k in rep["by_kind"]})
     if kinds:
         print()
         print("By kind")
-        by_kind_header = " ".join(
-            [f"{'mode/kind':<{label_width}}"]
-            + [f"{lbl:>{metric_width}}" for lbl in labels[:-1]]
-            + [f"{labels[-1]:>{n_width}}"]
-        )
+        by_kind_header = _header("mode/kind", "n")
         print(by_kind_header)
         print("-" * len(by_kind_header))
         for rep in reports:
@@ -791,7 +818,7 @@ def main(argv: list[str] | None = None) -> int:
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
         out = {
-            "schema_version": "1.1",
+            "schema_version": "1.2",
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,

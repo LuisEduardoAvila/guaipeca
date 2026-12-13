@@ -42,9 +42,18 @@ Notable changes to Guaipeca. Format loosely follows
   breakdowns. Supports `dense`, `bm25`, and `hybrid` modes side-by-side.
   `--model` builds an isolated model-scoped index under
   `<data_dir>/eval/<model-slug>/`. The fixture corpus lives in
-  `benchmarks/fixture/` with 20 scored queries covering exact identifiers,
-  tables, and long-PDF retrieval. Baseline JSONs are included for
-  `all-MiniLM-L6-v2` and `BAAI/bge-small-en-v1.5`.
+  `benchmarks/fixture/` with 25 scored queries covering exact identifiers,
+  tables, long-PDF retrieval, lexical matches, and semantic paraphrases.
+  Baseline JSONs are included for `all-MiniLM-L6-v2` and
+  `BAAI/bge-small-en-v1.5`.
+- **Macro-average benchmark reporting.** `tools/eval_retrieval.py` writes
+  `reports[].macro` (with `n_kinds`) and prints a separate labelled macro
+  table; the JSON schema is now 1.2. Macro averages each kind once so a kind
+  with more queries cannot dominate; the pooled row remains a mean over
+  queries. This changes reporting, not who wins: on the pre-change 20-query
+  baselines it keeps BM25 ahead and widens the lead (MiniLM macro MRR@10
+  0.615 dense / 0.900 bm25 / 0.770 hybrid, against pooled 0.631 / 0.875 /
+  0.750). The query mix is the claim under review.
 - **`Searcher.search_bm25`** for BM25-only search across corpora, merging
   per-corpus results by score (corpus weight already applied in
   `CorpusIndex.search_bm25`).
@@ -94,6 +103,16 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **Fixture benchmark revised to 25 queries, five per kind.** Five semantic
+  queries (overview, FAQ, troubleshooting, API reference, retention policy)
+  join the set, and two former semantic queries are relabelled lexical without
+  changing their text or expectations. A model-free guard rejects a semantic
+  query that shares any 2-gram with a corpus file; the shape test now requires
+  five semantic queries, 25 total, every query scored, a 20% semantic share,
+  and a 60% literal-share cap. Both baselines were re-recorded at schema 1.2,
+  so the previous 20-query numbers are not comparable. Index the fixture PDF
+  with markitdown's PDF extra; otherwise the file is skipped and the
+  `long_pdf` kind scores zero.
 - **`guaipeca serve` names `guaipeca config validate` when startup is
   refused.** A config that fails to load (including a type error, which used to
   print a traceback) is now one `Error:` line plus a hint naming
