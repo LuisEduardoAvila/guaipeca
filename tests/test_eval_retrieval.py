@@ -1136,3 +1136,129 @@ def test_dimension_mismatch_errors_clearly(tmp_path):
         er.main(
             ["--queries", str(golden), "--config", str(tmp_path / "cfg.yaml")]
         )
+
+
+# ---------------------------------------------------------------------------
+# Output safety (PR #166 review, finding J4)
+# ---------------------------------------------------------------------------
+
+
+def test_check_output_paths_rejects_aliases(tmp_path):
+    """An output may not alias an input, the cache, or the other output."""
+    tracked = ROOT / "benchmarks" / "answerable" / "report.json"
+    golden = tmp_path / "golden.yaml"
+    config = tmp_path / "cfg.yaml"
+    answers = tmp_path / "answers.yaml"
+    for path in (golden, config, answers):
+        path.write_text("x", encoding="utf-8")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+
+    common = {
+        "queries": str(golden),
+        "config": str(config),
+        "answers": str(answers),
+        "cache_dir": str(cache),
+        "prompts": (),
+    }
+
+    # Output equals an input file.
+    with pytest.raises(SystemExit, match="may not alias an input"):
+        er.check_output_paths(
+            json_out=None, answerable_json=str(golden), **common
+        )
+
+    # Output and output collide.
+    with pytest.raises(SystemExit, match="must be different paths"):
+        er.check_output_paths(
+            json_out=str(tmp_path / "same.json"),
+            answerable_json=str(tmp_path / "same.json"),
+            **common,
+        )
+
+    # Output inside the judge cache would pollute the content-addressed store.
+    with pytest.raises(SystemExit, match="inside the judge cache"):
+        er.check_output_paths(
+            json_out=None,
+            answerable_json=str(cache / "report.json"),
+            **common,
+        )
+
+    # The checked-in artifact needs an explicit re-record switch.
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.check_output_paths(
+            json_out=None, answerable_json=str(tracked), **common
+        )
+    # --force is the explicit re-record switch, and a readonly replay writes
+    # no report at all, so neither is refused.
+    er.check_output_paths(
+        json_out=None, answerable_json=str(tracked), force=True, **common
+    )
+    er.check_output_paths(
+        json_out=None, answerable_json=str(tracked), readonly=True, **common
+    )
+
+
+def test_answerable_cli_needs_force_and_readonly_writes_nothing(
+    tmp_path, capsys
+):
+    """The tracked report is protected and a readonly replay writes nothing."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    config = tmp_path / "cfg.yaml"
+    config.write_text("corpora: []\n", encoding="utf-8")
+    answers = tmp_path / "answers.yaml"
+    answers.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "test"\n'
+        '    answer: "A test answer."\n'
+        "    key_points: [one]\n"
+        '    evidence: ["foo.md:1"]\n',
+        encoding="utf-8",
+    )
+    fixture = ROOT / "tests" / "fixtures"
+    base = [
+        "--queries", str(golden),
+        "--config", str(config),
+        "--modes", "dense",
+        "--answerable",
+        "--answers", str(answers),
+        "--judge-cache", str(tmp_path / "cache"),
+        "--answerer-cmd", shlex.join([sys.executable, str(fixture / "canned_answerer.py")]),
+        "--answerer-id", "test:answerer@temp0",
+        "--judge-cmd", shlex.join([sys.executable, str(fixture / "canned_judge.py")]),
+        "--judge-id", "test:judge@temp0",
+    ]
+
+    # Default --answerable-json is the checked-in path: refused before any
+    # index work unless --force says this is an explicit re-record.
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.main(list(base))
+
+    written = tmp_path / "recorded.json"
+    assert er.main([*base, "--answerable-json", str(written)]) == 0
+    assert written.is_file()
+
+    readonly = tmp_path / "readonly.json"
+    assert er.main(
+        [
+            *base,
+            "--answerable-json", str(readonly),
+            "--judge-cache-readonly",
+        ]
+    ) == 0
+    assert not readonly.exists(), "readonly replay must not write a report"
+    assert "not writing the answerable JSON" in capsys.readouterr().out
+
+
+def test_write_json_is_atomic_and_leaves_no_temp_file(tmp_path):
+    """A report write goes through temp + replace, not a truncating write."""
+    target = tmp_path / "out.json"
+    er._write_json(str(target), {"a": 1})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1}
+    er._write_json(str(target), {"a": 2})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]

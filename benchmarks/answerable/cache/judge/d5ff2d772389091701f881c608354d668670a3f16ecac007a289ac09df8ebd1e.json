@@ -1,4 +1,36 @@
 {
+  "delivery": {
+    "chunk_ids": [
+      "benchmark-docs:4583c846e94fa868",
+      "benchmark-docs:c9e69236e506f119",
+      "benchmark-docs:4ece982249c79ba2",
+      "benchmark-docs:7cd94be6a3fae895"
+    ],
+    "context": [
+      {
+        "ordinal": 1,
+        "text": "## Core Functions\n\nThe following functions are available in the public API.\n\n### `EnablePelimNewLogic(flag: bool) -> Result`\n\nEnables the new Pelim logic engine. This flag controls whether the legacy\npath-matching algorithm or the new trie-based resolver is used.\n\nWhen `flag` is `true`, all incoming requests are routed through the new\nengine. When `false`, the system falls back to the v1 behaviour.\n\n**Parameters**\n\n| Name  | Type | Default | Description                |\n|-------|------|---------|----------------------------|\n| flag  | bool | false   | Enable new logic engine    |\n| retry | int  | 3       | Retry attempts on failure  |\n| ttl   | int  | 60      | Time-to-live in seconds    |\n\n\n**Returns**\n\nA `Result` object containing the operation status.\n\n### `DisableLegacyMode()` -> void\n\nPermanently disables the legacy mode. This operation cannot be undone."
+      },
+      {
+        "ordinal": 2,
+        "text": "apshot.\n\nChapter 9 \u00b7 Advanced Topics\n\nCustom embedders, corpus weighting, and RRF fusion parameters are discussed in\nthe architecture review document.\n\nChapter 10 \u00b7 Reference\n\nParameter Defaults Table\n\n| Parameter | Type   | Default | Limits        |\n|-----------|--------|---------|---------------|\n| host      | string | 0.0.0.0 | 1-255 chars   |\n| port      | int    | 8080    | 1024-65535    |\n| workers   | int    | 4       | 1-32          |\n| timeout   | int    | 30      | 5-300         |\n| max_body  | int    | 1048576 | 4096-10485760 |\n| keepalive | bool   | true    | \u00b7             |\n\nField Types\n\nSupported configuration field types are string, int, bool, float, enum, and\nlist. Each type has its own validation rules and error messages.\n\nInternal Flags\n\nEnablePelimNewLogic controls the trie-based resolver. It is disabled by\ndefault for backward compatibility. Set it to true only if your deployment\nhas been certified for the v1.2.0 pipeline."
+      },
+      {
+        "ordinal": 3,
+        "text": "## What is `EnablePelimNewLogic`?\n\nIt is an internal migration flag introduced in v1.2.0. Most users should leave\nit at the default (`false`) unless directed by support."
+      },
+      {
+        "ordinal": 4,
+        "text": "## [1.1.0] \u2014 2026-09-01\n\n- Added support for PDF ingestion via `pymupdf`.\n- Fixed race condition in concurrent index reads.\n- Added `--config` CLI flag for custom configuration paths."
+      }
+    ],
+    "delivered_chars": 2179,
+    "missing_chunk": null,
+    "stop": {
+      "ordinal": null,
+      "reason": "end"
+    }
+  },
   "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
   "key": "d5ff2d772389091701f881c608354d668670a3f16ecac007a289ac09df8ebd1e",
   "mode": "bm25",

@@ -42,7 +42,9 @@ One JSON file per ``<cache_dir>/<stage>/<key>.json``. The key is the sha256 of a
 canonical object covering the canonical request, the stage, the configured
 stage id and the prompt hash. Writes are atomic (``tmp`` + ``os.replace``). A
 cache hit is re-validated before reuse, so a corrupt or substituted entry is a
-hard error rather than a silent score change.
+hard error rather than a silent score change. The judge entry also carries the
+walk's ``delivery`` block (delivered context, chunk ids, characters, stop), so
+a replay can recompute the delivery record instead of trusting the report.
 """
 
 from __future__ import annotations
@@ -409,6 +411,121 @@ def deliver_context(searcher, results: list[dict], budget: int) -> dict:
         "chunk_ids": chunk_ids,
         "delivered_chars": delivered,
         "stop": stop,
+        "missing_chunk": missing_chunk,
+    }
+
+
+DELIVERY_KEYS = frozenset(
+    {"context", "chunk_ids", "delivered_chars", "stop", "missing_chunk"}
+)
+
+
+def normalize_delivery(delivery, where: str) -> dict:
+    """Validate and normalise a recorded delivery block.
+
+    The block is the walk's own output (``deliver_context``). Storing it next
+    to a cached stage response is what lets replay recompute ``context_sha256``
+    and ``delivered_chars`` from the entry instead of trusting the report: a
+    shortened ``chunk_ids``, a zeroed hash or a fabricated ``stop`` then has to
+    contradict the cache entry, not only the report.
+
+    Raises ``ValueError`` naming ``where``; callers turn that into ``_fail``.
+    """
+    if not isinstance(delivery, dict):
+        raise ValueError(f"{where}: delivery must be an object")
+    unexpected = sorted(set(delivery) - DELIVERY_KEYS)
+    missing = sorted(DELIVERY_KEYS - set(delivery))
+    if unexpected or missing:
+        raise ValueError(
+            f"{where}: delivery keys must be exactly "
+            f"{sorted(DELIVERY_KEYS)}; unexpected={unexpected} "
+            f"missing={missing}"
+        )
+
+    try:
+        context = _clean_context(delivery["context"])
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from None
+    for item in context:
+        if not item["text"]:
+            raise ValueError(
+                f"{where}: delivery context ordinal {item['ordinal']} is empty"
+            )
+    ordinals = [item["ordinal"] for item in context]
+    expected_ordinals = list(range(1, len(context) + 1))
+    if ordinals != expected_ordinals:
+        raise ValueError(
+            f"{where}: delivery context ordinals must be 1..{len(context)} "
+            "in order"
+        )
+
+    chunk_ids = delivery["chunk_ids"]
+    if not isinstance(chunk_ids, list) or not all(
+        isinstance(chunk_id, str) and chunk_id for chunk_id in chunk_ids
+    ):
+        raise ValueError(
+            f"{where}: delivery chunk_ids must be a list of non-empty strings"
+        )
+    if len(set(chunk_ids)) != len(chunk_ids):
+        raise ValueError(f"{where}: delivery chunk_ids repeat an id")
+    if len(chunk_ids) != len(context):
+        raise ValueError(
+            f"{where}: delivery records {len(chunk_ids)} chunk id(s) for "
+            f"{len(context)} delivered chunk(s)"
+        )
+
+    delivered = sum(len(item["text"]) for item in context)
+    if delivery["delivered_chars"] != delivered:
+        raise ValueError(
+            f"{where}: delivery delivered_chars {delivery['delivered_chars']!r} "
+            f"does not equal the delivered text length {delivered}"
+        )
+
+    stop = delivery["stop"]
+    if not isinstance(stop, dict) or set(stop) != {"ordinal", "reason"}:
+        raise ValueError(
+            f"{where}: delivery stop must be exactly {{'ordinal', 'reason'}}"
+        )
+    reason = stop["reason"]
+    if reason not in ("budget", "missing", "end"):
+        raise ValueError(
+            f"{where}: delivery stop reason must be 'budget', 'missing' or "
+            f"'end', got {reason!r}"
+        )
+    if reason == "end":
+        if stop["ordinal"] is not None:
+            raise ValueError(
+                f"{where}: an 'end' stop consumed every result and must "
+                f"record ordinal null, got {stop['ordinal']!r}"
+            )
+    elif stop["ordinal"] != len(context) + 1:
+        raise ValueError(
+            f"{where}: a {reason!r} stop excludes the result right after the "
+            f"prefix, so its ordinal must be {len(context) + 1}, got "
+            f"{stop['ordinal']!r}"
+        )
+
+    missing_chunk = delivery["missing_chunk"]
+    if reason == "missing":
+        if not isinstance(missing_chunk, str) or not missing_chunk:
+            raise ValueError(
+                f"{where}: a 'missing' stop must name its missing_chunk"
+            )
+        if missing_chunk in chunk_ids:
+            raise ValueError(
+                f"{where}: missing_chunk {missing_chunk!r} is also recorded as "
+                "delivered"
+            )
+    elif missing_chunk is not None:
+        raise ValueError(
+            f"{where}: missing_chunk is set but the stop reason is {reason!r}"
+        )
+
+    return {
+        "context": context,
+        "chunk_ids": list(chunk_ids),
+        "delivered_chars": delivered,
+        "stop": {"ordinal": stop["ordinal"], "reason": reason},
         "missing_chunk": missing_chunk,
     }
 
@@ -820,6 +937,33 @@ def read_cache_entry_by_key(
     key_points: list[str] | None = None,
 ) -> dict:
     """Load, verify and re-validate one cache entry by its file path."""
+    return read_cache_entry_payload_by_key(
+        path,
+        stage=stage,
+        stage_id=stage_id,
+        request_hash=request_hash,
+        prompt_hash=prompt_hash,
+        mode=mode,
+        key_points=key_points,
+    )[0]
+
+
+def read_cache_entry_payload_by_key(
+    path: str | os.PathLike[str],
+    *,
+    stage: str,
+    stage_id: str,
+    request_hash: str,
+    prompt_hash: str,
+    mode: str,
+    key_points: list[str] | None = None,
+) -> tuple[dict, dict | None]:
+    """Load one cache entry; return ``(response, delivery-or-None)``.
+
+    The delivery block is optional because older entries and unit-test
+    fixtures are written without one. Replay requires it on the judge entry,
+    which is where the recorded delivered context lives.
+    """
     p = Path(path)
     if not p.is_file():
         _fail(f"cache entry not found: {display_path(p)}")
@@ -827,7 +971,7 @@ def read_cache_entry_by_key(
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         _fail(f"cache entry {display_path(p)} is not valid JSON: {exc}")
-    return _validate_cache_payload(
+    response = _validate_cache_payload(
         data,
         path=p,
         stage=stage,
@@ -837,6 +981,15 @@ def read_cache_entry_by_key(
         mode=mode,
         key_points=key_points,
     )
+    delivery = data.get("delivery")
+    if delivery is not None:
+        try:
+            delivery = normalize_delivery(
+                delivery, f"cache entry {display_path(p)}"
+            )
+        except ValueError as exc:
+            _fail(str(exc))
+    return response, delivery
 
 
 def read_cache_entry(
@@ -874,8 +1027,15 @@ def write_cache_entry(
     prompt: str,
     mode: str,
     response: dict,
+    delivery: dict | None = None,
 ) -> str:
-    """Write one verified cache entry atomically and return its key."""
+    """Write one verified cache entry atomically and return its key.
+
+    ``delivery`` is optional because the cache is used by unit tests with
+    synthetic requests. When provided it is stored (and re-validated) with the
+    entry, so a replay can recompute the delivery record from the cache rather
+    than believe the report.
+    """
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
     try:
@@ -902,6 +1062,13 @@ def write_cache_entry(
         "prompt_sha256": prompt_hash,
         "response": normalised,
     }
+    if delivery is not None:
+        try:
+            payload["delivery"] = normalize_delivery(
+                delivery, f"{stage} cache entry"
+            )
+        except ValueError as exc:
+            _fail(str(exc))
 
     path = cache_entry_path(cache_dir, stage, key)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -936,11 +1103,14 @@ def run_stage_cached(
     timeout: float = DEFAULT_CMD_TIMEOUT,
     query: str | None = None,
     mode: str | None = None,
+    delivery: dict | None = None,
 ) -> tuple[dict, str]:
     """Cache-aware ``run_stage``; returns ``(response, key)``.
 
     A hit never runs the command. In ``readonly`` mode a miss is a hard error
-    and the command is never executed, even if one was supplied.
+    and the command is never executed, even if one was supplied. ``delivery``
+    is stored with a freshly written entry (the judge call records it) so
+    replay can recompute the delivery record instead of trusting the report.
     """
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
@@ -990,6 +1160,7 @@ def run_stage_cached(
         prompt=prompt,
         mode=mode,
         response=response,
+        delivery=delivery,
     )
     if written_key != key:
         _fail(
@@ -1373,6 +1544,17 @@ def replay_answerable_report(
     hashed answers file flags ``ambiguous`` removed, and the ``excluded``
     records must match that flagged set exactly.
 
+    The delivery record is verified against the judge cache entry, which
+    carries the delivered ``{ordinal, text}`` context the verdict was produced
+    from: ``context_sha256``, ``delivered_chars``, ``chunk_ids``, ``stop`` and
+    ``missing_chunk`` are recomputed from it, both stage requests are rebuilt
+    from it, and the recorded request hashes and cache keys must be the ones
+    those requests produce. A shortened chunk list, a fabricated stop, a zeroed
+    hash or an entry without a delivery block is a hard error. Replay proves
+    the record is internally consistent with the checked-in cache and with the
+    context stored there; it cannot prove the cache entries came from a model
+    (they are unsigned), so it is a consistency check, not an attestation.
+
     Returns ``{"queries": <n>, "reports": [<recomputed mode aggregates>]}``.
     """
     report_file = Path(report_path)
@@ -1654,11 +1836,107 @@ def replay_answerable_report(
             if not isinstance(answer_key, str) or not isinstance(judge_key, str):
                 _fail(f"{where}: answer_key/judge_key are missing")
 
+            # The judge entry carries the delivered context that produced the
+            # verdict. Everything about the delivery record is recomputed from
+            # it, so a shortened chunk list, a fabricated stop or a zeroed hash
+            # cannot replay unless the cache entry says the same thing.
+            judge_response, delivery = read_cache_entry_payload_by_key(
+                cache_entry_path(cache_dir, STAGE_JUDGE, judge_key),
+                stage=STAGE_JUDGE,
+                stage_id=report["judge"]["id"],
+                request_hash=record.get("judge_request_sha256", ""),
+                prompt_hash=report["judge"]["prompt_sha256"],
+                mode=mode,
+                key_points=gold["key_points"],
+            )
+            if delivery is None:
+                _fail(
+                    f"{where}: judge cache entry {judge_key} carries no "
+                    "delivery record; replay cannot verify the delivered "
+                    "context (re-record with this harness to add it)"
+                )
+            if delivery["delivered_chars"] > budget_value:
+                _fail(
+                    f"{where}: cached delivered_chars "
+                    f"{delivery['delivered_chars']} exceeds the recorded "
+                    f"budget {budget_value}"
+                )
+            for field in (
+                "delivered_chars",
+                "chunk_ids",
+                "stop",
+                "missing_chunk",
+            ):
+                if record.get(field) != delivery[field]:
+                    _fail(
+                        f"{where}: recorded {field} {record.get(field)!r} does "
+                        f"not match the delivered context stored with the "
+                        f"judge verdict {delivery[field]!r}"
+                    )
+            recomputed_context_hash = context_sha256(delivery["context"])
+            if record.get("context_sha256") != recomputed_context_hash:
+                _fail(
+                    f"{where}: recorded context_sha256 "
+                    f"{record.get('context_sha256')!r} does not match the "
+                    f"delivered context stored with the judge verdict "
+                    f"{recomputed_context_hash!r}"
+                )
+
+            # Rebuild both requests from that context and require the recorded
+            # hashes and keys to be the ones that produced the cached entries.
+            answer_request = build_answer_request(
+                prompt_texts["answerer"], query, delivery["context"]
+            )
+            recomputed_answer_hash = request_sha256(answer_request)
+            if record.get("answer_request_sha256") != recomputed_answer_hash:
+                _fail(
+                    f"{where}: recorded answer_request_sha256 does not match "
+                    "the request rebuilt from the delivered context"
+                )
+            recomputed_answer_key = cache_key(
+                STAGE_ANSWER,
+                report["answerer"]["id"],
+                answer_request,
+                prompt_texts["answerer"],
+                mode,
+            )
+            if answer_key != recomputed_answer_key:
+                _fail(
+                    f"{where}: recorded answer_key is not the cache key of the "
+                    "answer request rebuilt from the delivered context"
+                )
+
+            judge_request = build_judge_request(
+                prompt_texts["judge"],
+                query,
+                gold,
+                record.get("answer", ""),
+                delivery["context"],
+            )
+            recomputed_judge_hash = request_sha256(judge_request)
+            if record.get("judge_request_sha256") != recomputed_judge_hash:
+                _fail(
+                    f"{where}: recorded judge_request_sha256 does not match the "
+                    "request rebuilt from the delivered context"
+                )
+            recomputed_judge_key = cache_key(
+                STAGE_JUDGE,
+                report["judge"]["id"],
+                judge_request,
+                prompt_texts["judge"],
+                mode,
+            )
+            if judge_key != recomputed_judge_key:
+                _fail(
+                    f"{where}: recorded judge_key is not the cache key of the "
+                    "judge request rebuilt from the delivered context"
+                )
+
             answer_response = read_cache_entry_by_key(
                 cache_entry_path(cache_dir, STAGE_ANSWER, answer_key),
                 stage=STAGE_ANSWER,
                 stage_id=report["answerer"]["id"],
-                request_hash=record.get("answer_request_sha256", ""),
+                request_hash=recomputed_answer_hash,
                 prompt_hash=report["answerer"]["prompt_sha256"],
                 mode=mode,
             )
@@ -1668,15 +1946,6 @@ def replay_answerable_report(
                     "answer"
                 )
 
-            judge_response = read_cache_entry_by_key(
-                cache_entry_path(cache_dir, STAGE_JUDGE, judge_key),
-                stage=STAGE_JUDGE,
-                stage_id=report["judge"]["id"],
-                request_hash=record.get("judge_request_sha256", ""),
-                prompt_hash=report["judge"]["prompt_sha256"],
-                mode=mode,
-                key_points=gold["key_points"],
-            )
             for field in (
                 "answerable",
                 "covered",

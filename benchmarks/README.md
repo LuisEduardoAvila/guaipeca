@@ -180,13 +180,18 @@ cannot give: a result can be delivered and still not answer the question.
   Stage B is the recorded run: one pinned identity at temperature 0, checked in
   as `benchmarks/answerable/report.json` and `benchmarks/answerable/cache/`.
   The fixture headline is **dense 0.917, bm25 0.917, hybrid 0.958** over the 24
-  unambiguous queries (`context_sufficient` 1.000 / 0.917 / 1.000); counting the
-  one ambiguous gold gives 0.920 / 0.880 / 0.960 over all 25. The
-  answerable pass draws from `--answerable-top-k` results (default 50), not
-  from `--cutoffs`, so its walk stops on the character budget. See
-  `benchmarks/answerable/README.md` for what it does and does not mean. The
-  replay tests recompute every verdict and rate from those files and fail on a
-  tampered cache or rate. No test calls a model.
+  unambiguous queries (`context_sufficient` 0.958 / 0.917 / 1.000); counting the
+  one ambiguous gold gives 0.920 / 0.880 / 0.960 over all 25. The one recorded
+  verdict corrected after review (a dense `context_sufficient`) is listed in the
+  report's `amendments` block. The hybrid's only miss is gold strictness: its
+  answer locates the parameter table in "Chapter 10 · Reference" without naming
+  the manual, which the key point requires — relaxing that point would put
+  hybrid at 24/24, and the recorded verdicts are read against the strict
+  requirement. The answerable pass draws from `--answerable-top-k` results
+  (default 50), not from `--cutoffs`, so its walk stops on the character
+  budget. See `benchmarks/answerable/README.md` for what it does and does not
+  mean. The replay tests recompute every verdict, delivery record and rate from
+  those files and fail on a tampered cache or rate. No test calls a model.
 
 How to re-record:
 
@@ -198,6 +203,7 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --answerable \
   --answers benchmarks/fixture/answers.yaml \
   --answerable-json benchmarks/answerable/report.json \
+  --force \
   --judge-cache benchmarks/answerable/cache \
   --answerer-cmd "python benchmarks/answerable/operator_chat.py --model <id>" \
   --answerer-id '<provider>:<model>@temp0' \
@@ -217,11 +223,15 @@ Cache and replay:
 One file per answer/judge call, keyed by sha256 of the canonical request, the
 stage, the stage id and the prompt hash. A hit is re-validated before reuse.
 `--judge-cache-readonly` re-runs retrieval to rebuild the requests, never runs
-a command, and errors on a miss. To re-record, delete the entry or change the
-id: the id is the model identity, so a floating tag without a new id is an
-operator error. The replay test recomputes every per-query verdict and every
-rate from the report, the cache, `answers.yaml`, `golden.yaml` and the two
-prompt files only, with no index, model, network or subprocess.
+a command, errors on a miss and writes no report. To re-record, delete the
+entry or change the id: the id is the model identity, so a floating tag without
+a new id is an operator error. The replay test recomputes every per-query
+verdict and every rate from the report, the cache, `answers.yaml`,
+`golden.yaml` and the two prompt files only, with no index, model, network or
+subprocess. The judge cache entry stores the delivered context, so replay also
+recomputes the delivery record (`context_sha256`, chunk count, characters,
+stop) instead of trusting the report; see the answerable README for the limits
+of what replay proves.
 
 `--answerable` is printed only when requested: without it the tables are
 byte-identical to the retrieval-only output.

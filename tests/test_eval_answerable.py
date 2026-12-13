@@ -1131,6 +1131,121 @@ def test_checked_in_answerable_report_replays(tmp_path):
         ea.replay_answerable_report(str(tampered_path))
 
 
+def test_replay_rejects_tampered_delivery_metadata(tmp_path):
+    """A delivery record no cache entry supports cannot replay (finding J3)."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    cache_source = ea._resolve_report_path(report["cache_dir"])
+
+    def _copy(tmp_name: str):
+        cache_copy = tmp_path / tmp_name
+        shutil.copytree(cache_source, cache_copy)
+        tampered = copy.deepcopy(report)
+        tampered["cache_dir"] = str(cache_copy)
+        return tampered, cache_copy
+
+    # Shortened chunk list, fabricated 'end' stop and a zeroed context hash:
+    # the shape the review used, all three at once.
+    tampered, _cache = _copy("cache-shortened")
+    record = tampered["reports"][0]["per_query"][0]
+    record["chunk_ids"] = record["chunk_ids"][:3]
+    record["stop"] = {"ordinal": None, "reason": "end"}
+    record["context_sha256"] = "0" * 64
+    path = tmp_path / "shortened.json"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(
+        SystemExit,
+        match="does not match the delivered context stored with the judge",
+    ):
+        ea.replay_answerable_report(str(path))
+
+    # A zeroed hash alone must fail even though every other delivery field
+    # still matches the cache entry.
+    tampered, _cache = _copy("cache-hash")
+    tampered["reports"][0]["per_query"][0]["context_sha256"] = "0" * 64
+    path = tmp_path / "zeroed-hash.json"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(SystemExit, match="recorded context_sha256"):
+        ea.replay_answerable_report(str(path))
+
+    # Removing the delivery block makes the delivery record unverifiable.
+    tampered, cache_copy = _copy("cache-nodelivery")
+    record = tampered["reports"][0]["per_query"][0]
+    judge_path = ea.cache_entry_path(
+        cache_copy, ea.STAGE_JUDGE, record["judge_key"]
+    )
+    entry = json.loads(judge_path.read_text(encoding="utf-8"))
+    del entry["delivery"]
+    judge_path.write_text(json.dumps(entry), encoding="utf-8")
+    path = tmp_path / "no-delivery.json"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(SystemExit, match="carries no delivery record"):
+        ea.replay_answerable_report(str(path))
+
+    # A coherently shortened context (cache and report agree) still fails,
+    # because the answer and judge requests rebuilt from it no longer hash to
+    # the recorded keys: the entries would have to be fabricated wholesale.
+    tampered, cache_copy = _copy("cache-coherent")
+    record = tampered["reports"][0]["per_query"][0]
+    judge_path = ea.cache_entry_path(
+        cache_copy, ea.STAGE_JUDGE, record["judge_key"]
+    )
+    entry = json.loads(judge_path.read_text(encoding="utf-8"))
+    delivery = entry["delivery"]
+    delivery["context"] = delivery["context"][:2]
+    delivery["chunk_ids"] = delivery["chunk_ids"][:2]
+    delivery["delivered_chars"] = sum(
+        len(item["text"]) for item in delivery["context"]
+    )
+    delivery["stop"] = {"ordinal": 3, "reason": "budget"}
+    judge_path.write_text(json.dumps(entry), encoding="utf-8")
+    record["chunk_ids"] = list(delivery["chunk_ids"])
+    record["delivered_chars"] = delivery["delivered_chars"]
+    record["stop"] = dict(delivery["stop"])
+    record["context_sha256"] = ea.context_sha256(delivery["context"])
+    path = tmp_path / "coherent-shorten.json"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(SystemExit, match="answer_key|answer_request_sha256"):
+        ea.replay_answerable_report(str(path))
+
+
+def test_normalize_delivery_enforces_the_walk_invariants():
+    """Stop ordinal, missing_chunk and char totals are structural (finding J3)."""
+    context = [
+        {"ordinal": 1, "text": "aaa"},
+        {"ordinal": 2, "text": "bb"},
+    ]
+    good = {
+        "context": context,
+        "chunk_ids": ["c1", "c2"],
+        "delivered_chars": 5,
+        "stop": {"ordinal": 3, "reason": "budget"},
+        "missing_chunk": None,
+    }
+    assert ea.normalize_delivery(good, "test") == good
+
+    cases = {
+        "chunk id count": {**good, "chunk_ids": ["c1"]},
+        "delivered_chars": {**good, "delivered_chars": 4},
+        "end ordinal": {**good, "stop": {"ordinal": 3, "reason": "end"}},
+        "budget ordinal": {**good, "stop": {"ordinal": 4, "reason": "budget"}},
+        "missing name": {**good, "stop": {"ordinal": 3, "reason": "missing"}},
+        "missing on budget": {**good, "missing_chunk": "c9"},
+        "ordinals": {
+            **good,
+            "context": [
+                {"ordinal": 2, "text": "aaa"},
+                {"ordinal": 1, "text": "bb"},
+            ],
+        },
+        "repeated id": {**good, "chunk_ids": ["c1", "c1"]},
+        "unknown key": {**good, "extra": 1},
+    }
+    for name, bad in cases.items():
+        with pytest.raises(ValueError):
+            ea.normalize_delivery(bad, name)
+
+
 def test_replay_rejects_a_dropped_or_duplicated_record(tmp_path):
     """Membership is locked: dropping a failing record cannot raise a rate."""
     report_path = _checked_in_report_or_skip()

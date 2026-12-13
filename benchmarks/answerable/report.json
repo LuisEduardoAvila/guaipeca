@@ -60,7 +60,7 @@
       "mode": "dense",
       "n": 25,
       "answerable_rate": 0.92,
-      "context_sufficient_rate": 1.0,
+      "context_sufficient_rate": 0.96,
       "by_kind": {
         "exact_identifier": {
           "n": 5,
@@ -75,7 +75,7 @@
         "long_pdf": {
           "n": 5,
           "answerable_rate": 0.8,
-          "context_sufficient_rate": 1.0
+          "context_sufficient_rate": 0.8
         },
         "semantic": {
           "n": 5,
@@ -91,12 +91,12 @@
       "macro": {
         "n_kinds": 5,
         "answerable_rate": 0.9199999999999999,
-        "context_sufficient_rate": 1.0
+        "context_sufficient_rate": 0.96
       },
       "headline": {
         "n": 24,
         "answerable_rate": 0.9166666666666666,
-        "context_sufficient_rate": 1.0,
+        "context_sufficient_rate": 0.9583333333333334,
         "by_kind": {
           "exact_identifier": {
             "n": 5,
@@ -111,7 +111,7 @@
           "long_pdf": {
             "n": 5,
             "answerable_rate": 0.8,
-            "context_sufficient_rate": 1.0
+            "context_sufficient_rate": 0.8
           },
           "semantic": {
             "n": 5,
@@ -127,7 +127,7 @@
         "macro": {
           "n_kinds": 5,
           "answerable_rate": 0.9199999999999999,
-          "context_sufficient_rate": 1.0
+          "context_sufficient_rate": 0.96
         }
       },
       "excluded": [
@@ -765,7 +765,7 @@
           "answerable": false,
           "covered": [],
           "contradictions": [],
-          "context_sufficient": true,
+          "context_sufficient": false,
           "reason": "The answer does not state that error code `E_RESTORE_77` triggers the rebuild.",
           "answer_key": "eeff253d371588ca9642c63eb14e8282adbb9d1177d59731f5474a53e2cd92f3",
           "judge_key": "79a893e925d1df67562b7bd2952d1c79d4c53bb55d4573b2004a390b8084c0f9",
@@ -3782,6 +3782,17 @@
           "judge_request_sha256": "3deb2b09671fa636ef64b45c70031e11c01e95f82cebb3611c5fbfe8a71540d2"
         }
       ]
+    }
+  ],
+  "amendments": [
+    {
+      "query": "What triggers a partial rebuild from the last known good snapshot",
+      "mode": "dense",
+      "judge_key": "79a893e925d1df67562b7bd2952d1c79d4c53bb55d4573b2004a390b8084c0f9",
+      "field": "context_sufficient",
+      "from": true,
+      "to": false,
+      "reason": "The recorded dense context_sufficient=true was contradicted by the delivered prefix: the walk delivers 24 chunks (6,234 chars) and stops at ordinal 25, and the sentence 'error code E_RESTORE_77, which triggers a partial rebuild from the last known good snapshot' is in that first excluded chunk (long_pdf.pdf page 8), not in the delivered text. The recorded answer said the context does not contain it. Corrected after review instead of re-recorded, because the judge is an external command and the artifact's model identity is frozen."
     }
   ]
 }

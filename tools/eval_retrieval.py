@@ -79,6 +79,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -680,6 +681,10 @@ def answerable_mode(
                 timeout=cmd_timeout,
                 query=query["query"],
                 mode=mode_label,
+                # Stored with the verdict so a replay recomputes the delivery
+                # record (context hash, chars, chunk ids, stop) instead of
+                # trusting the report.
+                delivery=delivery,
             )
 
             records.append(
@@ -874,10 +879,128 @@ def print_per_query(reports: list[dict]) -> None:
 
 
 def _write_json(path: str, payload) -> None:
-    """Write JSON, creating the parent directory so a late write cannot fail."""
+    """Write JSON atomically, creating the parent directory.
+
+    A crash mid-write must not leave a truncated artifact: the bytes go to a
+    temporary file in the target directory, are fsynced, and only then replace
+    the target. Any filesystem error is a named abort, not a traceback.
+    """
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    body = json.dumps(payload, indent=2)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+        )
+    except OSError as exc:
+        raise SystemExit(f"error: could not write {target}: {exc}")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, target)
+    except OSError as exc:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise SystemExit(f"error: could not write {target}: {exc}")
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def check_output_paths(
+    *,
+    queries: str | None,
+    config: str,
+    json_out: str | None,
+    answerable_json: str | None,
+    answers: str | None,
+    cache_dir: str | None,
+    prompts: tuple[str, ...] = (),
+    readonly: bool = False,
+    force: bool = False,
+) -> None:
+    """Refuse output paths that alias an input or each other (PR #166 review).
+
+    The checked-in report is a published artifact: it is replaced only by an
+    explicit ``--force`` re-record, never by a run that forgot to override the
+    default. ``--judge-cache-readonly`` writes no answerable report at all, so
+    it cannot touch the artifact either. Both output files are compared by
+    resolved path against every input, so ``--answerable-json`` cannot point at
+    the retrieval JSON, the gold answers, the queries, the config, a prompt or
+    the cache directory.
+    """
+    tracked = (
+        Path(__file__).resolve().parent.parent / DEFAULT_ANSWERABLE_JSON
+    ).resolve()
+
+    outputs: list[tuple[str, Path]] = []
+    if json_out:
+        outputs.append(
+            ("--json", Path(os.path.expanduser(json_out)).resolve())
+        )
+    if answerable_json and not readonly:
+        outputs.append(
+            (
+                "--answerable-json",
+                Path(os.path.expanduser(answerable_json)).resolve(),
+            )
+        )
+
+    if answerable_json and not readonly:
+        target = Path(os.path.expanduser(answerable_json)).resolve()
+        if target == tracked and not force:
+            raise SystemExit(
+                "error: --answerable-json would replace the checked-in "
+                f"{DEFAULT_ANSWERABLE_JSON}; pass --force to re-record it"
+            )
+
+    inputs: list[tuple[str, Path]] = [
+        ("--config", Path(os.path.expanduser(config)).resolve()),
+    ]
+    if queries:
+        inputs.append(
+            ("--queries", Path(os.path.expanduser(queries)).resolve())
+        )
+    if answers:
+        inputs.append(
+            ("--answers", Path(os.path.expanduser(answers)).resolve())
+        )
+    for prompt in prompts:
+        inputs.append(("answerable prompt", Path(prompt).resolve()))
+    cache_path = (
+        Path(os.path.expanduser(cache_dir)).resolve() if cache_dir else None
+    )
+
+    seen: dict[Path, str] = {}
+    for flag, out in outputs:
+        if out.exists() and out.is_dir():
+            raise SystemExit(f"error: {flag} {out} is a directory")
+        for in_flag, source in inputs:
+            if out == source:
+                raise SystemExit(
+                    f"error: {flag} {out} is the same file as {in_flag} "
+                    f"({source}); an output may not alias an input"
+                )
+        if cache_path is not None and (
+            out == cache_path or cache_path in out.parents
+        ):
+            raise SystemExit(
+                f"error: {flag} {out} is inside the judge cache "
+                f"({cache_path}); outputs and the cache must not alias"
+            )
+        if out in seen:
+            raise SystemExit(
+                f"error: {flag} and {seen[out]} must be different paths "
+                f"({out})"
+            )
+        seen[out] = flag
 
 
 def parse_cutoffs(value: str) -> list[int]:
@@ -1058,7 +1181,11 @@ def main(argv: list[str] | None = None) -> int:
                          f"(default: {DEFAULT_ANSWERS_PATH})")
     ap.add_argument("--answerable-json", default=DEFAULT_ANSWERABLE_JSON,
                     help="Write the answerable/1 report here "
-                         f"(default: {DEFAULT_ANSWERABLE_JSON})")
+                         f"(default: {DEFAULT_ANSWERABLE_JSON}); the checked-in "
+                         "default is only replaced with --force")
+    ap.add_argument("--force", action="store_true",
+                    help="Allow replacing the checked-in answerable report; "
+                         "this is the explicit re-record switch")
     ap.add_argument("--answerer-cmd", default=None,
                     help="Answerer command; one JSON object in/out on "
                          "stdin/stdout (required unless --judge-cache-readonly)")
@@ -1191,6 +1318,21 @@ def main(argv: list[str] | None = None) -> int:
                 )
         answerer_prompt = ANSWERER_PROMPT_PATH.read_text(encoding="utf-8")
         judge_prompt = JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
+
+    # Output-path safety runs before any index work: a collision with an
+    # input, with the other output or with the checked-in artifact must not
+    # cost a build, and must not be discovered after the run.
+    check_output_paths(
+        queries=args.queries,
+        config=args.config,
+        json_out=args.json_out,
+        answerable_json=args.answerable_json if args.answerable else None,
+        answers=args.answers if args.answerable else None,
+        cache_dir=cache_dir,
+        prompts=(str(ANSWERER_PROMPT_PATH), str(JUDGE_PROMPT_PATH)),
+        readonly=args.judge_cache_readonly,
+        force=args.force,
+    )
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
@@ -1480,8 +1622,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nWrote JSON: {args.json_out}")
 
     if answerable_payload is not None:
-        _write_json(args.answerable_json, answerable_payload)
-        print(f"\nWrote answerable JSON: {args.answerable_json}")
+        if args.judge_cache_readonly:
+            print(
+                "\n--judge-cache-readonly: not writing the answerable JSON "
+                f"({args.answerable_json}); a readonly replay writes no report"
+            )
+        else:
+            _write_json(args.answerable_json, answerable_payload)
+            print(f"\nWrote answerable JSON: {args.answerable_json}")
 
     return 0
 

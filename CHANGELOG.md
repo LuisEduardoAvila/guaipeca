@@ -175,6 +175,24 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Answerable replay now verifies the delivery record, not only the
+  verdicts.** The judge cache entry stores the walk's `delivery` block (the
+  delivered `{ordinal, text}` context, chunk ids, characters and stop), and
+  `replay_answerable_report` recomputes `context_sha256`, `delivered_chars` and
+  the stop/missing invariants from it, rebuilds both stage requests and requires
+  their hashes and cache keys to match. A shortened chunk list, a fabricated
+  stop or a zeroed hash no longer replays. Replay is a consistency check over
+  an unsigned cache, not an attestation of model authorship, and the answerable
+  README now says so. The recorded artifact also carries an `amendments` list;
+  one dense `context_sufficient` verdict was corrected after review because the
+  sentence it asks about is in the first over-budget chunk (the answerable rate
+  is unchanged).
+- **The checked-in answerable report is only replaced on an explicit
+  re-record.** `--force` is required to write the tracked default
+  `benchmarks/answerable/report.json`; `--judge-cache-readonly` writes no report;
+  `--json`/`--answerable-json` are rejected when they alias an input, the judge
+  cache or each other; and report writes go through temp + `fsync` +
+  `os.replace` so a crash cannot truncate the artifact.
 - **`Searcher.search_bm25` silently omitted a requested corpus with no BM25
   index** and returned the other corpora's hits with no error. It now fails
   closed: an error names every requested corpus that has no BM25 index, and no

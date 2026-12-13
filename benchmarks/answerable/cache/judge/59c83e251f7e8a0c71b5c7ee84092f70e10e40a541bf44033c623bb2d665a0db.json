@@ -1,4 +1,141 @@
 {
+  "delivery": {
+    "chunk_ids": [
+      "benchmark-docs:5b42b2d91e05c1cb",
+      "benchmark-docs:f15778c92ecfdc45",
+      "benchmark-docs:681848f1a816f9fe",
+      "benchmark-docs:ff73d4741dc44199",
+      "benchmark-docs:7cd94be6a3fae895",
+      "benchmark-docs:f76021b104261d59",
+      "benchmark-docs:c9e69236e506f119",
+      "benchmark-docs:1305e6e739e4cdee",
+      "benchmark-docs:b9b630763d9735fa",
+      "benchmark-docs:5a1382ca14f186b6",
+      "benchmark-docs:0e8e51112a606639",
+      "benchmark-docs:bd9ba7a612afff21",
+      "benchmark-docs:d0e3357a53a4f262",
+      "benchmark-docs:f8b1e43eccd844e4",
+      "benchmark-docs:bbb27c5dfb51797c",
+      "benchmark-docs:e50e2ce0841fdcda",
+      "benchmark-docs:778dc08024e3141f",
+      "benchmark-docs:98b615384d7a6e9b",
+      "benchmark-docs:d9cb8e2498882880",
+      "benchmark-docs:f2cbcce63059789d",
+      "benchmark-docs:a420905921d510d9",
+      "benchmark-docs:cd93cbd2cb4caa55",
+      "benchmark-docs:4583c846e94fa868",
+      "benchmark-docs:a8cbb6095174ff2a",
+      "benchmark-docs:5fb4b3b72a86c26f"
+    ],
+    "context": [
+      {
+        "ordinal": 1,
+        "text": "## [1.2.0] \u2014 2026-11-15\n\n- Added hybrid search mode (BM25 + FAISS fusion).\n- Added table-aware chunking for Markdown documents.\n- Improved incremental indexing performance by 40%."
+      },
+      {
+        "ordinal": 2,
+        "text": "## Architecture\n\nThe pipeline consists of three stages:\n\n1. **Ingestion** \u2014 documents are converted to Markdown and chunked.\n2. **Indexing** \u2014 each chunk is embedded and stored in FAISS; BM25 is built\n   from the raw chunk texts.\n3. **Search** \u2014 queries are embedded and searched across all configured\n   corpora with optional hybrid fusion."
+      },
+      {
+        "ordinal": 3,
+        "text": "## [1.0.0] \u2014 2026-06-20\n\n- Initial release with dense (FAISS) search and Markdown support."
+      },
+      {
+        "ordinal": 4,
+        "text": "# Project Overview\n\nGuaipeca is a retrieval-augmented generation (RAG) assistant for structured\ndocument corpora. It indexes Markdown, PDF, and plain-text files into dense\n(FAISS) and sparse (BM25) indexes, then answers questions by retrieving the\nmost relevant chunks and fusing the results."
+      },
+      {
+        "ordinal": 5,
+        "text": "## [1.1.0] \u2014 2026-09-01\n\n- Added support for PDF ingestion via `pymupdf`.\n- Fixed race condition in concurrent index reads.\n- Added `--config` CLI flag for custom configuration paths."
+      },
+      {
+        "ordinal": 6,
+        "text": "## How is retention handled?\n\nIndexed documents are retained until explicitly removed or until the source\nfile is deleted and the corpus is re-indexed with `force: true`."
+      },
+      {
+        "ordinal": 7,
+        "text": "apshot.\n\nChapter 9 \u00b7 Advanced Topics\n\nCustom embedders, corpus weighting, and RRF fusion parameters are discussed in\nthe architecture review document.\n\nChapter 10 \u00b7 Reference\n\nParameter Defaults Table\n\n| Parameter | Type   | Default | Limits        |\n|-----------|--------|---------|---------------|\n| host      | string | 0.0.0.0 | 1-255 chars   |\n| port      | int    | 8080    | 1024-65535    |\n| workers   | int    | 4       | 1-32          |\n| timeout   | int    | 30      | 5-300         |\n| max_body  | int    | 1048576 | 4096-10485760 |\n| keepalive | bool   | true    | \u00b7             |\n\nField Types\n\nSupported configuration field types are string, int, bool, float, enum, and\nlist. Each type has its own validation rules and error messages.\n\nInternal Flags\n\nEnablePelimNewLogic controls the trie-based resolver. It is disabled by\ndefault for backward compatibility. Set it to true only if your deployment\nhas been certified for the v1.2.0 pipeline."
+      },
+      {
+        "ordinal": 8,
+        "text": "## Retention Periods\n\n| Data Type     | Retention | Notes                        |\n|---------------|-----------|------------------------------|\n| Source files  | Indefinite| Until deleted by operator    |\n| FAISS index   | 90 days   | Rebuilt automatically        |\n| BM25 index    | 90 days   | Rebuilt automatically        |\n| Search logs   | 30 days   | Rotated daily                |\n| Error traces  | 7 days    | Aggregated after expiry      |"
+      },
+      {
+        "ordinal": 9,
+        "text": "## What models are supported?\n\nAny sentence-transformers model that outputs 384-dimensional vectors is\nsupported out of the box. Larger models (768d, 1024d) require updating the\n`dimensions` field in the configuration."
+      },
+      {
+        "ordinal": 10,
+        "text": "## Common Issues\n\n### High Memory Usage\n\nIf the indexer consumes more than 2 GB of RAM, reduce the `max_size` chunking\nparameter or enable incremental indexing.\n\n### Slow Search\n\nCheck that the FAISS index file exists and that the corpus has been indexed.\nIf BM25 is slow, ensure `bm25s` is installed:\n\n```bash\npip install bm25s\n```\n\n### Missing Results\n\nVerify that the expected files are inside the corpus path and that their\nextensions match the corpus configuration."
+      },
+      {
+        "ordinal": 11,
+        "text": "# Data Retention Policy"
+      },
+      {
+        "ordinal": 12,
+        "text": "## Can I disable BM25?\n\nYes. Set `search.hybrid: false` in your configuration to use dense search only."
+      },
+      {
+        "ordinal": 13,
+        "text": "## Error Codes\n\n- `E_RESTORE_77` \u2014 Recovery mode triggered during partial failure."
+      },
+      {
+        "ordinal": 14,
+        "text": "## Quick Start\n\n```bash\npip install guaipeca\nguaipeca index --corpus my-docs\nguaipeca search \"How do I configure retries?\"\n```"
+      },
+      {
+        "ordinal": 15,
+        "text": "## Restoration\n\nIn the event of accidental deletion, contact the platform team with error\ncode `E_RESTORE_77` to initiate a point-in-time recovery from backup storage."
+      },
+      {
+        "ordinal": 16,
+        "text": "## Scope\n\nThis policy applies to all indexed corpora and their associated metadata."
+      },
+      {
+        "ordinal": 17,
+        "text": "## Support\n\nFor questions, open an issue on the project repository."
+      },
+      {
+        "ordinal": 18,
+        "text": "# API Reference"
+      },
+      {
+        "ordinal": 19,
+        "text": "System Administration Manual\n\nChapter 1 \u00b7 Getting Started\n\nThis manual covers installation, configuration, and day-to-day operation of\nthe Guaipeca platform. Readers should be familiar with basic command-line\noperations and YAML syntax.\n\nChapter 2 \u00b7 Installation\n\nRun the installer script as root:\n\ncurl -sSL https://example.com/install.sh | bash\n\nThe script will prompt for the data directory and the default corpus path.\n\nChapter 3 \u00b7 Configuration\n\nEdit ~/.guaipeca/guaipeca.yaml to set your preferences. The most important\nfields are embedding.model, indexing.data_dir, and corpora.\n\nChapter 4 \u00b7 Indexing\n\nTo index a corpus for the first time, run:\n\nguaipeca index --corpus my-docs\n\nIncremental indexing is enabled by default. Changed files are re-indexed\nautomatically.\n\nChapter 5 \u00b7 Search\n\nSearch can be performed via the CLI, the MCP server, or the HTTP API. All\nthree interfaces accept the same query, top_k, and corpora parameters.\n\nChapter 6 \u00b7 Monitoring\n\nHealth metrics are exposed on /health when the HTTP server is enabled.\nThe response includes corpus counts, index dimensions, and cache statistics.\n\nChapter 7 \u00b7 Maintenance\n\nPeriodic re-indexing is recommended after model upgrades or corpus migrations.\nUse --force to rebuild the entire index from scratch.\n\nChapter 8 \u00b7 Troubleshooting\n\nFor critical issues that cannot be resolved using the public documentation,\nuse the escalation contact listed in the internal runbook. The most common\nrecovery scenario is documented under error code E_RESTORE_77, which triggers\na partial rebuild from the last known good snapshot.\n\nChapter 9 \u00b7 Advanced Topics\n\nCustom embedders, corpus weighting, and RRF fusion parameters are discussed in\nthe architecture review document.\n\nChapter 10 \u00b7 Reference\n\nParameter Defaults Table"
+      },
+      {
+        "ordinal": 20,
+        "text": "# Configuration Guide"
+      },
+      {
+        "ordinal": 21,
+        "text": "# Frequently Asked Questions"
+      },
+      {
+        "ordinal": 22,
+        "text": "# Changelog"
+      },
+      {
+        "ordinal": 23,
+        "text": "## Core Functions\n\nThe following functions are available in the public API.\n\n### `EnablePelimNewLogic(flag: bool) -> Result`\n\nEnables the new Pelim logic engine. This flag controls whether the legacy\npath-matching algorithm or the new trie-based resolver is used.\n\nWhen `flag` is `true`, all incoming requests are routed through the new\nengine. When `false`, the system falls back to the v1 behaviour.\n\n**Parameters**\n\n| Name  | Type | Default | Description                |\n|-------|------|---------|----------------------------|\n| flag  | bool | false   | Enable new logic engine    |\n| retry | int  | 3       | Retry attempts on failure  |\n| ttl   | int  | 60      | Time-to-live in seconds    |\n\n\n**Returns**\n\nA `Result` object containing the operation status.\n\n### `DisableLegacyMode()` -> void\n\nPermanently disables the legacy mode. This operation cannot be undone."
+      },
+      {
+        "ordinal": 24,
+        "text": "# Troubleshooting"
+      },
+      {
+        "ordinal": 25,
+        "text": "## Server Parameters\n\nThe server behaviour is controlled by the following parameters.\n\n### Connection Table\n\n| Parameter    | Type   | Default | Limits        | Description           |\n|--------------|--------|---------|---------------|-----------------------|\n| host         | string | 0.0.0.0 | 1-255 chars   | Bind address          |\n| port         | int    | 8080    | 1024-65535    | Listen port           |\n| workers      | int    | 4       | 1-32          | Worker thread count   |\n| timeout      | int    | 30      | 5-300         | Request timeout (s)   |\n| max_body     | int    | 1048576 | 4096-10485760 | Max request body (B)  |\n| keepalive    | bool   | true    | \u2014             | HTTP keep-alive       |\n\n\n### Field Types\n\nSupported configuration field types:\n\n- `string` \u2014 UTF-8 text, maximum 4096 characters.\n- `int` \u2014 Signed 32-bit integer.\n- `bool` \u2014 Boolean (`true` or `false`).\n- `float` \u2014 Double-precision floating point.\n- `enum` \u2014 One of a fixed set of allowed values.\n- `list` \u2014 Ordered collection of strings.\n\n### Limits\n\nThe following hard limits apply regardless of configuration:\n\n- Maximum 1024 concurrent connections.\n- Maximum 100MB memory per worker.\n- Maximum 10MB upload size."
+      }
+    ],
+    "delivered_chars": 7946,
+    "missing_chunk": null,
+    "stop": {
+      "ordinal": 26,
+      "reason": "budget"
+    }
+  },
   "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
   "key": "59c83e251f7e8a0c71b5c7ee84092f70e10e40a541bf44033c623bb2d665a0db",
   "mode": "dense",

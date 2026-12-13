@@ -1,4 +1,46 @@
 {
+  "delivery": {
+    "chunk_ids": [
+      "benchmark-docs:f15778c92ecfdc45",
+      "benchmark-docs:f8b1e43eccd844e4",
+      "benchmark-docs:f76021b104261d59",
+      "benchmark-docs:5b42b2d91e05c1cb",
+      "benchmark-docs:681848f1a816f9fe",
+      "benchmark-docs:ff73d4741dc44199"
+    ],
+    "context": [
+      {
+        "ordinal": 1,
+        "text": "## Architecture\n\nThe pipeline consists of three stages:\n\n1. **Ingestion** \u2014 documents are converted to Markdown and chunked.\n2. **Indexing** \u2014 each chunk is embedded and stored in FAISS; BM25 is built\n   from the raw chunk texts.\n3. **Search** \u2014 queries are embedded and searched across all configured\n   corpora with optional hybrid fusion."
+      },
+      {
+        "ordinal": 2,
+        "text": "## Quick Start\n\n```bash\npip install guaipeca\nguaipeca index --corpus my-docs\nguaipeca search \"How do I configure retries?\"\n```"
+      },
+      {
+        "ordinal": 3,
+        "text": "## How is retention handled?\n\nIndexed documents are retained until explicitly removed or until the source\nfile is deleted and the corpus is re-indexed with `force: true`."
+      },
+      {
+        "ordinal": 4,
+        "text": "## [1.2.0] \u2014 2026-11-15\n\n- Added hybrid search mode (BM25 + FAISS fusion).\n- Added table-aware chunking for Markdown documents.\n- Improved incremental indexing performance by 40%."
+      },
+      {
+        "ordinal": 5,
+        "text": "## [1.0.0] \u2014 2026-06-20\n\n- Initial release with dense (FAISS) search and Markdown support."
+      },
+      {
+        "ordinal": 6,
+        "text": "# Project Overview\n\nGuaipeca is a retrieval-augmented generation (RAG) assistant for structured\ndocument corpora. It indexes Markdown, PDF, and plain-text files into dense\n(FAISS) and sparse (BM25) indexes, then answers questions by retrieving the\nmost relevant chunks and fusing the results."
+      }
+    ],
+    "delivered_chars": 1198,
+    "missing_chunk": null,
+    "stop": {
+      "ordinal": null,
+      "reason": "end"
+    }
+  },
   "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
   "key": "5925d943bfa49539968fdc1e19bfcbc0ca48b8c2870f59b5e74ed139b25555c0",
   "mode": "bm25",

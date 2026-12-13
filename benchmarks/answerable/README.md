@@ -33,7 +33,7 @@ quote; the all-25 column is the same pool with that query counted.
 
 | mode   | headline answerable_rate | headline context_sufficient_rate | all 25 answerable_rate |
 |--------|--------------------------|----------------------------------|------------------------|
-| dense  | 0.917 (22/24)            | 1.000                            | 0.920                  |
+| dense  | 0.917 (22/24)            | 0.958 (23/24)                    | 0.920                  |
 | bm25   | 0.917 (22/24)            | 0.917                            | 0.880                  |
 | hybrid | 0.958 (23/24)            | 1.000                            | 0.960                  |
 
@@ -52,18 +52,31 @@ What the number says:
   `long_pdf` (0.800 each); bm25 is weakest on `semantic` (0.600), where lexical
   matching misses the passage and `context_sufficient=false` confirms the
   failure is delivery. Six verdicts fail in total: two dense, three bm25, one
-  hybrid.
-- **Two of the six failures are delivery; four are answer-side.** Only bm25
-  `What are the main phases…` and `How long does the system keep a record of
-  searches` have `context_sufficient=false` — the delivered chunks lack the
-  answer. The rest were delivered enough context and still failed: dense
-  `What triggers a partial rebuild…` answers "the context does not contain it"
-  while the trigger is in the delivered text, dense `What is the
-  EnablePelimNewLogic setting` calls it a public API function rather than the
-  internal migration flag, hybrid `Where is the parameter defaults table
-  documented` gives "Chapter 10 · Reference" and the heading but not the
-  manual's title, and bm25 `Maximum request body size…` is the ambiguous gold
-  below.
+  hybrid. The hybrid miss is the strict-gold case described below, so the
+  saturation line holds for the recorded rubric, not for a relaxed reading of
+  that gold.
+- **Three of the six failures are delivery; three are answer-side.** These are
+  the records with `context_sufficient=false`: dense `What triggers a partial
+  rebuild…` (the sentence naming `E_RESTORE_77` as the trigger is in the first
+  over-budget chunk, rank 25, not in the delivered text — the dense answer was
+  right to say the context did not contain it; see the amendment below), bm25
+  `What are the main phases…` and bm25 `How long does the system keep a record
+  of searches`. The other three were delivered enough context and still
+  failed: dense `What is the EnablePelimNewLogic setting` calls it a public API
+  function rather than the internal migration flag, hybrid `Where is the
+  parameter defaults table documented` gives "Chapter 10 · Reference" and the
+  heading but not the manual's title, and bm25 `Maximum request body size…` is
+  the ambiguous gold below.
+- **The manual's title is a required key point for the parameter table.** The
+  `Where is the parameter defaults table documented` gold asks for Chapter 10
+  *of the manual*, the chapter title and the table title. In this single-manual
+  fixture corpus, "Chapter 10 · Reference" arguably locates the table without
+  naming the manual, and relaxing the first key point to "It is in Chapter 10"
+  would make the hybrid answer 24/24. The requirement is kept, so the hybrid
+  miss above is scored as an answer-side miss; relaxing it needs a re-record
+  because the gold is reviewed, hashed into the report and part of the judge
+  request, and the recorded verdicts here are read against the strict
+  requirement.
 - **`Maximum request body size in bytes` is ambiguous in the corpus.** The
   config guide gives both a `max_body` default (1,048,576) and a range
   (4,096–10,485,760), so reporting either one as "the maximum" is defensible.
@@ -81,6 +94,26 @@ What the number says:
   names and functions the questions never asked, which marked correct answers
   wrong. The minimum is now 1 point, and the entries state only what is asked.
 
+## Amendments to the recorded verdicts
+
+`report.json` carries a top-level `amendments` list. It is empty for a fresh
+recording and names any recorded verdict that was corrected after review
+instead of re-recorded, with the old value, the new value and the reason. One
+entry is present now:
+
+- **dense `What triggers a partial rebuild from the last known good snapshot`,
+  `context_sufficient` `true` → `false`.** The walk delivers 24 chunks (6,234
+  characters) and stops at ordinal 25 because the next chunk would exceed the
+  budget. The sentence "error code `E_RESTORE_77`, which triggers a partial
+  rebuild from the last known good snapshot" is in that first excluded chunk
+  (`long_pdf.pdf` page 8), not in the delivered text; the delivered `E_RESTORE_77`
+  mentions talk about recovery mode and a point-in-time restore instead. The
+  recorded answer said the context did not contain it, and the judge's
+  `reason` names the same missing key point, so only the flag was corrected.
+  The dense `context_sufficient` aggregate is now 23/24 in the headline and
+  24/25 over all queries; the answerable rate is unchanged. A re-record
+  supersedes the amendment.
+
 ## How to reproduce or re-record
 
 ```bash
@@ -93,6 +126,7 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --answerable \
   --answers benchmarks/fixture/answers.yaml \
   --answerable-json benchmarks/answerable/report.json \
+  --force \
   --judge-cache benchmarks/answerable/cache \
   --answerable-top-k 50 \
   --answerer-cmd "python benchmarks/answerable/operator_chat.py --model deepseek-v4.1-flash" \
@@ -100,6 +134,12 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --judge-cmd "python benchmarks/answerable/operator_chat.py --model deepseek-v4.1-flash" \
   --judge-id 'ollama-cloud:deepseek-v4.1-flash@temp0'
 ```
+
+`--answerable-json` defaults to the checked-in `report.json`, so the write is
+refused unless `--force` says this is an explicit re-record. `--judge-cache-readonly`
+writes no report at all. Both output paths are checked against every input
+before any index work, and the report is written to a temporary file and
+renamed, so an interrupted run cannot truncate the published artifact.
 
 Re-running is cheap and resumable: a cache hit never runs a command, so a run
 that fails mid-way continues where it stopped. To re-record deliberately,
@@ -141,18 +181,39 @@ stage, the mode, the configured id and the prompt hash. Including the mode is
 what stops a record from being replayed under a mode that never produced it:
 replay recomputes the key with the report entry's mode and requires the record
 to name the same mode. A hit is re-validated before reuse;
-`--judge-cache-readonly` never runs a command and errors on a miss. The
-checked-in cache holds exactly the entries the report references.
+`--judge-cache-readonly` never runs a command and errors on a miss, and it
+writes no report. The checked-in cache holds exactly the entries the report
+references.
+
+The judge entry also carries the walk's `delivery` block — the delivered
+`{ordinal, text}` context, `chunk_ids`, `delivered_chars`, `stop` and
+`missing_chunk`. Replay recomputes the delivery record from that block instead
+of trusting the report: `context_sha256` and `delivered_chars` are recomputed,
+the chunk list must be the same length as the delivered context, a `budget` or
+`missing` stop must sit at `len(chunk_ids) + 1`, `missing_chunk` may only be set
+on a `missing` stop, and both stage requests are rebuilt from the stored context
+and must hash to the recorded request hashes and cache keys. A shortened chunk
+list, a fabricated stop, a zeroed hash or an entry without the block fails the
+replay.
+
+That is a consistency check, not an attestation. The cache is unsigned and
+`replay_answerable_report` reads only local files, so replay proves that the
+published numbers are the numbers the checked-in cache implies and that the
+delivery record is the one the cached verdict was produced from — it cannot
+prove that a model produced the entries, and a contributor who fabricates a
+whole consistent cache plus report can still make replay pass. Treat the two
+recorded ids and the prompt hashes as the provenance claim, and the cache as
+the audit trail of the delivery and the verdicts.
 
 ## CI
 
 No CI job runs an answerer or a judge, and no test touches the network. The
 replay tests read only the report, the cache, `answers.yaml`, `golden.yaml` and
-the two prompt files; a tampered rate, a tampered verdict or a hash mismatch
-fails them. Replay also locks membership: every mode must record each golden
-query exactly once, `n` must equal the recorded `queries` count and the golden
-set size, and `queries` is required — so a dropped failing record, a duplicated
-record or a deleted count is an error, not a smaller or larger pool. The
-executed mode labels are recorded in the report's `modes` list and each must
-appear exactly once in `reports`, so a whole mode cannot be dropped, renamed or
-duplicated either.
+the two prompt files; a tampered rate, a tampered verdict, a tampered delivery
+record or a hash mismatch fails them. Replay also locks membership: every mode
+must record each golden query exactly once, `n` must equal the recorded
+`queries` count and the golden set size, and `queries` is required — so a
+dropped failing record, a duplicated record or a deleted count is an error, not
+a smaller or larger pool. The executed mode labels are recorded in the report's
+`modes` list and each must appear exactly once in `reports`, so a whole mode
+cannot be dropped, renamed or duplicated either.
