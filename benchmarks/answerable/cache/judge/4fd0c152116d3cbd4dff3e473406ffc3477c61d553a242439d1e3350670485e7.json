@@ -1,0 +1,61 @@
+{
+  "delivery": {
+    "chunk_ids": [
+      "benchmark-docs:d9cb8e2498882880",
+      "benchmark-docs:f8b1e43eccd844e4",
+      "benchmark-docs:4f4ae2973d84e235",
+      "benchmark-docs:bbb27c5dfb51797c",
+      "benchmark-docs:5a1382ca14f186b6",
+      "benchmark-docs:4583c846e94fa868"
+    ],
+    "context": [
+      {
+        "ordinal": 1,
+        "text": "System Administration Manual\n\nChapter 1 \u00b7 Getting Started\n\nThis manual covers installation, configuration, and day-to-day operation of\nthe Guaipeca platform. Readers should be familiar with basic command-line\noperations and YAML syntax.\n\nChapter 2 \u00b7 Installation\n\nRun the installer script as root:\n\ncurl -sSL https://example.com/install.sh | bash\n\nThe script will prompt for the data directory and the default corpus path.\n\nChapter 3 \u00b7 Configuration\n\nEdit ~/.guaipeca/guaipeca.yaml to set your preferences. The most important\nfields are embedding.model, indexing.data_dir, and corpora.\n\nChapter 4 \u00b7 Indexing\n\nTo index a corpus for the first time, run:\n\nguaipeca index --corpus my-docs\n\nIncremental indexing is enabled by default. Changed files are re-indexed\nautomatically.\n\nChapter 5 \u00b7 Search\n\nSearch can be performed via the CLI, the MCP server, or the HTTP API. All\nthree interfaces accept the same query, top_k, and corpora parameters.\n\nChapter 6 \u00b7 Monitoring\n\nHealth metrics are exposed on /health when the HTTP server is enabled.\nThe response includes corpus counts, index dimensions, and cache statistics.\n\nChapter 7 \u00b7 Maintenance\n\nPeriodic re-indexing is recommended after model upgrades or corpus migrations.\nUse --force to rebuild the entire index from scratch.\n\nChapter 8 \u00b7 Troubleshooting\n\nFor critical issues that cannot be resolved using the public documentation,\nuse the escalation contact listed in the internal runbook. The most common\nrecovery scenario is documented under error code E_RESTORE_77, which triggers\na partial rebuild from the last known good snapshot.\n\nChapter 9 \u00b7 Advanced Topics\n\nCustom embedders, corpus weighting, and RRF fusion parameters are discussed in\nthe architecture review document.\n\nChapter 10 \u00b7 Reference\n\nParameter Defaults Table"
+      },
+      {
+        "ordinal": 2,
+        "text": "## Quick Start\n\n```bash\npip install guaipeca\nguaipeca index --corpus my-docs\nguaipeca search \"How do I configure retries?\"\n```"
+      },
+      {
+        "ordinal": 3,
+        "text": "## Escalation Contact\n\nIf the issue persists after following the steps above, contact the on-call\nengineer via the escalation runbook."
+      },
+      {
+        "ordinal": 4,
+        "text": "## Restoration\n\nIn the event of accidental deletion, contact the platform team with error\ncode `E_RESTORE_77` to initiate a point-in-time recovery from backup storage."
+      },
+      {
+        "ordinal": 5,
+        "text": "## Common Issues\n\n### High Memory Usage\n\nIf the indexer consumes more than 2 GB of RAM, reduce the `max_size` chunking\nparameter or enable incremental indexing.\n\n### Slow Search\n\nCheck that the FAISS index file exists and that the corpus has been indexed.\nIf BM25 is slow, ensure `bm25s` is installed:\n\n```bash\npip install bm25s\n```\n\n### Missing Results\n\nVerify that the expected files are inside the corpus path and that their\nextensions match the corpus configuration."
+      },
+      {
+        "ordinal": 6,
+        "text": "## Core Functions\n\nThe following functions are available in the public API.\n\n### `EnablePelimNewLogic(flag: bool) -> Result`\n\nEnables the new Pelim logic engine. This flag controls whether the legacy\npath-matching algorithm or the new trie-based resolver is used.\n\nWhen `flag` is `true`, all incoming requests are routed through the new\nengine. When `false`, the system falls back to the v1 behaviour.\n\n**Parameters**\n\n| Name  | Type | Default | Description                |\n|-------|------|---------|----------------------------|\n| flag  | bool | false   | Enable new logic engine    |\n| retry | int  | 3       | Retry attempts on failure  |\n| ttl   | int  | 60      | Time-to-live in seconds    |\n\n\n**Returns**\n\nA `Result` object containing the operation status.\n\n### `DisableLegacyMode()` -> void\n\nPermanently disables the legacy mode. This operation cannot be undone."
+      }
+    ],
+    "delivered_chars": 3544,
+    "missing_chunk": null,
+    "stop": {
+      "ordinal": null,
+      "reason": "end"
+    }
+  },
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "4fd0c152116d3cbd4dff3e473406ffc3477c61d553a242439d1e3350670485e7",
+  "mode": "bm25",
+  "prompt_sha256": "16bb7af6ecea5940b16b7095a5998d45e2716cd14c7a1816ac8f12ead21ce340",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "69df1146f39db599724525e87ad0334c1a6627d801659cc3cb82bbcf05cb98f1",
+  "response": {
+    "answerable": true,
+    "context_sufficient": true,
+    "contradictions": [],
+    "covered": [
+      0,
+      1
+    ],
+    "reason": "The answer states to use the escalation contact in the internal runbook and to contact the on-call engineer via the escalation runbook, covering both key points."
+  },
+  "stage": "judge"
+}

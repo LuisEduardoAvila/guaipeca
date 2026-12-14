@@ -418,6 +418,15 @@ kinds. See `benchmarks/README.md` for the full documentation, baseline
 results, the macro definition, the semantic-query guard, and the NDCG
 definition/caveat.
 
+The same harness measures an **answerable rate** (`--answerable`): whether an
+answerer can answer each question from the context the pipeline actually
+delivers, judged against reviewed gold answers. It is a pipeline metric, not a
+retriever metric. The recorded fixture rate is **0.917 dense, 0.917 bm25,
+0.958 hybrid** over the 24 unambiguous queries (0.920 / 0.880 / 0.960 counting
+the one ambiguous gold). The printed `Ans` column is that all-25 rate; the
+headline excludes the ambiguous gold. See
+[`benchmarks/README.md`](benchmarks/README.md#answerable-rate-pipeline).
+
 > **Note:** `dedup_sections` is **not** an MCP tool argument. It is an option on the internal `Searcher.search()` method (`dedup_sections=true`), available when using Guaipeca as a Python library — it collapses results sharing a `section_id`, keeping only the best-scoring chunk per section. It is not exposed over MCP, and the `search` tool does not accept it.
 
 > **Note on table formatting:** Raw chunk output (`return_mode="chunks"`) may show markdown tables with rows run-together (no blank lines between rows). This is expected — the chunker treats tables as atomic units and preserves row adjacency. For properly formatted tables, use `get_document` or `get_chunk` to retrieve the full text with original formatting.

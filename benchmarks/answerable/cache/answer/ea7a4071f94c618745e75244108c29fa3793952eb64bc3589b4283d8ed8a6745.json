@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "ea7a4071f94c618745e75244108c29fa3793952eb64bc3589b4283d8ed8a6745",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "b49815d5972428d5a1e8f250afd092ff9c5687c430bf89b5f0cdff39164d536a",
+  "response": {
+    "answer": "The maintenance chapter recommends periodic re-indexing after model upgrades or corpus migrations, and says to use `--force` to rebuild the entire index from scratch [1]. (Relatedly, the retention table lists FAISS and BM25 indexes as retained 90 days and rebuilt automatically [7].)"
+  },
+  "stage": "answer"
+}

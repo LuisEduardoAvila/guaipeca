@@ -7,6 +7,27 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Added
 
+- **Answerable-rate harness (`--answerable`, part of #123)** —
+  `tools/eval_retrieval.py` can now run a second pass over the delivered
+  context: the rank-order prefix that fits the character budget is sent to an
+  answerer command, its answer is judged against reviewed gold answers in
+  `benchmarks/fixture/answers.yaml`, and an `Ans` column reports
+  `answerable_rate` pooled, macro and by kind. The retrieval JSON stays
+  `schema_version: "1.3"`; the answerable artifact has its own
+  `answerable/1` schema and `--answerable-json` path. Commands are
+  content-addressed under `--judge-cache` and re-validated on reuse;
+  `--judge-cache-readonly` replays without running a command. A malformed
+  verdict is a hard error, never `answerable=false`. The recorded run uses one
+  pinned identity at temperature 0 (both stages) and is checked in as
+  `benchmarks/answerable/report.json` plus its cache; on the fixture its 24-query
+  headline scores dense 0.917, bm25 0.917, hybrid 0.958 (all 25: 0.920, 0.880,
+  0.960 — the one ambiguous gold is recorded separately and kept out of the
+  headline), and the replay tests recompute those numbers from the files
+  without a model or a network call. The answerable pass has its own
+  `--answerable-top-k` (default 50) so the character budget, not the retrieval
+  cutoff, bounds the delivered context, and each record is bound to the mode
+  that produced it in the cache key. There is no model dependency or network
+  use in tests.
 - **Budget-aware retrieval eval (`recall@budget`)** — `tools/eval_retrieval.py`
   now charges results in rank order by full chunk text and reports whether the
   first expected result is fully delivered inside a character budget
@@ -154,6 +175,26 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Answerable replay now verifies the delivery record, not only the
+  verdicts.** The judge cache entry stores the walk's `delivery` block (the
+  delivered `{ordinal, text}` context, chunk ids, characters and stop), and
+  `replay_answerable_report` recomputes `context_sha256`, `delivered_chars` and
+  the stop/missing invariants from it, rebuilds both stage requests and requires
+  their hashes and cache keys to match. A shortened chunk list, a fabricated
+  stop or a zeroed hash no longer replays. Replay is a consistency check over
+  an unsigned cache, not an attestation of model authorship, and the answerable
+  README now says so. After review the one affected dense `context_sufficient`
+  verdict was re-asked and recorded from the model (the sentence it asks about
+  is in the first over-budget chunk; the answerable rate is unchanged), so the
+  report carries no hand-edited verdict and no amendments block.
+- **The checked-in answerable report is only replaced on an explicit
+  re-record.** `--force` is required for `--answerable-json` to write the
+  tracked default `benchmarks/answerable/report.json`, and `--force` never
+  applies to `--json`: a retrieval payload cannot replace the report at all.
+  `--judge-cache-readonly` writes no report; `--json`/`--answerable-json` are
+  rejected when they alias an input, the judge cache or each other; and report
+  writes go through temp + `fsync` + `os.replace` so a crash cannot truncate
+  the artifact.
 - **`Searcher.search_bm25` silently omitted a requested corpus with no BM25
   index** and returned the other corpora's hits with no error. It now fails
   closed: an error names every requested corpus that has no BM25 index, and no

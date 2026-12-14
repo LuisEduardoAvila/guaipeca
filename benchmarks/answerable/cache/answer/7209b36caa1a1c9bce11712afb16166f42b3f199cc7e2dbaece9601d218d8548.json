@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "7209b36caa1a1c9bce11712afb16166f42b3f199cc7e2dbaece9601d218d8548",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "0d3097c7fb6320e021e72ee42129fab9d77da5598df7a8f1b17fd7b2e6836c35",
+  "response": {
+    "answer": "Chapter 2 of the System Administration Manual says to run the installer script as root with the following command [1]:\n\ncurl -sSL https://example.com/install.sh | bash\n\nThe script will then prompt for the data directory and the default corpus path [1]. The context does not give any additional step (such as using `sudo`) beyond running the command as root."
+  },
+  "stage": "answer"
+}

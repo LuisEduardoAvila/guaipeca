@@ -17,6 +17,7 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --queries benchmarks/fixture/golden.yaml \
   --modes dense,bm25,hybrid \
   --model all-MiniLM-L6-v2 --reindex \
+  --force-json \
   --json benchmarks/baseline-all-MiniLM-L6-v2.json
 ```
 
@@ -28,8 +29,15 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --queries benchmarks/fixture/golden.yaml \
   --modes dense,bm25,hybrid \
   --model BAAI/bge-small-en-v1.5 --reindex \
+  --force-json \
   --json benchmarks/baseline-bge-small-en-v1.5.json
 ```
+
+The `baseline-*.json` files are generated artifacts that are tracked on
+purpose, so re-recording one takes the explicit `--force-json` switch. It only
+opens `benchmarks/baseline-*.json` as a `--json` target: the reviewed
+answerable report, gold answers, golden set, prompts and config stay refused
+with or without it, and so does any other tracked file.
 
 ## Corpus
 
@@ -143,6 +151,109 @@ named in a stderr warning.
 The pooled, macro and by-kind tables print a `B@<value>` column before `n`/`k`.
 `--verbose` marks a found-but-past-budget rank with `!`; `.` remains a miss.
 
+### Answerable rate (pipeline)
+
+`--answerable` adds a second measurement over the *same* delivered context:
+the rank-order prefix that fits the budget is handed to an answerer command,
+its answer is graded by a judge command against a reviewed gold answer, and an
+`Ans` column reports `answerable_rate`. This is the metric `recall@budget` alone
+cannot give: a result can be delivered and still not answer the question.
+
+- **It measures the pipeline, not the retriever.** The number covers chunk
+  delivery → answerer → judge. It is not comparable one-to-one with
+  `recall@k`, and it moves when the model or prompt moves, not only when the
+  index does. The report records that in `measures`.
+- **The delivered set is a prefix.** Results are walked in rank order and
+  charged their full `get_chunk(chunk_id)["text"]` length, exactly like
+  `recall@budget`. The walk **stops** at the first over-budget or
+  missing/empty chunk; it never skips ahead, so `delivered_chars <= budget` by
+  construction. The two walks differ after the first `expect` match:
+  `recall@budget` stops caring, while the answerable walk keeps filling the
+  budget so the answerer gets as much context as fits.
+- **Gold answers are a sibling file.** `benchmarks/fixture/answers.yaml`
+  (schema `answerable-answers/1`) is keyed by the exact golden query string,
+  one sentence plus 1–5 key points and `file:line` (or PDF page) evidence each.
+  Exact set equality with `golden.yaml` is checked before any index work, so a
+  missing or extra answer is a hard error rather than a partial rate. An
+  optional `ambiguous` note flags a gold answer with more than one defensible
+  reading; the flagged query is still judged and recorded, but it is kept out
+  of the pooled headline and listed in the report's `excluded` records, so the
+  headline does not depend on which reading the judge took.
+- **A malformed verdict is never a false.** Both stages are external commands
+  speaking one JSON object on stdin/stdout. A non-zero exit, invalid JSON, a
+  missing field, an out-of-range key-point index, or an `answerable` value that
+  disagrees with `covered`/`contradictions` aborts the run. It is never stored
+  as `answerable=false`.
+- **Stage A vs Stage B.** Stage A ships the instrument and the gold answers.
+  Stage B is the recorded run: one pinned identity at temperature 0, checked in
+  as `benchmarks/answerable/report.json` and `benchmarks/answerable/cache/`.
+  The fixture headline is **dense 0.917, bm25 0.917, hybrid 0.958** over the 24
+  unambiguous queries (`context_sufficient` 0.958 / 0.917 / 1.000); counting the
+  one ambiguous gold gives 0.920 / 0.880 / 0.960 over all 25. After review the
+  one affected dense `context_sufficient` verdict was re-asked and recorded from
+  the model; the report carries no hand-edited verdicts and no `amendments`
+  block. The hybrid's only miss is gold strictness: its
+  answer locates the parameter table in "Chapter 10 · Reference" without naming
+  the manual, which the key point requires — relaxing that point would put
+  hybrid at 24/24, and the recorded verdicts are read against the strict
+  requirement. The answerable pass draws from `--answerable-top-k` results
+  (default 50), not from `--cutoffs`, so its walk stops on the character
+  budget. See `benchmarks/answerable/README.md` for what it does and does not
+  mean. The replay tests recompute every verdict, delivery record and rate from
+  those files; an edit that leaves them inconsistent fails, though a
+  coordinated edit of the cache and the report does not (see the answerable
+  README). No test calls a model.
+- **The printed `Ans` column is the all-25 rate.** `Ans` is each mode's pooled
+  `answerable_rate` over every golden query, including the one flagged
+  `ambiguous`. The **headline** in the report and the tables above exclude that
+  query (24 queries); the printed column is not the headline. The docs quote
+  the headline because the ambiguous gold has two defensible readings.
+
+How to re-record:
+
+```bash
+PYTHONPATH=src python tools/eval_retrieval.py \
+  --config benchmarks/fixture/config.yaml \
+  --queries benchmarks/fixture/golden.yaml \
+  --modes dense,bm25,hybrid \
+  --answerable \
+  --answers benchmarks/fixture/answers.yaml \
+  --answerable-json benchmarks/answerable/report.json \
+  --force \
+  --judge-cache benchmarks/answerable/cache \
+  --answerer-cmd "python benchmarks/answerable/operator_chat.py --model <id>" \
+  --answerer-id '<provider>:<model>@temp0' \
+  --judge-cmd "python benchmarks/answerable/operator_chat.py --model <id>" \
+  --judge-id '<provider>:<model>@temp0'
+```
+
+The model endpoint and token live in the command and environment; the report
+records the stage ids and the prompt hashes, never the command or a hostname.
+The retrieval JSON stays `schema_version: "1.3"` and unchanged; the answerable
+artifact has its own schema, `answerable/1`.
+
+Cache and replay:
+
+    benchmarks/answerable/cache/<stage>/<key>.json
+
+One file per answer/judge call, keyed by sha256 of the canonical request, the
+stage, the mode, the stage id and the prompt hash. The mode is in the key so a
+record cannot be replayed under a mode that never produced it. A hit is
+re-validated before reuse.
+`--judge-cache-readonly` re-runs retrieval to rebuild the requests, never runs
+a command, errors on a miss and writes no report. To re-record, delete the
+entry or change the id: the id is the model identity, so a floating tag without
+a new id is an operator error. The replay test recomputes every per-query
+verdict and every rate from the report, the cache, `answers.yaml`,
+`golden.yaml` and the two prompt files only, with no index, model, network or
+subprocess. The judge cache entry stores the delivered context, so replay also
+recomputes the delivery record (`context_sha256`, chunk count, characters,
+stop) instead of trusting the report; see the answerable README for the limits
+of what replay proves.
+
+`--answerable` is printed only when requested: without it the tables are
+byte-identical to the retrieval-only output.
+
 ### Semantic guard
 
 A `semantic` query is a question phrased without the answering document's
@@ -174,7 +285,7 @@ claim under review; the numbers describe this fixture only.
 
 ## Baseline results
 
-Recorded on 2026-12-13 against the 25-query fixture. Rows labelled `macro/...`
+Recorded on 2026-12-13 (UTC) against the 25-query fixture. Rows labelled `macro/...`
 are the macro averages (`k` = number of kinds); the other rows are pooled
 (`n` = scored queries). With five queries per kind the two blocks match.
 `B@8000` is `recall@budget` at the default 8000-char budget, where this fixture
@@ -213,3 +324,12 @@ MiniLM model. The semantic guard and shape tests are model-free. The
 two-model sweep documented above is an offline run because re-index cost does
 not belong in every PR. `bge-base` is excluded because it is not downloaded in
 this environment.
+
+The answerable-rate replay tests are model-free too: they read the checked-in
+report and cache and never call a generation model. They activate when the
+report is present and reject a rate, verdict, mode list, membership or headline
+that no longer matches the cache; they cannot detect a coordinated edit of the
+cache and the report, which is documented rather than claimed otherwise.
+Deleting the checked-in report makes them skip, which the PR review treats as a
+missing artifact, not a pass. No CI job runs an answerer or
+a judge.

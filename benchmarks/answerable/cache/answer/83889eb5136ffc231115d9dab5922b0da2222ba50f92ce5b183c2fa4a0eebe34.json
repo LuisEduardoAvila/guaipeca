@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "83889eb5136ffc231115d9dab5922b0da2222ba50f92ce5b183c2fa4a0eebe34",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "49acc5d6bc6747fad0d2bf99a70dbd0b8f2024de6c394fd722beed70f97f9c9a",
+  "response": {
+    "answer": "The manual recommends periodic re-indexing after model upgrades or corpus migrations, and notes that the `--force` option rebuilds the entire index from scratch [1]. No other reason for a full rebuild is given in the context."
+  },
+  "stage": "answer"
+}

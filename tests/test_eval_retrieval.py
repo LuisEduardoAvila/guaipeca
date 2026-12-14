@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -101,6 +103,326 @@ def test_queries_json_writes_scoring_payload(tmp_path):
     for rep in payload["reports"]:
         assert "macro" in rep
         assert rep["macro"]["n_kinds"] == len(rep["by_kind"])
+
+
+def test_cli_answerable_writes_report_and_prints_ans(tmp_path, capsys):
+    """--answerable adds a separate report and an Ans column; retrieval stays 1.3."""
+    golden = ROOT / "benchmarks" / "fixture" / "golden.yaml"
+    answers = ROOT / "benchmarks" / "fixture" / "answers.yaml"
+    fixture = ROOT / "tests" / "fixtures"
+    plain = tmp_path / "plain.json"
+    combined = tmp_path / "combined.json"
+    report = tmp_path / "answerable.json"
+    cache = tmp_path / "cache"
+    base_args = [
+        "--queries",
+        str(golden),
+        "--config",
+        str(tmp_path / "cfg.yaml"),
+        "--modes",
+        "dense,bm25,hybrid",
+    ]
+
+    # Run once without --answerable to capture the byte-level payload shape.
+    assert er.main([*base_args, "--json", str(plain)]) == 0
+    plain_stdout = capsys.readouterr().out
+    assert "Ans" not in plain_stdout
+
+    answerer = shlex.join(
+        [sys.executable, str(fixture / "canned_answerer.py")]
+    )
+    judge = shlex.join([sys.executable, str(fixture / "canned_judge.py")])
+    rc = er.main(
+        [
+            *base_args,
+            "--json",
+            str(combined),
+            "--answerable",
+            "--answers",
+            str(answers),
+            "--answerable-json",
+            str(report),
+            "--judge-cache",
+            str(cache),
+            "--answerer-cmd",
+            answerer,
+            "--answerer-id",
+            "test:answerer@temp0",
+            "--judge-cmd",
+            judge,
+            "--judge-id",
+            "test:judge@temp0",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert (
+        "answerable: test:answerer@temp0 -> test:judge@temp0" in out
+    )
+    assert "Ans" in out
+    assert "Ans = answerable_rate" in out
+
+    payload = json.loads(combined.read_text(encoding="utf-8"))
+    baseline = json.loads(plain.read_text(encoding="utf-8"))
+
+    # The retrieval payload is unchanged: same schema, no answerable key, and
+    # identical apart from the generation timestamp.
+    assert payload["schema_version"] == "1.3"
+    assert "answerable" not in payload
+    assert "answerable_rate" not in json.dumps(payload)
+    assert payload["budget"] == baseline["budget"]
+    assert {
+        key: value for key, value in payload.items() if key != "generated_at"
+    } == {
+        key: value for key, value in baseline.items() if key != "generated_at"
+    }
+
+    # The answerable artifact has its own schema and the canned judge's single
+    # designated miss shows up as 24/25.
+    answerable = json.loads(report.read_text(encoding="utf-8"))
+    assert answerable["schema"] == "answerable/1"
+    assert [rep["mode"] for rep in answerable["reports"]] == [
+        "dense",
+        "bm25",
+        "hybrid",
+    ]
+    for rep in answerable["reports"]:
+        assert rep["n"] == 25
+        assert rep["answerable_rate"] == pytest.approx(24 / 25)
+    assert answerable["answers"] == "benchmarks/fixture/answers.yaml"
+
+
+def test_answerable_top_k_is_validated_before_index_work(tmp_path):
+    """--answerable-top-k 0 fails before a Searcher can build or retrieve (J12)."""
+    golden = ROOT / "benchmarks" / "fixture" / "golden.yaml"
+    answers = ROOT / "benchmarks" / "fixture" / "answers.yaml"
+    search_module = sys.modules["guaipeca.search"]
+    search_module.Searcher.reset_mock()
+    with pytest.raises(SystemExit, match="--answerable-top-k must be >= 1"):
+        er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--modes",
+                "dense",
+                "--answerable",
+                "--answers",
+                str(answers),
+                "--answerable-json",
+                str(tmp_path / "answerable.json"),
+                "--judge-cache",
+                str(tmp_path / "cache"),
+                "--answerable-top-k",
+                "0",
+                "--answerer-cmd",
+                "true",
+                "--answerer-id",
+                "test:answerer@temp0",
+                "--judge-cmd",
+                "true",
+                "--judge-id",
+                "test:judge@temp0",
+            ]
+        )
+    assert not search_module.Searcher.called, (
+        "the top-k check ran after the searcher was built"
+    )
+
+
+def test_answerable_pass_is_independent_of_cutoffs(tmp_path):
+    """Two cutoff sets produce identical answerable records and rate (J6)."""
+    golden = ROOT / "benchmarks" / "fixture" / "golden.yaml"
+    answers = ROOT / "benchmarks" / "fixture" / "answers.yaml"
+    fixture = ROOT / "tests" / "fixtures"
+    answerer = shlex.join(
+        [sys.executable, str(fixture / "canned_answerer.py")]
+    )
+    judge = shlex.join([sys.executable, str(fixture / "canned_judge.py")])
+
+    def run(cutoffs: str, name: str) -> dict:
+        report = tmp_path / f"answerable-{name}.json"
+        rc = er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--modes",
+                "dense,bm25,hybrid",
+                "--cutoffs",
+                cutoffs,
+                "--answerable",
+                "--answers",
+                str(answers),
+                "--answerable-json",
+                str(report),
+                "--judge-cache",
+                str(tmp_path / f"cache-{name}"),
+                "--answerer-cmd",
+                answerer,
+                "--answerer-id",
+                "test:answerer@temp0",
+                "--judge-cmd",
+                judge,
+                "--judge-id",
+                "test:judge@temp0",
+            ]
+        )
+        assert rc == 0
+        return json.loads(report.read_text(encoding="utf-8"))
+
+    narrow = run("5", "narrow")
+    wide = run("50", "wide")
+
+    assert narrow["cutoffs"] != wide["cutoffs"]
+    for narrow_rep, wide_rep in zip(narrow["reports"], wide["reports"]):
+        assert narrow_rep["mode"] == wide_rep["mode"]
+        assert narrow_rep["per_query"] == wide_rep["per_query"]
+        assert narrow_rep["answerable_rate"] == wide_rep["answerable_rate"]
+        assert (
+            narrow_rep["context_sufficient_rate"]
+            == wide_rep["context_sufficient_rate"]
+        )
+
+
+def test_tilde_cli_paths_are_canonicalised(tmp_path, monkeypatch):
+    """``~`` in --queries/--answers reads and records the same file (J11)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "golden.yaml").write_text(
+        (ROOT / "benchmarks" / "fixture" / "golden.yaml").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "answers.yaml").write_text(
+        (ROOT / "benchmarks" / "fixture" / "answers.yaml").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
+    report = tmp_path / "answerable.json"
+    fixture = ROOT / "tests" / "fixtures"
+    answerer = shlex.join(
+        [sys.executable, str(fixture / "canned_answerer.py")]
+    )
+    judge = shlex.join([sys.executable, str(fixture / "canned_judge.py")])
+    rc = er.main(
+        [
+            "--queries",
+            "~/golden.yaml",
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--modes",
+            "dense",
+            "--answerable",
+            "--answers",
+            "~/answers.yaml",
+            "--answerable-json",
+            str(report),
+            "--judge-cache",
+            str(tmp_path / "cache"),
+            "--answerer-cmd",
+            answerer,
+            "--answerer-id",
+            "test:answerer@temp0",
+            "--judge-cmd",
+            judge,
+            "--judge-id",
+            "test:judge@temp0",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["answers"] == str((tmp_path / "answers.yaml").resolve())
+    assert payload["golden_set"] == str((tmp_path / "golden.yaml").resolve())
+
+
+def test_answerable_cli_rejects_missing_inputs_before_index_work(tmp_path):
+    """Every answerable input is checked before the index is touched."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    answers = tmp_path / "answers.yaml"
+    answers.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "test"\n'
+        '    answer: "A test answer."\n'
+        "    key_points: [one, two, three]\n"
+        '    evidence: ["foo.md:1"]\n',
+        encoding="utf-8",
+    )
+    base = [
+        "--queries",
+        str(golden),
+        "--config",
+        str(tmp_path / "cfg.yaml"),
+        "--answers",
+        str(answers),
+        "--answerable",
+        "--answerer-cmd",
+        "true",
+        "--answerer-id",
+        "a:b@temp0",
+        "--judge-cmd",
+        "true",
+        "--judge-id",
+        "c:d@temp0",
+        "--judge-cache",
+        str(tmp_path / "cache"),
+    ]
+    with pytest.raises(SystemExit, match="answers file not found"):
+        er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--answers",
+                str(tmp_path / "missing-answers.yaml"),
+                "--answerable",
+                "--answerer-cmd",
+                "true",
+                "--answerer-id",
+                "a:b@temp0",
+                "--judge-cmd",
+                "true",
+                "--judge-id",
+                "c:d@temp0",
+                "--judge-cache",
+                str(tmp_path / "cache"),
+            ]
+        )
+    with pytest.raises(SystemExit, match="--answerer-id"):
+        er.main(
+            [
+                *base,
+                "--answerer-id",
+                "  ",
+            ]
+        )
+    with pytest.raises(SystemExit, match="existing cache directory"):
+        er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--answers",
+                str(answers),
+                "--answerable",
+                "--answerer-id",
+                "a:b@temp0",
+                "--judge-id",
+                "c:d@temp0",
+                "--judge-cache",
+                str(tmp_path / "absent-cache"),
+                "--judge-cache-readonly",
+            ]
+        )
 
 
 def test_no_args_exits_nonzero():
@@ -962,3 +1284,499 @@ def test_dimension_mismatch_errors_clearly(tmp_path):
         er.main(
             ["--queries", str(golden), "--config", str(tmp_path / "cfg.yaml")]
         )
+
+
+# ---------------------------------------------------------------------------
+# Output safety (PR #166 review, finding J4)
+# ---------------------------------------------------------------------------
+
+
+def test_check_output_paths_rejects_aliases(tmp_path):
+    """An output may not alias an input, the cache, or the other output."""
+    tracked = ROOT / "benchmarks" / "answerable" / "report.json"
+    golden = tmp_path / "golden.yaml"
+    config = tmp_path / "cfg.yaml"
+    answers = tmp_path / "answers.yaml"
+    for path in (golden, config, answers):
+        path.write_text("x", encoding="utf-8")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+
+    common = {
+        "queries": str(golden),
+        "config": str(config),
+        "answers": str(answers),
+        "cache_dir": str(cache),
+        "prompts": (),
+    }
+
+    # Output equals an input file.
+    with pytest.raises(SystemExit, match="may not alias an input|is a tracked file"):
+        er.check_output_paths(
+            json_out=None, answerable_json=str(golden), **common
+        )
+
+    # Output and output collide.
+    with pytest.raises(SystemExit, match="must be different paths"):
+        er.check_output_paths(
+            json_out=str(tmp_path / "same.json"),
+            answerable_json=str(tmp_path / "same.json"),
+            **common,
+        )
+
+    # Output inside the judge cache would pollute the content-addressed store.
+    with pytest.raises(SystemExit, match="inside the judge cache"):
+        er.check_output_paths(
+            json_out=None,
+            answerable_json=str(cache / "report.json"),
+            **common,
+        )
+
+    # The checked-in artifact needs an explicit re-record switch.
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.check_output_paths(
+            json_out=None, answerable_json=str(tracked), **common
+        )
+    # --json is guarded too: a retrieval run must not clobber the reviewed
+    # artifact with a schema-1.3 payload, with or without --answerable.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(tracked), answerable_json=None, **common
+        )
+    # --json may not overwrite the gold answers either, even when this run
+    # did not ask for --answerable.
+    with pytest.raises(SystemExit, match="may not alias an input|is a tracked file"):
+        er.check_output_paths(
+            json_out=str(answers), answerable_json=None, **common
+        )
+    # --force is the explicit re-record switch for --answerable-json, and a
+    # readonly replay writes no report at all, so neither is refused.
+    er.check_output_paths(
+        json_out=None, answerable_json=str(tracked), force=True, **common
+    )
+    er.check_output_paths(
+        json_out=None, answerable_json=str(tracked), readonly=True, **common
+    )
+    # --force is not a licence to write a schema-1.3 retrieval payload over
+    # the answerable artifact: only --answerable-json may target it.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(tracked), answerable_json=None, force=True, **common
+        )
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(tracked),
+            answerable_json=str(tracked.with_name("other.json")),
+            force=True,
+            **common,
+        )
+
+
+def test_tracked_outputs_are_refused_regardless_of_input_overrides(tmp_path):
+    """An overridden input flag cannot legalise writing a checked-in artifact."""
+    decoy = tmp_path / "answers.yaml"
+    decoy.write_text("schema: answerable-answers/1\nanswers: []\n", encoding="utf-8")
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answerable_json": None,
+        "cache_dir": None,
+        "prompts": (),
+    }
+
+    # --answers points at a scratch file, so the old input-alias rule would
+    # have allowed this; the tracked-file rule refuses it anyway.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(ROOT / "benchmarks" / "fixture" / "answers.yaml"),
+            answers=str(decoy),
+            **common,
+        )
+    # Not limited to the benchmark artifacts: any tracked file is refused.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(ROOT / "README.md"), answers=str(decoy), **common
+        )
+    # An untracked output is still allowed.
+    er.check_output_paths(
+        json_out=str(tmp_path / "out.json"), answers=str(decoy), **common
+    )
+
+
+def test_output_guard_fails_closed_only_inside_the_repo_without_git(
+    tmp_path, monkeypatch
+):
+    """A git-less checkout refuses in-repo outputs, not scratch writes (J3)."""
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(er, "_TRACKED_CACHE", None)
+    monkeypatch.setattr(er, "_TRACKED_FAILED", False)
+    monkeypatch.setattr(er.subprocess, "run", no_git)
+
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answers": str(tmp_path / "answers.yaml"),
+        "cache_dir": None,
+        "prompts": (),
+    }
+
+    # An output outside the checkout cannot alias a tracked file of this
+    # checkout, so a scratch write still works in a container or a source
+    # tarball (finding J3).
+    er.check_output_paths(
+        json_out=str(tmp_path / "out.json"),
+        answerable_json=None,
+        **common,
+    )
+
+    # A brand-new path inside the repository cannot be proven untracked
+    # without git, so the run aborts rather than guessing and possibly
+    # clobbering a checked-in file.
+    with pytest.raises(SystemExit, match="git unavailable"):
+        er.check_output_paths(
+            json_out=str(ROOT / "scratch-output.json"),
+            answerable_json=None,
+            **common,
+        )
+
+    # The reviewed artifacts stay protected by a static list that needs no
+    # git at all.
+    for target in (
+        ROOT / "benchmarks" / "answerable" / "report.json",
+        ROOT / "benchmarks" / "fixture" / "answers.yaml",
+        ROOT / "benchmarks" / "fixture" / "golden.yaml",
+        ROOT / "benchmarks" / "answerable" / "prompts" / "answerer.md",
+        ROOT / "benchmarks" / "answerable" / "prompts" / "judge.md",
+    ):
+        with pytest.raises(SystemExit, match="is a tracked file"):
+            er.check_output_paths(
+                json_out=str(target), answerable_json=None, **common
+            )
+
+    # The report keeps its explicit re-record switch, and --json may never
+    # target it even with --force.
+    report = ROOT / "benchmarks" / "answerable" / "report.json"
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.check_output_paths(
+            json_out=None, answerable_json=str(report), **common
+        )
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(report),
+            answerable_json=None,
+            force=True,
+            **common,
+        )
+    # The documented --force re-record is cleared by an explicit switch and
+    # must not be dead-ended by the missing tracked-file set (finding J3).
+    er.check_output_paths(
+        json_out=None,
+        answerable_json=str(report),
+        force=True,
+        **common,
+    )
+    # --force-json is the matching explicit switch for a generated baseline.
+    er.check_output_paths(
+        json_out=str(ROOT / "benchmarks" / "baseline-scratch.json"),
+        answerable_json=None,
+        force_json=True,
+        **common,
+    )
+
+    # A run that writes nothing has nothing to protect.
+    er.check_output_paths(json_out=None, answerable_json=None, **common)
+
+
+def test_tilde_and_git_env_cannot_smuggle_a_tracked_output(tmp_path, monkeypatch):
+    """The guard and the writer canonicalise alike, and GIT_DIR is ignored."""
+    tracked = ROOT / "benchmarks" / "answerable" / "report.json"
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answers": None,
+        "cache_dir": None,
+        "prompts": (),
+    }
+
+    # A literal ~ that expands to the tracked report must be refused, and the
+    # writer must resolve it the same way (no guard/writer disagreement).
+    tilde = "~/" + tracked.relative_to(Path.home()).as_posix()
+    with pytest.raises(SystemExit, match="pass --force|tracked file"):
+        er.check_output_paths(
+            json_out=None, answerable_json=tilde, **common
+        )
+    assert er._canonical(tilde) == tracked.resolve()
+
+    # GIT_DIR pointing at another repository must not hide this one's files.
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    with pytest.raises(SystemExit, match="tracked file"):
+        er.check_output_paths(
+            json_out=str(ROOT / "benchmarks" / "fixture" / "answers.yaml"),
+            answerable_json=None,
+            **common,
+        )
+
+
+def test_default_answers_path_is_repo_anchored(tmp_path, monkeypatch):
+    """The default --answers must not move when the tool runs from another cwd."""
+    default = Path(er.DEFAULT_ANSWERS_PATH)
+    assert default.is_absolute()
+    assert default == ROOT / "benchmarks" / "fixture" / "answers.yaml"
+
+    # Run the guard from an unrelated directory with an absolute --json aimed
+    # at the tracked answers. A cwd-relative default would resolve elsewhere
+    # and the guard would miss the alias.
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="may not alias an input|is a tracked file"):
+        er.check_output_paths(
+            queries=str(tmp_path / "golden.yaml"),
+            config=str(tmp_path / "cfg.yaml"),
+            json_out=str(ROOT / "benchmarks" / "fixture" / "answers.yaml"),
+            answerable_json=None,
+            answers=er.DEFAULT_ANSWERS_PATH,
+            cache_dir=None,
+            prompts=(),
+        )
+
+
+def test_answerable_cli_needs_force_and_readonly_writes_nothing(
+    tmp_path, capsys
+):
+    """The tracked report is protected and a readonly replay writes nothing."""
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    config = tmp_path / "cfg.yaml"
+    config.write_text("corpora: []\n", encoding="utf-8")
+    answers = tmp_path / "answers.yaml"
+    answers.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "test"\n'
+        '    answer: "A test answer."\n'
+        "    key_points: [one]\n"
+        '    evidence: ["foo.md:1"]\n',
+        encoding="utf-8",
+    )
+    fixture = ROOT / "tests" / "fixtures"
+    base = [
+        "--queries", str(golden),
+        "--config", str(config),
+        "--modes", "dense",
+        "--answerable",
+        "--answers", str(answers),
+        "--judge-cache", str(tmp_path / "cache"),
+        "--answerer-cmd", shlex.join([sys.executable, str(fixture / "canned_answerer.py")]),
+        "--answerer-id", "test:answerer@temp0",
+        "--judge-cmd", shlex.join([sys.executable, str(fixture / "canned_judge.py")]),
+        "--judge-id", "test:judge@temp0",
+    ]
+
+    # Default --answerable-json is the checked-in path: refused before any
+    # index work unless --force says this is an explicit re-record.
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.main(list(base))
+
+    written = tmp_path / "recorded.json"
+    assert er.main([*base, "--answerable-json", str(written)]) == 0
+    assert written.is_file()
+
+    readonly = tmp_path / "readonly.json"
+    assert er.main(
+        [
+            *base,
+            "--answerable-json", str(readonly),
+            "--judge-cache-readonly",
+        ]
+    ) == 0
+    assert not readonly.exists(), "readonly replay must not write a report"
+    assert "not writing the answerable JSON" in capsys.readouterr().out
+
+
+def test_retrieval_json_cannot_overwrite_gold_answers_without_answerable(
+    tmp_path,
+):
+    """--json is guarded even on a run that did not ask for --answerable (J1)."""
+    for target in (
+        ROOT / "benchmarks" / "fixture" / "answers.yaml",
+        ROOT / "benchmarks" / "answerable" / "report.json",
+    ):
+        with pytest.raises(
+            SystemExit,
+            match="may not alias an input|is a tracked file",
+        ):
+            er.main(
+                [
+                    "--queries",
+                    str(ROOT / "benchmarks" / "fixture" / "golden.yaml"),
+                    "--config",
+                    str(tmp_path / "cfg.yaml"),
+                    "--json",
+                    str(target),
+                ]
+            )
+
+
+def test_force_never_lets_json_write_the_answerable_report(tmp_path):
+    """--force re-records --answerable-json; --json can never target it (J2)."""
+    tracked = ROOT / "benchmarks" / "answerable" / "report.json"
+    before = tracked.read_bytes()
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    config = tmp_path / "cfg.yaml"
+    config.write_text("corpora: []\n", encoding="utf-8")
+    answers = tmp_path / "answers.yaml"
+    answers.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "test"\n'
+        '    answer: "A test answer."\n'
+        "    key_points: [one]\n"
+        '    evidence: ["foo.md:1"]\n',
+        encoding="utf-8",
+    )
+    fixture = ROOT / "tests" / "fixtures"
+    base = [
+        "--queries", str(golden),
+        "--config", str(config),
+        "--modes", "dense",
+        "--answerable",
+        "--answers", str(answers),
+        "--judge-cache", str(tmp_path / "cache"),
+        "--answerer-cmd", shlex.join([sys.executable, str(fixture / "canned_answerer.py")]),
+        "--answerer-id", "test:answerer@temp0",
+        "--judge-cmd", shlex.join([sys.executable, str(fixture / "canned_judge.py")]),
+        "--judge-id", "test:judge@temp0",
+    ]
+
+    # --force is the answerable re-record switch, so it must not let a
+    # schema-1.3 --json payload replace the reviewed artifact. The answerable
+    # output points elsewhere so this is the re-record-plus-JSON case, not the
+    # "two outputs are the same path" case.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.main(
+            [
+                *base,
+                "--json", str(tracked),
+                "--answerable-json", str(tmp_path / "recorded.json"),
+                "--force",
+            ]
+        )
+    # Without --answerable there is no answerable output at all, and --force
+    # still does not open the artifact to --json.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.main(
+            [
+                "--queries", str(golden),
+                "--config", str(config),
+                "--json", str(tracked),
+                "--force",
+            ]
+        )
+    assert tracked.read_bytes() == before, "the artifact must be untouched"
+
+
+def test_documented_baseline_commands_use_the_force_json_switch(tmp_path):
+    """The tracked-file guard must not block the README's baseline commands (J2)."""
+    readme = (ROOT / "benchmarks" / "README.md").read_text(encoding="utf-8")
+    blocks = [
+        block
+        for block in readme.split("```")
+        if "--json benchmarks/baseline-" in block
+    ]
+    assert len(blocks) == 2, "the README still documents both baseline commands"
+
+    targets = []
+    for block in blocks:
+        assert "--force-json" in block, (
+            "every documented baseline command must carry the explicit switch"
+        )
+        targets.append(block.split("--json ", 1)[1].split()[0])
+
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answerable_json": None,
+        "answers": str(tmp_path / "answers.yaml"),
+        "cache_dir": None,
+        "prompts": (),
+    }
+    tracked = er._tracked_paths()
+    assert tracked is not None
+    for rel in targets:
+        target = (ROOT / rel).resolve()
+        assert target in tracked, f"{rel} is documented as a tracked baseline"
+        # Without the explicit switch the guard still refuses the generated
+        # baseline, so the overwrite is never accidental.
+        with pytest.raises(SystemExit, match="is a tracked file"):
+            er.check_output_paths(json_out=str(target), **common)
+        # The documented command works with it.
+        er.check_output_paths(
+            json_out=str(target), force_json=True, **common
+        )
+
+    # The switch is scoped to --json targets: it never unlocks the reviewed
+    # answerable report or the gold data, and it is not a general override for
+    # an arbitrary tracked file.
+    for rel in (
+        "benchmarks/answerable/report.json",
+        "benchmarks/fixture/answers.yaml",
+        "benchmarks/fixture/golden.yaml",
+        "README.md",
+    ):
+        with pytest.raises(SystemExit, match="is a tracked file"):
+            er.check_output_paths(
+                json_out=str(ROOT / rel), force_json=True, **common
+            )
+
+
+def test_force_json_lets_the_documented_baseline_command_through(
+    tmp_path, monkeypatch
+):
+    """--force-json parses and reaches the writer for a tracked baseline (J2)."""
+    tracked = ROOT / "benchmarks" / "baseline-all-MiniLM-L6-v2.json"
+    before = tracked.read_bytes()
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    argv = [
+        "--queries",
+        str(golden),
+        "--config",
+        str(tmp_path / "cfg.yaml"),
+        "--json",
+        str(tracked),
+    ]
+
+    written = []
+    monkeypatch.setattr(
+        er, "_write_json", lambda path, payload: written.append(path)
+    )
+
+    with pytest.raises(SystemExit, match="force-json"):
+        er.main(list(argv))
+    assert written == [], "the guard must refuse before any index work"
+
+    assert er.main([*argv, "--force-json"]) == 0
+    assert written == [str(tracked)]
+    assert tracked.read_bytes() == before, "the test writer must not touch it"
+
+
+def test_write_json_is_atomic_and_leaves_no_temp_file(tmp_path):
+    """A report write goes through temp + replace, not a truncating write."""
+    target = tmp_path / "out.json"
+    er._write_json(str(target), {"a": 1})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1}
+    er._write_json(str(target), {"a": 2})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]

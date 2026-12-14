@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "9af8a87d53a46d3afbdd01fdced50fc35202a889ce23343708537b09aae75619",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "6755848e2c723a68643cc7828e9546bce463242f3aeb9ee9a02d5fac1c71dbc3",
+  "response": {
+    "answer": "The default port is 8080 [1][3]."
+  },
+  "stage": "answer"
+}

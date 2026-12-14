@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "a850fcf3b30c018cca88a354600409ff0926446eea4ca5dbede0541ec0e8656a",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "8c138cf63418d4acf2a3c7e2bcd59b7f123636d01702bcff240ff734ff904c2a",
+  "response": {
+    "answer": "The context does not give a detailed phase-by-phase pipeline. It says documents are indexed with `guaipeca index --corpus my-docs`; incremental indexing is enabled by default and changed files are re-indexed automatically [6]. The indexed files\u2014Markdown, PDF, and plain text\u2014are placed into dense (FAISS) and sparse (BM25) indexes, after which queries retrieve relevant chunks and fuse the results [3]."
+  },
+  "stage": "answer"
+}

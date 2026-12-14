@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "592ad3e41b33636fb7278ccad0e7a0291a68457a279ec52b82c8343e4c7dcca1",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "a1db48bf9c9f83f3cad2b527e5854ab4149c6b06900d97afa39d9b021e35b4e9",
+  "response": {
+    "answer": "Error code `E_RESTORE_77` triggers a partial rebuild from the last known good snapshot [2]."
+  },
+  "stage": "answer"
+}

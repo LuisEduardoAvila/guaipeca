@@ -78,10 +78,16 @@ import argparse
 import json
 import math
 import os
-import re
+import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+
+try:  # `python tools/eval_retrieval.py` and `python -m tools.eval_retrieval`
+    import eval_answerable as ea
+except ImportError:  # pragma: no cover - package import path
+    from tools import eval_answerable as ea
 
 # ---------------------------------------------------------------------------
 # Golden set loading
@@ -101,19 +107,34 @@ BUDGET_RULE = (
     "not a 0-char delivery)"
 )
 
-_KIND_RE = re.compile(r"kind\s*[:=]\s*([A-Za-z0-9_-]+)")
+# Answerable-rate wiring (part of #123). Paths are resolved from this file, not
+# from the caller's cwd, so the report records exactly these prompt files.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_ANSWERABLE_DIR = _REPO_ROOT / "benchmarks" / "answerable"
+ANSWERER_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "answerer.md"
+JUDGE_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "judge.md"
+# The gold answers are an input even on a retrieval-only run, and --json must
+# never overwrite them. Anchor the default to this checkout: a cwd-relative
+# default would resolve to a different file when the tool is run from another
+# directory, so the alias guard would miss an absolute --json pointing at the
+# tracked answers.
+DEFAULT_ANSWERS_PATH = str(_REPO_ROOT / "benchmarks" / "fixture" / "answers.yaml")
+# Anchored like the gold answers: the artifact guard must not depend on cwd.
+DEFAULT_ANSWERABLE_JSON = str(
+    _REPO_ROOT / "benchmarks" / "answerable" / "report.json"
+)
+# Deep enough that the fixture's 8000-character budget binds rather than the
+# retrieval cutoff. This is independent of --cutoffs on purpose (see #123).
+DEFAULT_ANSWERABLE_TOP_K = 50
 
 
 def _extract_kind(raw: dict) -> str:
-    """Kind precedence: explicit field > notes regex > default."""
-    explicit = raw.get("kind")
-    if explicit:
-        return str(explicit).strip().lower()
-    notes = str(raw.get("notes", ""))
-    m = _KIND_RE.search(notes)
-    if m:
-        return m.group(1).strip().lower()
-    return "uncategorized"
+    """Kind precedence: explicit field > notes regex > default.
+
+    Delegates to :func:`eval_answerable.extract_kind` so the recording path and
+    replay share one definition and cannot drift apart.
+    """
+    return ea.extract_kind(raw)
 
 
 def load_golden_set(path: str) -> list[dict]:
@@ -123,9 +144,9 @@ def load_golden_set(path: str) -> list[dict]:
         {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
          "kind": str}
     """
-    p = Path(path)
+    p = _canonical(path)
     if not p.is_file():
-        raise SystemExit(f"error: golden set not found: {path}")
+        raise SystemExit(f"error: golden set not found: {ea.display_path(p)}")
 
     text = p.read_text(encoding="utf-8")
     suffix = p.suffix.lower()
@@ -550,6 +571,172 @@ def _evaluate_mode_inner(
     }
 
 
+def _answerable_corpora(query: dict) -> list[str] | None:
+    """The corpora filter for one query, matching ``evaluate_mode``."""
+    corpus = query.get("corpus")
+    if not corpus:
+        return None
+    if isinstance(corpus, str):
+        return [c.strip() for c in corpus.split(",")]
+    return list(corpus)
+
+
+def _answerable_search(searcher, query: dict, mode: str, top_k: int) -> dict:
+    """The same search dispatch ``evaluate_mode`` uses, with its own depth.
+
+    The depth is deliberately not ``max(cutoffs)``: the answerable pass must
+    offer enough results for the character budget to bind, otherwise the
+    delivered set is a top-k slice and changing ``--cutoffs`` silently changes
+    the pipeline metric.
+    """
+    corpora = _answerable_corpora(query)
+    if mode == "bm25":
+        return searcher.search_bm25(query["query"], top_k=top_k, corpora=corpora)
+    return searcher.search(
+        query["query"],
+        top_k=top_k,
+        corpora=corpora,
+        hybrid=(mode == "hybrid"),
+        return_mode=BUDGET_RETURN_MODE,
+    )
+
+
+def answerable_mode(
+    searcher,
+    queries: list[dict],
+    *,
+    mode: str,
+    toc_rerank: bool,
+    answerable_top_k: int,
+    budget: int,
+    answers: dict[str, dict],
+    answerer_cmd: str | None,
+    answerer_id: str,
+    answerer_prompt: str,
+    judge_cmd: str | None,
+    judge_id: str,
+    judge_prompt: str,
+    cache_dir: str,
+    readonly: bool,
+    cmd_timeout: float,
+    label: str | None = None,
+) -> list[dict]:
+    """Run the answerable pass for one full mode label.
+
+    Searches with the same dispatch as ``evaluate_mode`` (same corpora filter,
+    same ``toc_rerank``) but at ``answerable_top_k`` results, so the walk is
+    bounded by the character budget rather than by the retrieval cutoff.
+    ``deliver_context`` takes the rank-order prefix, then the answerer and
+    judge run through the cached stage runner. Returns the per-query records
+    the ``answerable/1`` payload expects.
+    """
+    ea._validate_budget(budget)
+    if not isinstance(answerable_top_k, int) or answerable_top_k < 1:
+        raise SystemExit(
+            "error: --answerable-top-k must be a positive integer, "
+            f"got {answerable_top_k!r}"
+        )
+    mode_label = label or mode
+    original_toc = searcher.config.search.toc_rerank
+    searcher.config.search.toc_rerank = toc_rerank
+    records: list[dict] = []
+    try:
+        for query in queries:
+            result = _answerable_search(
+                searcher, query, mode, answerable_top_k
+            )
+            error = result.get("error")
+            if error:
+                raise SystemExit(
+                    f"error: {mode_label} answerable pass failed on query "
+                    f"{query['query']!r}: {error}"
+                )
+            delivery = ea.deliver_context(
+                searcher, result.get("results", []), budget
+            )
+            entry = answers[query["query"]]
+            gold = {
+                "answer": entry["answer"],
+                "key_points": list(entry["key_points"]),
+            }
+
+            answer_request = ea.build_answer_request(
+                answerer_prompt, query["query"], delivery["context"]
+            )
+            answer_response, answer_key, _answer_delivery = (
+                ea.run_stage_cached(
+                    ea.STAGE_ANSWER,
+                    answer_request,
+                    stage_id=answerer_id,
+                    prompt=answerer_prompt,
+                    cache_dir=cache_dir,
+                    command=answerer_cmd,
+                    readonly=readonly,
+                    timeout=cmd_timeout,
+                    query=query["query"],
+                    mode=mode_label,
+                )
+            )
+
+            judge_request = ea.build_judge_request(
+                judge_prompt,
+                query["query"],
+                gold,
+                answer_response["answer"],
+                delivery["context"],
+            )
+            verdict, judge_key, stored_delivery = ea.run_stage_cached(
+                ea.STAGE_JUDGE,
+                judge_request,
+                stage_id=judge_id,
+                prompt=judge_prompt,
+                cache_dir=cache_dir,
+                command=judge_cmd,
+                readonly=readonly,
+                timeout=cmd_timeout,
+                query=query["query"],
+                mode=mode_label,
+                # Stored with the verdict so a replay recomputes the delivery
+                # record (context hash, chars, chunk ids, stop) instead of
+                # trusting the report.
+                delivery=delivery,
+            )
+            # A cache hit returns the delivery block stored with the verdict:
+            # same delivered context, but possibly a different stop/chunk id
+            # list from this walk (for example after changing
+            # --answerable-top-k). Record the cached one so the report and its
+            # replay agree; the request hashes above already pin the context.
+            if stored_delivery is not None:
+                delivery = stored_delivery
+
+            records.append(
+                {
+                    "query": query["query"],
+                    "mode": mode_label,
+                    "kind": query["kind"],
+                    "gold_sha256": ea.gold_sha256(gold),
+                    "context_sha256": ea.context_sha256(delivery["context"]),
+                    "chunk_ids": list(delivery["chunk_ids"]),
+                    "delivered_chars": delivery["delivered_chars"],
+                    "stop": dict(delivery["stop"]),
+                    "missing_chunk": delivery["missing_chunk"],
+                    "answer": answer_response["answer"],
+                    "answerable": verdict["answerable"],
+                    "covered": list(verdict["covered"]),
+                    "contradictions": list(verdict["contradictions"]),
+                    "context_sufficient": verdict["context_sufficient"],
+                    "reason": verdict["reason"],
+                    "answer_key": answer_key,
+                    "judge_key": judge_key,
+                    "answer_request_sha256": ea.request_sha256(answer_request),
+                    "judge_request_sha256": ea.request_sha256(judge_request),
+                }
+            )
+    finally:
+        searcher.config.search.toc_rerank = original_toc
+    return records
+
+
 def print_report(
     reports: list[dict],
     scored_total: int,
@@ -558,6 +745,7 @@ def print_report(
     config_path: str,
     *,
     budget: int,
+    answerable: dict[str, dict] | None = None,
 ) -> None:
     print()
     print("=" * 70)
@@ -574,13 +762,34 @@ def print_report(
     max_k = max(cols) if cols else 0
     labels = (
         [f"R@{c}" for c in cols]
-        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", f"B@{budget}", "n"]
+        + [f"MRR@{max_k}", f"NDCG@{max_k}", "hit@1", f"B@{budget}"]
     )
+    if answerable is not None:
+        labels.append("Ans")
+    labels.append("n")
     label_width = 18
     metric_width = 9
     n_width = 4
 
-    def _row(name: str, metrics: dict, count_key: str = "n_scored") -> str:
+    def _ans_value(mode: str, *path) -> float | None:
+        """Look up an ``answerable_rate`` without touching the no-flag path."""
+        if answerable is None:
+            return None
+        node = answerable.get(mode)
+        for key in path:
+            if not isinstance(node, dict):
+                return None
+            node = node.get(key)
+        if isinstance(node, bool) or not isinstance(node, (int, float)):
+            return None
+        return float(node)
+
+    def _row(
+        name: str,
+        metrics: dict,
+        count_key: str = "n_scored",
+        ans: float | None = None,
+    ) -> str:
         cells = [f"{name:<{label_width}}"]
         for c in cols:
             cells.append(f"{metrics[f'recall@{c}']:>{metric_width}.3f}")
@@ -589,8 +798,14 @@ def print_report(
             f"{metrics[f'ndcg@{max_k}']:>{metric_width}.3f}",
             f"{metrics['hit@1']:>{metric_width}.3f}",
             f"{metrics[RECALL_BUDGET_KEY]:>{metric_width}.3f}",
-            f"{metrics[count_key]:>{n_width}}",
         ])
+        if answerable is not None:
+            cells.append(
+                f"{'-':>{metric_width}}"
+                if ans is None
+                else f"{ans:>{metric_width}.3f}"
+            )
+        cells.append(f"{metrics[count_key]:>{n_width}}")
         return " ".join(cells)
 
     def _header(first_label: str, count_label: str) -> str:
@@ -604,7 +819,13 @@ def print_report(
     print(header)
     print("-" * len(header))
     for rep in reports:
-        print(_row(rep["mode"], rep["metrics"]))
+        print(
+            _row(
+                rep["mode"],
+                rep["metrics"],
+                ans=_ans_value(rep["mode"], "answerable_rate"),
+            )
+        )
     print("-" * len(header))
 
     # Macro table (separate from the pooled one: pooled ``n`` is a query count,
@@ -618,7 +839,14 @@ def print_report(
         for rep in reports:
             if "macro" not in rep:
                 continue
-            print(_row(f"macro/{rep['mode']}", rep["macro"], count_key="n_kinds"))
+            print(
+                _row(
+                    f"macro/{rep['mode']}",
+                    rep["macro"],
+                    count_key="n_kinds",
+                    ans=_ans_value(rep["mode"], "macro", "answerable_rate"),
+                )
+            )
         print("-" * len(macro_header))
 
     # By-kind table
@@ -633,7 +861,15 @@ def print_report(
             for kind in kinds:
                 if kind not in rep["by_kind"]:
                     continue
-                print(_row(f"{rep['mode']}/{kind}", rep["by_kind"][kind]))
+                print(
+                    _row(
+                        f"{rep['mode']}/{kind}",
+                        rep["by_kind"][kind],
+                        ans=_ans_value(
+                            rep["mode"], "by_kind", kind, "answerable_rate"
+                        ),
+                    )
+                )
         print("-" * len(by_kind_header))
 
 
@@ -665,10 +901,332 @@ def print_per_query(reports: list[dict]) -> None:
 
 
 def _write_json(path: str, payload) -> None:
-    """Write JSON, creating the parent directory so a late write cannot fail."""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    """Write JSON atomically, creating the parent directory.
+
+    A crash mid-write must not leave a truncated artifact: the bytes go to a
+    temporary file in the target directory, are fsynced, and only then replace
+    the target. Any filesystem error is a named abort, not a traceback.
+    """
+    target = _canonical(path)
+    body = json.dumps(payload, indent=2)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+        )
+    except OSError as exc:
+        raise SystemExit(f"error: could not write {target}: {exc}")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, target)
+    except OSError as exc:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise SystemExit(f"error: could not write {target}: {exc}")
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+_TRACKED_CACHE: set[Path] | None = None
+_TRACKED_FAILED: bool = False
+
+
+def _canonical(path: str | os.PathLike[str]) -> Path:
+    """One canonical form for every CLI path: ``~`` expanded, then resolved.
+
+    The guard, the writers and the readers must agree exactly, or a path can
+    pass the check and be written somewhere else (a literal ``~`` is the
+    cheapest way to arrange that). The definition lives in ``eval_answerable``
+    because the report sanitiser needs the same form; this module imports it,
+    so there is exactly one implementation.
+    """
+    return ea.canonical_path(path)
+
+
+def _tracked_paths() -> set[Path] | None:
+    """Every file git tracks in this checkout, resolved, cached per process.
+
+    Returns ``None`` when git cannot be queried (no ``.git``, git not
+    installed, dubious ownership, ...). ``None`` is not an empty set: the
+    caller must fail closed rather than silently lose the structural rule.
+    The output guard uses this rather than comparing against the inputs the
+    run was given: an overridden input flag must not turn a checked-in
+    artifact into a legal output.
+    """
+    global _TRACKED_CACHE, _TRACKED_FAILED
+    if _TRACKED_FAILED:
+        return None
+    if _TRACKED_CACHE is None:
+        try:
+            # GIT_DIR/GIT_INDEX_FILE/GIT_WORK_TREE would make `git -C` list
+            # another repository, and the guard would then fail open for every
+            # tracked file outside the static list.
+            env = {
+                key: val
+                for key, val in os.environ.items()
+                if not key.startswith("GIT_")
+            }
+            completed = subprocess.run(
+                ["git", "-C", str(_REPO_ROOT), "ls-files", "-z"],
+                capture_output=True,
+                check=True,
+                env=env,
+            )
+            names = completed.stdout.decode("utf-8", "replace").split("\0")
+            _TRACKED_CACHE = {
+                (_REPO_ROOT / name).resolve() for name in names if name
+            }
+        except (OSError, subprocess.CalledProcessError):
+            _TRACKED_FAILED = True
+            return None
+    return _TRACKED_CACHE
+
+
+def _statically_protected_paths() -> dict[Path, str]:
+    """Reviewed artifacts that stay protected even when git cannot be queried.
+
+    The tracked-file rule depends on git. A source tarball, a container
+    without git, or a checkout git refuses to read would otherwise turn it
+    into a no-op, and ``--json`` could overwrite the published report or the
+    gold data without ``--force``. These paths are the artifacts whose loss
+    matters most, so they are refused from a static list that needs nothing
+    from git (finding J1).
+    """
+    candidates = {
+        _REPO_ROOT / "benchmarks" / "answerable" / "report.json": (
+            "the checked-in answerable report"
+        ),
+        _REPO_ROOT / "benchmarks" / "fixture" / "answers.yaml": (
+            "the reviewed gold answers"
+        ),
+        _REPO_ROOT / "benchmarks" / "fixture" / "golden.yaml": (
+            "the reviewed golden query set"
+        ),
+        _REPO_ROOT / "benchmarks" / "fixture" / "config.yaml": (
+            "the reviewed eval config"
+        ),
+        ANSWERER_PROMPT_PATH: "the answerer prompt",
+        JUDGE_PROMPT_PATH: "the judge prompt",
+    }
+    return {path.resolve(): label for path, label in candidates.items()}
+
+
+def _is_generated_baseline(path: Path) -> bool:
+    """True for a tracked ``benchmarks/baseline-*.json`` generated artifact.
+
+    ``--force-json`` is scoped to these documented re-record outputs, so the
+    switch cannot become a general licence to overwrite any tracked file.
+    """
+    return (
+        path.parent == (_REPO_ROOT / "benchmarks").resolve()
+        and path.name.startswith("baseline-")
+        and path.suffix == ".json"
+    )
+
+
+def _inside_repository(path: Path) -> bool:
+    """True when *path* is inside this checkout (it could be a tracked file)."""
+    try:
+        return path.is_relative_to(_REPO_ROOT)
+    except OSError:
+        return True
+
+
+def _cleared_by_explicit_switch(
+    flag: str,
+    target: Path,
+    *,
+    report: Path,
+    force: bool,
+    force_json: bool,
+) -> bool:
+    """True when an explicit re-record switch names *target* for *flag*.
+
+    Two switches exist: ``--answerable-json ... --force`` for the checked-in
+    report, and ``--json ... --force-json`` for a generated baseline. Both are
+    scoped, so neither can become a general licence to overwrite a tracked
+    file.
+    """
+    if target == report and flag == "--answerable-json" and force:
+        return True
+    return flag == "--json" and force_json and _is_generated_baseline(target)
+
+
+def check_output_paths(
+    *,
+    queries: str | None,
+    config: str,
+    json_out: str | None,
+    answerable_json: str | None,
+    answers: str | None,
+    cache_dir: str | None,
+    prompts: tuple[str, ...] = (),
+    readonly: bool = False,
+    force: bool = False,
+    force_json: bool = False,
+) -> None:
+    """Refuse output paths that alias an input or each other (PR #166 review).
+
+    The checked-in report is a published answerable artifact: it is replaced
+    only by ``--answerable-json`` with an explicit ``--force`` re-record, never
+    by a run that forgot to override the default and never by ``--json``.
+    ``--judge-cache-readonly`` writes no answerable report at all, so it cannot
+    touch the artifact either. Every output file is compared by resolved path
+    against every input, so neither can point at the gold answers, the
+    queries, the config, a prompt or the cache directory. The ``--json`` guard
+    applies even without ``--answerable``: that run reads the default gold
+    answers too, and ``--force`` is the answerable re-record switch, not a
+    licence to overwrite the report with a schema-1.3 retrieval payload.
+
+    ``--force-json`` is the matching explicit switch for ``--json``: the
+    generated ``benchmarks/baseline-*.json`` files are tracked on purpose and
+    the documented commands replace them, so an operator may say so. It is
+    scoped to that path pattern and never unlocks any other tracked file or the
+    reviewed artifacts on the static list (finding J2).
+
+    The guard fails closed inside this checkout: the reviewed artifacts are
+    refused from a static list that does not need git, and when the tracked-file
+    set cannot be determined, an output inside the repository is refused unless
+    the static list or an explicit switch cleared it. An output outside the
+    repository cannot alias a tracked file of this checkout, so it is still
+    written in a git-less tree (finding J3).
+    """
+    report = Path(DEFAULT_ANSWERABLE_JSON).resolve()
+    tracked = _tracked_paths()
+    protected = _statically_protected_paths()
+
+    outputs: list[tuple[str, Path]] = []
+    if json_out:
+        outputs.append(("--json", _canonical(json_out)))
+    if answerable_json and not readonly:
+        outputs.append(
+            ("--answerable-json", _canonical(answerable_json))
+        )
+
+    # Only the answerable output may ever target the checked-in report.
+    # --force exists to re-record an answerable run, so a retrieval payload at
+    # that path is always refused, even with --force: the schema-1.3 write
+    # would land in main() before the answerable payload and destroy the
+    # reviewed artifact.
+    # The static list protects the reviewed artifacts even when git cannot be
+    # queried, so the rule cannot fail open in a tarball or a container.
+    for flag, target in outputs:
+        if target not in protected:
+            continue
+        if _cleared_by_explicit_switch(
+            flag, target, report=report, force=force, force_json=force_json
+        ):
+            continue
+        if target == report and flag == "--answerable-json":
+            raise SystemExit(
+                f"error: {flag} would replace the checked-in report "
+                f"({target}); pass --force to re-record it"
+            )
+        raise SystemExit(
+            f"error: {flag} {target} is a tracked file "
+            f"({protected[target]}); an output may not replace a checked-in "
+            "artifact"
+        )
+
+    # Structural rule, independent of which inputs this run happens to
+    # override: an output may not point at a file git tracks. The exceptions
+    # are the two explicit re-record switches (see the helper above). A
+    # cwd-relative default or an overridden --answers cannot widen this.
+    #
+    # When git cannot be queried the set is unknown, not empty. An output
+    # outside this checkout cannot alias a tracked file of this checkout, so
+    # it is still written: a scratch path, a container, or a source tarball
+    # must not be turned into a dead end (finding J3). An output inside the
+    # repository is refused unless the static list or an explicit switch has
+    # already cleared it, because the tracked set cannot prove it safe.
+    if outputs and tracked is None:
+        for flag, target in outputs:
+            if not _inside_repository(target):
+                continue
+            if _cleared_by_explicit_switch(
+                flag, target, report=report, force=force, force_json=force_json
+            ):
+                continue
+            raise SystemExit(
+                f"error: cannot enumerate the files tracked in {_REPO_ROOT} "
+                f"(git unavailable); refusing to write {flag} {target} because "
+                "it could overwrite a checked-in artifact"
+            )
+
+    # tracked is non-None whenever outputs is non-empty (checked above); when
+    # it is None there is nothing left to check.
+    if tracked is not None:
+        for flag, target in outputs:
+            if target not in tracked:
+                continue
+            if _cleared_by_explicit_switch(
+                flag, target, report=report, force=force, force_json=force_json
+            ):
+                continue
+            if target == report and flag == "--answerable-json":
+                raise SystemExit(
+                    f"error: {flag} would replace the checked-in report "
+                    f"({target}); pass --force to re-record it"
+                )
+            hint = (
+                " (pass --force-json to replace a generated baseline)"
+                if flag == "--json"
+                else ""
+            )
+            raise SystemExit(
+                f"error: {flag} {target} is a tracked file; an output may not "
+                f"replace a checked-in artifact{hint}"
+            )
+
+    inputs: list[tuple[str, Path]] = [
+        ("--config", Path(os.path.expanduser(config)).resolve()),
+    ]
+    if queries:
+        inputs.append(
+            ("--queries", Path(os.path.expanduser(queries)).resolve())
+        )
+    if answers:
+        inputs.append(
+            ("--answers", Path(os.path.expanduser(answers)).resolve())
+        )
+    for prompt in prompts:
+        inputs.append(("answerable prompt", Path(prompt).resolve()))
+    cache_path = (
+        Path(os.path.expanduser(cache_dir)).resolve() if cache_dir else None
+    )
+
+    seen: dict[Path, str] = {}
+    for flag, out in outputs:
+        if out.exists() and out.is_dir():
+            raise SystemExit(f"error: {flag} {out} is a directory")
+        for in_flag, source in inputs:
+            if out == source:
+                raise SystemExit(
+                    f"error: {flag} {out} is the same file as {in_flag} "
+                    f"({source}); an output may not alias an input"
+                )
+        if cache_path is not None and (
+            out == cache_path or cache_path in out.parents
+        ):
+            raise SystemExit(
+                f"error: {flag} {out} is inside the judge cache "
+                f"({cache_path}); outputs and the cache must not alias"
+            )
+        if out in seen:
+            raise SystemExit(
+                f"error: {flag} and {seen[out]} must be different paths "
+                f"({out})"
+            )
+        seen[out] = flag
 
 
 def parse_cutoffs(value: str) -> list[int]:
@@ -840,6 +1398,51 @@ def main(argv: list[str] | None = None) -> int:
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
                     help="Write full results as JSON to this path")
+    ap.add_argument("--answerable", action="store_true",
+                    help="Also run the pipeline answerable pass (answerer -> "
+                         "judge) over the delivered context and write an "
+                         "answerable/1 report")
+    ap.add_argument("--answers", default=DEFAULT_ANSWERS_PATH,
+                    help="Gold answers YAML for --answerable "
+                         f"(default: {DEFAULT_ANSWERS_PATH})")
+    ap.add_argument("--answerable-json", default=DEFAULT_ANSWERABLE_JSON,
+                    help="Write the answerable/1 report here "
+                         f"(default: {DEFAULT_ANSWERABLE_JSON}); the checked-in "
+                         "default is only replaced with --force")
+    ap.add_argument("--force", action="store_true",
+                    help="Allow --answerable-json to replace the checked-in "
+                         "answerable report; this is the explicit re-record "
+                         "switch, and it never applies to --json")
+    ap.add_argument("--force-json", action="store_true",
+                    help="Allow --json to replace a generated "
+                         "benchmarks/baseline-*.json file; it never applies "
+                         "to any other tracked file nor to the reviewed "
+                         "answerable or gold artifacts")
+    ap.add_argument("--answerer-cmd", default=None,
+                    help="Answerer command; one JSON object in/out on "
+                         "stdin/stdout (required unless --judge-cache-readonly)")
+    ap.add_argument("--answerer-id", default=None,
+                    help="Answerer label recorded in the report, e.g. "
+                         "'provider:model@temp0'")
+    ap.add_argument("--judge-cmd", default=None,
+                    help="Judge command; one JSON object in/out on "
+                         "stdin/stdout (required unless --judge-cache-readonly)")
+    ap.add_argument("--judge-id", default=None,
+                    help="Judge label recorded in the report, e.g. "
+                         "'provider:model@temp0'")
+    ap.add_argument("--judge-cache", default=None,
+                    help="Cache directory for both stages (required with "
+                         "--answerable)")
+    ap.add_argument("--judge-cache-readonly", action="store_true",
+                    help="Replay from --judge-cache only: never run a command; "
+                         "a cache miss is an error")
+    ap.add_argument("--cmd-timeout", type=float, default=float(ea.DEFAULT_CMD_TIMEOUT),
+                    help="Seconds before an answerer/judge command is killed "
+                         f"(default: {ea.DEFAULT_CMD_TIMEOUT})")
+    ap.add_argument("--answerable-top-k", type=int, default=DEFAULT_ANSWERABLE_TOP_K,
+                    help="Results the answerable pass may deliver from, so the "
+                         "character budget binds instead of the retrieval cutoff "
+                         f"(default: {DEFAULT_ANSWERABLE_TOP_K})")
     ap.add_argument("--calibrate", action="store_true",
                     help="Report top-1 dense cosine for on/off-topic queries and the separation")
     ap.add_argument("--on-topic", action="append", default=[],
@@ -882,6 +1485,95 @@ def main(argv: list[str] | None = None) -> int:
         queries = load_golden_set(args.queries)
         if not queries:
             raise SystemExit("error: golden set is empty")
+
+    # Answerable wiring: validate every input before any index work. A bad
+    # answers file, a missing command or an empty id must fail before an index
+    # build, not after the expensive part of the run.
+    answers = None
+    answerer_prompt = None
+    judge_prompt = None
+    cache_dir = None
+    answers_sha256 = None
+    golden_set_sha256 = None
+    if args.judge_cache_readonly and not args.answerable:
+        raise SystemExit("error: --judge-cache-readonly requires --answerable")
+    if args.answerable:
+        if args.calibrate:
+            raise SystemExit("error: --answerable cannot be used with --calibrate")
+        if not args.answerable_json:
+            raise SystemExit("error: --answerable-json must not be empty")
+        if not args.answerer_id or not args.answerer_id.strip():
+            raise SystemExit("error: --answerable requires a non-empty --answerer-id")
+        if not args.judge_id or not args.judge_id.strip():
+            raise SystemExit("error: --answerable requires a non-empty --judge-id")
+        if not args.judge_cache:
+            raise SystemExit("error: --answerable requires --judge-cache")
+        if not math.isfinite(args.cmd_timeout) or args.cmd_timeout <= 0:
+            raise SystemExit(
+                "error: --cmd-timeout must be a finite number > 0, "
+                f"got {args.cmd_timeout!r}"
+            )
+        if args.answerable_top_k < 1:
+            raise SystemExit(
+                "error: --answerable-top-k must be >= 1, "
+                f"got {args.answerable_top_k}"
+            )
+
+        answers = ea.load_answers(args.answers)
+        ea.check_answers_cover_golden(answers, queries, args.answers)
+        answers_path = ea.canonical_path(args.answers)
+        golden_path = ea.canonical_path(args.queries)
+        answers_sha256 = ea.sha256_text(
+            answers_path.read_text(encoding="utf-8")
+        )
+        golden_set_sha256 = ea.sha256_text(
+            golden_path.read_text(encoding="utf-8")
+        )
+
+        cache_dir = os.path.expanduser(str(args.judge_cache))
+        if args.judge_cache_readonly:
+            if not Path(cache_dir).is_dir():
+                raise SystemExit(
+                    f"error: --judge-cache-readonly requires an existing cache "
+                    f"directory: {cache_dir}"
+                )
+        else:
+            if not args.answerer_cmd or not args.answerer_cmd.strip():
+                raise SystemExit(
+                    "error: --answerable requires --answerer-cmd unless "
+                    "--judge-cache-readonly is set"
+                )
+            if not args.judge_cmd or not args.judge_cmd.strip():
+                raise SystemExit(
+                    "error: --answerable requires --judge-cmd unless "
+                    "--judge-cache-readonly is set"
+                )
+
+        for prompt_path in (ANSWERER_PROMPT_PATH, JUDGE_PROMPT_PATH):
+            if not prompt_path.is_file():
+                raise SystemExit(
+                    f"error: answerable prompt not found: {prompt_path}"
+                )
+        answerer_prompt = ANSWERER_PROMPT_PATH.read_text(encoding="utf-8")
+        judge_prompt = JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
+
+    # Output-path safety runs before any index work: a collision with an
+    # input, with the other output or with the checked-in artifact must not
+    # cost a build, and must not be discovered after the run.
+    check_output_paths(
+        queries=args.queries,
+        config=args.config,
+        json_out=args.json_out,
+        answerable_json=args.answerable_json if args.answerable else None,
+        # The gold answers are an input even on a retrieval-only run: the
+        # default path is checked in, and --json must not overwrite it.
+        answers=args.answers,
+        cache_dir=cache_dir,
+        prompts=(str(ANSWERER_PROMPT_PATH), str(JUDGE_PROMPT_PATH)),
+        readonly=args.judge_cache_readonly,
+        force=args.force,
+        force_json=args.force_json,
+    )
 
     config_path = os.path.expanduser(args.config)
     config = GuaipecaConfig.from_yaml(config_path)
@@ -1044,6 +1736,74 @@ def main(argv: list[str] | None = None) -> int:
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
 
+    answerable_payload = None
+    answerable_print = None
+    if args.answerable:
+        answerable_top_k = args.answerable_top_k
+        mode_results = {}
+        for mode in mode_specs:
+            toc = mode.endswith("+toc")
+            base_mode = mode.replace("+toc", "")
+            print(f"Answerable pass: {mode} ...", flush=True)
+            mode_results[mode] = answerable_mode(
+                searcher,
+                queries,
+                mode=base_mode,
+                toc_rerank=toc,
+                answerable_top_k=answerable_top_k,
+                budget=budget_chars,
+                answers=answers,
+                answerer_cmd=args.answerer_cmd,
+                answerer_id=args.answerer_id,
+                answerer_prompt=answerer_prompt,
+                judge_cmd=args.judge_cmd,
+                judge_id=args.judge_id,
+                judge_prompt=judge_prompt,
+                cache_dir=cache_dir,
+                readonly=args.judge_cache_readonly,
+                cmd_timeout=args.cmd_timeout,
+                label=mode,
+            )
+        answerable_payload = ea.build_answerable_payload(
+            mode_results,
+            answerer_id=args.answerer_id,
+            judge_id=args.judge_id,
+            answerer_prompt=answerer_prompt,
+            judge_prompt=judge_prompt,
+            answerer_prompt_path=str(ANSWERER_PROMPT_PATH),
+            judge_prompt_path=str(JUDGE_PROMPT_PATH),
+            answers_path=args.answers,
+            answers_sha256=answers_sha256,
+            golden_set=args.queries,
+            golden_set_sha256=golden_set_sha256,
+            config_path=config_path,
+            model_name=model_name,
+            dimensions=dimensions,
+            cutoffs=list(cutoffs),
+            answerable_top_k=answerable_top_k,
+            budget=budget_chars,
+            budget_origin=budget_origin,
+            cache_dir=cache_dir,
+            cmd_timeout=int(args.cmd_timeout),
+            queries_count=len(queries),
+            ambiguous=ea.ambiguous_gold(answers),
+        )
+        answerable_print = {
+            report["mode"]: report for report in answerable_payload["reports"]
+        }
+        print(
+            f"answerable: {args.answerer_id} -> {args.judge_id}  "
+            f"(pipeline metric; report schema {ea.REPORT_SCHEMA})"
+        )
+        excluded = answerable_payload["headline"]["excluded"]
+        if excluded:
+            print(
+                "answerable: headline (n="
+                f"{answerable_payload['headline']['n']}) excludes "
+                "ambiguous gold: "
+                + ", ".join(f"{item['query']!r}" for item in excluded)
+            )
+
     print_report(
         reports,
         scored_total=len(scored),
@@ -1051,7 +1811,14 @@ def main(argv: list[str] | None = None) -> int:
         dimensions=dimensions,
         config_path=config_path,
         budget=budget_chars,
+        answerable=answerable_print,
     )
+    if answerable_print is not None:
+        print(
+            "Ans = answerable_rate over all scored queries (delivered context "
+            "-> answerer -> judge); the report's headline drops flagged "
+            "ambiguous gold. See benchmarks/README.md."
+        )
 
     if args.verbose:
         print_per_query(reports)
@@ -1090,6 +1857,19 @@ def main(argv: list[str] | None = None) -> int:
         }
         _write_json(args.json_out, out)
         print(f"\nWrote JSON: {args.json_out}")
+
+    if answerable_payload is not None:
+        if args.judge_cache_readonly:
+            print(
+                "\n--judge-cache-readonly: not writing the answerable JSON "
+                f"({args.answerable_json}); a readonly replay writes no report"
+            )
+        else:
+            ea.require_public_report_paths(
+                answerable_payload, destination=args.answerable_json
+            )
+            _write_json(args.answerable_json, answerable_payload)
+            print(f"\nWrote answerable JSON: {args.answerable_json}")
 
     return 0
 

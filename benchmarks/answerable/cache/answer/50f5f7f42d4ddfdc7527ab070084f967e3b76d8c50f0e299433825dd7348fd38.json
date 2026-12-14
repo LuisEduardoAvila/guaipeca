@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "50f5f7f42d4ddfdc7527ab070084f967e3b76d8c50f0e299433825dd7348fd38",
+  "mode": "hybrid",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "fc183fff5bf21c8ce8dcb320de645dce340fe16f7754647f6450886cd127bc85",
+  "response": {
+    "answer": "The context only describes this as the ingestion stage of the pipeline: documents are converted to Markdown and chunked [1]. It does not provide any procedure, command, or configuration for performing the conversion and chunking yourself. Related details it does mention are that table-aware chunking for Markdown documents exists [2], and that a `max_size` chunking parameter can be reduced if the indexer uses too much memory [11]."
+  },
+  "stage": "answer"
+}

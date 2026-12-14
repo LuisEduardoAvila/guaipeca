@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "1a7707e9a65e2d628c8986ef9ebe65221a8b422bf98dae59ddfb4f3d89406f98",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "378d17d9749451d021836729f139c72ec707a69520de33348dacca69f16850bf",
+  "response": {
+    "answer": "No. `DisableLegacyMode()` permanently disables the legacy mode, and that operation cannot be undone [1]. By contrast, the `EnablePelimNewLogic(flag)` setting is a toggle: when `true` requests go through the new engine, and when `false` the system falls back to the v1 behaviour [1]."
+  },
+  "stage": "answer"
+}

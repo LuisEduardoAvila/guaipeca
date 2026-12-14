@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "cb9de42467bb5b19ffb73f12ed6572afcdc4ab657b98a682d9b68ccd26cc67fb",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "a07dd092f408930d08941c734c0321778579bed66bc41d5b516915bcecf4e623",
+  "response": {
+    "answer": "The context does not give a step-by-step procedure for converting and chunking documents, but it describes how the pipeline handles it: in the architecture, the first stage \u2014 Ingestion \u2014 is where \"documents are converted to Markdown and chunked\" [2]. Markdown, PDF, and plain-text files are the supported inputs [4], with PDF ingestion added via `pymupdf` [5]. Version 1.2.0 added table-aware chunking for Markdown documents [1]. Chunk size is governed by a `max_size` chunking parameter, which can be reduced if the indexer uses too much memory, or incremental indexing can be enabled instead [10]. The only related commands shown are indexing a corpus (`guaipeca index --corpus my-docs`) [14][19], which is the step that invokes the indexing pipeline."
+  },
+  "stage": "answer"
+}

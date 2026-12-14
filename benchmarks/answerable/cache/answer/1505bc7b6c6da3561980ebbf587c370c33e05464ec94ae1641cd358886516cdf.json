@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "1505bc7b6c6da3561980ebbf587c370c33e05464ec94ae1641cd358886516cdf",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "c64337e22f804449c68d3b8c6eeb8f0d95bbfb55acfcec95fde980dc7e5e2640",
+  "response": {
+    "answer": "E_RESTORE_77 indicates recovery mode triggered during partial failure [1]. It is used in recovery scenarios: after accidental deletion, contacting the platform team with this code initiates a point-in-time recovery from backup storage [2], and it triggers a partial rebuild from the last known good snapshot [23]."
+  },
+  "stage": "answer"
+}

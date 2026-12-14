@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "4efdca303447617a08761362979b09992a17540f8a76eb33f3c54fe8036df750",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "9e88ee71dd889f73f2b3cc099144860a1343f5e9e03488cf8ddd4981e76d1151",
+  "response": {
+    "answer": "The context does not say how long the system keeps a record of searches. It only describes retention of indexed documents, which are retained until explicitly removed or until the source file is deleted and the corpus is re-indexed with `force: true` [2]."
+  },
+  "stage": "answer"
+}

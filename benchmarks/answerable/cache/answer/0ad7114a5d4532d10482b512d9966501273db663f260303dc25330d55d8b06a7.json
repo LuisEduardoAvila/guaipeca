@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "0ad7114a5d4532d10482b512d9966501273db663f260303dc25330d55d8b06a7",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "4a65598bb737094fe471ddcdc88dfca2c3a01cb6416bd6a2ae6fe176fded0536",
+  "response": {
+    "answer": "For critical issues that cannot be resolved using the public documentation, use the escalation contact listed in the internal runbook [1]. If the issue persists, contact the on-call engineer via the escalation runbook [3]."
+  },
+  "stage": "answer"
+}

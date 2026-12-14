@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "c3734120341c9d1797c6f18cab4819fb6b33fc38e6a31ce24047810f128cb95b",
+  "mode": "bm25",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "2cf5c56d423a7bd7d5383aa4c98a10c607313c1f36769c38393e97e102f3ca2f",
+  "response": {
+    "answer": "Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure `bm25s` is installed (`pip install bm25s`). [1]"
+  },
+  "stage": "answer"
+}

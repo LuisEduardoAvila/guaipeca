@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "fccbf95a692379a284c4ff9b2f0cd647eb01c84b969ad2917f9663ea32b1a016",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "9595bdbed4f4d8f64a6d21630c27961828d3570a2d09ee447a3e6b8e0b1bcfdd",
+  "response": {
+    "answer": "Periodic re-indexing is recommended after model upgrades or corpus migrations; use `--force` to rebuild the entire index from scratch [21]."
+  },
+  "stage": "answer"
+}

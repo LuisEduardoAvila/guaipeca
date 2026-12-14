@@ -1,0 +1,12 @@
+{
+  "id": "ollama-cloud:deepseek-v4.1-flash@temp0",
+  "key": "5c1ee0f95b9c69c75562091f6a06779cbfad6c5873eb4be62c9f82c810271931",
+  "mode": "dense",
+  "prompt_sha256": "b2de203c2c371bb8e874a0d8615868dd8dded26757eb70eb4834afb72c76484a",
+  "protocol": "guaipeca-answerable-cache/2",
+  "request_sha256": "cc49a94e90b81c7af3b1b519f6026024ba7c8b4ce425a3abf1104811dacde99c",
+  "response": {
+    "answer": "The default number of worker threads is 4 (the `workers` parameter, type int, default 4, limits 1-32) [1][2]."
+  },
+  "stage": "answer"
+}
