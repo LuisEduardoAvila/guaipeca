@@ -83,7 +83,10 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-import eval_answerable as ea
+try:  # `python tools/eval_retrieval.py` and `python -m tools.eval_retrieval`
+    import eval_answerable as ea
+except ImportError:  # pragma: no cover - package import path
+    from tools import eval_answerable as ea
 
 # ---------------------------------------------------------------------------
 # Golden set loading
@@ -1289,9 +1292,10 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("error: --answerable requires a non-empty --judge-id")
         if not args.judge_cache:
             raise SystemExit("error: --answerable requires --judge-cache")
-        if args.cmd_timeout <= 0:
+        if not math.isfinite(args.cmd_timeout) or args.cmd_timeout <= 0:
             raise SystemExit(
-                f"error: --cmd-timeout must be > 0, got {args.cmd_timeout:g}"
+                "error: --cmd-timeout must be a finite number > 0, "
+                f"got {args.cmd_timeout!r}"
             )
 
         answers = ea.load_answers(args.answers)
@@ -1643,6 +1647,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"({args.answerable_json}); a readonly replay writes no report"
             )
         else:
+            ea.require_public_report_paths(
+                answerable_payload, destination=args.answerable_json
+            )
             _write_json(args.answerable_json, answerable_payload)
             print(f"\nWrote answerable JSON: {args.answerable_json}")
 

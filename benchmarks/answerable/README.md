@@ -43,7 +43,7 @@ What the number says:
   `--answerable-top-k` results (50), independent of `--cutoffs`, so the walk
   stops on the 8,000-character budget: all 25 dense and all 25 hybrid records
   stop with reason `budget`, delivering 6,227–8,000 and 6,306–8,000 characters
-  across 24–26 chunks. bm25 legitimately stops at `end` (at most 4,981 chars):
+  across 22–26 chunks. bm25 legitimately stops at `end` (at most 4,981 chars):
   it returns fewer matching chunks than the budget needs. This is why the
   recorded dense rate is higher than a top-10 walk gives — the earlier top-10
   run delivered around 4,000 characters and stopped at `end` every time.
@@ -59,7 +59,7 @@ What the number says:
   the records with `context_sufficient=false`: dense `What triggers a partial
   rebuild…` (the sentence naming `E_RESTORE_77` as the trigger is in the first
   over-budget chunk, rank 25, not in the delivered text — the dense answer was
-  right to say the context did not contain it; see the amendment below), bm25
+  right to say the context did not contain it), bm25
   `What are the main phases…` and bm25 `How long does the system keep a record
   of searches`. The other three were delivered enough context and still
   failed: dense `What is the EnablePelimNewLogic setting` calls it a public API
@@ -94,26 +94,6 @@ What the number says:
   names and functions the questions never asked, which marked correct answers
   wrong. The minimum is now 1 point, and the entries state only what is asked.
 
-## Amendments to the recorded verdicts
-
-`report.json` carries a top-level `amendments` list. It is empty for a fresh
-recording and names any recorded verdict that was corrected after review
-instead of re-recorded, with the old value, the new value and the reason. One
-entry is present now:
-
-- **dense `What triggers a partial rebuild from the last known good snapshot`,
-  `context_sufficient` `true` → `false`.** The walk delivers 24 chunks (6,234
-  characters) and stops at ordinal 25 because the next chunk would exceed the
-  budget. The sentence "error code `E_RESTORE_77`, which triggers a partial
-  rebuild from the last known good snapshot" is in that first excluded chunk
-  (`long_pdf.pdf` page 8), not in the delivered text; the delivered `E_RESTORE_77`
-  mentions talk about recovery mode and a point-in-time restore instead. The
-  recorded answer said the context did not contain it, and the judge's
-  `reason` names the same missing key point, so only the flag was corrected.
-  The dense `context_sufficient` aggregate is now 23/24 in the headline and
-  24/25 over all queries; the answerable rate is unchanged. A re-record
-  supersedes the amendment.
-
 ## How to reproduce or re-record
 
 ```bash
@@ -126,9 +106,9 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --answerable \
   --answers benchmarks/fixture/answers.yaml \
   --answerable-json benchmarks/answerable/report.json \
-  --force \
   --judge-cache benchmarks/answerable/cache \
   --answerable-top-k 50 \
+  --force \
   --answerer-cmd "python benchmarks/answerable/operator_chat.py --model deepseek-v4.1-flash" \
   --answerer-id 'ollama-cloud:deepseek-v4.1-flash@temp0' \
   --judge-cmd "python benchmarks/answerable/operator_chat.py --model deepseek-v4.1-flash" \

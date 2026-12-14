@@ -140,9 +140,11 @@
   "response": {
     "answerable": false,
     "context_sufficient": false,
-    "contradictions": [],
+    "contradictions": [
+      "The answer denies that the context states any trigger, whereas the gold answer identifies error code `E_RESTORE_77` as the trigger for a partial rebuild from the last known good snapshot."
+    ],
     "covered": [],
-    "reason": "The answer does not state that error code `E_RESTORE_77` triggers the rebuild."
+    "reason": "The answer does not state that error code `E_RESTORE_77` triggers the rebuild, and the context never explicitly links that code to a partial rebuild from the last known good snapshot."
   },
   "stage": "judge"
 }

@@ -1483,6 +1483,50 @@ def build_answerable_payload(
 # ---------------------------------------------------------------------------
 
 
+def report_paths(payload: dict) -> list[tuple[str, str]]:
+    """Every path string the report records, with the field that holds it."""
+    if not isinstance(payload, dict):
+        return []
+    fields = [
+        ("answers", payload.get("answers")),
+        ("golden_set", payload.get("golden_set")),
+        ("config", payload.get("config")),
+        ("cache_dir", payload.get("cache_dir")),
+    ]
+    for stage in ("answerer", "judge"):
+        block = payload.get(stage)
+        if isinstance(block, dict):
+            fields.append((f"{stage}.prompt", block.get("prompt")))
+    return [(name, value) for name, value in fields if isinstance(value, str)]
+
+
+def require_public_report_paths(payload: dict, *, destination: str) -> None:
+    """Refuse to write a tracked report that names a machine path.
+
+    A report written inside this repository is public. Its recorded paths must
+    be repository-relative, so a run from an absolute ``--config``,
+    ``--answers``, ``--judge-cache`` or an outside-repo cache cannot publish a
+    home or host path. A report written outside the repository (a scratch run,
+    a test) keeps whatever paths it was given.
+    """
+    destination_path = Path(destination)
+    try:
+        inside = destination_path.resolve().is_relative_to(_REPO_ROOT)
+    except OSError:
+        inside = False
+    if not inside:
+        return
+    for name, value in report_paths(payload):
+        path = Path(value)
+        if path.is_absolute() or value.startswith("~") or ".." in path.parts:
+            _fail(
+                f"refusing to write {display_path(destination_path)}: field "
+                f"{name!r} records {value!r}, which is not repository-relative. "
+                "Pass repository-relative paths to --answers, --judge-cache "
+                "and --config."
+            )
+
+
 def _resolve_report_path(value: str) -> Path:
     p = Path(value)
     if p.is_absolute():
@@ -1529,6 +1573,10 @@ def _load_golden_kinds(path: Path) -> dict[str, str]:
         _fail(f"golden set {display_path(path)} has no query list")
     kinds = {}
     for raw in queries:
+        # A bare string is a query with no notes, so its kind is the default;
+        # the recording path normalises it the same way.
+        if isinstance(raw, str):
+            raw = {"query": raw}
         if not isinstance(raw, dict) or not raw.get("query"):
             _fail(f"golden set {display_path(path)} has a query without 'query'")
         query = str(raw["query"]).strip()

@@ -1,7 +1,7 @@
 {
   "schema": "answerable/1",
   "protocol": "guaipeca-answerable/1",
-  "generated_at": "2026-12-13T23:16:48.955662+00:00",
+  "generated_at": "2026-12-14T00:26:27.497257+00:00",
   "golden_set": "benchmarks/fixture/golden.yaml",
   "golden_set_sha256": "55bdb8156ea87ae4d49522276516d7738f66e1a15eff887f41bfdab059d4b5dc",
   "answers": "benchmarks/fixture/answers.yaml",
@@ -764,9 +764,11 @@
           "answer": "The context does not contain any information about what triggers a partial rebuild from the last known good snapshot. The only rebuild behavior mentioned is that the FAISS and BM25 indexes are rebuilt automatically after a 90-day retention period [8].",
           "answerable": false,
           "covered": [],
-          "contradictions": [],
+          "contradictions": [
+            "The answer denies that the context states any trigger, whereas the gold answer identifies error code `E_RESTORE_77` as the trigger for a partial rebuild from the last known good snapshot."
+          ],
           "context_sufficient": false,
-          "reason": "The answer does not state that error code `E_RESTORE_77` triggers the rebuild.",
+          "reason": "The answer does not state that error code `E_RESTORE_77` triggers the rebuild, and the context never explicitly links that code to a partial rebuild from the last known good snapshot.",
           "answer_key": "eeff253d371588ca9642c63eb14e8282adbb9d1177d59731f5474a53e2cd92f3",
           "judge_key": "79a893e925d1df67562b7bd2952d1c79d4c53bb55d4573b2004a390b8084c0f9",
           "answer_request_sha256": "eb2ec585079e958b6b8c88992fad23f1d5b4755bddb865117d9bd490b5cbb1ef",
@@ -3782,17 +3784,6 @@
           "judge_request_sha256": "3deb2b09671fa636ef64b45c70031e11c01e95f82cebb3611c5fbfe8a71540d2"
         }
       ]
-    }
-  ],
-  "amendments": [
-    {
-      "query": "What triggers a partial rebuild from the last known good snapshot",
-      "mode": "dense",
-      "judge_key": "79a893e925d1df67562b7bd2952d1c79d4c53bb55d4573b2004a390b8084c0f9",
-      "field": "context_sufficient",
-      "from": true,
-      "to": false,
-      "reason": "The recorded dense context_sufficient=true was contradicted by the delivered prefix: the walk delivers 24 chunks (6,234 chars) and stops at ordinal 25, and the sentence 'error code E_RESTORE_77, which triggers a partial rebuild from the last known good snapshot' is in that first excluded chunk (long_pdf.pdf page 8), not in the delivered text. The recorded answer said the context does not contain it. Corrected after review instead of re-recorded, because the judge is an external command and the artifact's model identity is frozen."
     }
   ]
 }

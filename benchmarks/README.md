@@ -221,7 +221,9 @@ Cache and replay:
     benchmarks/answerable/cache/<stage>/<key>.json
 
 One file per answer/judge call, keyed by sha256 of the canonical request, the
-stage, the stage id and the prompt hash. A hit is re-validated before reuse.
+stage, the mode, the stage id and the prompt hash. The mode is in the key so a
+record cannot be replayed under a mode that never produced it. A hit is
+re-validated before reuse.
 `--judge-cache-readonly` re-runs retrieval to rebuild the requests, never runs
 a command, errors on a miss and writes no report. To re-record, delete the
 entry or change the id: the id is the model identity, so a floating tag without
@@ -308,6 +310,8 @@ not belong in every PR. `bge-base` is excluded because it is not downloaded in
 this environment.
 
 The answerable-rate replay tests are model-free too: they read the checked-in
-report and cache and never call a generation model. Until Stage B checks those
-artifacts in, the three replay tests skip with a reason naming Stage B / #123.
-No CI job runs an answerer or a judge.
+report and cache and never call a generation model. They activate when the
+report is present and fail on a tampered rate, verdict, mode list, membership
+or headline; deleting the checked-in report makes them skip, which the PR
+review treats as a missing artifact, not a pass. No CI job runs an answerer or
+a judge.

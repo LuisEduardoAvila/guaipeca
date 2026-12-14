@@ -1,7 +1,10 @@
-"""Unit tests for the answerable-rate harness (part of #123, Stage A).
+"""Tests for the answerable-rate harness and its recorded fixture artifact.
 
-These tests use fake searchers and tiny deterministic subprocess scripts. They
-never load a model, build an index or touch the network.
+Most tests use fake searchers and tiny deterministic subprocess scripts and
+touch neither a network nor a generation model. Exceptions, each marked in its
+own test: the fixture E2E builds a real index with the session embedding model
+(``all-MiniLM-L6-v2``) and drives canned commands, and the replay tests read
+the checked-in report and cache. No test calls an answerer or a judge model.
 """
 
 from __future__ import annotations
@@ -722,6 +725,53 @@ def test_answers_yaml_shape_and_evidence_resolve(tmp_path):
 # ---------------------------------------------------------------------------
 # 20: aggregation and payload
 # ---------------------------------------------------------------------------
+
+
+def test_tracked_report_refuses_machine_paths(tmp_path):
+    """A report written into the repo may only record repository-relative paths."""
+    inside_destination = str(
+        ROOT / "benchmarks" / "answerable" / "report.json"
+    )
+    record = _full_record("q1", "a")
+
+    # The normal payload is clean: every recorded path resolves inside the repo.
+    clean = _build_payload({"dense": [record]})
+    ea.require_public_report_paths(clean, destination=inside_destination)
+    assert all(
+        not Path(value).is_absolute()
+        for _, value in ea.report_paths(clean)
+    )
+
+    # Negative controls: an absolute, home-relative or escaping path is refused
+    # when the destination is tracked, and allowed for a scratch destination.
+    for bad in (
+        "/export/home/someone/answers.yaml",
+        "~/answers.yaml",
+        "../../outside/answers.yaml",
+    ):
+        payload = _build_payload({"dense": [copy.deepcopy(record)]}, answers_path=bad)
+        with pytest.raises(SystemExit, match="not repository-relative"):
+            ea.require_public_report_paths(
+                payload, destination=inside_destination
+            )
+        ea.require_public_report_paths(
+            payload, destination=str(tmp_path / "report.json")
+        )
+
+
+def test_replay_accepts_a_bare_string_golden_entry(tmp_path):
+    """Recording normalises a bare query string; replay must read it the same way."""
+    goldens = tmp_path / "golden.yaml"
+    goldens.write_text(
+        "queries:\n  - 'just a bare query'\n  - query: 'a dict query'\n  "
+        "  kind: table\n",
+        encoding="utf-8",
+    )
+    kinds = ea._load_golden_kinds(goldens)
+    assert kinds == {
+        "just a bare query": "uncategorized",
+        "a dict query": "table",
+    }
 
 
 def test_answerable_aggregation_per_mode_kind_and_macro(tmp_path):
