@@ -447,6 +447,92 @@ def test_cache_hit_does_not_run_the_command(tmp_path):
     assert not sentinel.exists()
 
 
+def test_pre_delivery_judge_entry_is_a_miss_not_a_hit(tmp_path):
+    """A judge entry without a delivery block cannot back a replayable report.
+
+    Accepting it as a hit let a re-record publish a report whose own replay
+    rejects it. It is now a miss: readonly refuses, a re-record re-asks and
+    rewrites the entry with the delivery block.
+    """
+    sentinel = tmp_path / "ran.sentinel"
+    command = _write_script(
+        tmp_path,
+        "import json\n"
+        "import sys\n"
+        "json.load(sys.stdin)\n"
+        "open(sys.argv[1], 'w', encoding='utf-8').write('ran')\n"
+        "print(json.dumps({'answerable': True, 'covered': [0, 1, 2], "
+        "'contradictions': [], 'context_sufficient': True, "
+        "'reason': 'repaired'}))\n",
+    ) + f" {shlex.quote(str(sentinel))}"
+
+    request = _judge_request(["a", "b", "c"])
+    cache_dir = tmp_path / "cache"
+    key = ea.write_cache_entry(
+        cache_dir,
+        stage="judge",
+        stage_id=STAGE_ID,
+        request=request,
+        prompt=PROMPT,
+        mode="dense",
+        response={
+            "answerable": True,
+            "covered": [0, 1, 2],
+            "contradictions": [],
+            "context_sufficient": True,
+            "reason": "old",
+        },
+        delivery=None,
+    )
+    entry = cache_dir / "judge" / f"{key}.json"
+    assert "delivery" not in json.loads(entry.read_text(encoding="utf-8"))
+
+    delivery = {
+        "context": [{"ordinal": 1, "text": "the port default is 8080"}],
+        "chunk_ids": ["chunk-1"],
+        "delivered_chars": len("the port default is 8080"),
+        "stop": {"ordinal": None, "reason": "end"},
+        "missing_chunk": None,
+    }
+
+    # Readonly must not silently return the stale entry.
+    with pytest.raises(SystemExit, match="no delivery block"):
+        ea.run_stage_cached(
+            "judge",
+            request,
+            stage_id=STAGE_ID,
+            prompt=PROMPT,
+            cache_dir=cache_dir,
+            command=command,
+            readonly=True,
+            query=request["query"],
+            mode="dense",
+            delivery=delivery,
+        )
+    assert not sentinel.exists(), "readonly must not run the command"
+
+    # A re-record treats it as a miss, re-asks and stores the delivery block.
+    response, used_key, used_delivery = ea.run_stage_cached(
+        "judge",
+        request,
+        stage_id=STAGE_ID,
+        prompt=PROMPT,
+        cache_dir=cache_dir,
+        command=command,
+        readonly=False,
+        query=request["query"],
+        mode="dense",
+        delivery=delivery,
+    )
+    assert used_key == key
+    assert used_delivery == delivery
+    assert response["reason"] == "repaired"
+    assert sentinel.is_file()
+    repaired = json.loads(entry.read_text(encoding="utf-8"))
+    assert repaired["delivery"] == delivery
+    assert repaired["response"]["reason"] == "repaired"
+
+
 # ---------------------------------------------------------------------------
 # 11-16: subprocess protocol and verdict validation
 # ---------------------------------------------------------------------------
@@ -756,6 +842,43 @@ def test_tracked_report_refuses_machine_paths(tmp_path):
             )
         ea.require_public_report_paths(
             payload, destination=str(tmp_path / "report.json")
+        )
+
+
+def test_tracked_report_refuses_machine_identities(tmp_path):
+    """The model and stage ids are free-form; a tracked report must not leak one."""
+    inside_destination = str(
+        ROOT / "benchmarks" / "answerable" / "report.json"
+    )
+    record = _full_record("q1", "a")
+
+    # A clean payload still passes (the stage ids are the documented shape).
+    clean = _build_payload({"dense": [record]})
+    ea.require_public_report_paths(clean, destination=inside_destination)
+
+    bad_cases = [
+        ("model absolute path", {"model_name": "/home/alice/models/e5"}),
+        ("model home path", {"model_name": "~/models/e5"}),
+        ("model URL", {"model_name": "http://internal-host:11434/v1"}),
+        ("answerer absolute path", {"answerer_id": "/home/alice/models/e5"}),
+        ("answerer URL", {"answerer_id": "http://internal-host:11434/v1"}),
+        ("answerer host:port", {"answerer_id": "internal-host:11434"}),
+        ("judge home path", {"judge_id": "~/models/e5"}),
+        ("judge URL", {"judge_id": "http://internal-host:11434/v1"}),
+        ("judge host:port", {"judge_id": "internal-host:11434"}),
+    ]
+    for label, overrides in bad_cases:
+        payload = _build_payload(
+            {"dense": [copy.deepcopy(record)]}, **overrides
+        )
+        with pytest.raises(SystemExit):
+            ea.require_public_report_paths(
+                payload, destination=inside_destination
+            )
+        # A scratch destination outside the repo is not public and is allowed
+        # to record whatever the run was given.
+        ea.require_public_report_paths(
+            payload, destination=str(tmp_path / f"{label}.json")
         )
 
 

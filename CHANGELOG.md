@@ -183,10 +183,10 @@ Notable changes to Guaipeca. Format loosely follows
   their hashes and cache keys to match. A shortened chunk list, a fabricated
   stop or a zeroed hash no longer replays. Replay is a consistency check over
   an unsigned cache, not an attestation of model authorship, and the answerable
-  README now says so. The recorded artifact also carries an `amendments` list;
-  one dense `context_sufficient` verdict was corrected after review because the
-  sentence it asks about is in the first over-budget chunk (the answerable rate
-  is unchanged).
+  README now says so. After review the one affected dense `context_sufficient`
+  verdict was re-asked and recorded from the model (the sentence it asks about
+  is in the first over-budget chunk; the answerable rate is unchanged), so the
+  report carries no hand-edited verdict and no amendments block.
 - **The checked-in answerable report is only replaced on an explicit
   re-record.** `--force` is required for `--answerable-json` to write the
   tracked default `benchmarks/answerable/report.json`, and `--force` never

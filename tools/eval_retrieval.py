@@ -108,10 +108,16 @@ BUDGET_RULE = (
 
 # Answerable-rate wiring (part of #123). Paths are resolved from this file, not
 # from the caller's cwd, so the report records exactly these prompt files.
-_ANSWERABLE_DIR = Path(__file__).resolve().parent.parent / "benchmarks" / "answerable"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_ANSWERABLE_DIR = _REPO_ROOT / "benchmarks" / "answerable"
 ANSWERER_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "answerer.md"
 JUDGE_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "judge.md"
-DEFAULT_ANSWERS_PATH = "benchmarks/fixture/answers.yaml"
+# The gold answers are an input even on a retrieval-only run, and --json must
+# never overwrite them. Anchor the default to this checkout: a cwd-relative
+# default would resolve to a different file when the tool is run from another
+# directory, so the alias guard would miss an absolute --json pointing at the
+# tracked answers.
+DEFAULT_ANSWERS_PATH = str(_REPO_ROOT / "benchmarks" / "fixture" / "answers.yaml")
 DEFAULT_ANSWERABLE_JSON = "benchmarks/answerable/report.json"
 # Deep enough that the fixture's 8000-character budget binds rather than the
 # retrieval cutoff. This is independent of --cutoffs on purpose (see #123).

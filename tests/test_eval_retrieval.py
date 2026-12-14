@@ -1224,6 +1224,28 @@ def test_check_output_paths_rejects_aliases(tmp_path):
         )
 
 
+def test_default_answers_path_is_repo_anchored(tmp_path, monkeypatch):
+    """The default --answers must not move when the tool runs from another cwd."""
+    default = Path(er.DEFAULT_ANSWERS_PATH)
+    assert default.is_absolute()
+    assert default == ROOT / "benchmarks" / "fixture" / "answers.yaml"
+
+    # Run the guard from an unrelated directory with an absolute --json aimed
+    # at the tracked answers. A cwd-relative default would resolve elsewhere
+    # and the guard would miss the alias.
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="may not alias an input"):
+        er.check_output_paths(
+            queries=str(tmp_path / "golden.yaml"),
+            config=str(tmp_path / "cfg.yaml"),
+            json_out=str(ROOT / "benchmarks" / "fixture" / "answers.yaml"),
+            answerable_json=None,
+            answers=er.DEFAULT_ANSWERS_PATH,
+            cache_dir=None,
+            prompts=(),
+        )
+
+
 def test_answerable_cli_needs_force_and_readonly_writes_nothing(
     tmp_path, capsys
 ):

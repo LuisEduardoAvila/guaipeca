@@ -181,9 +181,10 @@ cannot give: a result can be delivered and still not answer the question.
   as `benchmarks/answerable/report.json` and `benchmarks/answerable/cache/`.
   The fixture headline is **dense 0.917, bm25 0.917, hybrid 0.958** over the 24
   unambiguous queries (`context_sufficient` 0.958 / 0.917 / 1.000); counting the
-  one ambiguous gold gives 0.920 / 0.880 / 0.960 over all 25. The one recorded
-  verdict corrected after review (a dense `context_sufficient`) is listed in the
-  report's `amendments` block. The hybrid's only miss is gold strictness: its
+  one ambiguous gold gives 0.920 / 0.880 / 0.960 over all 25. After review the
+  one affected dense `context_sufficient` verdict was re-asked and recorded from
+  the model; the report carries no hand-edited verdicts and no `amendments`
+  block. The hybrid's only miss is gold strictness: its
   answer locates the parameter table in "Chapter 10 · Reference" without naming
   the manual, which the key point requires — relaxing that point would put
   hybrid at 24/24, and the recorded verdicts are read against the strict

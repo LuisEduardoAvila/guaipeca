@@ -1147,7 +1147,23 @@ def run_stage_cached(
                 else None
             ),
         )
-        return cached, key, cached_delivery
+        # A judge entry written before the delivery block became required
+        # cannot support a replayable report. Treat it as a miss so a
+        # re-record re-asks and rewrites it; never return a hit that would
+        # make the report its own replay rejects. Only the judge stage needs
+        # the block, and only when the caller has one to store.
+        stale_judge_entry = (
+            stage == STAGE_JUDGE
+            and cached_delivery is None
+            and delivery is not None
+        )
+        if not stale_judge_entry:
+            return cached, key, cached_delivery
+        if readonly:
+            _fail(
+                f"cache entry {display_path(path)} has no delivery block; "
+                "--judge-cache-readonly cannot repair a pre-delivery entry"
+            )
 
     if readonly:
         _fail(
@@ -1500,14 +1516,38 @@ def report_paths(payload: dict) -> list[tuple[str, str]]:
     return [(name, value) for name, value in fields if isinstance(value, str)]
 
 
+# The report records the stage id verbatim, and it is the model identity, not
+# a path: ``<provider>:<model>@tempN`` per the answerable README. Anything else
+# (a home path, a URL, a bare host:port) would publish a machine identity in a
+# tracked artifact.
+_STAGE_ID_RE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._/-]*@temp\d+"
+)
+
+
+def public_identity_fields(payload: dict) -> list[tuple[str, str]]:
+    """Every free-form identity string the report records, with its field."""
+    if not isinstance(payload, dict):
+        return []
+    fields = [("model", payload.get("model"))]
+    for stage in ("answerer", "judge"):
+        block = payload.get(stage)
+        if isinstance(block, dict):
+            fields.append((f"{stage}.id", block.get("id")))
+    return [(name, value) for name, value in fields if isinstance(value, str)]
+
+
 def require_public_report_paths(payload: dict, *, destination: str) -> None:
-    """Refuse to write a tracked report that names a machine path.
+    """Refuse to write a tracked report that names a machine path or identity.
 
     A report written inside this repository is public. Its recorded paths must
     be repository-relative, so a run from an absolute ``--config``,
     ``--answers``, ``--judge-cache`` or an outside-repo cache cannot publish a
-    home or host path. A report written outside the repository (a scratch run,
-    a test) keeps whatever paths it was given.
+    home or host path. The free-form ``model`` and stage ``id`` strings are
+    checked too: a local model path, a URL or a bare ``host:port`` identity
+    would leak the same information even though it is not a file path. A report
+    written outside the repository (a scratch run, a test) keeps whatever
+    values it was given.
     """
     destination_path = Path(destination)
     try:
@@ -1524,6 +1564,29 @@ def require_public_report_paths(payload: dict, *, destination: str) -> None:
                 f"{name!r} records {value!r}, which is not repository-relative. "
                 "Pass repository-relative paths to --answers, --judge-cache "
                 "and --config."
+            )
+    for name, value in public_identity_fields(payload):
+        path = Path(value)
+        windows_drive = re.match(r"^[A-Za-z]:[\\/]", value) is not None
+        if (
+            path.is_absolute()
+            or value.startswith("~")
+            or ".." in path.parts
+            or "://" in value
+            or windows_drive
+        ):
+            _fail(
+                f"refusing to write {display_path(destination_path)}: field "
+                f"{name!r} records {value!r}, which is not repository-relative. "
+                "Pass a repository-relative model path and stage identities."
+            )
+        if name in ("answerer.id", "judge.id") and not _STAGE_ID_RE.fullmatch(
+            value
+        ):
+            _fail(
+                f"refusing to write {display_path(destination_path)}: field "
+                f"{name!r} records {value!r}, which is not a "
+                "<provider>:<model>@tempN identity."
             )
 
 
