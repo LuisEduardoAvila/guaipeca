@@ -78,6 +78,7 @@ import argparse
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -118,7 +119,10 @@ JUDGE_PROMPT_PATH = _ANSWERABLE_DIR / "prompts" / "judge.md"
 # directory, so the alias guard would miss an absolute --json pointing at the
 # tracked answers.
 DEFAULT_ANSWERS_PATH = str(_REPO_ROOT / "benchmarks" / "fixture" / "answers.yaml")
-DEFAULT_ANSWERABLE_JSON = "benchmarks/answerable/report.json"
+# Anchored like the gold answers: the artifact guard must not depend on cwd.
+DEFAULT_ANSWERABLE_JSON = str(
+    _REPO_ROOT / "benchmarks" / "answerable" / "report.json"
+)
 # Deep enough that the fixture's 8000-character budget binds rather than the
 # retrieval cutoff. This is independent of --cutoffs on purpose (see #123).
 DEFAULT_ANSWERABLE_TOP_K = 50
@@ -932,6 +936,33 @@ def _write_json(path: str, payload) -> None:
         raise
 
 
+_TRACKED_CACHE: set[Path] | None = None
+
+
+def _tracked_paths() -> set[Path]:
+    """Every file git tracks in this checkout, resolved, cached per process.
+
+    The output guard uses this rather than comparing against the inputs the
+    run was given: an overridden input flag must not turn a checked-in
+    artifact into a legal output.
+    """
+    global _TRACKED_CACHE
+    if _TRACKED_CACHE is None:
+        try:
+            completed = subprocess.run(
+                ["git", "-C", str(_REPO_ROOT), "ls-files", "-z"],
+                capture_output=True,
+                check=True,
+            )
+            names = completed.stdout.decode("utf-8", "replace").split("\0")
+            _TRACKED_CACHE = {
+                (_REPO_ROOT / name).resolve() for name in names if name
+            }
+        except (OSError, subprocess.CalledProcessError):
+            _TRACKED_CACHE = set()
+    return _TRACKED_CACHE
+
+
 def check_output_paths(
     *,
     queries: str | None,
@@ -957,9 +988,8 @@ def check_output_paths(
     answers too, and ``--force`` is the answerable re-record switch, not a
     licence to overwrite the report with a schema-1.3 retrieval payload.
     """
-    tracked = (
-        Path(__file__).resolve().parent.parent / DEFAULT_ANSWERABLE_JSON
-    ).resolve()
+    report = Path(DEFAULT_ANSWERABLE_JSON).resolve()
+    tracked = _tracked_paths()
 
     outputs: list[tuple[str, Path]] = []
     if json_out:
@@ -979,20 +1009,25 @@ def check_output_paths(
     # that path is always refused, even with --force: the schema-1.3 write
     # would land in main() before the answerable payload and destroy the
     # reviewed artifact.
+    # Structural rule, independent of which inputs this run happens to
+    # override: an output may not point at a file git tracks. The one
+    # exception is the answerable report, replaced by an explicit
+    # --answerable --force re-record. A cwd-relative default or an overridden
+    # --answers cannot widen this.
     for flag, target in outputs:
-        if target != tracked:
+        if target not in tracked:
             continue
-        if flag != "--answerable-json":
+        if target == report and flag == "--answerable-json" and force:
+            continue
+        if target == report and flag == "--answerable-json":
             raise SystemExit(
-                f"error: {flag} would replace the checked-in "
-                f"{DEFAULT_ANSWERABLE_JSON}; only --answerable-json may "
-                "re-record it, and only with --answerable --force"
+                f"error: {flag} would replace the checked-in report "
+                f"({target}); pass --force to re-record it"
             )
-        if not force:
-            raise SystemExit(
-                f"error: {flag} would replace the checked-in "
-                f"{DEFAULT_ANSWERABLE_JSON}; pass --force to re-record it"
-            )
+        raise SystemExit(
+            f"error: {flag} {target} is a tracked file; an output may not "
+            "replace a checked-in artifact"
+        )
 
     inputs: list[tuple[str, Path]] = [
         ("--config", Path(os.path.expanduser(config)).resolve()),

@@ -116,10 +116,13 @@ PYTHONPATH=src python tools/eval_retrieval.py \
 ```
 
 `--answerable-json` defaults to the checked-in `report.json`, so the write is
-refused unless `--force` says this is an explicit re-record. `--force` covers
-`--answerable-json` only: `--json` can never write the tracked report, because a
-schema-1.3 retrieval payload would replace the answerable artifact. `--judge-cache-readonly`
-writes no report at all. Both output paths are checked against every input
+refused unless `--force` says this is an explicit re-record. The rule is
+structural: **no output may point at a file git tracks**, whatever inputs the run
+was given and whatever the working directory — the only exception is the
+answerable report under `--answerable-json --force`. Overriding `--answers` or
+running from another directory therefore cannot widen it, and `--json` can never
+replace the answerable artifact with a schema-1.3 payload. `--judge-cache-readonly`
+writes no report at all. Outputs are checked against every input and the cache
 before any index work, and the report is written to a temporary file and
 renamed, so an interrupted run cannot truncate the published artifact.
 
@@ -155,6 +158,14 @@ Two provider behaviours it handles, both observed while recording: a reasoning
 model can spend the whole token budget thinking and return an empty `content`
 (it then falls back to the reasoning text, and retries up to three times only
 when no JSON object is present), and replies can arrive in a fenced block.
+
+It also refuses to send the bearer token anywhere it should not go:
+
+- the base URL must be `https://`, or `http://` only for a loopback host;
+- HTTP redirects are refused rather than followed, so a 302 cannot re-send
+  `Authorization` to another host;
+- `http_proxy`, `https_proxy` and `all_proxy` are ignored, so an operator's
+  environment proxy never receives the token, even for a loopback endpoint.
 
 ## The cache
 

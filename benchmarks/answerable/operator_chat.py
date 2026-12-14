@@ -70,7 +70,12 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 # Built once: passing an HTTPRedirectHandler subclass suppresses urllib's
 # default redirect handler, so every request this script makes refuses
 # to follow a redirect.
-_opener = urllib.request.build_opener(_NoRedirectHandler)
+# ProxyHandler({}) overrides urllib's environment-proxy default: an
+# http_proxy/https_proxy/all_proxy in the operator's shell must never receive
+# the bearer token, not even for a loopback endpoint.
+_opener = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _NoRedirectHandler
+)
 
 
 def _is_loopback(host: str | None) -> bool:

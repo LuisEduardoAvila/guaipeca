@@ -36,12 +36,15 @@ COMPLETION = {
 }
 
 
-def _run(base_url: str, *, attempts: int = 1) -> subprocess.CompletedProcess:
+def _run(
+    base_url: str, *, attempts: int = 1, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     env = {
         key: value
         for key, value in os.environ.items()
         if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
+    env.update(extra_env or {})
     env["ANSWERABLE_BASE_URL"] = base_url
     env["ANSWERABLE_API_KEY"] = "test-bearer-token"
     return subprocess.run(
@@ -153,6 +156,27 @@ def test_redirect_is_refused_and_the_token_is_not_forwarded():
     assert target.seen == [], "the redirect target received a request"
     headers = {key.lower() for _, hdrs, _ in origin.seen for key in hdrs}
     assert "authorization" in headers  # the token did reach the configured host
+
+
+def test_environment_proxy_never_receives_the_token():
+    """An operator proxy in the environment must not see the bearer token."""
+    with (
+        _Recorder(_reply_with(COMPLETION)) as endpoint,
+        _Recorder(_reply_with(COMPLETION)) as proxy,
+    ):
+        result = _run(
+            endpoint.url,
+            extra_env={
+                "http_proxy": proxy.url,
+                "https_proxy": proxy.url,
+                "all_proxy": proxy.url,
+            },
+        )
+
+    assert result.returncode == 0, result.stderr
+    assert proxy.seen == [], "the environment proxy received a request"
+    assert len(endpoint.seen) == 1
+    assert endpoint.seen[0][1].get("Authorization") == "Bearer test-bearer-token"
 
 
 def test_loopback_http_endpoint_still_works():

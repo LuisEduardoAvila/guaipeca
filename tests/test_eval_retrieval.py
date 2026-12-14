@@ -1163,7 +1163,7 @@ def test_check_output_paths_rejects_aliases(tmp_path):
     }
 
     # Output equals an input file.
-    with pytest.raises(SystemExit, match="may not alias an input"):
+    with pytest.raises(SystemExit, match="may not alias an input|is a tracked file"):
         er.check_output_paths(
             json_out=None, answerable_json=str(golden), **common
         )
@@ -1191,13 +1191,13 @@ def test_check_output_paths_rejects_aliases(tmp_path):
         )
     # --json is guarded too: a retrieval run must not clobber the reviewed
     # artifact with a schema-1.3 payload, with or without --answerable.
-    with pytest.raises(SystemExit, match="only --answerable-json"):
+    with pytest.raises(SystemExit, match="is a tracked file"):
         er.check_output_paths(
             json_out=str(tracked), answerable_json=None, **common
         )
     # --json may not overwrite the gold answers either, even when this run
     # did not ask for --answerable.
-    with pytest.raises(SystemExit, match="may not alias an input"):
+    with pytest.raises(SystemExit, match="may not alias an input|is a tracked file"):
         er.check_output_paths(
             json_out=str(answers), answerable_json=None, **common
         )
@@ -1211,17 +1211,48 @@ def test_check_output_paths_rejects_aliases(tmp_path):
     )
     # --force is not a licence to write a schema-1.3 retrieval payload over
     # the answerable artifact: only --answerable-json may target it.
-    with pytest.raises(SystemExit, match="only --answerable-json"):
+    with pytest.raises(SystemExit, match="is a tracked file"):
         er.check_output_paths(
             json_out=str(tracked), answerable_json=None, force=True, **common
         )
-    with pytest.raises(SystemExit, match="only --answerable-json"):
+    with pytest.raises(SystemExit, match="is a tracked file"):
         er.check_output_paths(
             json_out=str(tracked),
             answerable_json=str(tracked.with_name("other.json")),
             force=True,
             **common,
         )
+
+
+def test_tracked_outputs_are_refused_regardless_of_input_overrides(tmp_path):
+    """An overridden input flag cannot legalise writing a checked-in artifact."""
+    decoy = tmp_path / "answers.yaml"
+    decoy.write_text("schema: answerable-answers/1\nanswers: []\n", encoding="utf-8")
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answerable_json": None,
+        "cache_dir": None,
+        "prompts": (),
+    }
+
+    # --answers points at a scratch file, so the old input-alias rule would
+    # have allowed this; the tracked-file rule refuses it anyway.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(ROOT / "benchmarks" / "fixture" / "answers.yaml"),
+            answers=str(decoy),
+            **common,
+        )
+    # Not limited to the benchmark artifacts: any tracked file is refused.
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(ROOT / "README.md"), answers=str(decoy), **common
+        )
+    # An untracked output is still allowed.
+    er.check_output_paths(
+        json_out=str(tmp_path / "out.json"), answers=str(decoy), **common
+    )
 
 
 def test_default_answers_path_is_repo_anchored(tmp_path, monkeypatch):
@@ -1234,7 +1265,7 @@ def test_default_answers_path_is_repo_anchored(tmp_path, monkeypatch):
     # at the tracked answers. A cwd-relative default would resolve elsewhere
     # and the guard would miss the alias.
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit, match="may not alias an input"):
+    with pytest.raises(SystemExit, match="may not alias an input|is a tracked file"):
         er.check_output_paths(
             queries=str(tmp_path / "golden.yaml"),
             config=str(tmp_path / "cfg.yaml"),
@@ -1311,7 +1342,7 @@ def test_retrieval_json_cannot_overwrite_gold_answers_without_answerable(
     ):
         with pytest.raises(
             SystemExit,
-            match="may not alias an input|only --answerable-json",
+            match="may not alias an input|is a tracked file",
         ):
             er.main(
                 [
@@ -1363,7 +1394,7 @@ def test_force_never_lets_json_write_the_answerable_report(tmp_path):
     # schema-1.3 --json payload replace the reviewed artifact. The answerable
     # output points elsewhere so this is the re-record-plus-JSON case, not the
     # "two outputs are the same path" case.
-    with pytest.raises(SystemExit, match="only --answerable-json"):
+    with pytest.raises(SystemExit, match="is a tracked file"):
         er.main(
             [
                 *base,
@@ -1374,7 +1405,7 @@ def test_force_never_lets_json_write_the_answerable_report(tmp_path):
         )
     # Without --answerable there is no answerable output at all, and --force
     # still does not open the artifact to --json.
-    with pytest.raises(SystemExit, match="only --answerable-json"):
+    with pytest.raises(SystemExit, match="is a tracked file"):
         er.main(
             [
                 "--queries", str(golden),
