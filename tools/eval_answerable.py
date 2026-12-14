@@ -232,7 +232,7 @@ def load_answers(path: str | os.PathLike[str]) -> dict[str, dict]:
     hashed answers file rather than in the report, so an operator cannot
     retroactively exclude a failing query.
     """
-    p = Path(path)
+    p = canonical_path(path)
     if not p.is_file():
         _fail(f"answers file not found: {display_path(p)}")
     text = p.read_text(encoding="utf-8")
@@ -383,8 +383,11 @@ def deliver_context(searcher, results: list[dict], budget: int) -> dict:
 
     ``ordinal`` is the 1-based rank. The walk stops (never skips) at the first
     result that would exceed the budget or whose chunk text is absent or empty.
-    A raising ``get_chunk`` is treated as an absent chunk, matching the
-    ``result_char_sizes`` semantics it mirrors.
+    A genuinely absent or empty chunk is a ``missing`` stop. A raising
+    ``get_chunk`` is an infrastructure failure, not missing evidence: it aborts
+    the run with a named error so a broken lookup cannot be recorded as a
+    legitimate miss. (The retrieval budget path keeps its own documented
+    miss semantics in ``result_char_sizes``.)
     """
     _validate_budget(budget)
 
@@ -404,8 +407,11 @@ def deliver_context(searcher, results: list[dict], budget: int) -> dict:
         chunk = None
         try:
             chunk = searcher.get_chunk(chunk_id)
-        except Exception:
-            chunk = None
+        except Exception as exc:
+            _fail(
+                f"get_chunk({chunk_id!r}) failed while building the "
+                f"answerable context: {exc}"
+            )
         text = chunk.get("text") if isinstance(chunk, dict) else None
         if not isinstance(text, str) or not text:
             missing_chunk = str(chunk_id)
@@ -1736,11 +1742,28 @@ def replay_answerable_report(
     ):
         if key not in report:
             _fail(f"answerable report is missing {key!r}")
+    for key in ("answers", "golden_set", "cache_dir"):
+        if not isinstance(report[key], str) or not report[key].strip():
+            _fail(
+                f"answerable report {key!r} must be a non-empty string path, "
+                f"got {report[key]!r}"
+            )
     for stage_key in ("answerer", "judge"):
+        block = report[stage_key]
+        if not isinstance(block, dict):
+            _fail(
+                f"answerable report {stage_key} block must be an object, "
+                f"got {type(block).__name__}"
+            )
         for field in ("id", "prompt", "prompt_sha256"):
-            if field not in report[stage_key]:
+            if field not in block:
                 _fail(
                     f"answerable report {stage_key} block is missing {field!r}"
+                )
+            if not isinstance(block[field], str) or not block[field].strip():
+                _fail(
+                    f"answerable report {stage_key}.{field} must be a "
+                    f"non-empty string, got {block[field]!r}"
                 )
 
     budget_block = report.get("budget")

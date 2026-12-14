@@ -144,9 +144,9 @@ def load_golden_set(path: str) -> list[dict]:
         {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
          "kind": str}
     """
-    p = Path(path)
+    p = _canonical(path)
     if not p.is_file():
-        raise SystemExit(f"error: golden set not found: {path}")
+        raise SystemExit(f"error: golden set not found: {ea.display_path(p)}")
 
     text = p.read_text(encoding="utf-8")
     suffix = p.suffix.lower()
@@ -1513,11 +1513,16 @@ def main(argv: list[str] | None = None) -> int:
                 "error: --cmd-timeout must be a finite number > 0, "
                 f"got {args.cmd_timeout!r}"
             )
+        if args.answerable_top_k < 1:
+            raise SystemExit(
+                "error: --answerable-top-k must be >= 1, "
+                f"got {args.answerable_top_k}"
+            )
 
         answers = ea.load_answers(args.answers)
         ea.check_answers_cover_golden(answers, queries, args.answers)
-        answers_path = Path(args.answers)
-        golden_path = Path(args.queries)
+        answers_path = ea.canonical_path(args.answers)
+        golden_path = ea.canonical_path(args.queries)
         answers_sha256 = ea.sha256_text(
             answers_path.read_text(encoding="utf-8")
         )
@@ -1734,11 +1739,6 @@ def main(argv: list[str] | None = None) -> int:
     answerable_payload = None
     answerable_print = None
     if args.answerable:
-        if args.answerable_top_k < 1:
-            raise SystemExit(
-                "error: --answerable-top-k must be >= 1, "
-                f"got {args.answerable_top_k}"
-            )
         answerable_top_k = args.answerable_top_k
         mode_results = {}
         for mode in mode_specs:
@@ -1815,8 +1815,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     if answerable_print is not None:
         print(
-            "Ans = answerable_rate (delivered context -> answerer -> judge); "
-            "see benchmarks/README.md."
+            "Ans = answerable_rate over all scored queries (delivered context "
+            "-> answerer -> judge); the report's headline drops flagged "
+            "ambiguous gold. See benchmarks/README.md."
         )
 
     if args.verbose:

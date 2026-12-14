@@ -47,6 +47,14 @@ CHECKED_IN_REPORT = ROOT / "benchmarks" / "answerable" / "report.json"
 # these as arguments, and the checked-in replay passes them, so changing the
 # pool or the executed mode set requires deliberately bumping this lock.
 STAGE_B_MODES = ("dense", "bm25", "hybrid")
+# Headline rates pin the recorded number itself, not only its mode set
+# (finding J10). Each entry is (answerable_rate, context_sufficient_rate) over
+# the 24 unambiguous gold answers; the all-25 rate stays in the report.
+STAGE_B_HEADLINE = {
+    "dense": (22 / 24, 23 / 24),
+    "bm25": (22 / 24, 22 / 24),
+    "hybrid": (23 / 24, 1.0),
+}
 STAGE_B_ANSWERS_SHA256 = (
     "b0aef1c74b984f375b0af8df9bb3dcc7fb5c9e9ef162edb6256dc0636af55c9e"
 )
@@ -233,9 +241,7 @@ def test_delivery_set_charges_full_chunk_text_not_summary():
     assert out_tight["stop"] == {"ordinal": 1, "reason": "budget"}
 
 
-@pytest.mark.parametrize(
-    "value", ["", None, RuntimeError("chunk lookup failed")], ids=["empty", "none", "raises"]
-)
+@pytest.mark.parametrize("value", ["", None], ids=["empty", "none"])
 def test_delivery_set_stops_on_missing_or_empty_chunk(value):
     searcher = FakeSearcher({"a": value, "b": "fits"})
     out = ea.deliver_context(searcher, _results("a", "b"), 100)
@@ -247,6 +253,16 @@ def test_delivery_set_stops_on_missing_or_empty_chunk(value):
     assert out["missing_chunk"] == "a"
     # Negative control: no skip to the later fitting chunk "b".
     assert "b" not in out["chunk_ids"]
+
+
+def test_delivery_set_aborts_on_get_chunk_error():
+    """A raising lookup is an infrastructure error, not missing evidence."""
+    searcher = FakeSearcher(
+        {"a": RuntimeError("chunk lookup failed"), "b": "fits"}
+    )
+    # Negative control: it must not be recorded as a missing-chunk stop.
+    with pytest.raises(SystemExit, match="get_chunk.*chunk lookup failed"):
+        ea.deliver_context(searcher, _results("a", "b"), 100)
 
 
 def test_delivery_set_stops_on_result_without_chunk_id():
@@ -278,7 +294,7 @@ def test_delivery_matches_result_char_sizes_semantics():
             "a": "abcd",
             "b": "",
             "c": "ef",
-            "d": RuntimeError("chunk lookup failed"),
+            "d": "",
             "e": "gh",
         }
     )
@@ -820,6 +836,28 @@ def test_answers_yaml_shape_and_evidence_resolve(tmp_path):
     )
     with pytest.raises(AssertionError):
         _assert_evidence_resolves(beyond_answers["EnablePelimNewLogic flag documentation"])
+
+
+def test_tilde_inputs_load_through_the_canonicaliser(tmp_path, monkeypatch):
+    """``~`` in --answers/--queries names the file that is read (finding J11)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "answers.yaml").write_text(
+        ANSWERS.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / "golden.yaml").write_text(
+        GOLDEN.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    answers = ea.load_answers("~/answers.yaml")
+    queries = er.load_golden_set("~/golden.yaml")
+
+    assert len(answers) == 25
+    assert len(queries) == 25
+    # The recording path resolves the same spelling, so the report records a
+    # path replay can find.
+    assert ea.canonical_path("~/answers.yaml") == (
+        tmp_path / "answers.yaml"
+    ).resolve()
 
 
 # ---------------------------------------------------------------------------
@@ -1450,20 +1488,20 @@ def test_cache_hit_records_the_stored_delivery_and_replays(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _checked_in_report_or_skip() -> Path:
-    """The Stage B artifact, or a skip that says so out loud."""
+def _checked_in_report() -> Path:
+    """The Stage B artifact this PR ships; missing means the test must fail."""
     if not CHECKED_IN_REPORT.is_file():
-        pytest.skip(
-            "Stage B (#123) has not recorded benchmarks/answerable/report.json "
-            "and its cache yet; the replay lock activates when the owner "
-            "checks them in"
+        pytest.fail(
+            "the answerable report this change ships is missing: "
+            "benchmarks/answerable/report.json; replay coverage is part of "
+            "the artifact, not an optional extra"
         )
     return CHECKED_IN_REPORT
 
 
 def test_checked_in_answerable_report_replays(tmp_path):
     """Recompute the checked-in rates from the frozen cache; detect tampering."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
     # The pins must describe the reviewed fixture files themselves, not the
@@ -1497,6 +1535,21 @@ def test_checked_in_answerable_report_replays(tmp_path):
         assert got["macro"] == want["macro"]
         assert got["headline"] == want["headline"]
         assert got["excluded"] == want["excluded"]
+        # Pin the recorded headline rates, not only the mode set: a single
+        # cache-and-report rewrite cannot move the published number.
+        want_headline, want_context = STAGE_B_HEADLINE[want["mode"]]
+        assert want["headline"]["answerable_rate"] == pytest.approx(
+            want_headline
+        )
+        assert want["headline"]["context_sufficient_rate"] == pytest.approx(
+            want_context
+        )
+        assert got["headline"]["answerable_rate"] == pytest.approx(
+            want_headline
+        )
+        assert got["headline"]["context_sufficient_rate"] == pytest.approx(
+            want_context
+        )
 
     # Negative controls on private copies: a tampered rate and a tampered
     # cached verdict must both abort the replay.
@@ -1528,7 +1581,7 @@ def test_checked_in_answerable_report_replays(tmp_path):
 
 def test_replay_rejects_tampered_delivery_metadata(tmp_path):
     """A delivery record no cache entry supports cannot replay (finding J3)."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
     cache_source = ea._resolve_report_path(report["cache_dir"])
 
@@ -1604,6 +1657,37 @@ def test_replay_rejects_tampered_delivery_metadata(tmp_path):
         ea.replay_answerable_report(str(path))
 
 
+@pytest.mark.parametrize(
+    "field,value,fragment",
+    [
+        ("answers", ["benchmarks/fixture/answers.yaml"], "answers.*string path"),
+        ("golden_set", 7, "golden_set.*string path"),
+        ("cache_dir", None, "cache_dir.*string path"),
+        ("answerer", "not-an-object", "answerer block must be an object"),
+        ("judge", [], "judge block must be an object"),
+    ],
+)
+def test_replay_fails_named_on_malformed_report_field_types(
+    tmp_path, field, value, fragment
+):
+    """A wrong report field type is one error line, not a traceback (J14)."""
+    report = json.loads(CHECKED_IN_REPORT.read_text(encoding="utf-8"))
+    report[field] = value
+    path = tmp_path / f"malformed-{field}.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(SystemExit, match=fragment):
+        ea.replay_answerable_report(str(path))
+
+
+def test_replay_fails_named_on_a_non_string_prompt_field(tmp_path):
+    report = json.loads(CHECKED_IN_REPORT.read_text(encoding="utf-8"))
+    report["answerer"]["prompt"] = 3
+    path = tmp_path / "malformed-prompt.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(SystemExit, match="answerer\\.prompt must be a non-empty"):
+        ea.replay_answerable_report(str(path))
+
+
 def test_normalize_delivery_enforces_the_walk_invariants():
     """Stop ordinal, missing_chunk and char totals are structural (finding J3)."""
     context = [
@@ -1643,7 +1727,7 @@ def test_normalize_delivery_enforces_the_walk_invariants():
 
 def test_replay_rejects_a_dropped_or_duplicated_record(tmp_path):
     """Membership is locked: dropping a failing record cannot raise a rate."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
     # The attack: delete the dense record with the most recorded failures,
@@ -1696,7 +1780,7 @@ def test_replay_rejects_a_dropped_or_duplicated_record(tmp_path):
 
 def test_replay_rejects_a_dropped_renamed_or_duplicated_mode(tmp_path):
     """The mode set is locked: a whole mode cannot silently leave the record."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert len(report["modes"]) == len(report["reports"]) == 3
 
@@ -1762,7 +1846,7 @@ def test_replay_rejects_a_dropped_renamed_or_duplicated_mode(tmp_path):
 
 def test_replay_rejects_a_mode_dropped_from_both_lists(tmp_path):
     """A canonical mode set catches a mode removed from `modes` and `reports`."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
     # The bypass the review used: remove bm25 from both placeholders so replay's
@@ -1786,7 +1870,7 @@ def test_replay_rejects_a_mode_dropped_from_both_lists(tmp_path):
 
 def test_replay_rejects_a_pool_trimmed_to_one_query(tmp_path):
     """A canonical answers/golden hash catches a report rewired to a subset."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
     golden_path = ea._resolve_report_path(report["golden_set"])
@@ -1862,7 +1946,7 @@ def test_replay_rejects_a_pool_trimmed_to_one_query(tmp_path):
 
 def test_replay_derives_kind_from_the_notes_token(tmp_path):
     """A kind given as ``kind:<value>`` in notes replays like the record does."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
     golden_path = ea._resolve_report_path(report["golden_set"])
     golden = yaml.safe_load(golden_path.read_text(encoding="utf-8"))
@@ -1895,7 +1979,7 @@ def test_replay_derives_kind_from_the_notes_token(tmp_path):
 
 def test_replay_rejects_a_tampered_headline_or_exclusion(tmp_path):
     """The headline is recomputed, and exclusions must match the gold flags."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
     inflated = copy.deepcopy(report)
@@ -1926,7 +2010,7 @@ def test_replay_rejects_a_tampered_headline_or_exclusion(tmp_path):
 
 def test_replay_uses_no_network(monkeypatch):
     """Replay reads only local artifacts: any socket use fails the test."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
 
     def _no_network(*_args, **_kwargs):
         raise AssertionError("network access during answerable replay")
@@ -1941,7 +2025,7 @@ def test_replay_uses_no_network(monkeypatch):
 
 def test_checked_in_prompt_and_answer_hashes_match_the_report():
     """Prompt, gold and answers edits without a re-record fail the lock."""
-    report_path = _checked_in_report_or_skip()
+    report_path = _checked_in_report()
     report = json.loads(report_path.read_text(encoding="utf-8"))
 
     for stage_key, prompt_path in (

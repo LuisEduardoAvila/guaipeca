@@ -203,6 +203,11 @@ cannot give: a result can be delivered and still not answer the question.
   those files; an edit that leaves them inconsistent fails, though a
   coordinated edit of the cache and the report does not (see the answerable
   README). No test calls a model.
+- **The printed `Ans` column is the all-25 rate.** `Ans` is each mode's pooled
+  `answerable_rate` over every golden query, including the one flagged
+  `ambiguous`. The **headline** in the report and the tables above exclude that
+  query (24 queries); the printed column is not the headline. The docs quote
+  the headline because the ambiguous gold has two defensible readings.
 
 How to re-record:
 
@@ -280,7 +285,7 @@ claim under review; the numbers describe this fixture only.
 
 ## Baseline results
 
-Recorded on 2026-12-13 against the 25-query fixture. Rows labelled `macro/...`
+Recorded on 2026-12-13 (UTC) against the 25-query fixture. Rows labelled `macro/...`
 are the macro averages (`k` = number of kinds); the other rows are pooled
 (`n` = scored queries). With five queries per kind the two blocks match.
 `B@8000` is `recall@budget` at the default 8000-char budget, where this fixture

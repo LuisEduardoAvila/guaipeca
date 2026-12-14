@@ -20,8 +20,9 @@ question from what it actually delivers?", which recall@k cannot.
 
 ## The recorded run
 
-Recorded on 2026-12-13 against the 25-query fixture, three modes, one pinned
-identity for both stages (answers and grading):
+Recorded on 2026-12-13 local time against the 25-query fixture, three modes,
+one pinned identity for both stages (answers and grading). The report's
+`generated_at` is the same run in UTC (`2026-12-14T00:26:27.497257+00:00`):
 
     answerer: ollama-cloud:deepseek-v4.1-flash@temp0
     judge:    ollama-cloud:deepseek-v4.1-flash@temp0
@@ -118,8 +119,9 @@ PYTHONPATH=src python tools/eval_retrieval.py \
 `--answerable-json` defaults to the checked-in `report.json`, so the write is
 refused unless `--force` says this is an explicit re-record. The rule is
 structural: **no output may point at a file git tracks**, whatever inputs the run
-was given and whatever the working directory — the only exception is the
-answerable report under `--answerable-json --force`. Overriding `--answers` or
+was given and whatever the working directory — the only exceptions are the
+answerable report under `--answerable-json --force` and a generated
+`benchmarks/baseline-*.json` under `--json --force-json`. Overriding `--answers` or
 running from another directory therefore cannot widen it, and `--json` can never
 replace the answerable artifact with a schema-1.3 payload. `--judge-cache-readonly`
 writes no report at all. Outputs are checked against every input and the cache

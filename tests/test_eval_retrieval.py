@@ -192,6 +192,153 @@ def test_cli_answerable_writes_report_and_prints_ans(tmp_path, capsys):
     assert answerable["answers"] == "benchmarks/fixture/answers.yaml"
 
 
+def test_answerable_top_k_is_validated_before_index_work(tmp_path):
+    """--answerable-top-k 0 fails before a Searcher can build or retrieve (J12)."""
+    golden = ROOT / "benchmarks" / "fixture" / "golden.yaml"
+    answers = ROOT / "benchmarks" / "fixture" / "answers.yaml"
+    search_module = sys.modules["guaipeca.search"]
+    search_module.Searcher.reset_mock()
+    with pytest.raises(SystemExit, match="--answerable-top-k must be >= 1"):
+        er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--modes",
+                "dense",
+                "--answerable",
+                "--answers",
+                str(answers),
+                "--answerable-json",
+                str(tmp_path / "answerable.json"),
+                "--judge-cache",
+                str(tmp_path / "cache"),
+                "--answerable-top-k",
+                "0",
+                "--answerer-cmd",
+                "true",
+                "--answerer-id",
+                "test:answerer@temp0",
+                "--judge-cmd",
+                "true",
+                "--judge-id",
+                "test:judge@temp0",
+            ]
+        )
+    assert not search_module.Searcher.called, (
+        "the top-k check ran after the searcher was built"
+    )
+
+
+def test_answerable_pass_is_independent_of_cutoffs(tmp_path):
+    """Two cutoff sets produce identical answerable records and rate (J6)."""
+    golden = ROOT / "benchmarks" / "fixture" / "golden.yaml"
+    answers = ROOT / "benchmarks" / "fixture" / "answers.yaml"
+    fixture = ROOT / "tests" / "fixtures"
+    answerer = shlex.join(
+        [sys.executable, str(fixture / "canned_answerer.py")]
+    )
+    judge = shlex.join([sys.executable, str(fixture / "canned_judge.py")])
+
+    def run(cutoffs: str, name: str) -> dict:
+        report = tmp_path / f"answerable-{name}.json"
+        rc = er.main(
+            [
+                "--queries",
+                str(golden),
+                "--config",
+                str(tmp_path / "cfg.yaml"),
+                "--modes",
+                "dense,bm25,hybrid",
+                "--cutoffs",
+                cutoffs,
+                "--answerable",
+                "--answers",
+                str(answers),
+                "--answerable-json",
+                str(report),
+                "--judge-cache",
+                str(tmp_path / f"cache-{name}"),
+                "--answerer-cmd",
+                answerer,
+                "--answerer-id",
+                "test:answerer@temp0",
+                "--judge-cmd",
+                judge,
+                "--judge-id",
+                "test:judge@temp0",
+            ]
+        )
+        assert rc == 0
+        return json.loads(report.read_text(encoding="utf-8"))
+
+    narrow = run("5", "narrow")
+    wide = run("50", "wide")
+
+    assert narrow["cutoffs"] != wide["cutoffs"]
+    for narrow_rep, wide_rep in zip(narrow["reports"], wide["reports"]):
+        assert narrow_rep["mode"] == wide_rep["mode"]
+        assert narrow_rep["per_query"] == wide_rep["per_query"]
+        assert narrow_rep["answerable_rate"] == wide_rep["answerable_rate"]
+        assert (
+            narrow_rep["context_sufficient_rate"]
+            == wide_rep["context_sufficient_rate"]
+        )
+
+
+def test_tilde_cli_paths_are_canonicalised(tmp_path, monkeypatch):
+    """``~`` in --queries/--answers reads and records the same file (J11)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "golden.yaml").write_text(
+        (ROOT / "benchmarks" / "fixture" / "golden.yaml").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "answers.yaml").write_text(
+        (ROOT / "benchmarks" / "fixture" / "answers.yaml").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
+    report = tmp_path / "answerable.json"
+    fixture = ROOT / "tests" / "fixtures"
+    answerer = shlex.join(
+        [sys.executable, str(fixture / "canned_answerer.py")]
+    )
+    judge = shlex.join([sys.executable, str(fixture / "canned_judge.py")])
+    rc = er.main(
+        [
+            "--queries",
+            "~/golden.yaml",
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--modes",
+            "dense",
+            "--answerable",
+            "--answers",
+            "~/answers.yaml",
+            "--answerable-json",
+            str(report),
+            "--judge-cache",
+            str(tmp_path / "cache"),
+            "--answerer-cmd",
+            answerer,
+            "--answerer-id",
+            "test:answerer@temp0",
+            "--judge-cmd",
+            judge,
+            "--judge-id",
+            "test:judge@temp0",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["answers"] == str((tmp_path / "answers.yaml").resolve())
+    assert payload["golden_set"] == str((tmp_path / "golden.yaml").resolve())
+
+
 def test_answerable_cli_rejects_missing_inputs_before_index_work(tmp_path):
     """Every answerable input is checked before the index is touched."""
     golden = tmp_path / "golden.yaml"
