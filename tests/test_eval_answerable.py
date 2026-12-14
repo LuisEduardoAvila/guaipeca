@@ -134,7 +134,7 @@ def _build_payload(mode_results, **overrides) -> dict:
         "budget": 8000,
         "budget_origin": "config",
         "answerable_top_k": 50,
-        "cache_dir": "cache",
+        "cache_dir": str(ROOT / "benchmarks" / "answerable" / "cache"),
         "cmd_timeout": 300,
         "generated_at": "2026-12-13T00:00:00+00:00",
     }
@@ -857,6 +857,89 @@ def test_tracked_report_refuses_machine_paths(tmp_path):
         ea.require_public_report_paths(
             payload, destination=str(tmp_path / "report.json")
         )
+
+
+def test_tilde_destination_cannot_bypass_the_report_sanitiser(
+    tmp_path, monkeypatch
+):
+    """A ~ destination is expanded exactly as the writer expands it (J1)."""
+    home = tmp_path / "home"
+    repo = home / "repo"
+    (repo / "benchmarks" / "fixture").mkdir(parents=True)
+    (repo / "benchmarks" / "answerable" / "prompts").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(ea, "_REPO_ROOT", repo.resolve())
+    # Outside the repository: the old guard resolved `~` under this cwd and
+    # concluded the destination was not public.
+    monkeypatch.chdir(tmp_path)
+
+    clean = _build_payload(
+        {"dense": [_full_record("q1", "a")]},
+        answers_path=str(repo / "benchmarks" / "fixture" / "answers.yaml"),
+        golden_set=str(repo / "benchmarks" / "fixture" / "golden.yaml"),
+        config_path=str(repo / "benchmarks" / "fixture" / "config.yaml"),
+        answerer_prompt_path=str(
+            repo / "benchmarks" / "answerable" / "prompts" / "answerer.md"
+        ),
+        judge_prompt_path=str(
+            repo / "benchmarks" / "answerable" / "prompts" / "judge.md"
+        ),
+        cache_dir=str(repo / "benchmarks" / "answerable" / "cache"),
+    )
+    destination = "~/repo/benchmarks/answerable/report.json"
+
+    # The sanitiser and the writer agree on what `~` names.
+    assert ea.canonical_path(destination) == (
+        repo / "benchmarks" / "answerable" / "report.json"
+    ).resolve()
+    ea.require_public_report_paths(clean, destination=destination)
+
+    # With the same destination, an absolute machine path is refused. Before
+    # the fix the guard skipped every check because the destination looked
+    # outside the repo.
+    machine = copy.deepcopy(clean)
+    machine["answers"] = "/home/alice/answers.yaml"
+    with pytest.raises(SystemExit, match="not repository-relative"):
+        ea.require_public_report_paths(machine, destination=destination)
+
+
+def test_cwd_relative_inputs_are_recorded_repo_relative(tmp_path, monkeypatch):
+    """A report recorded from a non-root cwd must still replay (J2)."""
+    monkeypatch.chdir(ROOT / "benchmarks")
+
+    payload = _build_payload(
+        {"dense": [_full_record("q1", "a")]},
+        answers_path="fixture/answers.yaml",
+        golden_set="fixture/golden.yaml",
+        config_path="fixture/config.yaml",
+        cache_dir="answerable/cache",
+    )
+    for key, expected in (
+        ("answers", "benchmarks/fixture/answers.yaml"),
+        ("golden_set", "benchmarks/fixture/golden.yaml"),
+        ("config", "benchmarks/fixture/config.yaml"),
+        ("cache_dir", "benchmarks/answerable/cache"),
+    ):
+        assert payload[key] == expected
+        # Replay resolves report-relative paths against the repository root,
+        # so the recorded value must name the file the recorder actually read.
+        assert ea._resolve_report_path(payload[key]).resolve() == (
+            ROOT / expected
+        ).resolve()
+    assert ea._resolve_report_path(payload["answers"]).is_file()
+
+    # A `~`-spelled cache is expanded, never recorded literally.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    home_payload = _build_payload(
+        {"dense": [_full_record("q1", "a")]},
+        answers_path="fixture/answers.yaml",
+        golden_set="fixture/golden.yaml",
+        config_path="fixture/config.yaml",
+        cache_dir="~/scratch-cache",
+    )
+    assert home_payload["cache_dir"] == str(
+        (tmp_path / "scratch-cache").resolve()
+    )
 
 
 def test_tracked_report_refuses_machine_identities(tmp_path):

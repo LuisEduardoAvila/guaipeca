@@ -119,18 +119,32 @@ def _fail(message: str) -> NoReturn:
     raise SystemExit(f"error: {message}")
 
 
+def canonical_path(path: str | os.PathLike[str]) -> Path:
+    """One canonical form for every CLI path: ``~`` expanded, then resolved.
+
+    The guard, the writer and the recorder must agree exactly. A path that is
+    spelled differently in two places (a literal ``~``, a cwd-relative
+    ``fixture/answers.yaml``) can otherwise pass one check and be used
+    elsewhere, which is how a report records a path replay cannot find or the
+    sanitiser never inspects.
+    """
+    return Path(os.path.expanduser(path)).resolve()
+
+
 def display_path(path: str | os.PathLike[str]) -> str:
     """Return a repository-relative path when possible.
 
-    A checked-in report must not carry a machine path. Paths under this
-    repository become relative; everything else is left as given (a caller
-    that points at ``/tmp`` during a test gets the absolute path, as it should).
+    A checked-in report must not carry a machine path. The path is canonicalised
+    first (``~`` expanded, resolved against the caller's cwd), so a relative
+    input is recorded as the file that was actually read: replay resolves the
+    recorded value against the repository root, and a bare cwd-relative string
+    would name a different file there. Paths under this repository become
+    relative; everything else is left absolute (a caller that points at ``/tmp``
+    during a test gets the absolute path, as it should).
     """
-    p = Path(path)
-    if not p.is_absolute():
-        return p.as_posix()
+    p = canonical_path(path)
     try:
-        return p.resolve().relative_to(_REPO_ROOT).as_posix()
+        return p.relative_to(_REPO_ROOT).as_posix()
     except ValueError:
         return p.as_posix()
 
@@ -1549,12 +1563,8 @@ def require_public_report_paths(payload: dict, *, destination: str) -> None:
     written outside the repository (a scratch run, a test) keeps whatever
     values it was given.
     """
-    destination_path = Path(destination)
-    try:
-        inside = destination_path.resolve().is_relative_to(_REPO_ROOT)
-    except OSError:
-        inside = False
-    if not inside:
+    destination_path = canonical_path(destination)
+    if not destination_path.is_relative_to(_REPO_ROOT):
         return
     for name, value in report_paths(payload):
         path = Path(value)

@@ -945,9 +945,11 @@ def _canonical(path: str | os.PathLike[str]) -> Path:
 
     The guard, the writers and the readers must agree exactly, or a path can
     pass the check and be written somewhere else (a literal ``~`` is the
-    cheapest way to arrange that).
+    cheapest way to arrange that). The definition lives in ``eval_answerable``
+    because the report sanitiser needs the same form; this module imports it,
+    so there is exactly one implementation.
     """
-    return Path(os.path.expanduser(path)).resolve()
+    return ea.canonical_path(path)
 
 
 def _tracked_paths() -> set[Path] | None:
@@ -1031,6 +1033,34 @@ def _is_generated_baseline(path: Path) -> bool:
     )
 
 
+def _inside_repository(path: Path) -> bool:
+    """True when *path* is inside this checkout (it could be a tracked file)."""
+    try:
+        return path.is_relative_to(_REPO_ROOT)
+    except OSError:
+        return True
+
+
+def _cleared_by_explicit_switch(
+    flag: str,
+    target: Path,
+    *,
+    report: Path,
+    force: bool,
+    force_json: bool,
+) -> bool:
+    """True when an explicit re-record switch names *target* for *flag*.
+
+    Two switches exist: ``--answerable-json ... --force`` for the checked-in
+    report, and ``--json ... --force-json`` for a generated baseline. Both are
+    scoped, so neither can become a general licence to overwrite a tracked
+    file.
+    """
+    if target == report and flag == "--answerable-json" and force:
+        return True
+    return flag == "--json" and force_json and _is_generated_baseline(target)
+
+
 def check_output_paths(
     *,
     queries: str | None,
@@ -1063,9 +1093,12 @@ def check_output_paths(
     scoped to that path pattern and never unlocks any other tracked file or the
     reviewed artifacts on the static list (finding J2).
 
-    The guard fails closed: the reviewed artifacts are refused from a static
-    list that does not need git, and when the tracked-file set cannot be
-    determined at all, no output is written (finding J1).
+    The guard fails closed inside this checkout: the reviewed artifacts are
+    refused from a static list that does not need git, and when the tracked-file
+    set cannot be determined, an output inside the repository is refused unless
+    the static list or an explicit switch cleared it. An output outside the
+    repository cannot alias a tracked file of this checkout, so it is still
+    written in a git-less tree (finding J3).
     """
     report = Path(DEFAULT_ANSWERABLE_JSON).resolve()
     tracked = _tracked_paths()
@@ -1089,7 +1122,9 @@ def check_output_paths(
     for flag, target in outputs:
         if target not in protected:
             continue
-        if target == report and flag == "--answerable-json" and force:
+        if _cleared_by_explicit_switch(
+            flag, target, report=report, force=force, force_json=force_json
+        ):
             continue
         if target == report and flag == "--answerable-json":
             raise SystemExit(
@@ -1103,42 +1138,45 @@ def check_output_paths(
         )
 
     # Structural rule, independent of which inputs this run happens to
-    # override: an output may not point at a file git tracks. The one
-    # exception is the answerable report, replaced by an explicit
-    # --answerable --force re-record. A cwd-relative default or an overridden
-    # --answers cannot widen this.
+    # override: an output may not point at a file git tracks. The exceptions
+    # are the two explicit re-record switches (see the helper above). A
+    # cwd-relative default or an overridden --answers cannot widen this.
     #
-    # When git cannot be queried the set is unknown, not empty. Writing any
-    # output then would be a guess that could overwrite a tracked file, so
-    # fail closed (finding J1).
+    # When git cannot be queried the set is unknown, not empty. An output
+    # outside this checkout cannot alias a tracked file of this checkout, so
+    # it is still written: a scratch path, a container, or a source tarball
+    # must not be turned into a dead end (finding J3). An output inside the
+    # repository is refused unless the static list or an explicit switch has
+    # already cleared it, because the tracked set cannot prove it safe.
     if outputs and tracked is None:
-        flag, target = outputs[0]
-        raise SystemExit(
-            f"error: cannot enumerate the files tracked in {_REPO_ROOT} "
-            f"(git unavailable); refusing to write {flag} {target} because "
-            "it could overwrite a checked-in artifact"
-        )
+        for flag, target in outputs:
+            if not _inside_repository(target):
+                continue
+            if _cleared_by_explicit_switch(
+                flag, target, report=report, force=force, force_json=force_json
+            ):
+                continue
+            raise SystemExit(
+                f"error: cannot enumerate the files tracked in {_REPO_ROOT} "
+                f"(git unavailable); refusing to write {flag} {target} because "
+                "it could overwrite a checked-in artifact"
+            )
 
     # tracked is non-None whenever outputs is non-empty (checked above); when
-    # it is None there is nothing to write and nothing to check.
+    # it is None there is nothing left to check.
     if tracked is not None:
         for flag, target in outputs:
             if target not in tracked:
                 continue
-            if target == report and flag == "--answerable-json" and force:
+            if _cleared_by_explicit_switch(
+                flag, target, report=report, force=force, force_json=force_json
+            ):
                 continue
             if target == report and flag == "--answerable-json":
                 raise SystemExit(
                     f"error: {flag} would replace the checked-in report "
                     f"({target}); pass --force to re-record it"
                 )
-            # The generated baseline JSON files are tracked on purpose and the
-            # documented commands replace them; that takes an explicit switch.
-            # The static list above has already refused the reviewed artifacts,
-            # and the helper scopes the switch to benchmarks/baseline-*.json,
-            # so it cannot become a general tracked-file override.
-            if flag == "--json" and force_json and _is_generated_baseline(target):
-                continue
             hint = (
                 " (pass --force-json to replace a generated baseline)"
                 if flag == "--json"

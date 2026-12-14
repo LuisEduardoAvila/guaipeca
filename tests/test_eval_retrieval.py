@@ -1256,8 +1256,10 @@ def test_tracked_outputs_are_refused_regardless_of_input_overrides(tmp_path):
     )
 
 
-def test_output_guard_fails_closed_when_git_is_unavailable(tmp_path, monkeypatch):
-    """A git-less checkout must not silently lose the tracked-file rule (J1)."""
+def test_output_guard_fails_closed_only_inside_the_repo_without_git(
+    tmp_path, monkeypatch
+):
+    """A git-less checkout refuses in-repo outputs, not scratch writes (J3)."""
 
     def no_git(*args, **kwargs):
         raise FileNotFoundError("git")
@@ -1274,11 +1276,21 @@ def test_output_guard_fails_closed_when_git_is_unavailable(tmp_path, monkeypatch
         "prompts": (),
     }
 
-    # A brand-new path cannot be proven untracked without git, so the run
-    # aborts rather than guessing and possibly clobbering a checked-in file.
+    # An output outside the checkout cannot alias a tracked file of this
+    # checkout, so a scratch write still works in a container or a source
+    # tarball (finding J3).
+    er.check_output_paths(
+        json_out=str(tmp_path / "out.json"),
+        answerable_json=None,
+        **common,
+    )
+
+    # A brand-new path inside the repository cannot be proven untracked
+    # without git, so the run aborts rather than guessing and possibly
+    # clobbering a checked-in file.
     with pytest.raises(SystemExit, match="git unavailable"):
         er.check_output_paths(
-            json_out=str(tmp_path / "out.json"),
+            json_out=str(ROOT / "scratch-output.json"),
             answerable_json=None,
             **common,
         )
@@ -1304,6 +1316,28 @@ def test_output_guard_fails_closed_when_git_is_unavailable(tmp_path, monkeypatch
         er.check_output_paths(
             json_out=None, answerable_json=str(report), **common
         )
+    with pytest.raises(SystemExit, match="is a tracked file"):
+        er.check_output_paths(
+            json_out=str(report),
+            answerable_json=None,
+            force=True,
+            **common,
+        )
+    # The documented --force re-record is cleared by an explicit switch and
+    # must not be dead-ended by the missing tracked-file set (finding J3).
+    er.check_output_paths(
+        json_out=None,
+        answerable_json=str(report),
+        force=True,
+        **common,
+    )
+    # --force-json is the matching explicit switch for a generated baseline.
+    er.check_output_paths(
+        json_out=str(ROOT / "benchmarks" / "baseline-scratch.json"),
+        answerable_json=None,
+        force_json=True,
+        **common,
+    )
 
     # A run that writes nothing has nothing to protect.
     er.check_output_paths(json_out=None, answerable_json=None, **common)
