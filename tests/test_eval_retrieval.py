@@ -1189,6 +1189,18 @@ def test_check_output_paths_rejects_aliases(tmp_path):
         er.check_output_paths(
             json_out=None, answerable_json=str(tracked), **common
         )
+    # --json is guarded too: a retrieval run must not clobber the reviewed
+    # artifact with a schema-1.3 payload, with or without --answerable.
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.check_output_paths(
+            json_out=str(tracked), answerable_json=None, **common
+        )
+    # --json may not overwrite the gold answers either, even when this run
+    # did not ask for --answerable.
+    with pytest.raises(SystemExit, match="may not alias an input"):
+        er.check_output_paths(
+            json_out=str(answers), answerable_json=None, **common
+        )
     # --force is the explicit re-record switch, and a readonly replay writes
     # no report at all, so neither is refused.
     er.check_output_paths(
@@ -1196,6 +1208,9 @@ def test_check_output_paths_rejects_aliases(tmp_path):
     )
     er.check_output_paths(
         json_out=None, answerable_json=str(tracked), readonly=True, **common
+    )
+    er.check_output_paths(
+        json_out=str(tracked), answerable_json=None, force=True, **common
     )
 
 
@@ -1252,6 +1267,29 @@ def test_answerable_cli_needs_force_and_readonly_writes_nothing(
     ) == 0
     assert not readonly.exists(), "readonly replay must not write a report"
     assert "not writing the answerable JSON" in capsys.readouterr().out
+
+
+def test_retrieval_json_cannot_overwrite_gold_answers_without_answerable(
+    tmp_path,
+):
+    """--json is guarded even on a run that did not ask for --answerable (J1)."""
+    for target in (
+        ROOT / "benchmarks" / "fixture" / "answers.yaml",
+        ROOT / "benchmarks" / "answerable" / "report.json",
+    ):
+        with pytest.raises(
+            SystemExit, match="may not alias an input|pass --force"
+        ):
+            er.main(
+                [
+                    "--queries",
+                    str(ROOT / "benchmarks" / "fixture" / "golden.yaml"),
+                    "--config",
+                    str(tmp_path / "cfg.yaml"),
+                    "--json",
+                    str(target),
+                ]
+            )
 
 
 def test_write_json_is_atomic_and_leaves_no_temp_file(tmp_path):

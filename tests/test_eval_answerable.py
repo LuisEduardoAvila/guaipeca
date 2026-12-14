@@ -424,7 +424,7 @@ def test_cache_hit_does_not_run_the_command(tmp_path):
         response={"answer": "cached answer"},
     )
 
-    response, used_key = ea.run_stage_cached(
+    response, used_key, used_delivery = ea.run_stage_cached(
         "answer",
         request,
         stage_id=STAGE_ID,
@@ -438,6 +438,7 @@ def test_cache_hit_does_not_run_the_command(tmp_path):
 
     assert response == {"answer": "cached answer"}
     assert used_key == key
+    assert used_delivery is None, "an answer entry records no delivery block"
     assert (cache_dir / "answer" / f"{key}.json").is_file()
     # Negative control: the hit path never executed the command.
     assert not sentinel.exists()
@@ -1063,6 +1064,115 @@ def test_answerable_e2e_fixture_index(tmp_path, embedder):
         assert replayed_rep["macro"] == recorded_rep["macro"]
         assert replayed_rep["headline"] == recorded_rep["headline"]
         assert replayed_rep["excluded"] == recorded_rep["excluded"]
+
+
+def test_cache_hit_records_the_stored_delivery_and_replays(tmp_path):
+    """A changed walk depth over the same context must not fork the record (J2).
+
+    The judge request hash covers the delivered ``{ordinal, text}`` context but
+    not the walk metadata, so the second run hits the same judge cache entry
+    while the fresh walk would stop differently. The record must adopt the
+    delivery stored with the verdict, or replay rejects its own report.
+    """
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "q"\n    kind: alpha\n', encoding="utf-8"
+    )
+    answers_path = tmp_path / "answers.yaml"
+    answers_path.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "q"\n'
+        '    answer: "A."\n'
+        "    key_points: [one]\n"
+        '    evidence: ["corpus/doc.md:1"]\n',
+        encoding="utf-8",
+    )
+    answers = ea.load_answers(str(answers_path))
+    queries = [{"query": "q", "kind": "alpha", "notes": "", "expect": []}]
+    budget = 10
+
+    class _WalkSearcher:
+        class config:
+            class search:
+                toc_rerank = False
+
+        def __init__(self, results):
+            self.results = results
+
+        def search(self, query, top_k, corpora, hybrid, return_mode="chunks"):
+            return {"results": self.results}
+
+        def get_chunk(self, chunk_id):
+            return {"text": {"a": "x" * 10, "b": "y" * 10}[chunk_id]}
+
+    cache_dir = tmp_path / "cache"
+    answerer_prompt = ANSWERER_PROMPT.read_text(encoding="utf-8")
+    judge_prompt = JUDGE_PROMPT.read_text(encoding="utf-8")
+    common = {
+        "mode": "dense",
+        "toc_rerank": False,
+        "answerable_top_k": 50,
+        "budget": budget,
+        "answers": answers,
+        "answerer_cmd": _command(CANNED_ANSWERER),
+        "answerer_id": STAGE_ID,
+        "answerer_prompt": answerer_prompt,
+        "judge_cmd": _command(CANNED_JUDGE),
+        "judge_id": "provider:judge@temp0",
+        "judge_prompt": judge_prompt,
+        "cache_dir": str(cache_dir),
+        "readonly": False,
+        "cmd_timeout": 60,
+        "label": "dense",
+    }
+
+    first = er.answerable_mode(
+        _WalkSearcher([{"chunk_id": "a"}]), queries, **common
+    )
+    assert first[0]["stop"] == {"ordinal": None, "reason": "end"}
+
+    # Same delivered context, one more ranked result that would exceed the
+    # budget: the judge cache key is unchanged, the walk's stop is not.
+    second = er.answerable_mode(
+        _WalkSearcher([{"chunk_id": "a"}, {"chunk_id": "b"}]),
+        queries,
+        **common,
+    )
+    assert second[0]["chunk_ids"] == ["a"]
+    assert second[0]["stop"] == first[0]["stop"]
+
+    payload = ea.build_answerable_payload(
+        {"dense": second},
+        answerer_id=STAGE_ID,
+        judge_id="provider:judge@temp0",
+        answerer_prompt=answerer_prompt,
+        judge_prompt=judge_prompt,
+        answerer_prompt_path=str(ANSWERER_PROMPT),
+        judge_prompt_path=str(JUDGE_PROMPT),
+        answers_path=str(answers_path),
+        answers_sha256=ea.sha256_text(
+            answers_path.read_text(encoding="utf-8")
+        ),
+        golden_set=str(golden),
+        golden_set_sha256=ea.sha256_text(golden.read_text(encoding="utf-8")),
+        config_path=str(tmp_path / "cfg.yaml"),
+        model_name="test-model",
+        dimensions=1,
+        cutoffs=[5],
+        budget=budget,
+        budget_origin="flag",
+        answerable_top_k=50,
+        cache_dir=str(cache_dir),
+        cmd_timeout=60,
+        queries_count=1,
+    )
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    replayed = ea.replay_answerable_report(str(report_path))
+    assert replayed["queries"] == 1
+    assert replayed["reports"][0]["answerable_rate"] == 1.0
 
 
 # ---------------------------------------------------------------------------

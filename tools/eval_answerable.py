@@ -1104,13 +1104,22 @@ def run_stage_cached(
     query: str | None = None,
     mode: str | None = None,
     delivery: dict | None = None,
-) -> tuple[dict, str]:
-    """Cache-aware ``run_stage``; returns ``(response, key)``.
+) -> tuple[dict, str, dict | None]:
+    """Cache-aware ``run_stage``; returns ``(response, key, delivery)``.
 
     A hit never runs the command. In ``readonly`` mode a miss is a hard error
     and the command is never executed, even if one was supplied. ``delivery``
     is stored with a freshly written entry (the judge call records it) so
     replay can recompute the delivery record instead of trusting the report.
+
+    On a hit the returned delivery is the block stored with that entry, not the
+    freshly computed one. The judge request hash covers the delivered
+    ``{ordinal, text}`` context but not the walk metadata (``chunk_ids`` and the
+    stopping point), so re-running with a different ``--answerable-top-k`` can
+    produce the same context and thus the same cache key while the new walk
+    would record a different ``stop``. Returning the stored block keeps the
+    record and its cache entry in agreement; the caller must therefore use the
+    returned delivery, not the one it passed in.
     """
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage!r}; use one of {STAGES}")
@@ -1120,23 +1129,25 @@ def run_stage_cached(
         _fail(f"{stage} cache directory is required")
     _require_mode(mode, stage)
 
-    key = cache_key(stage, stage_id, request, prompt, mode)
+    req_hash = request_sha256(request)
+    prompt_hash = sha256_text(prompt)
+    key = _cache_key_from_hashes(stage, stage_id, req_hash, prompt_hash, mode)
     path = cache_entry_path(cache_dir, stage, key)
-    cached = read_cache_entry(
-        cache_dir,
-        stage=stage,
-        stage_id=stage_id,
-        request=request,
-        prompt=prompt,
-        mode=mode,
-        key_points=(
-            list((request.get("gold") or {}).get("key_points") or [])
-            if stage == STAGE_JUDGE
-            else None
-        ),
-    )
-    if cached is not None:
-        return cached, key
+    if path.is_file():
+        cached, cached_delivery = read_cache_entry_payload_by_key(
+            path,
+            stage=stage,
+            stage_id=stage_id,
+            request_hash=req_hash,
+            prompt_hash=prompt_hash,
+            mode=mode,
+            key_points=(
+                list((request.get("gold") or {}).get("key_points") or [])
+                if stage == STAGE_JUDGE
+                else None
+            ),
+        )
+        return cached, key, cached_delivery
 
     if readonly:
         _fail(
@@ -1167,7 +1178,7 @@ def run_stage_cached(
             f"{stage} cache key changed between read and write "
             f"({key} != {written_key})"
         )
-    return response, key
+    return response, key, delivery
 
 
 # ---------------------------------------------------------------------------

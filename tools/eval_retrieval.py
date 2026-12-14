@@ -650,17 +650,19 @@ def answerable_mode(
             answer_request = ea.build_answer_request(
                 answerer_prompt, query["query"], delivery["context"]
             )
-            answer_response, answer_key = ea.run_stage_cached(
-                ea.STAGE_ANSWER,
-                answer_request,
-                stage_id=answerer_id,
-                prompt=answerer_prompt,
-                cache_dir=cache_dir,
-                command=answerer_cmd,
-                readonly=readonly,
-                timeout=cmd_timeout,
-                query=query["query"],
-                mode=mode_label,
+            answer_response, answer_key, _answer_delivery = (
+                ea.run_stage_cached(
+                    ea.STAGE_ANSWER,
+                    answer_request,
+                    stage_id=answerer_id,
+                    prompt=answerer_prompt,
+                    cache_dir=cache_dir,
+                    command=answerer_cmd,
+                    readonly=readonly,
+                    timeout=cmd_timeout,
+                    query=query["query"],
+                    mode=mode_label,
+                )
             )
 
             judge_request = ea.build_judge_request(
@@ -670,7 +672,7 @@ def answerable_mode(
                 answer_response["answer"],
                 delivery["context"],
             )
-            verdict, judge_key = ea.run_stage_cached(
+            verdict, judge_key, stored_delivery = ea.run_stage_cached(
                 ea.STAGE_JUDGE,
                 judge_request,
                 stage_id=judge_id,
@@ -686,6 +688,13 @@ def answerable_mode(
                 # trusting the report.
                 delivery=delivery,
             )
+            # A cache hit returns the delivery block stored with the verdict:
+            # same delivered context, but possibly a different stop/chunk id
+            # list from this walk (for example after changing
+            # --answerable-top-k). Record the cached one so the report and its
+            # replay agree; the request hashes above already pin the context.
+            if stored_delivery is not None:
+                delivery = stored_delivery
 
             records.append(
                 {
@@ -931,10 +940,12 @@ def check_output_paths(
     The checked-in report is a published artifact: it is replaced only by an
     explicit ``--force`` re-record, never by a run that forgot to override the
     default. ``--judge-cache-readonly`` writes no answerable report at all, so
-    it cannot touch the artifact either. Both output files are compared by
-    resolved path against every input, so ``--answerable-json`` cannot point at
-    the retrieval JSON, the gold answers, the queries, the config, a prompt or
-    the cache directory.
+    it cannot touch the artifact either. Every output file (``--json`` and
+    ``--answerable-json``) is compared by resolved path against every input, so
+    neither can point at the gold answers, the queries, the config, a prompt or
+    the cache directory, and neither can replace the checked-in report without
+    ``--force``. The ``--json`` guard applies even without ``--answerable``:
+    that run reads the default gold answers too.
     """
     tracked = (
         Path(__file__).resolve().parent.parent / DEFAULT_ANSWERABLE_JSON
@@ -953,11 +964,13 @@ def check_output_paths(
             )
         )
 
-    if answerable_json and not readonly:
-        target = Path(os.path.expanduser(answerable_json)).resolve()
+    # Guard every output that will actually be written, not only the
+    # answerable one: a retrieval run must not clobber the reviewed artifact
+    # with a schema-1.3 payload.
+    for flag, target in outputs:
         if target == tracked and not force:
             raise SystemExit(
-                "error: --answerable-json would replace the checked-in "
+                f"error: {flag} would replace the checked-in "
                 f"{DEFAULT_ANSWERABLE_JSON}; pass --force to re-record it"
             )
 
@@ -1327,7 +1340,9 @@ def main(argv: list[str] | None = None) -> int:
         config=args.config,
         json_out=args.json_out,
         answerable_json=args.answerable_json if args.answerable else None,
-        answers=args.answers if args.answerable else None,
+        # The gold answers are an input even on a retrieval-only run: the
+        # default path is checked in, and --json must not overwrite it.
+        answers=args.answers,
         cache_dir=cache_dir,
         prompts=(str(ANSWERER_PROMPT_PATH), str(JUDGE_PROMPT_PATH)),
         readonly=args.judge_cache_readonly,
