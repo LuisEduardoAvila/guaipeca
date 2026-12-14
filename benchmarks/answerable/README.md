@@ -210,3 +210,12 @@ dropped failing record, a duplicated record or a deleted count is an error, not
 a smaller or larger pool. The executed mode labels are recorded in the report's
 `modes` list and each must appear exactly once in `reports`, so a whole mode
 cannot be dropped, renamed or duplicated either.
+
+Those checks are necessary but, on their own, self-referential: the report names
+its own answers and golden files and records their hashes, so a report rewired
+to a trimmed pool would still be internally consistent. The checked-in replay
+test therefore pins the canonical Stage B mode set and the sha256 of the
+reviewed `benchmarks/fixture/answers.yaml` and `golden.yaml`, and passes them to
+`replay_answerable_report`. Editing the report together with its data files
+cannot shrink the pool or remove a mode from both lists; doing either requires
+deliberately bumping the test's lock, which a reviewer sees.

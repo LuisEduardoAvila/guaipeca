@@ -40,6 +40,20 @@ ANSWERER_PROMPT = ROOT / "benchmarks" / "answerable" / "prompts" / "answerer.md"
 JUDGE_PROMPT = ROOT / "benchmarks" / "answerable" / "prompts" / "judge.md"
 CHECKED_IN_REPORT = ROOT / "benchmarks" / "answerable" / "report.json"
 
+# Canonical Stage B expectations, pinned here rather than read from the report
+# (finding J1). The report names its own answers/golden files and records their
+# hashes, so a report rewired to a trimmed pool — or with a whole mode removed
+# from both `modes` and `reports` — is internally consistent. Replay accepts
+# these as arguments, and the checked-in replay passes them, so changing the
+# pool or the executed mode set requires deliberately bumping this lock.
+STAGE_B_MODES = ("dense", "bm25", "hybrid")
+STAGE_B_ANSWERS_SHA256 = (
+    "b0aef1c74b984f375b0af8df9bb3dcc7fb5c9e9ef162edb6256dc0636af55c9e"
+)
+STAGE_B_GOLDEN_SHA256 = (
+    "55bdb8156ea87ae4d49522276516d7738f66e1a15eff887f41bfdab059d4b5dc"
+)
+
 STAGE_ID = "provider:model@temp0"
 PROMPT = "Test prompt."
 
@@ -1368,12 +1382,27 @@ def test_checked_in_answerable_report_replays(tmp_path):
     """Recompute the checked-in rates from the frozen cache; detect tampering."""
     report_path = _checked_in_report_or_skip()
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    replayed = ea.replay_answerable_report(str(report_path))
+
+    # The pins must describe the reviewed fixture files themselves, not the
+    # report's rewired paths: a trimmed pool cannot satisfy them.
+    assert ea.sha256_text(ANSWERS.read_text(encoding="utf-8")) == (
+        STAGE_B_ANSWERS_SHA256
+    ), "the reviewed answers file changed; bump the canonical lock deliberately"
+    assert ea.sha256_text(GOLDEN.read_text(encoding="utf-8")) == (
+        STAGE_B_GOLDEN_SHA256
+    ), "the reviewed golden set changed; bump the canonical lock deliberately"
+
+    replayed = ea.replay_answerable_report(
+        str(report_path),
+        expected_modes=STAGE_B_MODES,
+        expected_answers_sha256=STAGE_B_ANSWERS_SHA256,
+        expected_golden_sha256=STAGE_B_GOLDEN_SHA256,
+    )
 
     assert replayed["queries"] == report["queries"]
     # The checked-in record locks the mode set, not only per-mode membership:
     # the three executed modes appear exactly once each and replay checks it.
-    assert report["modes"] == ["dense", "bm25", "hybrid"]
+    assert report["modes"] == list(STAGE_B_MODES)
     assert report["modes"] == [rep["mode"] for rep in report["reports"]]
     assert len(replayed["reports"]) == len(report["reports"])
     for got, want in zip(replayed["reports"], report["reports"]):
@@ -1646,6 +1675,106 @@ def test_replay_rejects_a_dropped_renamed_or_duplicated_mode(tmp_path):
     no_modes_path.write_text(json.dumps(no_modes), encoding="utf-8")
     with pytest.raises(SystemExit, match="executed modes as a non-empty"):
         ea.replay_answerable_report(str(no_modes_path))
+
+
+def test_replay_rejects_a_mode_dropped_from_both_lists(tmp_path):
+    """A canonical mode set catches a mode removed from `modes` and `reports`."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    # The bypass the review used: remove bm25 from both placeholders so replay's
+    # own consistency check (modes == reports) still passes.
+    dropped = copy.deepcopy(report)
+    dropped["modes"] = [mode for mode in dropped["modes"] if mode != "bm25"]
+    dropped["reports"] = [
+        entry for entry in dropped["reports"] if entry["mode"] != "bm25"
+    ]
+    dropped_path = tmp_path / "dropped-both.json"
+    dropped_path.write_text(json.dumps(dropped), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="canonical mode set"):
+        ea.replay_answerable_report(
+            str(dropped_path),
+            expected_modes=STAGE_B_MODES,
+            expected_answers_sha256=STAGE_B_ANSWERS_SHA256,
+            expected_golden_sha256=STAGE_B_GOLDEN_SHA256,
+        )
+
+
+def test_replay_rejects_a_pool_trimmed_to_one_query(tmp_path):
+    """A canonical answers/golden hash catches a report rewired to a subset."""
+    report_path = _checked_in_report_or_skip()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+
+    golden_path = ea._resolve_report_path(report["golden_set"])
+    answers_path = ea._resolve_report_path(report["answers"])
+    golden = yaml.safe_load(golden_path.read_text(encoding="utf-8"))
+    answers_doc = yaml.safe_load(answers_path.read_text(encoding="utf-8"))
+
+    chosen = golden["queries"][0]["query"]
+    assert chosen not in ea.ambiguous_gold(ea.load_answers(str(answers_path)))
+    trimmed_golden = {
+        "queries": [q for q in golden["queries"] if q["query"] == chosen]
+    }
+    trimmed_answers = {
+        "schema": answers_doc["schema"],
+        "answers": [a for a in answers_doc["answers"] if a["query"] == chosen],
+    }
+    golden_trim = tmp_path / "golden.yaml"
+    golden_trim.write_text(
+        yaml.safe_dump(trimmed_golden, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    answers_trim = tmp_path / "answers.yaml"
+    answers_trim.write_text(
+        yaml.safe_dump(trimmed_answers, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+
+    # Rebuild a report that is internally consistent with the one-query pool:
+    # the attack C2 used re-hashed the trimmed files and recomputed the rates,
+    # so only a canonical hash can tell the pool shrank.
+    trimmed = copy.deepcopy(report)
+    trimmed["queries"] = 1
+    trimmed["golden_set"] = str(golden_trim)
+    trimmed["golden_set_sha256"] = ea.sha256_text(
+        golden_trim.read_text(encoding="utf-8")
+    )
+    trimmed["answers"] = str(answers_trim)
+    trimmed["answers_sha256"] = ea.sha256_text(
+        answers_trim.read_text(encoding="utf-8")
+    )
+    headline_fields = (
+        "n",
+        "answerable_rate",
+        "context_sufficient_rate",
+        "by_kind",
+        "macro",
+    )
+    for mode_report in trimmed["reports"]:
+        records = [
+            record
+            for record in mode_report["per_query"]
+            if record["query"] == chosen
+        ]
+        mode_report["per_query"] = records
+        aggregate = ea.aggregate_answerable(records)
+        for field in headline_fields:
+            mode_report[field] = aggregate[field]
+            mode_report["headline"][field] = aggregate[field]
+        mode_report["excluded"] = []
+    trimmed["headline"]["n"] = 1
+    trimmed["headline"]["excluded"] = []
+    trimmed_path = tmp_path / "trimmed.json"
+    trimmed_path.write_text(json.dumps(trimmed), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="canonical (answers|golden) hash"):
+        ea.replay_answerable_report(
+            str(trimmed_path),
+            expected_modes=STAGE_B_MODES,
+            expected_answers_sha256=STAGE_B_ANSWERS_SHA256,
+            expected_golden_sha256=STAGE_B_GOLDEN_SHA256,
+        )
 
 
 def test_replay_derives_kind_from_the_notes_token(tmp_path):

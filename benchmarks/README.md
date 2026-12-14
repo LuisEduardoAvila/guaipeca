@@ -17,6 +17,7 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --queries benchmarks/fixture/golden.yaml \
   --modes dense,bm25,hybrid \
   --model all-MiniLM-L6-v2 --reindex \
+  --force-json \
   --json benchmarks/baseline-all-MiniLM-L6-v2.json
 ```
 
@@ -28,8 +29,15 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --queries benchmarks/fixture/golden.yaml \
   --modes dense,bm25,hybrid \
   --model BAAI/bge-small-en-v1.5 --reindex \
+  --force-json \
   --json benchmarks/baseline-bge-small-en-v1.5.json
 ```
+
+The `baseline-*.json` files are generated artifacts that are tracked on
+purpose, so re-recording one takes the explicit `--force-json` switch. It only
+opens `benchmarks/baseline-*.json` as a `--json` target: the reviewed
+answerable report, gold answers, golden set, prompts and config stay refused
+with or without it, and so does any other tracked file.
 
 ## Corpus
 

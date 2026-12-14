@@ -999,6 +999,19 @@ def _statically_protected_paths() -> dict[Path, str]:
     return {path.resolve(): label for path, label in candidates.items()}
 
 
+def _is_generated_baseline(path: Path) -> bool:
+    """True for a tracked ``benchmarks/baseline-*.json`` generated artifact.
+
+    ``--force-json`` is scoped to these documented re-record outputs, so the
+    switch cannot become a general licence to overwrite any tracked file.
+    """
+    return (
+        path.parent == (_REPO_ROOT / "benchmarks").resolve()
+        and path.name.startswith("baseline-")
+        and path.suffix == ".json"
+    )
+
+
 def check_output_paths(
     *,
     queries: str | None,
@@ -1010,6 +1023,7 @@ def check_output_paths(
     prompts: tuple[str, ...] = (),
     readonly: bool = False,
     force: bool = False,
+    force_json: bool = False,
 ) -> None:
     """Refuse output paths that alias an input or each other (PR #166 review).
 
@@ -1023,6 +1037,12 @@ def check_output_paths(
     applies even without ``--answerable``: that run reads the default gold
     answers too, and ``--force`` is the answerable re-record switch, not a
     licence to overwrite the report with a schema-1.3 retrieval payload.
+
+    ``--force-json`` is the matching explicit switch for ``--json``: the
+    generated ``benchmarks/baseline-*.json`` files are tracked on purpose and
+    the documented commands replace them, so an operator may say so. It is
+    scoped to that path pattern and never unlocks any other tracked file or the
+    reviewed artifacts on the static list (finding J2).
 
     The guard fails closed: the reviewed artifacts are refused from a static
     list that does not need git, and when the tracked-file set cannot be
@@ -1098,9 +1118,21 @@ def check_output_paths(
                     f"error: {flag} would replace the checked-in report "
                     f"({target}); pass --force to re-record it"
                 )
+            # The generated baseline JSON files are tracked on purpose and the
+            # documented commands replace them; that takes an explicit switch.
+            # The static list above has already refused the reviewed artifacts,
+            # and the helper scopes the switch to benchmarks/baseline-*.json,
+            # so it cannot become a general tracked-file override.
+            if flag == "--json" and force_json and _is_generated_baseline(target):
+                continue
+            hint = (
+                " (pass --force-json to replace a generated baseline)"
+                if flag == "--json"
+                else ""
+            )
             raise SystemExit(
                 f"error: {flag} {target} is a tracked file; an output may not "
-                "replace a checked-in artifact"
+                f"replace a checked-in artifact{hint}"
             )
 
     inputs: list[tuple[str, Path]] = [
@@ -1329,6 +1361,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="Allow --answerable-json to replace the checked-in "
                          "answerable report; this is the explicit re-record "
                          "switch, and it never applies to --json")
+    ap.add_argument("--force-json", action="store_true",
+                    help="Allow --json to replace a generated "
+                         "benchmarks/baseline-*.json file; it never applies "
+                         "to any other tracked file nor to the reviewed "
+                         "answerable or gold artifacts")
     ap.add_argument("--answerer-cmd", default=None,
                     help="Answerer command; one JSON object in/out on "
                          "stdin/stdout (required unless --judge-cache-readonly)")
@@ -1478,6 +1515,7 @@ def main(argv: list[str] | None = None) -> int:
         prompts=(str(ANSWERER_PROMPT_PATH), str(JUDGE_PROMPT_PATH)),
         readonly=args.judge_cache_readonly,
         force=args.force,
+        force_json=args.force_json,
     )
 
     config_path = os.path.expanduser(args.config)

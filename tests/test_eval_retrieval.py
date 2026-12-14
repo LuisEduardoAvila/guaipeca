@@ -1470,6 +1470,93 @@ def test_force_never_lets_json_write_the_answerable_report(tmp_path):
     assert tracked.read_bytes() == before, "the artifact must be untouched"
 
 
+def test_documented_baseline_commands_use_the_force_json_switch(tmp_path):
+    """The tracked-file guard must not block the README's baseline commands (J2)."""
+    readme = (ROOT / "benchmarks" / "README.md").read_text(encoding="utf-8")
+    blocks = [
+        block
+        for block in readme.split("```")
+        if "--json benchmarks/baseline-" in block
+    ]
+    assert len(blocks) == 2, "the README still documents both baseline commands"
+
+    targets = []
+    for block in blocks:
+        assert "--force-json" in block, (
+            "every documented baseline command must carry the explicit switch"
+        )
+        targets.append(block.split("--json ", 1)[1].split()[0])
+
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answerable_json": None,
+        "answers": str(tmp_path / "answers.yaml"),
+        "cache_dir": None,
+        "prompts": (),
+    }
+    tracked = er._tracked_paths()
+    assert tracked is not None
+    for rel in targets:
+        target = (ROOT / rel).resolve()
+        assert target in tracked, f"{rel} is documented as a tracked baseline"
+        # Without the explicit switch the guard still refuses the generated
+        # baseline, so the overwrite is never accidental.
+        with pytest.raises(SystemExit, match="is a tracked file"):
+            er.check_output_paths(json_out=str(target), **common)
+        # The documented command works with it.
+        er.check_output_paths(
+            json_out=str(target), force_json=True, **common
+        )
+
+    # The switch is scoped to --json targets: it never unlocks the reviewed
+    # answerable report or the gold data, and it is not a general override for
+    # an arbitrary tracked file.
+    for rel in (
+        "benchmarks/answerable/report.json",
+        "benchmarks/fixture/answers.yaml",
+        "benchmarks/fixture/golden.yaml",
+        "README.md",
+    ):
+        with pytest.raises(SystemExit, match="is a tracked file"):
+            er.check_output_paths(
+                json_out=str(ROOT / rel), force_json=True, **common
+            )
+
+
+def test_force_json_lets_the_documented_baseline_command_through(
+    tmp_path, monkeypatch
+):
+    """--force-json parses and reaches the writer for a tracked baseline (J2)."""
+    tracked = ROOT / "benchmarks" / "baseline-all-MiniLM-L6-v2.json"
+    before = tracked.read_bytes()
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    argv = [
+        "--queries",
+        str(golden),
+        "--config",
+        str(tmp_path / "cfg.yaml"),
+        "--json",
+        str(tracked),
+    ]
+
+    written = []
+    monkeypatch.setattr(
+        er, "_write_json", lambda path, payload: written.append(path)
+    )
+
+    with pytest.raises(SystemExit, match="force-json"):
+        er.main(list(argv))
+    assert written == [], "the guard must refuse before any index work"
+
+    assert er.main([*argv, "--force-json"]) == 0
+    assert written == [str(tracked)]
+    assert tracked.read_bytes() == before, "the test writer must not touch it"
+
+
 def test_write_json_is_atomic_and_leaves_no_temp_file(tmp_path):
     """A report write goes through temp + replace, not a truncating write."""
     target = tmp_path / "out.json"

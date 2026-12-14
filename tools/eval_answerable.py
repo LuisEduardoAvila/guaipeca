@@ -1649,6 +1649,10 @@ def _load_golden_kinds(path: Path) -> dict[str, str]:
 
 def replay_answerable_report(
     report_path: str | os.PathLike[str],
+    *,
+    expected_modes: tuple[str, ...] | list[str] | None = None,
+    expected_answers_sha256: str | None = None,
+    expected_golden_sha256: str | None = None,
 ) -> dict:
     """Recompute an ``answerable/1`` report from its cache and data files.
 
@@ -1662,6 +1666,18 @@ def replay_answerable_report(
     count and the golden-set size, so a failing record cannot be dropped to
     raise a rate. The recorded ``modes`` list must name every reported mode
     exactly once, so a whole mode cannot be dropped, renamed or duplicated.
+
+    The report names its own answers/golden files and records their hashes, so
+    on its own that membership is self-referential: a report rewired to a
+    trimmed pool, or to a mode list with a whole mode removed from both lists,
+    is internally consistent. Callers checking a published artifact must pass
+    the canonical expectations. ``expected_answers_sha256`` and
+    ``expected_golden_sha256`` must equal the hashes of the files the report
+    actually names, and ``expected_modes`` must equal the recorded mode set;
+    a mismatch is a hard error. The checked-in Stage B replay test pins all
+    three, so editing the report together with its data files cannot shrink
+    the pool or drop a mode.
+
     The ``headline`` aggregate is recomputed over every query the
     hashed answers file flags ``ambiguous`` removed, and the ``excluded``
     records must match that flagged set exactly.
@@ -1749,6 +1765,16 @@ def replay_answerable_report(
             f"answers file {display_path(answers_path)} has sha256 "
             f"{actual_answers_hash}, report records {report['answers_sha256']}"
         )
+    if (
+        expected_answers_sha256 is not None
+        and actual_answers_hash != expected_answers_sha256
+    ):
+        _fail(
+            f"answers file {display_path(answers_path)} has sha256 "
+            f"{actual_answers_hash}, which does not match the canonical "
+            f"answers hash {expected_answers_sha256}; the report cannot "
+            "shrink the reviewed pool"
+        )
 
     if not golden_path.is_file():
         _fail(f"golden set not found: {display_path(golden_path)}")
@@ -1758,6 +1784,16 @@ def replay_answerable_report(
             f"golden set {display_path(golden_path)} has sha256 "
             f"{actual_golden_hash}, report records "
             f"{report['golden_set_sha256']}"
+        )
+    if (
+        expected_golden_sha256 is not None
+        and actual_golden_hash != expected_golden_sha256
+    ):
+        _fail(
+            f"golden set {display_path(golden_path)} has sha256 "
+            f"{actual_golden_hash}, which does not match the canonical golden "
+            f"hash {expected_golden_sha256}; the report cannot shrink the "
+            "reviewed pool"
         )
 
     prompt_texts = {}
@@ -1809,6 +1845,27 @@ def replay_answerable_report(
         _fail(
             f"answerable report records a mode more than once: {recorded_modes}"
         )
+
+    if expected_modes is not None:
+        canonical_modes = list(expected_modes)
+        if (
+            not canonical_modes
+            or any(
+                not isinstance(mode, str) or not mode.strip()
+                for mode in canonical_modes
+            )
+            or len(set(canonical_modes)) != len(canonical_modes)
+        ):
+            _fail(
+                "expected_modes must be a non-empty list of unique mode labels"
+            )
+        if sorted(recorded_modes) != sorted(canonical_modes):
+            _fail(
+                f"answerable report records the executed modes "
+                f"{recorded_modes} but the canonical mode set is "
+                f"{canonical_modes}; a whole mode cannot be dropped from both "
+                "lists"
+            )
 
     headline = report.get("headline")
     if not isinstance(headline, dict):
