@@ -24,7 +24,10 @@ SCRIPT = ROOT / "benchmarks" / "answerable" / "operator_chat.py"
 
 REQUEST = {
     "stage": "answer",
-    "prompt": "Answer the query using only the context.",
+    "prompt": (
+        "Answer the query using only the context. Return exactly one JSON "
+        'object: {"answer": "<your answer>"}'
+    ),
     "query": "what is it?",
     "context": "the chunk text",
 }
@@ -32,6 +35,39 @@ REQUEST = {
 COMPLETION = {
     "choices": [
         {"message": {"content": json.dumps({"answer": "it", "used_context": True})}}
+    ]
+}
+
+# A reasoning model that exhausted its budget on the schema instead of the
+# answer: empty content, and the trace quotes the prompt's example.
+TEMPLATE_COMPLETION = {
+    "choices": [
+        {
+            "message": {
+                "content": "",
+                "reasoning": (
+                    "The prompt says to return one JSON object: "
+                    '{"answer": "<your answer>"}'
+                ),
+            },
+            "finish_reason": "length",
+        }
+    ]
+}
+
+# The same empty-content shape, but the trace contains a real answer.
+REASONING_COMPLETION = {
+    "choices": [
+        {
+            "message": {
+                "content": "",
+                "reasoning": (
+                    "I read the context. "
+                    '{"answer": "it", "used_context": true}'
+                ),
+            },
+            "finish_reason": "length",
+        }
     ]
 }
 
@@ -128,6 +164,19 @@ def test_plaintext_remote_base_url_is_refused():
     assert "test-bearer-token" not in result.stdout + result.stderr
 
 
+def test_localhost_name_is_refused_because_it_resolves_at_connect_time():
+    """A name can be pointed at a non-loopback address by /etc/hosts or DNS.
+
+    ``localhost`` looks like loopback, but urllib resolves the URL host when it
+    connects, so accepting the name would let a resolver send the bearer token
+    in clear text after the check passed. Only numeric literals are accepted.
+    """
+    result = _run("http://localhost:8099/v1")
+    assert result.returncode == 2
+    assert "numeric loopback address" in result.stderr
+    assert "test-bearer-token" not in result.stdout + result.stderr
+
+
 def test_schemeless_base_url_is_refused():
     result = _run("provider.example/v1")
     assert result.returncode == 2
@@ -188,3 +237,23 @@ def test_loopback_http_endpoint_still_works():
     assert json.loads(result.stdout) == {"answer": "it", "used_context": True}
     assert len(endpoint.seen) == 1
     assert endpoint.seen[0][1].get("Authorization") == "Bearer test-bearer-token"
+
+
+def test_reasoning_schema_example_is_not_recorded_as_the_answer():
+    """A trace that quotes the prompt template is empty, never an answer."""
+    with _Recorder(_reply_with(TEMPLATE_COMPLETION)) as endpoint:
+        result = _run(endpoint.url)
+
+    assert result.returncode == 3
+    assert "repeats a JSON example from the prompt" in result.stderr
+    assert result.stdout.strip() == ""
+
+
+def test_reasoning_fallback_still_salvages_a_real_reply():
+    """Empty content with a real JSON object in the trace is still used."""
+    with _Recorder(_reply_with(REASONING_COMPLETION)) as endpoint:
+        result = _run(endpoint.url)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"answer": "it", "used_context": True}
+    assert len(endpoint.seen) == 1

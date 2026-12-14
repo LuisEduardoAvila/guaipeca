@@ -14,11 +14,13 @@ endpoint and token stay in the environment.
 The model sees only the fields its prompt names (``query``/``context`` for the
 answerer; ``query``/``gold``/``answer``/``context`` for the judge), never the
 protocol metadata. The bearer token is sent only to the configured endpoint:
-``ANSWERABLE_BASE_URL`` must be HTTPS unless it is loopback, and HTTP redirects
-are refused rather than followed, because urllib would otherwise re-send
-``Authorization`` to whatever host the redirect names. Any transport, HTTP or
-JSON failure exits non-zero with a message on stderr so the harness aborts
-instead of recording a bad verdict.
+``ANSWERABLE_BASE_URL`` must be HTTPS unless its host is a numeric loopback
+address (``127.0.0.1`` or ``[::1]``), and HTTP redirects are refused rather than
+followed, because urllib would otherwise re-send ``Authorization`` to whatever
+host the redirect names. A reply that only repeats a JSON example from the
+prompt is refused too: a reasoning trace can quote the schema instead of
+answering. Any transport, HTTP or JSON failure exits non-zero with a message on
+stderr so the harness aborts instead of recording a bad verdict.
 """
 
 from __future__ import annotations
@@ -79,14 +81,20 @@ _opener = urllib.request.build_opener(
 
 
 def _is_loopback(host: str | None) -> bool:
-    """True for localhost, 127.0.0.0/8, ::1 and *.localhost."""
+    """True only for a *numeric* loopback address (127.0.0.0/8 or ::1).
+
+    Names are deliberately not accepted, not even ``localhost``: urllib
+    resolves the URL host at connect time, so a ``/etc/hosts`` entry, a
+    container resolver or a rebinding answer can point a name at a
+    non-loopback address after any check here has passed. A numeric literal is
+    never resolved, so the address that is checked is the address that is
+    dialled. An operator who needs plaintext must write ``127.0.0.1`` or
+    ``[::1]`` explicitly.
+    """
     if not host:
         return False
-    host = host.strip("[]").lower()
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         return False
 
@@ -95,9 +103,10 @@ def _require_safe_base_url(base_url: str) -> None:
     """Reject a base URL that cannot carry the token safely.
 
     The bearer token crosses the network on every call, so the endpoint must
-    be an absolute ``https://`` URL unless it is loopback (a local proxy never
-    touches the wire). A bare host, another scheme or a plaintext remote URL
-    is a configuration error, not a transport error.
+    be an absolute ``https://`` URL unless its host is a numeric loopback
+    literal (a local proxy never touches the wire, and a literal cannot be
+    re-resolved to another address). A hostname, a bare host, another scheme or
+    a plaintext remote URL is a configuration error, not a transport error.
     """
     parts = urllib.parse.urlsplit(base_url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -107,8 +116,10 @@ def _require_safe_base_url(base_url: str) -> None:
         )
     if parts.scheme == "http" and not _is_loopback(parts.hostname):
         raise ValueError(
-            "must use https:// for a non-loopback host; a plaintext request "
-            "would send the bearer token in clear text"
+            "must use https:// for a non-loopback host, or http:// with a "
+            "numeric loopback address such as 127.0.0.1 or [::1]; a hostname "
+            "is resolved at connect time and a plaintext request to another "
+            "host would send the bearer token in clear text"
         )
 
 
@@ -171,6 +182,29 @@ def _extract_json(text: str) -> dict:
     raise SystemExit(
         "operator_chat: model reply is not a JSON object: " + text[:600]
     )
+
+
+def _prompt_json_objects(prompt: str) -> list[dict]:
+    """Every JSON object the prompt itself contains (its schema examples).
+
+    Prompts show the expected shape with an example such as
+    ``{"answer": "<your answer>"}``. A reasoning trace can quote that example
+    instead of answering, so a reply identical to one of these objects is a
+    non-answer even though it parses and validates.
+    """
+    decoder = json.JSONDecoder()
+    objects: list[dict] = []
+    index = prompt.find("{")
+    while index != -1:
+        try:
+            parsed, end = decoder.raw_decode(prompt, index)
+        except json.JSONDecodeError:
+            index = prompt.find("{", index + 1)
+            continue
+        if isinstance(parsed, dict):
+            objects.append(parsed)
+        index = prompt.find("{", end)
+    return objects
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -241,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         method="POST",
     )
+    prompt_examples = _prompt_json_objects(prompt)
     last_error = "no attempt made"
     for attempt in range(1, max(1, args.attempts) + 1):
         try:
@@ -271,6 +306,14 @@ def main(argv: list[str] | None = None) -> int:
             return_json = _extract_json(_content(payload))
         except (json.JSONDecodeError, EmptyReply, SystemExit) as exc:
             last_error = str(exc)
+            continue
+        if return_json in prompt_examples:
+            # A reasoning trace that quotes the prompt's schema example used to
+            # reach the harness as the answer. Retry instead of recording it.
+            last_error = (
+                "reply repeats a JSON example from the prompt: "
+                + json.dumps(return_json, ensure_ascii=False)[:300]
+            )
             continue
         print(json.dumps(return_json, ensure_ascii=False))
         return 0

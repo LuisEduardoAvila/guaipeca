@@ -157,11 +157,19 @@ an opaque command. It holds no endpoint or token.
 Two provider behaviours it handles, both observed while recording: a reasoning
 model can spend the whole token budget thinking and return an empty `content`
 (it then falls back to the reasoning text, and retries up to three times only
-when no JSON object is present), and replies can arrive in a fenced block.
+when no JSON object is present), and replies can arrive in a fenced block. A
+reply that merely repeats a JSON example from the prompt (the answerer schema
+shows `{"answer": "<your answer>"}`) is not an answer: it is retried and then
+refused, so a reasoning trace that quotes the schema cannot be recorded as the
+model's response.
 
 It also refuses to send the bearer token anywhere it should not go:
 
-- the base URL must be `https://`, or `http://` only for a loopback host;
+- the base URL must be `https://`, or `http://` only when its host is a numeric
+  loopback address (`127.0.0.1` or `[::1]`); a hostname such as `localhost` is
+  refused because it is resolved at connect time and a `/etc/hosts` entry or
+  resolver could point it at a non-loopback address, sending the token in
+  clear text;
 - HTTP redirects are refused rather than followed, so a 302 cannot re-send
   `Authorization` to another host;
 - `http_proxy`, `https_proxy` and `all_proxy` are ignored, so an operator's
