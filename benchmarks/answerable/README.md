@@ -202,8 +202,9 @@ the audit trail of the delivery and the verdicts.
 
 No CI job runs an answerer or a judge, and no test touches the network. The
 replay tests read only the report, the cache, `answers.yaml`, `golden.yaml` and
-the two prompt files; a tampered rate, a tampered verdict, a tampered delivery
-record or a hash mismatch fails them. Replay also locks membership: every mode
+the two prompt files; an edited rate, verdict, delivery record or hash that no
+longer matches the cache fails them (a coordinated edit of both does not — see
+above). Replay also locks membership: every mode
 must record each golden query exactly once, `n` must equal the recorded
 `queries` count and the golden set size, and `queries` is required — so a
 dropped failing record, a duplicated record or a deleted count is an error, not
@@ -219,3 +220,13 @@ reviewed `benchmarks/fixture/answers.yaml` and `golden.yaml`, and passes them to
 `replay_answerable_report`. Editing the report together with its data files
 cannot shrink the pool or remove a mode from both lists; doing either requires
 deliberately bumping the test's lock, which a reviewer sees.
+
+**Replay proves consistency, not authenticity.** The report, the cache and every
+hash sit in the same commit. A coordinated edit — change a cached verdict, edit
+the report record that cites it and recompute the aggregates — replays cleanly,
+because nothing outside the commit says what the model actually returned. What
+replay does prove is that the recorded number is reproducible from its inputs
+and that no single-sided edit (a rate, a verdict, a delivery record, a mode, a
+membership, a hash) survives. Authenticity would need a signature whose key is
+not in the repository, or CI-held expected values; both are out of scope for
+this change.

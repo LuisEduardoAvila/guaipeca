@@ -907,7 +907,7 @@ def _write_json(path: str, payload) -> None:
     temporary file in the target directory, are fsynced, and only then replace
     the target. Any filesystem error is a named abort, not a traceback.
     """
-    target = Path(path)
+    target = _canonical(path)
     body = json.dumps(payload, indent=2)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -940,6 +940,16 @@ _TRACKED_CACHE: set[Path] | None = None
 _TRACKED_FAILED: bool = False
 
 
+def _canonical(path: str | os.PathLike[str]) -> Path:
+    """One canonical form for every CLI path: ``~`` expanded, then resolved.
+
+    The guard, the writers and the readers must agree exactly, or a path can
+    pass the check and be written somewhere else (a literal ``~`` is the
+    cheapest way to arrange that).
+    """
+    return Path(os.path.expanduser(path)).resolve()
+
+
 def _tracked_paths() -> set[Path] | None:
     """Every file git tracks in this checkout, resolved, cached per process.
 
@@ -955,10 +965,19 @@ def _tracked_paths() -> set[Path] | None:
         return None
     if _TRACKED_CACHE is None:
         try:
+            # GIT_DIR/GIT_INDEX_FILE/GIT_WORK_TREE would make `git -C` list
+            # another repository, and the guard would then fail open for every
+            # tracked file outside the static list.
+            env = {
+                key: val
+                for key, val in os.environ.items()
+                if not key.startswith("GIT_")
+            }
             completed = subprocess.run(
                 ["git", "-C", str(_REPO_ROOT), "ls-files", "-z"],
                 capture_output=True,
                 check=True,
+                env=env,
             )
             names = completed.stdout.decode("utf-8", "replace").split("\0")
             _TRACKED_CACHE = {
@@ -1054,15 +1073,10 @@ def check_output_paths(
 
     outputs: list[tuple[str, Path]] = []
     if json_out:
-        outputs.append(
-            ("--json", Path(os.path.expanduser(json_out)).resolve())
-        )
+        outputs.append(("--json", _canonical(json_out)))
     if answerable_json and not readonly:
         outputs.append(
-            (
-                "--answerable-json",
-                Path(os.path.expanduser(answerable_json)).resolve(),
-            )
+            ("--answerable-json", _canonical(answerable_json))
         )
 
     # Only the answerable output may ever target the checked-in report.

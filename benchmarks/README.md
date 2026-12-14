@@ -200,7 +200,9 @@ cannot give: a result can be delivered and still not answer the question.
   (default 50), not from `--cutoffs`, so its walk stops on the character
   budget. See `benchmarks/answerable/README.md` for what it does and does not
   mean. The replay tests recompute every verdict, delivery record and rate from
-  those files and fail on a tampered cache or rate. No test calls a model.
+  those files; an edit that leaves them inconsistent fails, though a
+  coordinated edit of the cache and the report does not (see the answerable
+  README). No test calls a model.
 
 How to re-record:
 
@@ -320,7 +322,9 @@ this environment.
 
 The answerable-rate replay tests are model-free too: they read the checked-in
 report and cache and never call a generation model. They activate when the
-report is present and fail on a tampered rate, verdict, mode list, membership
-or headline; deleting the checked-in report makes them skip, which the PR
-review treats as a missing artifact, not a pass. No CI job runs an answerer or
+report is present and reject a rate, verdict, mode list, membership or headline
+that no longer matches the cache; they cannot detect a coordinated edit of the
+cache and the report, which is documented rather than claimed otherwise.
+Deleting the checked-in report makes them skip, which the PR review treats as a
+missing artifact, not a pass. No CI job runs an answerer or
 a judge.

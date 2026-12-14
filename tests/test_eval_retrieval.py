@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -1306,6 +1307,39 @@ def test_output_guard_fails_closed_when_git_is_unavailable(tmp_path, monkeypatch
 
     # A run that writes nothing has nothing to protect.
     er.check_output_paths(json_out=None, answerable_json=None, **common)
+
+
+def test_tilde_and_git_env_cannot_smuggle_a_tracked_output(tmp_path, monkeypatch):
+    """The guard and the writer canonicalise alike, and GIT_DIR is ignored."""
+    tracked = ROOT / "benchmarks" / "answerable" / "report.json"
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answers": None,
+        "cache_dir": None,
+        "prompts": (),
+    }
+
+    # A literal ~ that expands to the tracked report must be refused, and the
+    # writer must resolve it the same way (no guard/writer disagreement).
+    tilde = "~/" + tracked.relative_to(Path.home()).as_posix()
+    with pytest.raises(SystemExit, match="pass --force|tracked file"):
+        er.check_output_paths(
+            json_out=None, answerable_json=tilde, **common
+        )
+    assert er._canonical(tilde) == tracked.resolve()
+
+    # GIT_DIR pointing at another repository must not hide this one's files.
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    with pytest.raises(SystemExit, match="tracked file"):
+        er.check_output_paths(
+            json_out=str(ROOT / "benchmarks" / "fixture" / "answers.yaml"),
+            answerable_json=None,
+            **common,
+        )
 
 
 def test_default_answers_path_is_repo_anchored(tmp_path, monkeypatch):
