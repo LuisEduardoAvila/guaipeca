@@ -116,7 +116,9 @@ PYTHONPATH=src python tools/eval_retrieval.py \
 ```
 
 `--answerable-json` defaults to the checked-in `report.json`, so the write is
-refused unless `--force` says this is an explicit re-record. `--judge-cache-readonly`
+refused unless `--force` says this is an explicit re-record. `--force` covers
+`--answerable-json` only: `--json` can never write the tracked report, because a
+schema-1.3 retrieval payload would replace the answerable artifact. `--judge-cache-readonly`
 writes no report at all. Both output paths are checked against every input
 before any index work, and the report is written to a temporary file and
 renamed, so an interrupted run cannot truncate the published artifact.

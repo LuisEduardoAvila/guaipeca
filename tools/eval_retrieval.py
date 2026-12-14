@@ -940,15 +940,16 @@ def check_output_paths(
 ) -> None:
     """Refuse output paths that alias an input or each other (PR #166 review).
 
-    The checked-in report is a published artifact: it is replaced only by an
-    explicit ``--force`` re-record, never by a run that forgot to override the
-    default. ``--judge-cache-readonly`` writes no answerable report at all, so
-    it cannot touch the artifact either. Every output file (``--json`` and
-    ``--answerable-json``) is compared by resolved path against every input, so
-    neither can point at the gold answers, the queries, the config, a prompt or
-    the cache directory, and neither can replace the checked-in report without
-    ``--force``. The ``--json`` guard applies even without ``--answerable``:
-    that run reads the default gold answers too.
+    The checked-in report is a published answerable artifact: it is replaced
+    only by ``--answerable-json`` with an explicit ``--force`` re-record, never
+    by a run that forgot to override the default and never by ``--json``.
+    ``--judge-cache-readonly`` writes no answerable report at all, so it cannot
+    touch the artifact either. Every output file is compared by resolved path
+    against every input, so neither can point at the gold answers, the
+    queries, the config, a prompt or the cache directory. The ``--json`` guard
+    applies even without ``--answerable``: that run reads the default gold
+    answers too, and ``--force`` is the answerable re-record switch, not a
+    licence to overwrite the report with a schema-1.3 retrieval payload.
     """
     tracked = (
         Path(__file__).resolve().parent.parent / DEFAULT_ANSWERABLE_JSON
@@ -967,11 +968,21 @@ def check_output_paths(
             )
         )
 
-    # Guard every output that will actually be written, not only the
-    # answerable one: a retrieval run must not clobber the reviewed artifact
-    # with a schema-1.3 payload.
+    # Only the answerable output may ever target the checked-in report.
+    # --force exists to re-record an answerable run, so a retrieval payload at
+    # that path is always refused, even with --force: the schema-1.3 write
+    # would land in main() before the answerable payload and destroy the
+    # reviewed artifact.
     for flag, target in outputs:
-        if target == tracked and not force:
+        if target != tracked:
+            continue
+        if flag != "--answerable-json":
+            raise SystemExit(
+                f"error: {flag} would replace the checked-in "
+                f"{DEFAULT_ANSWERABLE_JSON}; only --answerable-json may "
+                "re-record it, and only with --answerable --force"
+            )
+        if not force:
             raise SystemExit(
                 f"error: {flag} would replace the checked-in "
                 f"{DEFAULT_ANSWERABLE_JSON}; pass --force to re-record it"
@@ -1200,8 +1211,9 @@ def main(argv: list[str] | None = None) -> int:
                          f"(default: {DEFAULT_ANSWERABLE_JSON}); the checked-in "
                          "default is only replaced with --force")
     ap.add_argument("--force", action="store_true",
-                    help="Allow replacing the checked-in answerable report; "
-                         "this is the explicit re-record switch")
+                    help="Allow --answerable-json to replace the checked-in "
+                         "answerable report; this is the explicit re-record "
+                         "switch, and it never applies to --json")
     ap.add_argument("--answerer-cmd", default=None,
                     help="Answerer command; one JSON object in/out on "
                          "stdin/stdout (required unless --judge-cache-readonly)")

@@ -1191,7 +1191,7 @@ def test_check_output_paths_rejects_aliases(tmp_path):
         )
     # --json is guarded too: a retrieval run must not clobber the reviewed
     # artifact with a schema-1.3 payload, with or without --answerable.
-    with pytest.raises(SystemExit, match="pass --force"):
+    with pytest.raises(SystemExit, match="only --answerable-json"):
         er.check_output_paths(
             json_out=str(tracked), answerable_json=None, **common
         )
@@ -1201,17 +1201,27 @@ def test_check_output_paths_rejects_aliases(tmp_path):
         er.check_output_paths(
             json_out=str(answers), answerable_json=None, **common
         )
-    # --force is the explicit re-record switch, and a readonly replay writes
-    # no report at all, so neither is refused.
+    # --force is the explicit re-record switch for --answerable-json, and a
+    # readonly replay writes no report at all, so neither is refused.
     er.check_output_paths(
         json_out=None, answerable_json=str(tracked), force=True, **common
     )
     er.check_output_paths(
         json_out=None, answerable_json=str(tracked), readonly=True, **common
     )
-    er.check_output_paths(
-        json_out=str(tracked), answerable_json=None, force=True, **common
-    )
+    # --force is not a licence to write a schema-1.3 retrieval payload over
+    # the answerable artifact: only --answerable-json may target it.
+    with pytest.raises(SystemExit, match="only --answerable-json"):
+        er.check_output_paths(
+            json_out=str(tracked), answerable_json=None, force=True, **common
+        )
+    with pytest.raises(SystemExit, match="only --answerable-json"):
+        er.check_output_paths(
+            json_out=str(tracked),
+            answerable_json=str(tracked.with_name("other.json")),
+            force=True,
+            **common,
+        )
 
 
 def test_answerable_cli_needs_force_and_readonly_writes_nothing(
@@ -1278,7 +1288,8 @@ def test_retrieval_json_cannot_overwrite_gold_answers_without_answerable(
         ROOT / "benchmarks" / "answerable" / "report.json",
     ):
         with pytest.raises(
-            SystemExit, match="may not alias an input|pass --force"
+            SystemExit,
+            match="may not alias an input|only --answerable-json",
         ):
             er.main(
                 [
@@ -1290,6 +1301,67 @@ def test_retrieval_json_cannot_overwrite_gold_answers_without_answerable(
                     str(target),
                 ]
             )
+
+
+def test_force_never_lets_json_write_the_answerable_report(tmp_path):
+    """--force re-records --answerable-json; --json can never target it (J2)."""
+    tracked = ROOT / "benchmarks" / "answerable" / "report.json"
+    before = tracked.read_bytes()
+    golden = tmp_path / "golden.yaml"
+    golden.write_text(
+        'queries:\n  - query: "test"\n    expect: ["foo.md"]\n', encoding="utf-8"
+    )
+    config = tmp_path / "cfg.yaml"
+    config.write_text("corpora: []\n", encoding="utf-8")
+    answers = tmp_path / "answers.yaml"
+    answers.write_text(
+        "schema: answerable-answers/1\n"
+        "answers:\n"
+        '  - query: "test"\n'
+        '    answer: "A test answer."\n'
+        "    key_points: [one]\n"
+        '    evidence: ["foo.md:1"]\n',
+        encoding="utf-8",
+    )
+    fixture = ROOT / "tests" / "fixtures"
+    base = [
+        "--queries", str(golden),
+        "--config", str(config),
+        "--modes", "dense",
+        "--answerable",
+        "--answers", str(answers),
+        "--judge-cache", str(tmp_path / "cache"),
+        "--answerer-cmd", shlex.join([sys.executable, str(fixture / "canned_answerer.py")]),
+        "--answerer-id", "test:answerer@temp0",
+        "--judge-cmd", shlex.join([sys.executable, str(fixture / "canned_judge.py")]),
+        "--judge-id", "test:judge@temp0",
+    ]
+
+    # --force is the answerable re-record switch, so it must not let a
+    # schema-1.3 --json payload replace the reviewed artifact. The answerable
+    # output points elsewhere so this is the re-record-plus-JSON case, not the
+    # "two outputs are the same path" case.
+    with pytest.raises(SystemExit, match="only --answerable-json"):
+        er.main(
+            [
+                *base,
+                "--json", str(tracked),
+                "--answerable-json", str(tmp_path / "recorded.json"),
+                "--force",
+            ]
+        )
+    # Without --answerable there is no answerable output at all, and --force
+    # still does not open the artifact to --json.
+    with pytest.raises(SystemExit, match="only --answerable-json"):
+        er.main(
+            [
+                "--queries", str(golden),
+                "--config", str(config),
+                "--json", str(tracked),
+                "--force",
+            ]
+        )
+    assert tracked.read_bytes() == before, "the artifact must be untouched"
 
 
 def test_write_json_is_atomic_and_leaves_no_temp_file(tmp_path):

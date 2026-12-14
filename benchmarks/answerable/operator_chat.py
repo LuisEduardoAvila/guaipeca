@@ -13,17 +13,23 @@ endpoint and token stay in the environment.
 
 The model sees only the fields its prompt names (``query``/``context`` for the
 answerer; ``query``/``gold``/``answer``/``context`` for the judge), never the
-protocol metadata. Any transport, HTTP or JSON failure exits non-zero with a
-message on stderr so the harness aborts instead of recording a bad verdict.
+protocol metadata. The bearer token is sent only to the configured endpoint:
+``ANSWERABLE_BASE_URL`` must be HTTPS unless it is loopback, and HTTP redirects
+are refused rather than followed, because urllib would otherwise re-send
+``Authorization`` to whatever host the redirect names. Any transport, HTTP or
+JSON failure exits non-zero with a message on stderr so the harness aborts
+instead of recording a bad verdict.
 """
 
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 STAGE_ANSWER = "answer"
@@ -39,6 +45,66 @@ STAGE_FIELDS = {
 
 class EmptyReply(Exception):
     """The provider returned no usable text; worth one more attempt."""
+
+
+class RedirectRefused(Exception):
+    """A redirect would re-send the bearer token to another URL."""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every HTTP redirect instead of following it.
+
+    urllib's default handler re-issues the request to the redirect target and
+    copies all headers except ``Content-Length``/``Content-Type``, so a
+    301/302/303 from the endpoint (or from any proxy in front of it) would
+    deliver ``Authorization: Bearer <key>`` to a different host, and an
+    HTTPS-to-HTTP redirect would downgrade the token to clear text. A base URL
+    that needs to redirect is a misconfiguration: point
+    ``ANSWERABLE_BASE_URL`` at the final HTTPS endpoint.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RedirectRefused(f"HTTP {code} redirect to {newurl!r}")
+
+
+# Built once: passing an HTTPRedirectHandler subclass suppresses urllib's
+# default redirect handler, so every request this script makes refuses
+# to follow a redirect.
+_opener = urllib.request.build_opener(_NoRedirectHandler)
+
+
+def _is_loopback(host: str | None) -> bool:
+    """True for localhost, 127.0.0.0/8, ::1 and *.localhost."""
+    if not host:
+        return False
+    host = host.strip("[]").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _require_safe_base_url(base_url: str) -> None:
+    """Reject a base URL that cannot carry the token safely.
+
+    The bearer token crosses the network on every call, so the endpoint must
+    be an absolute ``https://`` URL unless it is loopback (a local proxy never
+    touches the wire). A bare host, another scheme or a plaintext remote URL
+    is a configuration error, not a transport error.
+    """
+    parts = urllib.parse.urlsplit(base_url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(
+            "must be an absolute http:// or https:// URL, e.g. "
+            "https://provider.example/v1"
+        )
+    if parts.scheme == "http" and not _is_loopback(parts.hostname):
+        raise ValueError(
+            "must use https:// for a non-loopback host; a plaintext request "
+            "would send the bearer token in clear text"
+        )
 
 
 def _content(response: dict) -> str:
@@ -125,6 +191,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    try:
+        _require_safe_base_url(base_url)
+    except ValueError as exc:
+        print(f"operator_chat: ANSWERABLE_BASE_URL {exc}", file=sys.stderr)
+        return 2
 
     try:
         request = json.load(sys.stdin)
@@ -168,10 +239,17 @@ def main(argv: list[str] | None = None) -> int:
     last_error = "no attempt made"
     for attempt in range(1, max(1, args.attempts) + 1):
         try:
-            with urllib.request.urlopen(
-                http_request, timeout=args.http_timeout
-            ) as response:
+            with _opener.open(http_request, timeout=args.http_timeout) as response:
                 raw = response.read().decode("utf-8")
+        except RedirectRefused as exc:
+            # Deterministic: the endpoint is misconfigured, so no retry.
+            print(
+                f"operator_chat: refusing to follow {exc}: the bearer token is "
+                "never forwarded across a redirect, so point "
+                "ANSWERABLE_BASE_URL at the final HTTPS endpoint",
+                file=sys.stderr,
+            )
+            return 3
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:600]
             if exc.code == 429 or exc.code >= 500:

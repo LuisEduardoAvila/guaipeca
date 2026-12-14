@@ -188,11 +188,13 @@ Notable changes to Guaipeca. Format loosely follows
   sentence it asks about is in the first over-budget chunk (the answerable rate
   is unchanged).
 - **The checked-in answerable report is only replaced on an explicit
-  re-record.** `--force` is required to write the tracked default
-  `benchmarks/answerable/report.json`; `--judge-cache-readonly` writes no report;
-  `--json`/`--answerable-json` are rejected when they alias an input, the judge
-  cache or each other; and report writes go through temp + `fsync` +
-  `os.replace` so a crash cannot truncate the artifact.
+  re-record.** `--force` is required for `--answerable-json` to write the
+  tracked default `benchmarks/answerable/report.json`, and `--force` never
+  applies to `--json`: a retrieval payload cannot replace the report at all.
+  `--judge-cache-readonly` writes no report; `--json`/`--answerable-json` are
+  rejected when they alias an input, the judge cache or each other; and report
+  writes go through temp + `fsync` + `os.replace` so a crash cannot truncate
+  the artifact.
 - **`Searcher.search_bm25` silently omitted a requested corpus with no BM25
   index** and returned the other corpora's hits with no error. It now fails
   closed: an error names every requested corpus that has no BM25 index, and no
