@@ -937,16 +937,22 @@ def _write_json(path: str, payload) -> None:
 
 
 _TRACKED_CACHE: set[Path] | None = None
+_TRACKED_FAILED: bool = False
 
 
-def _tracked_paths() -> set[Path]:
+def _tracked_paths() -> set[Path] | None:
     """Every file git tracks in this checkout, resolved, cached per process.
 
+    Returns ``None`` when git cannot be queried (no ``.git``, git not
+    installed, dubious ownership, ...). ``None`` is not an empty set: the
+    caller must fail closed rather than silently lose the structural rule.
     The output guard uses this rather than comparing against the inputs the
     run was given: an overridden input flag must not turn a checked-in
     artifact into a legal output.
     """
-    global _TRACKED_CACHE
+    global _TRACKED_CACHE, _TRACKED_FAILED
+    if _TRACKED_FAILED:
+        return None
     if _TRACKED_CACHE is None:
         try:
             completed = subprocess.run(
@@ -959,8 +965,38 @@ def _tracked_paths() -> set[Path]:
                 (_REPO_ROOT / name).resolve() for name in names if name
             }
         except (OSError, subprocess.CalledProcessError):
-            _TRACKED_CACHE = set()
+            _TRACKED_FAILED = True
+            return None
     return _TRACKED_CACHE
+
+
+def _statically_protected_paths() -> dict[Path, str]:
+    """Reviewed artifacts that stay protected even when git cannot be queried.
+
+    The tracked-file rule depends on git. A source tarball, a container
+    without git, or a checkout git refuses to read would otherwise turn it
+    into a no-op, and ``--json`` could overwrite the published report or the
+    gold data without ``--force``. These paths are the artifacts whose loss
+    matters most, so they are refused from a static list that needs nothing
+    from git (finding J1).
+    """
+    candidates = {
+        _REPO_ROOT / "benchmarks" / "answerable" / "report.json": (
+            "the checked-in answerable report"
+        ),
+        _REPO_ROOT / "benchmarks" / "fixture" / "answers.yaml": (
+            "the reviewed gold answers"
+        ),
+        _REPO_ROOT / "benchmarks" / "fixture" / "golden.yaml": (
+            "the reviewed golden query set"
+        ),
+        _REPO_ROOT / "benchmarks" / "fixture" / "config.yaml": (
+            "the reviewed eval config"
+        ),
+        ANSWERER_PROMPT_PATH: "the answerer prompt",
+        JUDGE_PROMPT_PATH: "the judge prompt",
+    }
+    return {path.resolve(): label for path, label in candidates.items()}
 
 
 def check_output_paths(
@@ -987,9 +1023,14 @@ def check_output_paths(
     applies even without ``--answerable``: that run reads the default gold
     answers too, and ``--force`` is the answerable re-record switch, not a
     licence to overwrite the report with a schema-1.3 retrieval payload.
+
+    The guard fails closed: the reviewed artifacts are refused from a static
+    list that does not need git, and when the tracked-file set cannot be
+    determined at all, no output is written (finding J1).
     """
     report = Path(DEFAULT_ANSWERABLE_JSON).resolve()
     tracked = _tracked_paths()
+    protected = _statically_protected_paths()
 
     outputs: list[tuple[str, Path]] = []
     if json_out:
@@ -1009,13 +1050,10 @@ def check_output_paths(
     # that path is always refused, even with --force: the schema-1.3 write
     # would land in main() before the answerable payload and destroy the
     # reviewed artifact.
-    # Structural rule, independent of which inputs this run happens to
-    # override: an output may not point at a file git tracks. The one
-    # exception is the answerable report, replaced by an explicit
-    # --answerable --force re-record. A cwd-relative default or an overridden
-    # --answers cannot widen this.
+    # The static list protects the reviewed artifacts even when git cannot be
+    # queried, so the rule cannot fail open in a tarball or a container.
     for flag, target in outputs:
-        if target not in tracked:
+        if target not in protected:
             continue
         if target == report and flag == "--answerable-json" and force:
             continue
@@ -1025,9 +1063,45 @@ def check_output_paths(
                 f"({target}); pass --force to re-record it"
             )
         raise SystemExit(
-            f"error: {flag} {target} is a tracked file; an output may not "
-            "replace a checked-in artifact"
+            f"error: {flag} {target} is a tracked file "
+            f"({protected[target]}); an output may not replace a checked-in "
+            "artifact"
         )
+
+    # Structural rule, independent of which inputs this run happens to
+    # override: an output may not point at a file git tracks. The one
+    # exception is the answerable report, replaced by an explicit
+    # --answerable --force re-record. A cwd-relative default or an overridden
+    # --answers cannot widen this.
+    #
+    # When git cannot be queried the set is unknown, not empty. Writing any
+    # output then would be a guess that could overwrite a tracked file, so
+    # fail closed (finding J1).
+    if outputs and tracked is None:
+        flag, target = outputs[0]
+        raise SystemExit(
+            f"error: cannot enumerate the files tracked in {_REPO_ROOT} "
+            f"(git unavailable); refusing to write {flag} {target} because "
+            "it could overwrite a checked-in artifact"
+        )
+
+    # tracked is non-None whenever outputs is non-empty (checked above); when
+    # it is None there is nothing to write and nothing to check.
+    if tracked is not None:
+        for flag, target in outputs:
+            if target not in tracked:
+                continue
+            if target == report and flag == "--answerable-json" and force:
+                continue
+            if target == report and flag == "--answerable-json":
+                raise SystemExit(
+                    f"error: {flag} would replace the checked-in report "
+                    f"({target}); pass --force to re-record it"
+                )
+            raise SystemExit(
+                f"error: {flag} {target} is a tracked file; an output may not "
+                "replace a checked-in artifact"
+            )
 
     inputs: list[tuple[str, Path]] = [
         ("--config", Path(os.path.expanduser(config)).resolve()),

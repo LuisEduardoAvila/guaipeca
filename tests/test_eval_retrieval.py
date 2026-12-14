@@ -1255,6 +1255,59 @@ def test_tracked_outputs_are_refused_regardless_of_input_overrides(tmp_path):
     )
 
 
+def test_output_guard_fails_closed_when_git_is_unavailable(tmp_path, monkeypatch):
+    """A git-less checkout must not silently lose the tracked-file rule (J1)."""
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(er, "_TRACKED_CACHE", None)
+    monkeypatch.setattr(er, "_TRACKED_FAILED", False)
+    monkeypatch.setattr(er.subprocess, "run", no_git)
+
+    common = {
+        "queries": str(tmp_path / "golden.yaml"),
+        "config": str(tmp_path / "cfg.yaml"),
+        "answers": str(tmp_path / "answers.yaml"),
+        "cache_dir": None,
+        "prompts": (),
+    }
+
+    # A brand-new path cannot be proven untracked without git, so the run
+    # aborts rather than guessing and possibly clobbering a checked-in file.
+    with pytest.raises(SystemExit, match="git unavailable"):
+        er.check_output_paths(
+            json_out=str(tmp_path / "out.json"),
+            answerable_json=None,
+            **common,
+        )
+
+    # The reviewed artifacts stay protected by a static list that needs no
+    # git at all.
+    for target in (
+        ROOT / "benchmarks" / "answerable" / "report.json",
+        ROOT / "benchmarks" / "fixture" / "answers.yaml",
+        ROOT / "benchmarks" / "fixture" / "golden.yaml",
+        ROOT / "benchmarks" / "answerable" / "prompts" / "answerer.md",
+        ROOT / "benchmarks" / "answerable" / "prompts" / "judge.md",
+    ):
+        with pytest.raises(SystemExit, match="is a tracked file"):
+            er.check_output_paths(
+                json_out=str(target), answerable_json=None, **common
+            )
+
+    # The report keeps its explicit re-record switch, and --json may never
+    # target it even with --force.
+    report = ROOT / "benchmarks" / "answerable" / "report.json"
+    with pytest.raises(SystemExit, match="pass --force"):
+        er.check_output_paths(
+            json_out=None, answerable_json=str(report), **common
+        )
+
+    # A run that writes nothing has nothing to protect.
+    er.check_output_paths(json_out=None, answerable_json=None, **common)
+
+
 def test_default_answers_path_is_repo_anchored(tmp_path, monkeypatch):
     """The default --answers must not move when the tool runs from another cwd."""
     default = Path(er.DEFAULT_ANSWERS_PATH)
