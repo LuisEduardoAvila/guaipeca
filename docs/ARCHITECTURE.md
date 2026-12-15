@@ -174,6 +174,7 @@ Location: `index.py`
 
 - **SHA256 file hashing** — Each file's content is hashed. If the hash matches the stored value in `file_hashes.json`, the file is skipped.
 - **Force re-index** — When `force=True`, the index is reset (FAISS, chunks, hashes, stable ID map) before re-processing all files. This ensures idempotent re-indexing without duplicate vectors.
+- **Corpus scanning** — `_scan_files()` walks the corpus directory with `os.walk`, skipping `indexing.exclude_dirs`, files whose extension is not in the corpus's `extensions`, files larger than `indexing.max_file_size`, and symlinked files. Symlinked files are skipped (with a debug log and a per-run tally) because a link can point outside the corpus; `os.walk` already does not follow directory symlinks.
 
 ### Atomic writes
 

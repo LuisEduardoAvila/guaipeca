@@ -850,6 +850,7 @@ class CorpusIndex:
             return []
 
         files = []
+        skipped_symlinks = 0
         for root, dirs, filenames in os.walk(corpus_path):
             # Filter out excluded dirs
             dirs[:] = [d for d in dirs if d not in self.indexing.exclude_dirs]
@@ -859,6 +860,14 @@ class CorpusIndex:
                 ext = Path(filename).suffix.lower()
 
                 if ext not in self.corpus.extensions:
+                    continue
+
+                # A symlink can point outside the corpus (os.walk already does
+                # not follow directory symlinks; file symlinks need the same
+                # treatment), so index only files that live in the corpus.
+                if os.path.islink(file_path):
+                    logger.debug(f"Skipping symlinked file: {file_path}")
+                    skipped_symlinks += 1
                     continue
 
                 # Check file size
@@ -871,6 +880,11 @@ class CorpusIndex:
                     continue
 
                 files.append(file_path)
+
+        if skipped_symlinks:
+            logger.debug(
+                f"Skipped {skipped_symlinks} symlinked file(s) in '{self.corpus.name}'"
+            )
 
         return sorted(files)
 

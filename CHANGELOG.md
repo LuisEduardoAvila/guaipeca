@@ -179,6 +179,11 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Symlinked files are no longer indexed.** `_scan_files()` skipped excluded
+  directories but returned every matching file, including symlinks, so a link
+  placed in a corpus could make content from outside the corpus searchable.
+  File symlinks are now skipped with a debug log and counted in a per-run tally;
+  directory symlinks were already not followed by `os.walk` (issue #68).
 - **`search_section` no longer returns fewer than `top_k` because of stale
   files.** It sliced the ranked positions to `top_k` before dropping chunks
   whose source file had been deleted, so each stale candidate silently shrank
