@@ -1146,6 +1146,33 @@ def test_print_report_prints_macro_rows(capsys):
     )
 
 
+def test_print_report_missing_budget_metric_exits():
+    """A pre-1.3 report names the missing metric instead of raising KeyError."""
+    rep = {
+        "mode": "dense",
+        "cutoffs": [5, 10],
+        "metrics": {
+            "recall@5": 0.5,
+            "recall@10": 0.75,
+            "mrr@10": 0.5,
+            "ndcg@10": 0.5,
+            "hit@1": 0.5,
+            "n_scored": 2,
+        },
+        "by_kind": {},
+    }
+
+    with pytest.raises(SystemExit) as exc:
+        er.print_report(
+            [rep], scored_total=2, model_name="fake-model", dimensions=384,
+            config_path="fake.yaml", budget=500,
+        )
+    message = str(exc.value)
+    assert "dense" in message
+    assert er.RECALL_BUDGET_KEY in message
+    assert "1.3" in message
+
+
 def test_print_per_query_marks_hit_budget_miss_and_miss(capsys):
     """A rank in budget prints bare, past budget prints ``!``, no rank prints ``.``."""
     rep = {
@@ -1164,6 +1191,21 @@ def test_print_per_query_marks_hit_budget_miss_and_miss(capsys):
     assert " 2!]" in lines[1]
     assert "  .]" in lines[2]
     assert "'!' = found but past the budget" in out
+
+
+def test_print_per_query_missing_budget_hit_exits():
+    """A pre-1.3 per-query row names the query and key instead of KeyError."""
+    rep = {
+        "mode": "dense",
+        "per_query": [{"query": "no verdict", "rank": 1}],
+    }
+
+    with pytest.raises(SystemExit) as exc:
+        er.print_per_query([rep])
+    message = str(exc.value)
+    assert "no verdict" in message
+    assert "budget_hit" in message
+    assert "1.3" in message
 
 
 def test_unknown_mode_still_errors(tmp_path):

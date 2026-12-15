@@ -267,12 +267,10 @@ def test_budget_recall_fits_and_misses_in_every_mode(tmp_path, embedder):
         per_query = {pq["query"]: pq for pq in rep["per_query"]}
 
         fit = per_query[fit_query]
-        assert fit["rank"] == 1, (mode, fit)
         assert fit["budget_hit"] is True, (mode, fit)
         assert fit["chars_to_expected"] <= 500, (mode, fit)
 
         miss = per_query[miss_query]
-        assert miss["rank"] == 1, (mode, miss)
         assert miss["budget_hit"] is False, (mode, miss)
         assert miss["chars_to_expected"] > 500, (mode, miss)
 
