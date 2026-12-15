@@ -16,9 +16,11 @@ Production safety features:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -35,6 +37,29 @@ from .embedding import EmbeddingService
 from .hashing import sha256_file
 
 logger = logging.getLogger(__name__)
+
+# Sidecar file, written inside the persisted BM25 directory, recording which
+# ordered chunk texts that generation was built from (issue #139).
+BM25_SIGNATURE_FILE = "bm25_signature.json"
+
+
+def _bm25_signature(texts: list[str]) -> str:
+    """Return a signature over the ordered chunk texts a BM25 index was built from.
+
+    A BM25 index is a *generation*: its rows are positions in this list, so it
+    is only valid for exactly these texts in this order. Chunk ids cannot stand
+    in for it, because ``chunk.id`` hashes source + heading + offset and omits
+    the text, so a text-only edit keeps the id and even the chunk count.
+
+    NUL terminates each text: chunk text cannot contain a NUL, so no two
+    different text lists (not even ``["a", "b"]`` and ``["a\\x00b"]``) join into
+    the same preimage.
+    """
+    digest = hashlib.sha256()
+    for text in texts:
+        digest.update(text.encode("utf-8", errors="surrogatepass"))
+        digest.update(b"\x00")
+    return digest.hexdigest()
 
 
 def _scores_are_cosine(index) -> bool:
@@ -443,19 +468,96 @@ class CorpusIndex:
             self._bm25_retriever = None
             self._bm25_corpus_texts = []
 
+    def _remove_bm25_dir(self) -> None:
+        """Remove the persisted BM25 generation, tolerating its absence.
+
+        Handles both the directory ``bm25s`` writes today and a legacy single
+        file at the same path. Best-effort: a removal that fails is logged, not
+        raised, because the save path must not fail the whole index for a
+        best-effort sparse index.
+        """
+        try:
+            if self.bm25_path.is_dir():
+                shutil.rmtree(self.bm25_path)
+            elif self.bm25_path.exists():
+                self.bm25_path.unlink()
+        except OSError as e:
+            logger.warning(
+                f"Failed to remove BM25 index for '{self.corpus.name}': {e}"
+            )
+
+    def _read_bm25_signature(self) -> str:
+        """Return the signature stored with the on-disk generation, or ""."""
+        try:
+            with open(self.bm25_path / BM25_SIGNATURE_FILE, "r") as f:
+                data = json.load(f)
+        except OSError:
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        return str(data.get("signature", ""))
+
     def _save_bm25(self) -> None:
-        """Save BM25 index to disk."""
-        if self._bm25_retriever is not None:
-            try:
-                self._bm25_retriever.save(
-                    str(self.bm25_path),
-                    corpus=self._bm25_corpus_texts,
-                )
-            except Exception as e:
-                logger.error(f"Failed to save BM25 index for '{self.corpus.name}': {e}")
+        """Make the on-disk BM25 generation match the in-memory retriever.
+
+        The retriever's existence is the single source of truth on this path: a
+        rebuild that failed or produced nothing leaves no retriever, so the
+        previous generation is *removed* rather than left for a later load to
+        pair with the new chunks (issue #139).
+
+        A real generation is written into a sibling temp dir and swapped in, so
+        a crash can never publish a half-written or mixed directory. The
+        signature sidecar goes inside the temp dir, before the swap, so an
+        index is never visible without the signature that validates it.
+        """
+        if self._bm25_retriever is None:
+            self._remove_bm25_dir()
+            return
+
+        texts = list(self._bm25_corpus_texts)
+        tmp_dir: Path | None = None
+        try:
+            # Same parent as the live dir: the publish rename must not cross a
+            # filesystem boundary and degrade into a copy.
+            tmp_dir = Path(
+                tempfile.mkdtemp(dir=str(self.index_dir), prefix=".bm25_index.")
+            )
+            self._bm25_retriever.save(str(tmp_dir), corpus=texts)
+            self._atomic_write_json(
+                tmp_dir / BM25_SIGNATURE_FILE,
+                {"signature": _bm25_signature(texts)},
+            )
+        except Exception as e:
+            logger.error(f"Failed to save BM25 index for '{self.corpus.name}': {e}")
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            return
+
+        # Replacing a non-empty directory is not portable (os.replace onto an
+        # existing dir fails), so the old generation goes first. This index is
+        # cheap to rebuild and the failure directions are not symmetric: a
+        # missing dir fails closed, a stale one is the bug this fixes.
+        self._remove_bm25_dir()
+        try:
+            os.replace(str(tmp_dir), str(self.bm25_path))
+            self._fsync_dir(self.bm25_path)
+        except OSError as e:
+            logger.error(
+                f"Failed to publish BM25 index for '{self.corpus.name}': {e}"
+            )
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _load_bm25(self) -> None:
-        """Load BM25 index from disk."""
+        """Load the BM25 generation only if it matches the current chunks.
+
+        Fails closed. A signature mismatch, a missing sidecar (a pre-fix dir),
+        or any load error leaves ``_bm25_retriever`` None, so ``has_bm25_index``
+        is False and ``search_bm25`` refuses, instead of pairing the old rows
+        with the new chunks.
+
+        The directory is deliberately not touched here: this runs under the read
+        lock, and the next successful build replaces the generation anyway.
+        """
         try:
             import bm25s
         except ImportError:
@@ -463,16 +565,26 @@ class CorpusIndex:
             self._bm25_retriever = None
             return
 
-        if self.bm25_path.exists():
-            try:
-                self._bm25_retriever = bm25s.BM25.load(
-                    str(self.bm25_path),
-                )
-                logger.debug(f"Loaded BM25 index for '{self.corpus.name}'")
-            except Exception as e:
-                logger.error(f"Failed to load BM25 index for '{self.corpus.name}': {e}")
-                self._bm25_retriever = None
-        else:
+        self._bm25_retriever = None
+        if not self.bm25_path.exists():
+            return
+
+        expected = _bm25_signature([c.text for c in self._chunks])
+        if self._read_bm25_signature() != expected:
+            logger.warning(
+                "BM25 index for '%s' was built from different chunk texts "
+                "(stale generation); discarding it until the next reindex",
+                self.corpus.name,
+            )
+            return
+
+        try:
+            self._bm25_retriever = bm25s.BM25.load(
+                str(self.bm25_path),
+            )
+            logger.debug(f"Loaded BM25 index for '{self.corpus.name}'")
+        except Exception as e:
+            logger.error(f"Failed to load BM25 index for '{self.corpus.name}': {e}")
             self._bm25_retriever = None
 
     @property
