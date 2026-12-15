@@ -179,6 +179,12 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **ToC root no longer double-counts chunks.** The root node was seeded with
+  `len(doc_chunks)` and then incremented again for every chunk whose heading
+  path resolved back to it, so a document of three top-level chunks reported
+  six. The root now starts at zero and every node is incremented on the way
+  down, so a node's `chunk_count` is its whole subtree and the root equals the
+  sum of its children (issue #68).
 - **Answerable replay now verifies the delivery record, not only the
   verdicts.** The judge cache entry stores the walk's `delivery` block (the
   delivered `{ordinal, text}` context, chunk ids, characters and stop), and

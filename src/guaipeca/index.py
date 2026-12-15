@@ -324,7 +324,7 @@ class CorpusIndex:
             "heading": title,
             "level": 1,
             "children": [],
-            "chunk_count": len(doc_chunks),
+            "chunk_count": 0,
             "structured": True,
         }
 
@@ -333,6 +333,11 @@ class CorpusIndex:
 
         for chunk in doc_chunks:
             hp = chunk.heading_path
+            # Every chunk belongs to the root, including one with no heading
+            # path. Ancestors are incremented on the way down, so each node's
+            # count is its whole subtree and the root is the sum of its
+            # children rather than a second tally of len(doc_chunks).
+            root["chunk_count"] += 1
             if not hp:
                 continue
 
@@ -354,9 +359,7 @@ class CorpusIndex:
                     current_node["children"].append(new_node)
                     nodes_by_path[current_path] = new_node
                 current_node = nodes_by_path[current_path]
-
-            # Increment chunk count for the leaf node
-            current_node["chunk_count"] += 1
+                current_node["chunk_count"] += 1
 
         return root
 
