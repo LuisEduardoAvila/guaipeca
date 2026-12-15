@@ -383,16 +383,7 @@ class EmbeddingService:
         Returns:
             numpy array of shape (dimensions,), L2-normalized.
         """
-        # Check cache first
-        key = self._cache_key(text)
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
-
-        # Embed and cache
-        result = self.embed([text])[0]
-        # embed() already cached it, but double-check
-        return result
+        return self.embed([text])[0]
 
     def clear_cache(self) -> None:
         """Clear the embedding cache (e.g. on force reindex)."""
