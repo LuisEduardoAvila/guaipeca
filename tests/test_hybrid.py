@@ -91,6 +91,12 @@ class TestBM25Search:
             assert "topic" in r
             assert "score" in r
             assert "raw_score" in r
+            # Sparse-only hits have no dense score, so distance is None - but
+            # the key is present, as it is for the heading fields.
+            assert "distance" in r
+            assert r["distance"] is None
+            assert "heading_path" in r
+            assert "section_id" in r
 
     def test_bm25_search_exact_term(self, indexed_corpus):
         """BM25 search for exact terms should find chunks containing those terms."""

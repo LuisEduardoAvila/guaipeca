@@ -132,6 +132,12 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **Every search result now has the same keys, including BM25 hits.** The three
+  search paths built their own result dicts (`search_bm25` 10 keys, the two
+  dense paths 13), so a caller could not read `heading_path`/`section_id`/
+  `distance` from a sparse hit. `CorpusIndex._result_dict()` builds the dict
+  once; BM25 results gain `distance` (`None` — a sparse-only hit has no dense
+  score), `heading_path` and `section_id` (issue #68).
 - **Heading validation is linear on large documents.** Signal 1 (collapse
   ratio) used to rescan the rest of the heading list for every H2, which is
   quadratic on a manual with a thousand headings. It is now one right-to-left

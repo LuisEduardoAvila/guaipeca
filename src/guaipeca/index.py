@@ -488,6 +488,38 @@ class CorpusIndex:
         """
         return self._bm25_retriever is not None
 
+    def _result_dict(
+        self,
+        chunk: Chunk,
+        score: float,
+        raw_score: float,
+        distance: float | None,
+    ) -> dict:
+        """Build a search-result dict shared by every search path.
+
+        Args:
+            chunk: The chunk being returned.
+            score: Corpus-weighted score.
+            raw_score: Unweighted score as the backend reported it.
+            distance: ``1 - raw_score`` for a dense (cosine) hit, or ``None``
+                for a sparse-only hit: there is no dense score to measure, so
+                there is no distance either.
+        """
+        return {
+            "chunk_id": f"{self.corpus.name}:{chunk.id}",
+            "summary": chunk.summary,
+            "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
+            "source_path": chunk.source_path,
+            "filename": os.path.basename(chunk.source_path),
+            "corpus": self.corpus.name,
+            "topic": self.corpus.topic,
+            "score": score,
+            "raw_score": raw_score,
+            "distance": distance,
+            "heading_path": chunk.heading_path,
+            "section_id": chunk.section_id,
+        }
+
     def search_bm25(self, query: str, top_k: int = 5) -> list[dict]:
         """BM25 keyword search on this corpus.
 
@@ -548,17 +580,9 @@ class CorpusIndex:
             # Apply corpus weight
             weighted_score = float(score) * self.corpus.weight
 
-            out.append({
-                "chunk_id": f"{self.corpus.name}:{chunk.id}",
-                "summary": chunk.summary,
-                "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
-                "source_path": chunk.source_path,
-                "filename": os.path.basename(chunk.source_path),
-                "corpus": self.corpus.name,
-                "topic": self.corpus.topic,
-                "score": weighted_score,
-                "raw_score": float(score),
-            })
+            out.append(
+                self._result_dict(chunk, weighted_score, float(score), None)
+            )
 
             if len(out) >= top_k:
                 break
@@ -1224,25 +1248,11 @@ class CorpusIndex:
             # Apply corpus weight
             weighted_score = float(score) * self.corpus.weight
 
-            # Use stable chunk ID for retrieval
-            stable_id = chunk.id
-
-            results.append({
-                "chunk_id": f"{self.corpus.name}:{stable_id}",
-                "summary": chunk.summary,
-                "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
-                "source_path": chunk.source_path,
-                "filename": os.path.basename(chunk.source_path),
-                "corpus": self.corpus.name,
-                "topic": self.corpus.topic,
-                "score": weighted_score,
-                "raw_score": float(score),
-                # 1 - cosine similarity. Debug field: distance is None means the
-                # hit came only from BM25 (no dense score to measure).
-                "distance": 1.0 - float(score),
-                "heading_path": chunk.heading_path,
-                "section_id": chunk.section_id,
-            })
+            results.append(
+                self._result_dict(
+                    chunk, weighted_score, float(score), 1.0 - float(score)
+                )
+            )
 
             # Stop once we have enough valid results
             if len(results) >= top_k:
@@ -1369,21 +1379,11 @@ class CorpusIndex:
 
             weighted_score = float(scores[i]) * self.corpus.weight
 
-            results.append({
-                "chunk_id": f"{self.corpus.name}:{chunk.id}",
-                "summary": chunk.summary,
-                "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
-                "source_path": chunk.source_path,
-                "filename": os.path.basename(chunk.source_path),
-                "corpus": self.corpus.name,
-                "topic": self.corpus.topic,
-                "score": weighted_score,
-                "raw_score": float(scores[i]),
-                # 1 - cosine similarity (see search()).
-                "distance": 1.0 - float(scores[i]),
-                "heading_path": chunk.heading_path,
-                "section_id": chunk.section_id,
-            })
+            results.append(
+                self._result_dict(
+                    chunk, weighted_score, float(scores[i]), 1.0 - float(scores[i])
+                )
+            )
 
             if len(results) >= top_k:
                 break

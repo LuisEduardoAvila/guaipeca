@@ -139,6 +139,27 @@ def test_distance_field_on_dense_results(tmp_path):
     assert by_text[LOW_TEXT]["distance"] == pytest.approx(1.0)
 
 
+def test_bm25_and_dense_results_share_the_same_key_set(tmp_path):
+    """One result-dict builder: every search path returns the same keys.
+
+    BM25 used to build a 10-key dict while dense built 12, so a caller could
+    not read ``heading_path``/``section_id``/``distance`` from a sparse hit. The
+    sparse values differ (``distance`` is None: no dense score), the key set
+    must not.
+    """
+    searcher = _two_chunk_corpus(tmp_path)
+    corpus_idx = searcher.corpora["docs"]
+
+    dense = corpus_idx.search(QUERY, top_k=5)
+    assert dense, "dense search returned no hits"
+    sparse = corpus_idx.search_bm25("high similarity chunk", top_k=5)
+    assert sparse, "bm25 search returned no hits"
+
+    assert set(sparse[0]) == set(dense[0])
+    assert sparse[0]["distance"] is None
+    assert dense[0]["distance"] is not None
+
+
 # ---------------------------------------------------------------------------
 # 2. omitted floor == current behaviour
 # ---------------------------------------------------------------------------
