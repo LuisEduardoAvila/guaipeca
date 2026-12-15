@@ -311,15 +311,12 @@ class EmbeddingService:
         """Generate cache key: SHA256 of model_name + text."""
         return hashlib.sha256(f"{self.model_name}:{text}".encode()).hexdigest()
 
-    def embed(self, texts: list[str], headings: list[str] | None = None) -> np.ndarray:
+    def embed(self, texts: list[str]) -> np.ndarray:
         """
         Embed a batch of texts with caching.
 
         Args:
             texts: List of text strings to embed.
-            headings: Optional list of headings for preprocessing.
-                      If provided and self.preprocess is True, each text
-                      is preprocessed (heading + first 500 chars) before embedding.
 
         Returns:
             numpy array of shape (len(texts), dimensions), L2-normalized for
@@ -332,19 +329,12 @@ class EmbeddingService:
         if not texts:
             return np.array([], dtype=np.float32).reshape(0, self.dimensions)
 
-        # Preprocess if enabled (only when headings are provided — for chunk indexing)
-        effective_texts = texts
-        if self.preprocess and headings is not None:
-            effective_texts = [
-                self.preprocess_text(t, h) for t, h in zip(texts, headings)
-            ]
-
         # Check cache for each text
-        results: list[np.ndarray | None] = [None] * len(effective_texts)
+        results: list[np.ndarray | None] = [None] * len(texts)
         uncached_indices: list[int] = []
         uncached_texts: list[str] = []
 
-        for i, text in enumerate(effective_texts):
+        for i, text in enumerate(texts):
             key = self._cache_key(text)
             cached = self._cache.get(key)
             if cached is not None:

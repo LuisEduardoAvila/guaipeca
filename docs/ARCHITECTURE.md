@@ -140,7 +140,7 @@ Location: `embedding.py`
 Before embedding, chunk text is preprocessed to improve semantic signal: the heading is prepended to the first 500 characters of the chunk body. This gives the embedding model a concise, heading-anchored representation rather than a potentially long, diluted chunk.
 
 - **Preprocessing function:** `EmbeddingService.preprocess_text(text, heading, max_chars=500)` — static method
-- **Applied during:** indexing (`embed()` when `headings` are provided) and stale-vector rebuilds (`_rebuild_index()`)
+- **Applied during:** indexing (`index.py` preprocesses each chunk with `preprocess_text` before calling `embed()`) and stale-vector rebuilds (`_rebuild_index()`, which does the same)
 - **Not applied to:** query embeddings (`embed_query()`) — queries are already short user input
 - **Full text preserved:** The complete chunk text is stored in `metadata.json` for retrieval via `get_chunk()` — only the embedding input is preprocessed
 - **Config:** `embedding.preprocess: true` (default). Set to `false` to send raw chunk text to the embedder.
