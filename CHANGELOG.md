@@ -192,7 +192,22 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
-- **Uploads honour the process umask.** `save_upload` writes through a
+- **A stale BM25 generation is no longer served against new chunks.** BM25
+  rows are positions in the chunk list they were built from, but `_save_bm25`
+  only wrote when a retriever existed (never deleted) and `_load_bm25` loaded
+  any `bm25_index/` it found with no validation, so a failed or empty rebuild —
+  or a crash between `metadata.json` and the BM25 swap — left the previous
+  generation to be paired with the new chunk texts. A chunk-count check cannot
+  catch it: `chunk.id` hashes source + heading + offset and omits the text, so
+  a one-chunk-to-one-chunk edit keeps the id and the count. A failed or empty
+  rebuild now removes the persisted generation; a successful save writes into a
+  sibling temp directory carrying a `bm25_signature.json` sidecar (SHA256 over
+  the ordered chunk texts) and swaps it in, so an index is never published
+  without its signature; and a load recomputes the signature from the current
+  chunks and fails closed — retriever discarded, `has_bm25_index` False,
+  `search_bm25` refusing — on a mismatch, a missing sidecar (a pre-fix index),
+  or any load error, until the next reindex (issue #139).
+ `save_upload` writes through a
   `mkstemp` temp file (mode 0600) and `os.replace` preserves that mode, so every
   uploaded document landed 0600 regardless of `umask` — unreadable by other
   users or a served corpus process running as a different account. The temp
