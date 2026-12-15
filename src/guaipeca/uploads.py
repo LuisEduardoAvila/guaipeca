@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 from .config import GuaipecaConfig
 from .file_lock import file_lock
+from .hashing import sha256_file
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .search import Searcher
@@ -135,15 +136,6 @@ def _write_manifest(corpus_path: Path, manifest: dict) -> None:
         except OSError:
             pass
         raise
-
-
-def _sha256_file(path: Path) -> str:
-    """SHA256 hex digest of a file's content."""
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _is_manageable_file(corpus_path: Path, candidate: Path) -> bool:
@@ -320,7 +312,7 @@ def save_upload(
         entry = manifest[filename]
         expected = _entry_sha256(entry)
         if expected is not None and dest.is_file():
-            actual = _sha256_file(dest)
+            actual = sha256_file(dest)
             if actual != expected:
                 logger.warning(
                     f"Upload of '{filename}' to corpus '{corpus_name}' overwrites a "
@@ -492,7 +484,7 @@ def delete_upload(
     # Drift check: the on-disk content must still match what the server
     # wrote. A mismatch means the file was edited outside the API; deleting
     # it would destroy changes the server has no record of.
-    actual = _sha256_file(file_path)
+    actual = sha256_file(file_path)
     expected = entry["sha256"]
     if actual != expected:
         return {
@@ -591,7 +583,7 @@ def manifest_status(config: GuaipecaConfig, corpus_name: str) -> dict:
             continue
         tracked += 1
         expected = _entry_sha256(entry)
-        actual = _sha256_file(file_path)
+        actual = sha256_file(file_path)
         if expected != actual:
             drifted.append({"filename": filename, "expected": expected, "actual": actual})
 
@@ -891,7 +883,7 @@ def adopt_uploads(
                 if not resolved.is_file():
                     skipped_missing.append(name)
                     continue
-                actual = _sha256_file(resolved)
+                actual = sha256_file(resolved)
                 size_bytes = resolved.stat().st_size
             except (OSError, RuntimeError, ValueError):
                 skipped_missing.append(name)
@@ -922,7 +914,7 @@ def adopt_uploads(
         ):
             try:
                 candidates[name] = {
-                    "sha256": _sha256_file(path),
+                    "sha256": sha256_file(path),
                     "size_bytes": path.stat().st_size,
                 }
             except (OSError, RuntimeError, ValueError):
@@ -962,7 +954,7 @@ def adopt_uploads(
                         skipped_missing.append(name)
                         continue
                     try:
-                        actual = _sha256_file(path)
+                        actual = sha256_file(path)
                         size_bytes = path.stat().st_size
                     except (OSError, RuntimeError, ValueError):
                         skipped_missing.append(name)

@@ -16,7 +16,6 @@ Production safety features:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -33,6 +32,7 @@ from .chunking import Chunk, chunk_file
 from .config import ChunkingConfig, CorpusConfig, IndexingConfig
 from .converter import Converter
 from .embedding import EmbeddingService
+from .hashing import sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -197,14 +197,6 @@ class CorpusIndex:
         self._lock_kind: str | None = None
         self._lock_fd = None
         self._lock_failure: str | None = None
-
-    def _file_hash(self, file_path: str) -> str:
-        """SHA256 hash of file content."""
-        h = hashlib.sha256()
-        with open(file_path, "rb") as f:
-            for chunk in iter(lambda: f.read(8192), b""):
-                h.update(chunk)
-        return h.hexdigest()
 
     @staticmethod
     def _atomic_write_json(path: Path, data) -> None:
@@ -997,7 +989,7 @@ class CorpusIndex:
             current_files.add(file_path)
 
             # Compute file hash once (used for both change detection and storage)
-            file_hash = self._file_hash(file_path)
+            file_hash = sha256_file(file_path)
 
             # Check if file changed (incremental)
             if not force and self.indexing.incremental and \

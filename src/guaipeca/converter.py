@@ -6,12 +6,13 @@ Converts PDF, DOCX, PPTX, XLSX, HTML and other formats to markdown.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
 from collections import Counter
 from pathlib import Path
+
+from .hashing import sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -172,14 +173,6 @@ class Converter:
                     "Install with: pip install markitdown or markitdown[all]"
                 )
         return self._markitdown
-
-    def _file_hash(self, file_path: str) -> str:
-        """SHA256 hash of file content for caching."""
-        h = hashlib.sha256()
-        with open(file_path, "rb") as f:
-            for chunk in iter(lambda: f.read(8192), b""):
-                h.update(chunk)
-        return h.hexdigest()
 
     def _cache_path(self, file_path: str, file_hash: str) -> Path | None:
         """Get cache file path for a given source file.
@@ -647,7 +640,7 @@ class Converter:
             raise ValueError(f"Unsupported file extension: {ext}")
 
         # Check cache
-        fhash = self._file_hash(file_path)
+        fhash = sha256_file(file_path)
         cache_file = self._cache_path(file_path, fhash)
         if cache_file and cache_file.exists():
             logger.debug(f"Cache hit: {file_path}")
