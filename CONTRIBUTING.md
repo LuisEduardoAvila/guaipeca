@@ -93,7 +93,13 @@ guaipeca/
 Feature requests are welcome when they name the need, not just the proposed
 solution. A proposal to change ranking, ordering, or relevance scoring must
 carry evidence from `tools/eval_retrieval.py` on the project's index and golden
-set. Specifically: re-ranking was measured and rejected — see the note in
+set that beats the hybrid baseline; the decision rule is defined in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The harness's `--modes` flag is
+fixed to the shipped modes, but it measures whatever the real
+`Searcher.search()` returns: a proposed ranker is wired into the search path
+behind a config flag that defaults off — no harness fork needed — then measured
+with the flag off and on against the same index and golden set. Specifically:
+re-ranking was measured and rejected — see the note in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before proposing it again.
 
 ## Pull Requests
