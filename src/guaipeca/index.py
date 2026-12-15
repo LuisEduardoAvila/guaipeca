@@ -1389,20 +1389,6 @@ class CorpusIndex:
 
         return {"documents": docs, "total": len(docs)}
 
-    @property
-    def toc_trees(self) -> dict[str, dict]:
-        """Access to toc trees dict (read-only)."""
-        with self._rwlock.read_lock():
-            self._load()
-            return dict(self._toc_trees)
-
-    @property
-    def section_map(self) -> dict[str, list[str]]:
-        """Access to section map (read-only)."""
-        with self._rwlock.read_lock():
-            self._load()
-            return dict(self._section_map)
-
     def list_documents(self) -> list[dict]:
         """List all indexed documents in this corpus.
 
