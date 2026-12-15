@@ -487,11 +487,18 @@ class CorpusIndex:
             )
 
     def _read_bm25_signature(self) -> str:
-        """Return the signature stored with the on-disk generation, or ""."""
+        """Return the signature stored with the on-disk generation, or "".
+
+        Fail-closed: a missing sidecar (OSError) or a corrupt one (malformed
+        JSON / undecodable bytes, i.e. ValueError subclasses such as
+        ``json.JSONDecodeError`` and ``UnicodeDecodeError``) both yield "" so
+        the caller discards the generation instead of propagating the error
+        through ``_load()``.
+        """
         try:
-            with open(self.bm25_path / BM25_SIGNATURE_FILE, "r") as f:
+            with open(self.bm25_path / BM25_SIGNATURE_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        except OSError:
+        except (OSError, ValueError):
             return ""
         if not isinstance(data, dict):
             return ""

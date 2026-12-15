@@ -224,6 +224,28 @@ def test_missing_signature_sidecar_fails_closed(tmp_path):
     )
 
 
+def test_corrupt_signature_sidecar_fails_closed(tmp_path):
+    """A malformed (non-JSON) sidecar must degrade, not raise on every load."""
+    source = tmp_path / "a.md"
+    source.write_text(OLD_TEXT, encoding="utf-8")
+
+    idx = _make_index(tmp_path)
+    _seed(idx, [_chunk(OLD_TEXT, source)])
+    idx._save()
+    assert idx.has_bm25_index is True
+
+    # Filesystem corruption or a hand edit: the sidecar is no longer valid JSON.
+    (idx.bm25_path / SIGNATURE_FILE).write_text("{not json\x00\x01", encoding="utf-8")
+
+    reloaded = _reload(tmp_path)
+    assert [c.text for c in reloaded._chunks] == [OLD_TEXT]
+    assert reloaded.has_bm25_index is False, (
+        "a corrupt signature sidecar did not fail closed"
+    )
+    # Dense search still works: the corruption discards only the sparse index.
+    assert isinstance(reloaded.search(np.zeros(DIMS, dtype=np.float32), top_k=5), list)
+
+
 def test_successful_save_reload_keeps_live_retriever(tmp_path):
     """Guard: the normal build -> save -> reload path still yields a usable index."""
     source = tmp_path / "a.md"
