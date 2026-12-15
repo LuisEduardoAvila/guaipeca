@@ -777,24 +777,24 @@ def _validate_heading_tree(
         collapse_ratio = 1.0
     elif len(distinct_levels) >= 3:
         # ≥3 levels: check if H2 sections actually have H3+ children.
-        # Walk the heading list and count H2 sections that are followed
-        # by at least one H3+ heading before the next H2.
+        # One right-to-left pass, carrying "a level ≥3 heading has been seen
+        # since the last level ≤2 heading". An H2 owns the headings to its
+        # right up to the next H1/H2, so when the scan reaches it the flag
+        # already answers the look-ahead the quadratic version repeated for
+        # every H2. Same count, same ratio, O(n).
         h2_with_children = 0
         h2_count = 0
-        for i, (level, _, _) in enumerate(headings):
+        seen_child_since_boundary = False
+        for level, _, _ in reversed(headings):
             if level == 2:
                 h2_count += 1
-                # Look ahead: is there an H3+ before the next H2/H1?
-                has_child = False
-                for j in range(i + 1, len(headings)):
-                    next_level = headings[j][0]
-                    if next_level <= 2:
-                        break  # next H2 or H1 — section ends
-                    if next_level >= 3:
-                        has_child = True
-                        break
-                if has_child:
+                if seen_child_since_boundary:
                     h2_with_children += 1
+                seen_child_since_boundary = False
+            elif level <= 2:
+                seen_child_since_boundary = False
+            else:
+                seen_child_since_boundary = True
         collapse_ratio = 1.0 - (h2_with_children / h2_count) if h2_count else 1.0
     else:
         # ≤2 levels: flat but potentially correct. Don't flag.

@@ -78,6 +78,10 @@ bad fixtures are still correctly rejected by other signals.
 - (a) No H2 headings at all → collapse = 1.0 (everything at one level)
 - (b) ≥3 heading levels but >50% of H2 sections have no H3+ children
 
+Sub-check (b) is one right-to-left pass over the heading list — each H2 owns
+the headings to its right up to the next H1/H2 — so validation stays linear
+on a document with a thousand headings.
+
 **Calibration across all real docs:**
 - FCCS Info Dev: 0.030 — 32/33 H2s have H3+ children → PASS
 - FCCS DIEPM: 0.036 → PASS

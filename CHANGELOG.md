@@ -132,6 +132,10 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **Heading validation is linear on large documents.** Signal 1 (collapse
+  ratio) used to rescan the rest of the heading list for every H2, which is
+  quadratic on a manual with a thousand headings. It is now one right-to-left
+  pass with the same count, ratio and failure reasons (issue #68).
 - **Fixture benchmark revised to 25 queries, five per kind.** Five semantic
   queries (overview, FAQ, troubleshooting, API reference, retention policy)
   join the set, and two former semantic queries are relabelled lexical without
