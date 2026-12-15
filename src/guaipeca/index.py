@@ -312,7 +312,8 @@ class CorpusIndex:
     def _rebuild_toc_metadata(self) -> None:
         """Rebuild section_map, toc_trees, and section_to_positions from chunk metadata.
 
-        Called during load (migration guard) and after indexing.
+        Called on every load (the ToC is derived state, not a persisted file)
+        and after indexing.
         """
         # Rebuild section_map: section_id → list of chunk_ids
         self._section_map = {}
@@ -718,23 +719,12 @@ class CorpusIndex:
                     )
                     for c in meta
                 ]
-                # Try loading ToC metadata from file, fall back to rebuild
-                toc_meta_path = self.index_dir / "toc_metadata.json"
-                if toc_meta_path.exists():
-                    try:
-                        with open(toc_meta_path, "r") as tf:
-                            toc_meta = json.load(tf)
-                        self._section_map = toc_meta.get("section_map", {})
-                        self._toc_trees = toc_meta.get("toc_trees", {})
-                        self._section_to_positions = toc_meta.get("section_to_positions", {})
-                        # If any are empty but we have chunks, rebuild
-                        if not self._section_map and self._chunks:
-                            self._rebuild_toc_metadata()
-                    except Exception:
-                        self._rebuild_toc_metadata()
-                else:
-                    # Migration: old index without toc_metadata.json -- rebuild from chunks
-                    self._rebuild_toc_metadata()
+
+        # The ToC (section_map, toc_trees, section_to_positions) is derived
+        # from the chunks, so rebuild it on every load instead of persisting a
+        # cache. A stale toc_metadata.json from an older install is left
+        # untouched and never read.
+        self._rebuild_toc_metadata()
 
         # Load FAISS index (with backup recovery)
         self._faiss_index = self._load_faiss_with_recovery()
@@ -775,15 +765,6 @@ class CorpusIndex:
 
         # 3. Write file hashes (atomic)
         self._atomic_write_json(self.hashes_path, self._file_hashes)
-
-        # 1c. Write ToC metadata (atomic)
-        toc_meta_path = self.index_dir / "toc_metadata.json"
-        toc_meta = {
-            "section_map": self._section_map,
-            "toc_trees": self._toc_trees,
-            "section_to_positions": self._section_to_positions,
-        }
-        self._atomic_write_json(toc_meta_path, toc_meta)
 
         # 4. Write BM25 index (best-effort)
         self._save_bm25()

@@ -132,6 +132,13 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **`toc_metadata.json` is no longer written or read.** The file held
+  `section_map`, `toc_trees` and `section_to_positions`, all of which are
+  derivable from `metadata.json` and were already rebuilt before every save and
+  on load when missing or empty. Load now always calls `_rebuild_toc_metadata()`
+  and `_save()` writes metadata, FAISS, hashes and BM25 only. The behaviour
+  change is intended: a cold load builds the ToC from chunks instead of reading
+  it from disk.
 - **Every search result now has the same keys, including BM25 hits.** The three
   search paths built their own result dicts (`search_bm25` 10 keys, the two
   dense paths 13), so a caller could not read `heading_path`/`section_id`/
@@ -314,6 +321,14 @@ Two chunking migrations:
 - **Existing indexes keep their old chunks.** The overlap fix changes chunk
   boundaries, but an incremental `index` skips unchanged files, so run
   `guaipeca index --force` once after upgrading to re-chunk the corpus.
+
+ToC metadata migration:
+
+- **`toc_metadata.json` is now ignored.** Existing installs keep the file; it
+  is never read or written again, and it can be deleted safely. The ToC is
+  rebuilt from `metadata.json` on every load, so no re-index is needed — a
+  corpus indexed before this change serves the same ToC without touching its
+  files.
 
 ## [0.6.1] — 2026-11-23
 

@@ -496,7 +496,7 @@ The `get_toc` MCP tool (ninth tool) returns the table of contents for a corpus o
 - If `document` specified: returns nested tree `{title, heading, level, children, chunk_count, structured}`
 - If no document: returns list of `{filename, title, top_level_headings, chunk_count, structured}`
 - Non-structured docs: returns `{structured: false, children: []}`
-- ToC trees are built during indexing and stored in `toc_metadata.json`
+- ToC trees are built from the chunk metadata on load and after indexing; they are not persisted separately
 
 Location: `index.py` `_build_toc_tree_for_doc()`, `get_toc_tree()`, `search.py` `get_toc()`, `mcp_server.py` get_toc tool.
 
@@ -516,15 +516,20 @@ Location: `index.py` `search_section()`, `search.py` `_search_with_section_filte
 
 ### Data Storage
 
-ToC metadata is persisted in `toc_metadata.json` alongside each corpus index:
+ToC metadata is derived from the chunk metadata and rebuilt on every load
+(`_rebuild_toc_metadata()`); it is not persisted in its own file:
 - `section_map`: `dict[str, list[str]]` mapping section_id to chunk_ids
 - `toc_trees`: `dict[str, dict]` mapping source_path to ToC tree
 - `section_to_positions`: `dict[str, list[int]]` mapping section_id to FAISS positions
+
+A `toc_metadata.json` left behind by an older install is ignored and left
+untouched — nothing reads or writes it.
 
 ### Migration / Backward Compatibility
 
 Old indexes without ToC fields are handled gracefully:
 - `heading_path` missing in metadata.json: defaults to `[]`
 - `section_id` missing: defaults to `""`, recomputed by `_rebuild_toc_metadata()`
-- `toc_metadata.json` missing: all ToC metadata is rebuilt from chunk data on load
+- ToC metadata is always rebuilt from chunk data on load
+- A stale `toc_metadata.json` from an older install is ignored
 - Chunk dataclass new fields have safe defaults: `heading_path=[]`, `section_id=""`
