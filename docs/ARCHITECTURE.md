@@ -360,6 +360,13 @@ an earlier-section check: those upload checks moved into `type_errors()` so
 section now sorts first. `from_yaml(validate_types=False)`
 is used by the config CLI, which reports the whole list. Corpus weights must be
 numbers `>= 0` (rejected, not defaulted); `server.host` must be a string.
+A corpus `name` must be non-empty, must not contain `/`, `\`, NUL or `:`, and
+must not be `.` or `..`: the name is the `data_dir/corpora/<name>` path component
+and the `<name>:<chunk_id>` stable-ID prefix, so a separator escapes the data
+directory and a colon corrupts ID parsing. Leading dots, spaces, `-` and `_` are
+allowed (there is no alphanumeric allowlist). `CorpusIndex.__init__` repeats the
+check with a `ValueError` naming the corpus, so a hand-built config cannot
+escape either.
 `GuaipecaConfig.validate()` is separate: it returns warnings (duplicate names,
 missing paths, a `server.max_body_size` above 100 MB), printed as `Warning:` and
 never a failure.

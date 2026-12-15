@@ -179,6 +179,15 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Invalid corpus names are rejected before they reach the filesystem.** A
+  corpus name becomes the `data_dir/corpora/<name>` path component and the
+  `<name>:<chunk_id>` stable-ID prefix, but nothing checked it: `../../x`
+  escaped the data directory and `:` corrupted ID parsing. `type_errors()` now
+  rejects an empty name, `/`, `\`, NUL, `:` and the names `.`/`..` (so
+  `config validate` reports them), and `CorpusIndex.__init__` repeats the check
+  with a `ValueError` naming the corpus so a hand-built config cannot escape.
+  Leading dots and other punctuation remain valid — there is no allowlist
+  (issue #68).
 - **Symlinked files are no longer indexed.** `_scan_files()` skipped excluded
   directories but returned every matching file, including symlinks, so a link
   placed in a corpus could make content from outside the corpus searchable.

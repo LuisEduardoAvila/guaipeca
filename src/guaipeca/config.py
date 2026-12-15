@@ -77,6 +77,34 @@ def _read_config_text(path: str) -> str:
         ) from e
 
 
+def corpus_name_problem(name: str) -> str | None:
+    """Return why ``name`` is unusable as a corpus name, or ``None`` if valid.
+
+    A corpus name is a single path component under ``data_dir/corpora`` and the
+    prefix of every stable chunk ID (``<name>:<chunk_id>``), so a separator,
+    NUL or ``:`` either escapes the data directory or corrupts ID parsing.
+    ``.``/``..`` are path components in their own right and empty names have no
+    path component at all.
+
+    Deliberately not an allowlist: names containing ``-``, ``_``, spaces or
+    leading dots are accepted, because nothing in the evidence says they break
+    anything and rejecting them would invalidate configs already in use.
+    """
+    if not name:
+        return "must not be empty"
+    if name in (".", ".."):
+        return "must not be '.' or '..'"
+    if "/" in name:
+        return "must not contain '/'"
+    if "\\" in name:
+        return "must not contain '\\\\'"
+    if "\x00" in name:
+        return "must not contain NUL"
+    if ":" in name:
+        return "must not contain ':'"
+    return None
+
+
 @dataclass
 class CorpusConfig:
     """A single document corpus definition."""
@@ -399,6 +427,13 @@ class GuaipecaConfig:
                     f"corpora[{index}].name must be a string, "
                     f"got: {type(c.name).__name__}"
                 )
+            else:
+                # The name becomes a path component and a chunk-ID prefix.
+                problem = corpus_name_problem(c.name)
+                if problem is not None:
+                    errors.append(
+                        f"corpora[{index}].name {problem}, got: {c.name!r}"
+                    )
             # Corpus weights must be numeric and non-negative
             if isinstance(c.weight, bool) or not isinstance(c.weight, (int, float)):
                 errors.append(

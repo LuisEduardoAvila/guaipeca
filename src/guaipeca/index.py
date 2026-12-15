@@ -29,7 +29,7 @@ if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
 from .chunking import Chunk, chunk_file
-from .config import ChunkingConfig, CorpusConfig, IndexingConfig
+from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
 from .converter import Converter
 from .embedding import EmbeddingService
 from .hashing import sha256_file
@@ -155,6 +155,14 @@ class CorpusIndex:
         self.indexing = indexing
         self.embedder = embedding_service
         self.converter = converter or Converter()
+
+        # Defensive: a hand-built CorpusConfig bypasses config validation, and
+        # the name becomes a path component under data_dir immediately below.
+        problem = corpus_name_problem(corpus.name)
+        if problem is not None:
+            raise ValueError(
+                f"Invalid corpus name {corpus.name!r}: {problem}"
+            )
 
         # Paths
         self.index_dir = Path(indexing.data_dir) / "corpora" / corpus.name
