@@ -192,6 +192,16 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Uploads honour the process umask.** `save_upload` writes through a
+  `mkstemp` temp file (mode 0600) and `os.replace` preserves that mode, so every
+  uploaded document landed 0600 regardless of `umask` — unreadable by other
+  users or a served corpus process running as a different account. The temp
+  file is now `fchmod`ed to `0o666 & ~umask` before the rename. Reading the
+  umask means temporarily setting it to 0, which is process-global and therefore
+  unsafe with the worker threads uploads run on: two concurrent uploads could
+  each see the other's 0 and restore it, leaving the process with no umask at
+  all. The read/restore pair now runs under a lock. The upload manifest is
+  internal state and stays 0600 (issue #68).
 - **Atomic writes now fsync the directory (and the FAISS temp file).** Both
   atomic writers ended at `os.replace` with no directory fsync, and
   `_atomic_write_faiss` never fsynced its temp file at all, so a power loss

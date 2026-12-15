@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+
+import pytest
+
 from guaipeca.config import CorpusConfig, GuaipecaConfig, UploadConfig
 from guaipeca.uploads import delete_upload, list_upload_folders, save_upload
 
@@ -81,6 +85,33 @@ def test_save_upload_indexes_when_requested(tmp_path):
     result = save_upload(config, "uploads", "note.md", b"hello", do_index=True, searcher=searcher)
     assert result["indexed"] is True
     assert searcher.calls == ["uploads"]
+
+
+@pytest.mark.parametrize("umask,expected", [(0o022, 0o644), (0o027, 0o640)])
+def test_save_upload_honours_umask(tmp_path, umask, expected):
+    """mkstemp creates 0600 and os.replace keeps it, so uploads ignored umask.
+
+    A file delivered through the API should end up with the mode a normal
+    create would produce under the process umask, not a private-mode artefact
+    of the temp file used to write it atomically. The manifest is internal
+    state and stays 0600.
+    """
+    config = _config(tmp_path)
+    previous = os.umask(umask)
+    try:
+        result = save_upload(config, "uploads", "note.md", b"hello", do_index=False)
+        assert result["saved"] is True
+
+        mode = (tmp_path / "note.md").stat().st_mode & 0o777
+        assert mode == expected, f"expected {oct(expected)}, got {oct(mode)}"
+
+        manifest_mode = (tmp_path / "uploaded.json").stat().st_mode & 0o777
+        assert manifest_mode == 0o600
+
+        # The process umask must be restored, not left at 0.
+        assert os.umask(umask) == umask
+    finally:
+        os.umask(previous)
 
 
 def test_delete_upload_removes_file(tmp_path):

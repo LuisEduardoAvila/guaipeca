@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,6 +45,10 @@ MANIFEST_FILENAME = "uploaded.json"
 
 # Lock file guarding read-modify-write of the manifest.
 MANIFEST_LOCK_FILENAME = ".guaipeca-manifest.lock"
+
+# Serialises the umask read/restore used to pick an upload's file mode. The
+# umask is process-global, so the pair is not safe to run concurrently.
+_UMASK_LOCK = threading.Lock()
 
 @contextmanager
 def _manifest_lock(corpus_path: Path):
@@ -335,6 +340,24 @@ def save_upload(
             f.write(content_bytes)
             f.flush()
             os.fsync(f.fileno())
+            # mkstemp creates 0600 and os.replace preserves that mode, so the
+            # uploaded file would ignore the process umask. Give the document
+            # the mode a normal create would produce (0666 & ~umask); the
+            # manifest is internal state and keeps 0600.
+            #
+            # Reading the umask means setting it to 0 and restoring it, and the
+            # umask is process-global. Uploads run on worker threads, so two at
+            # once would interleave: the second would read 0 as the "previous"
+            # value and restore 0, leaving the whole process with no umask. The
+            # lock serialises the read/restore pair. Keep this section to these
+            # three calls, since other threads creating files in the same window
+            # still see umask 0.
+            with _UMASK_LOCK:
+                umask = os.umask(0)
+                try:
+                    os.fchmod(f.fileno(), 0o666 & ~umask)
+                finally:
+                    os.umask(umask)
         # os.replace, not os.rename: on Windows os.rename raises
         # FileExistsError (WinError 183) when the destination exists.
         # Re-uploading a file under an existing name is the normal path, so
