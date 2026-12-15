@@ -312,7 +312,7 @@ Location: `search.py`
 
 - **Multi-corpus weighted merge** — Searches all configured corpora (or a specified subset), applies corpus weights to scores, merges and sorts results.
 - **Over-fetch** — Fetches `top_k * 2` results per corpus to compensate for stale entries that will be filtered out, improving merge quality.
-- **Stale filtering** — Results from deleted files are filtered out at query time via `os.path.exists()` check.
+- **Stale filtering** — Results from deleted files are filtered out at query time via `os.path.exists()` check. Stale candidates are skipped without consuming a `top_k` slot, so truncation never drops a valid hit to make room for a deleted one — this holds for the dense `search()`, `search_section()` and BM25 paths alike.
 - **Query length limit** — 10,000 characters max (`MAX_QUERY_LENGTH = 10_000`) to prevent DoS via memory exhaustion.
 
 ### Hybrid BM25 + FAISS Search

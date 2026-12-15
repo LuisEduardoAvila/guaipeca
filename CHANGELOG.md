@@ -179,6 +179,12 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **`search_section` no longer returns fewer than `top_k` because of stale
+  files.** It sliced the ranked positions to `top_k` before dropping chunks
+  whose source file had been deleted, so each stale candidate silently shrank
+  the result set; six candidates of which three were stale returned two hits for
+  `top_k=5`. It now walks the whole ranked list and stops once `top_k` valid
+  hits are collected, the same shape `search()` uses (issue #68).
 - **ToC root no longer double-counts chunks.** The root node was seeded with
   `len(doc_chunks)` and then incremented again for every chunk whose heading
   path resolved back to it, so a document of three top-level chunks reported

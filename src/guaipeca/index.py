@@ -1297,7 +1297,10 @@ class CorpusIndex:
         sorted_indices = np.argsort(-scores)
 
         results = []
-        for i in sorted_indices[:top_k]:
+        # Walk the whole ranked list and stop once top_k *valid* chunks are
+        # collected, the same shape search() uses: a stale candidate must not
+        # consume a slot and silently shrink the result set below top_k.
+        for i in sorted_indices:
             pos = valid_positions[i]
             chunk = chunks_snapshot[pos]
 
