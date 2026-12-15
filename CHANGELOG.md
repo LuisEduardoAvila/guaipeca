@@ -179,6 +179,14 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Atomic writes now fsync the directory (and the FAISS temp file).** Both
+  atomic writers ended at `os.replace` with no directory fsync, and
+  `_atomic_write_faiss` never fsynced its temp file at all, so a power loss
+  could leave a rename pointing at unwritten blocks or lose the new directory
+  entry. `_fsync_dir()` opens the parent read-only and fsyncs it after both
+  replaces, the FAISS temp path is reopened and fsynced before the replace, and
+  an unsupported directory fsync (`OSError`/`AttributeError`) is swallowed so
+  the write still succeeds (issue #68).
 - **Invalid corpus names are rejected before they reach the filesystem.** A
   corpus name becomes the `data_dir/corpora/<name>` path component and the
   `<name>:<chunk_id>` stable-ID prefix, but nothing checked it: `../../x`

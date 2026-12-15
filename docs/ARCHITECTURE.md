@@ -180,11 +180,11 @@ Location: `index.py`
 
 All persistent state is written atomically using the temp-file-then-rename pattern:
 
-- **Metadata JSON** (`metadata.json`) — `_atomic_write_json()` (lines 167–183): writes to temp file, `fsync`, then `os.rename`.
-- **FAISS index** (`faiss_index.fai`) — `_atomic_write_faiss()` (lines 184–200): `faiss.write_index` to temp file, then `os.rename`.
+- **Metadata JSON** (`metadata.json`) — `_atomic_write_json()`: writes to temp file, `fsync` the temp file, `os.replace`, then `fsync` the containing directory.
+- **FAISS index** (`faiss_index.fai`) — `_atomic_write_faiss()`: `faiss.write_index` to temp file, reopen and `fsync` the temp file, `os.replace`, then `fsync` the containing directory.
 - **File hashes** (`file_hashes.json`) — same atomic JSON pattern.
 
-This ensures a crash during write doesn't corrupt files — the old version remains intact until the rename succeeds.
+This ensures a crash during write doesn't corrupt files — the old version remains intact until the replace succeeds. The directory fsync (`_fsync_dir()`) makes the rename itself durable: fsyncing only the temp file leaves the directory entry vulnerable to a power loss that can leave the old name in place. It is best-effort — `OSError`/`AttributeError` (platforms or filesystems with no directory fsync, e.g. Windows) are swallowed so a durability hint never fails a write that already succeeded.
 
 ### FAISS backup before writes
 

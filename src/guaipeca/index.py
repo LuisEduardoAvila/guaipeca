@@ -207,6 +207,33 @@ class CorpusIndex:
         self._lock_failure: str | None = None
 
     @staticmethod
+    def _fsync_dir(path: Path) -> None:
+        """fsync the directory holding ``path`` so a rename survives power loss.
+
+        fsync on a file makes its bytes durable; the directory entry created by
+        the rename needs its own fsync or a power loss can leave the old name
+        (or no name) in place even though the data blocks are on disk.
+
+        Best-effort by design: opening a directory read-only and fsyncing it is
+        not portable (Windows has no directory fsync, some filesystems refuse
+        the open), and a durability hint must never turn a write that already
+        succeeded into a failure.
+        """
+        try:
+            fd = os.open(str(path.parent), os.O_RDONLY)
+        except (OSError, AttributeError):
+            return
+        try:
+            os.fsync(fd)
+        except (OSError, AttributeError):
+            pass
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    @staticmethod
     def _atomic_write_json(path: Path, data) -> None:
         """
         Write JSON to a file atomically.
@@ -227,6 +254,8 @@ class CorpusIndex:
             # which it always does on a re-index. os.replace overwrites on
             # every platform and keeps the atomic-replace guarantee.
             os.replace(tmp_path, str(path))
+            # Make the rename itself durable, not just the temp file's bytes.
+            CorpusIndex._fsync_dir(path)
         except Exception:
             # Clean up temp file on error
             try:
@@ -251,7 +280,16 @@ class CorpusIndex:
         try:
             os.close(tmp_fd)
             faiss.write_index(faiss_index, tmp_path)
+            # faiss writes through its own handle, so the temp file was never
+            # fsynced. Reopen it and fsync before the rename publishes it;
+            # otherwise a power loss can leave a rename to unwritten blocks.
+            tmp_fd = os.open(tmp_path, os.O_RDONLY)
+            try:
+                os.fsync(tmp_fd)
+            finally:
+                os.close(tmp_fd)
             os.replace(tmp_path, str(path))
+            CorpusIndex._fsync_dir(path)
         except Exception:
             try:
                 os.unlink(tmp_path)
