@@ -93,7 +93,8 @@ guaipeca/
 Feature requests are welcome when they name the need, not just the proposed
 solution. A proposal to change ranking, ordering, or relevance scoring must
 carry evidence from `tools/eval_retrieval.py` on the project's index and golden
-set that beats the hybrid baseline; the decision rule is defined in
+set (`tools/golden_queries.yaml`) that beats the hybrid baseline; for
+re-ranking proposals the decision rule is defined in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The harness's `--modes` flag is
 fixed to the shipped modes, but it measures whatever the real
 `Searcher.search()` returns: a proposed ranker is wired into the search path
