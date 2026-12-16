@@ -345,6 +345,11 @@ def save_upload(
             # the mode a normal create would produce (0666 & ~umask); the
             # manifest is internal state and keeps 0600.
             #
+            # os.umask and os.fchmod are Unix-only (Availability: Unix). On a
+            # platform without them, skip the chmod and keep mkstemp's 0600
+            # rather than failing the upload (same best-effort convention as
+            # index.py's _fsync_dir).
+            #
             # Reading the umask means setting it to 0 and restoring it, and the
             # umask is process-global. Uploads run on worker threads, so two at
             # once would interleave: the second would read 0 as the "previous"
@@ -352,12 +357,18 @@ def save_upload(
             # lock serialises the read/restore pair. Keep this section to these
             # three calls, since other threads creating files in the same window
             # still see umask 0.
-            with _UMASK_LOCK:
-                umask = os.umask(0)
-                try:
-                    os.fchmod(f.fileno(), 0o666 & ~umask)
-                finally:
-                    os.umask(umask)
+            if hasattr(os, "umask") and hasattr(os, "fchmod"):
+                with _UMASK_LOCK:
+                    umask = os.umask(0)
+                    try:
+                        os.fchmod(f.fileno(), 0o666 & ~umask)
+                    finally:
+                        os.umask(umask)
+            else:
+                logger.debug(
+                    f"os.umask/os.fchmod unavailable on this platform; "
+                    f"'{filename}' keeps mkstemp's 0600 mode"
+                )
         # os.replace, not os.rename: on Windows os.rename raises
         # FileExistsError (WinError 183) when the destination exists.
         # Re-uploading a file under an existing name is the normal path, so
