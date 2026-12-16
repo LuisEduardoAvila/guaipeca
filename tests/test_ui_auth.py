@@ -154,6 +154,38 @@ def test_sec_fetch_cross_site_403(tmp_path):
     assert r.status_code == 403
 
 
+def test_opaque_origin_same_origin_post_allowed(tmp_path):
+    """An opaque ``Origin: null`` with same-origin fetch metadata logs in.
+
+    A document served with ``Referrer-Policy: no-referrer`` submits its form
+    with ``Origin: null`` (captured from Android Chrome through
+    ``tailscale serve``). ``urlsplit("null")`` has no scheme, so the old
+    comparison refused it with 403 and every real browser was locked out
+    while curl -- which sends no ``Origin`` at all -- kept passing.
+
+    The guard that matters is ``Sec-Fetch-Site``: a cross-site submit still
+    fails, which the sibling test above pins.
+    """
+    client = _client(tmp_path)
+    r = client.post(
+        "/login",
+        data={"token": "secret"},
+        headers={"origin": "null", "sec-fetch-site": "same-origin"},
+    )
+    assert r.status_code == 303
+
+
+def test_opaque_origin_cross_site_403(tmp_path):
+    """An opaque origin claiming cross-site is still refused."""
+    client = _client(tmp_path)
+    r = client.post(
+        "/login",
+        data={"token": "secret"},
+        headers={"origin": "null", "sec-fetch-site": "cross-site"},
+    )
+    assert r.status_code == 403
+
+
 def test_bad_host_421(tmp_path):
     client = _client(tmp_path)
     r = client.get("/", headers={"host": "evil.example"})
@@ -169,7 +201,12 @@ def test_security_headers(tmp_path):
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["cache-control"] == "no-store"
     assert r.headers["x-frame-options"] == "DENY"
-    assert r.headers["referrer-policy"] == "no-referrer"
+    # ``same-origin``, not ``no-referrer``: a document served with
+    # ``no-referrer`` submits its form with an opaque ``Origin: null``, which
+    # no ``form-action 'self'`` value can match, so the login form is refused
+    # client-side before the request ever reaches the server. ``same-origin``
+    # still sends no referrer to another origin.
+    assert r.headers["referrer-policy"] == "same-origin"
 
 
 def test_body_limit_413(tmp_path):

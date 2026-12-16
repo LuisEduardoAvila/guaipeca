@@ -61,6 +61,21 @@ def is_same_origin_post(headers) -> bool:
     origins = _header_values(headers, "origin")
     if len(origins) > 1:
         return False
+    # An opaque origin is sent as the literal string "null". Chrome does this
+    # for a same-origin form submission reached through tailscale serve, while
+    # still declaring Sec-Fetch-Site: same-origin (captured: Android Chrome 159
+    # posting the login form). Refusing it locked every real browser out of the
+    # documented tunnel while curl -- which sends no Origin at all -- passed,
+    # so the whole defect was invisible to every probe we had.
+    #
+    # "null" is not a cross-origin claim: it carries no scheme, host or port,
+    # so there is nothing to compare against Host. The declared fetch metadata
+    # is what separates a same-origin form post from a cross-site one here, and
+    # the session cookie is SameSite=Strict, so a genuinely cross-site submit
+    # still arrives without credentials and cannot authenticate.
+    if origins and origins[0].strip().lower() == "null":
+        fetch_site = (headers.get("sec-fetch-site") or "").strip().lower()
+        return fetch_site in ("same-origin", "none")
     if origins:
         try:
             parsed = urlsplit(origins[0])
@@ -108,7 +123,13 @@ class SecurityHeadersMiddleware:
                 headers = MutableHeaders(scope=message)
                 headers["content-security-policy"] = CONTENT_SECURITY_POLICY
                 headers["x-content-type-options"] = "nosniff"
-                headers["referrer-policy"] = "no-referrer"
+                # ``same-origin`` rather than ``no-referrer``: a form POST from a document
+                # served with ``no-referrer`` can arrive with an opaque
+                # ``Origin: null``, which no ``form-action`` ``'self'`` value can
+                # match, so the submission is refused client-side. ``same-origin``
+                # still sends no referrer to any other origin; it only lets a
+                # same-origin request carry its own Origin.
+                headers["referrer-policy"] = "same-origin"
                 headers["x-frame-options"] = "DENY"
                 headers["cache-control"] = "no-store"
             await send(message)
