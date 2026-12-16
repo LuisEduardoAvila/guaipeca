@@ -17,6 +17,11 @@
 # from a root-owned context), not the User= account's. Replace %h above, or
 # systemd will fail with 203/EXEC on an ExecStart under /root.
 #
+# WorkingDirectory assumes the checkout lives at <your-home>/projects/guaipeca
+# (the same layout as guaipeca.service.template). If you cloned elsewhere,
+# change that line to your actual checkout path before installing, or systemd
+# will fail to start the unit with a CHDIR error.
+#
 # tests/test_service_unit.py validates THIS file, so the shipped unit cannot
 # regress into "Unknown key ... ignoring" without a test failing.
 #
@@ -34,7 +39,7 @@ StartLimitBurst=3
 Type=simple
 User=CHANGEME
 Group=CHANGEME
-WorkingDirectory=%h/.openclaw/workspace/projects/guaipeca
+WorkingDirectory=%h/projects/guaipeca
 # The UI is a separate process from the MCP server and binds its own port.
 # No --transport: the UI does not speak MCP.
 ExecStart=%h/.local/bin/guaipeca --config %h/.guaipeca/guaipeca.yaml ui --port 8091
