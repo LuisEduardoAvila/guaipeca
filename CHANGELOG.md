@@ -19,6 +19,19 @@ Notable changes to Guaipeca. Format loosely follows
   gate avoids serving a half-written snapshot. Host/same-origin/CSP/no-store
   guards apply; `guaipeca-ui.service.template` ships the separate unit. There is
   no upload/delete/adopt route, no MCP tool and no Docker entrypoint for it.
+- **LIMIT external comparator (issue #153)** — `benchmarks/limit/run_limit.py`
+  records pinned embedding models through MTEB's LIMIT retrieval tasks and
+  compares them with a paired percentile bootstrap (seed 153, 10,000
+  resamples, 2-point headline rule). Recording fails closed on an unfamiliar
+  mteb version, an unpinned model or dataset revision, a corpus hash mismatch,
+  a short query set, or per-query evidence that does not reproduce MTEB's
+  aggregate; MTEB's raw prediction matrix is never committed. Records
+  LIMIT-small for `all-MiniLM-L6-v2`, `bge-small-en-v1.5` and
+  `bge-base-en-v1.5`, plus LIMIT-full for MiniLM; the bge full runs are a
+  documented offline follow-up, not a placeholder number. These are external
+  LIMIT numbers, never comparable with `benchmarks/baseline-*.json`.
+  `benchmarks/limit/requirements.txt` is benchmark-only: there is no runtime
+  dependency, no CI job downloads LIMIT, and no CI path imports `mteb`.
 - **Answerable-rate harness (`--answerable`, part of #123)** —
   `tools/eval_retrieval.py` can now run a second pass over the delivered
   context: the rank-order prefix that fits the character budget is sent to an

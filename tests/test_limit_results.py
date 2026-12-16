@@ -1,20 +1,25 @@
-"""Model-free, network-free tests for the LIMIT harness (issue #153).
+"""Model-free, network-free tests for the LIMIT harness and artifacts (issue #153).
 
-This module exercises only the pure parts of ``benchmarks/limit/run_limit.py``:
-the pins, the filename rule, the import surface, the per-query metric math, the
+This module exercises the pure parts of ``benchmarks/limit/run_limit.py`` (the
+pins, the filename rule, the import surface, the per-query metric math, the
 paired bootstrap, the headline rule, the comparison builder and the result
-validator. It never imports ``mteb``, ``torch``, ``sentence_transformers``,
-``datasets`` or ``huggingface_hub``, never loads a model, never downloads data,
-and never touches the network.
+validator) and replays the committed artifacts: the four result pairs and the
+committed comparison. It never imports ``mteb``, ``torch``,
+``sentence_transformers``, ``datasets`` or ``huggingface_hub``, never loads a
+model, never downloads data, and never touches the network.
 
-The artifact tests — the recorded result pairs and the committed comparison —
-arrive with the recorded results in a later commit. They are deliberately
-absent here: there is nothing to replay yet, and stubbing or skipping them
-would turn a required artifact check into a green no-op.
+A missing or doctored artifact is a failure, never a skip: these tests are the
+gate that keeps the published LIMIT numbers reproducible. Test 18 deliberately
+does not re-run the 10,000-resample bootstrap; determinism is proved at small
+scale by ``test_paired_bootstrap_is_deterministic``, the observed means and
+paired deltas are recomputed exactly, and a confidence interval is reproduced
+by re-running ``run_limit.py compare``.
 """
 
 from __future__ import annotations
 
+import copy
+import json
 import math
 import subprocess
 import sys
@@ -30,6 +35,7 @@ import run_limit as rl
 
 MINI = "sentence-transformers/all-MiniLM-L6-v2"
 BGE_SMALL = "BAAI/bge-small-en-v1.5"
+BGE_BASE = "BAAI/bge-base-en-v1.5"
 
 # Deliberate locks, independent of the harness: a pin change fails these tests
 # until they are bumped on purpose, the same way STAGE_B_* locks the answerable
@@ -63,6 +69,20 @@ PINNED_MODELS = {
 
 EXPECTED_K_VALUES = (1, 2, 3, 5, 10, 20, 100, 1000)
 EXPECTED_MAIN_SCORE = "recall_at_2"
+
+#: The candidate matrix this change ships: three LIMIT-small models plus MiniLM
+#: on LIMIT-full. The bge full runs are pending and deliberately absent; no
+#: placeholder number is committed for them.
+REQUIRED_PAIRS = (
+    (MINI, "limit-small"),
+    (BGE_SMALL, "limit-small"),
+    (BGE_BASE, "limit-small"),
+    (MINI, "limit-full"),
+)
+SMALL_MODELS = (MINI, BGE_SMALL, BGE_BASE)
+REQUIRED_PAIR_IDS = [
+    f"{model_id.split('/')[-1]}-{dataset_key}" for model_id, dataset_key in REQUIRED_PAIRS
+]
 
 
 def test_harness_pins_are_the_reviewed_literals() -> None:
@@ -490,3 +510,338 @@ def test_validate_result_rejects_doctored_results(mutate, fragment: str) -> None
     mutate(result, records)
     with pytest.raises(ValueError, match=fragment):
         rl.validate_result(result, records, path=path)
+
+
+# ---------------------------------------------------------------------------
+# Committed artifacts (plan tests 4-12 and 18). Read-only replay: the recorded
+# numbers are the evidence, so a missing pair fails rather than skips, and every
+# aggregate is recomputed from the per-query JSONL. No mteb, no network.
+# ---------------------------------------------------------------------------
+
+RESULT_JSON_LIMIT_BYTES = 20 * 1024
+PER_QUERY_JSONL_LIMIT_BYTES = 300 * 1024
+
+
+def _result_path(model_id: str, dataset_key: str) -> Path:
+    return rl.RESULTS_DIR / rl.result_filename(model_id, dataset_key)
+
+
+def _jsonl_path(model_id: str, dataset_key: str) -> Path:
+    return rl.RESULTS_DIR / rl.jsonl_filename(model_id, dataset_key)
+
+
+def _fail_missing(path: Path) -> None:
+    pytest.fail(f"the LIMIT artifact this change ships is missing: {path.relative_to(ROOT)}")
+
+
+def _load_result(model_id: str, dataset_key: str) -> dict:
+    path = _result_path(model_id, dataset_key)
+    if not path.is_file():
+        _fail_missing(path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_records(model_id: str, dataset_key: str) -> list[dict]:
+    path = _jsonl_path(model_id, dataset_key)
+    if not path.is_file():
+        _fail_missing(path)
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+
+def _assert_no_prediction_files() -> None:
+    stray = sorted(LIMIT_DIR.rglob("*_predictions.json"))
+    assert stray == [], (
+        "raw MTEB prediction files must never be committed: "
+        f"{[str(path.relative_to(ROOT)) for path in stray]}"
+    )
+
+
+def _committed_models(dataset_key: str) -> dict[str, Path]:
+    models: dict[str, Path] = {}
+    for path in sorted(rl.RESULTS_DIR.glob(f"*-{dataset_key}.json")):
+        if path.name.startswith("comparison-"):
+            continue
+        result = json.loads(path.read_text(encoding="utf-8"))
+        models[result["model"]["hf_id"]] = path
+    return models
+
+
+@pytest.mark.parametrize(("model_id", "dataset_key"), REQUIRED_PAIRS, ids=REQUIRED_PAIR_IDS)
+def test_required_artifacts_are_committed(model_id: str, dataset_key: str) -> None:
+    for path in (_result_path(model_id, dataset_key), _jsonl_path(model_id, dataset_key)):
+        if not path.is_file():
+            _fail_missing(path)
+    _assert_no_prediction_files()
+
+
+@pytest.mark.parametrize(("model_id", "dataset_key"), REQUIRED_PAIRS, ids=REQUIRED_PAIR_IDS)
+def test_artifact_sizes_stay_small(model_id: str, dataset_key: str) -> None:
+    result_path = _result_path(model_id, dataset_key)
+    jsonl_path = _jsonl_path(model_id, dataset_key)
+    for path in (result_path, jsonl_path):
+        if not path.is_file():
+            _fail_missing(path)
+    assert result_path.stat().st_size < RESULT_JSON_LIMIT_BYTES, (
+        f"{result_path.name} is {result_path.stat().st_size} bytes; a result summary that large "
+        "probably carries a prediction dump"
+    )
+    assert jsonl_path.stat().st_size < PER_QUERY_JSONL_LIMIT_BYTES, (
+        f"{jsonl_path.name} is {jsonl_path.stat().st_size} bytes; the per-query file must hold "
+        "four metrics per query, not doc scores"
+    )
+
+
+@pytest.mark.parametrize(("model_id", "dataset_key"), REQUIRED_PAIRS, ids=REQUIRED_PAIR_IDS)
+def test_committed_results_match_the_filename(model_id: str, dataset_key: str) -> None:
+    path = _result_path(model_id, dataset_key)
+    result = _load_result(model_id, dataset_key)
+    model = result["model"]
+    dataset = result["dataset"]
+
+    expected = f"{model['hf_id'].replace('/', '__')}-{dataset['key']}.json"
+    assert path.name == expected, f"{path.name} records a model/dataset that implies {expected}"
+    assert model["hf_id"] == model_id
+    assert dataset["key"] == dataset_key
+    assert result["task"] == PINNED_DATASETS[dataset_key]["task"]
+    assert result["per_query"]["file"] == f"{model['hf_id'].replace('/', '__')}-{dataset['key']}.jsonl"
+
+
+@pytest.mark.parametrize(("model_id", "dataset_key"), REQUIRED_PAIRS, ids=REQUIRED_PAIR_IDS)
+def test_committed_results_have_full_provenance(model_id: str, dataset_key: str) -> None:
+    result = _load_result(model_id, dataset_key)
+    spec = PINNED_DATASETS[dataset_key]
+    dataset = result["dataset"]
+    model = result["model"]
+    run = result["run"]
+    per_query = result["per_query"]
+
+    assert result["schema"] == "limit/1"
+    assert result["mteb_version"] == "2.28.8"
+    assert result["task"] == spec["task"]
+    assert result["main_score"] == EXPECTED_MAIN_SCORE
+    assert result["k_values"] == list(EXPECTED_K_VALUES)
+
+    assert model["hf_id"] == model_id
+    assert model["revision"] == PINNED_MODELS[model_id]
+    assert isinstance(model["revision"], str)
+    assert not model["revision"].startswith("no_revision"), (
+        f"{model_id} records {model['revision']!r}; a revision-less result is not reproducible"
+    )
+    assert model["mteb_model_meta_revision"] == model["revision"]
+
+    assert dataset["name"] == spec["name"]
+    assert dataset["revision"] == spec["revision"]
+    assert dataset["corpus_file"] == spec["corpus_file"]
+    assert dataset["corpus_sha256"] == spec["corpus_sha256"]
+    assert dataset["documents"] == spec["documents"]
+    assert dataset["queries"] == spec["queries"]
+
+    assert run["batch_size"] > 0
+    assert math.isfinite(run["wall_seconds"]) and run["wall_seconds"] > 0
+    assert math.isfinite(run["evaluate_seconds"]) and run["evaluate_seconds"] > 0
+    environment = run["environment"]
+    for key in ("python", "mteb", "torch", "sentence_transformers", "datasets", "numpy"):
+        assert isinstance(environment.get(key), str) and environment[key].strip(), (
+            f"run.environment is missing {key}"
+        )
+
+    assert per_query["file"] == rl.jsonl_filename(model_id, dataset_key)
+    assert per_query["records"] == spec["queries"]
+    digest = per_query["sha256"]
+    assert isinstance(digest, str) and len(digest) == 64
+    assert all(character in "0123456789abcdef" for character in digest)
+
+
+@pytest.mark.parametrize(("model_id", "dataset_key"), REQUIRED_PAIRS, ids=REQUIRED_PAIR_IDS)
+def test_committed_scores_are_finite_and_consistent(model_id: str, dataset_key: str) -> None:
+    result = _load_result(model_id, dataset_key)
+    scores = result["scores"]
+
+    assert set(scores) == {"ndcg_at_10", "recall_at_10", "recall_at_2", "main_score"}
+    for metric in rl.MEASURED_METRICS:
+        value = scores[metric]
+        assert isinstance(value, (int, float)) and not isinstance(value, bool)
+        assert math.isfinite(value)
+        assert 0.0 <= value <= 1.0, f"{model_id} {metric} is {value!r}, outside [0, 1]"
+    assert scores["main_score"] == scores["recall_at_2"]
+
+    assert result["per_query"]["records"] == 1000
+    assert result["run"]["prediction_queries"] == 1000
+    assert result["dataset"]["queries"] == 1000
+
+
+@pytest.mark.parametrize(("model_id", "dataset_key"), REQUIRED_PAIRS, ids=REQUIRED_PAIR_IDS)
+def test_committed_per_query_jsonl_recomputes_the_aggregate(
+    model_id: str, dataset_key: str
+) -> None:
+    path = _jsonl_path(model_id, dataset_key)
+    if not path.is_file():
+        _fail_missing(path)
+    raw = path.read_bytes()
+    lines = raw.decode("utf-8").splitlines()
+    assert len(lines) == 1000, f"{path.name} has {len(lines)} lines, expected 1000"
+    records = [json.loads(line) for line in lines]
+
+    expected_keys = {"query_id", *rl.MEASURED_METRICS}
+    for record in records:
+        assert set(record) == expected_keys, (
+            f"{path.name} record {record.get('query_id')!r} has keys {sorted(record)}, "
+            f"expected exactly {sorted(expected_keys)}"
+        )
+        for metric in rl.MEASURED_METRICS:
+            value = record[metric]
+            assert isinstance(value, (int, float)) and not isinstance(value, bool)
+            assert math.isfinite(value)
+            assert 0.0 <= value <= 1.0
+    query_ids = [record["query_id"] for record in records]
+    assert len(set(query_ids)) == 1000
+    assert query_ids == sorted(query_ids), f"{path.name} is not in lexicographic query order"
+
+    result = _load_result(model_id, dataset_key)
+    assert rl.sha256_bytes(raw) == result["per_query"]["sha256"]
+    assert rl.jsonl_bytes(records) == raw, f"{path.name} is not in canonical JSONL form"
+
+    means = rl.recompute_means(records)
+    for metric in rl.MEASURED_METRICS:
+        assert result["per_query"]["metrics"][metric] == means[metric]
+        assert round(means[metric], 5) == result["scores"][metric], (
+            f"{metric} recomputes to {means[metric]!r} (rounded {round(means[metric], 5)!r}) "
+            f"but MTEB recorded {result['scores'][metric]!r}"
+        )
+
+    rl.validate_result(result, records)
+
+
+def test_dataset_identity_is_shared_across_models() -> None:
+    results = [_load_result(model_id, "limit-small") for model_id in SMALL_MODELS]
+    spec = PINNED_DATASETS["limit-small"]
+
+    identity = rl.shared_dataset_identity(results)
+    assert identity == {
+        "key": "limit-small",
+        "name": spec["name"],
+        "revision": spec["revision"],
+        "corpus_sha256": spec["corpus_sha256"],
+        "documents": spec["documents"],
+        "queries": spec["queries"],
+    }
+
+    for field, value in (("revision", "0" * 40), ("corpus_sha256", "0" * 64)):
+        doctored = [copy.deepcopy(result) for result in results]
+        doctored[1]["dataset"][field] = value
+        with pytest.raises(ValueError, match=field):
+            rl.shared_dataset_identity(doctored)
+
+
+def test_query_id_sets_are_identical_across_models() -> None:
+    id_sets = [
+        {record["query_id"] for record in _load_records(model_id, "limit-small")}
+        for model_id in SMALL_MODELS
+    ]
+    for model_id, ids in zip(SMALL_MODELS, id_sets, strict=True):
+        assert ids == id_sets[0], f"{model_id} has a different query set from {SMALL_MODELS[0]}"
+    assert len(id_sets[0]) == 1000
+
+
+def test_required_candidate_matrix() -> None:
+    small = _committed_models("limit-small")
+    full = _committed_models("limit-full")
+
+    assert set(small) == set(SMALL_MODELS), (
+        f"LIMIT-small must hold exactly the three reviewed candidates, found {sorted(small)}"
+    )
+    assert MINI in full, f"LIMIT-full must hold the recorded MiniLM baseline, found {sorted(full)}"
+
+    for model_id, dataset_key in REQUIRED_PAIRS:
+        committed = small if dataset_key == "limit-small" else full
+        assert model_id in committed, f"the required pair {model_id} / {dataset_key} is missing"
+        assert committed[model_id] == _result_path(model_id, dataset_key)
+
+    _assert_no_prediction_files()
+
+
+def test_committed_comparison_matches_the_results() -> None:
+    path = rl.RESULTS_DIR / "comparison-limit-small.json"
+    if not path.is_file():
+        _fail_missing(path)
+    comparison = json.loads(path.read_text(encoding="utf-8"))
+    spec = PINNED_DATASETS["limit-small"]
+
+    assert comparison["schema"] == "limit-comparison/1"
+    assert comparison["baseline"] == MINI
+    assert comparison["queries"] == 1000
+    bootstrap = comparison["bootstrap"]
+    assert bootstrap["seed"] == rl.BOOTSTRAP_SEED == 153
+    assert bootstrap["resamples"] == rl.BOOTSTRAP_RESAMPLES == 10_000
+    assert bootstrap["level"] == rl.BOOTSTRAP_LEVEL == 0.95
+    assert bootstrap["paired"] is True
+    assert bootstrap["unit"] == "query"
+    assert bootstrap["statistic"] == "mean per-query difference (candidate - baseline)"
+    assert bootstrap["interval"] == "percentile"
+    assert bootstrap["percentile_method"] == "linear interpolation at q*(B-1)"
+    assert comparison["headline_rule"]["min_points"] == rl.HEADLINE_MIN_POINTS == 2.0
+    assert comparison["headline_rule"]["requires_ci_excludes_zero"] is True
+
+    results = {model_id: _load_result(model_id, "limit-small") for model_id in SMALL_MODELS}
+    records = {model_id: _load_records(model_id, "limit-small") for model_id in SMALL_MODELS}
+    identity = rl.shared_dataset_identity([results[model_id] for model_id in SMALL_MODELS])
+    assert comparison["dataset"] == identity
+    assert comparison["dataset"]["key"] == "limit-small"
+    assert comparison["dataset"]["revision"] == spec["revision"]
+
+    rows = comparison["rows"]
+    assert [row["model"] for row in rows] == [MINI, *sorted([BGE_SMALL, BGE_BASE])]
+
+    for row in rows:
+        model_id = row["model"]
+        assert row["n"] == 1000
+        assert row["source"] == rl.result_filename(model_id, "limit-small")
+
+        means = rl.recompute_means(records[model_id])
+        assert row["recall_at_2"] == means["recall_at_2"]
+
+        metric_worthy: list[bool] = []
+        expected_row_reasons: list[str] = []
+        for metric in ("ndcg_at_10", "recall_at_10"):
+            stats = row["metrics"][metric]
+            assert stats["mean"] == means[metric]
+            if model_id == MINI:
+                assert stats["delta"] == 0.0
+                assert stats["delta_points"] == 0.0
+                assert stats["ci95"] == [0.0, 0.0]
+                assert stats["ci95_points"] == [0.0, 0.0]
+                assert stats["headline_worthy"] is False
+                assert stats["not_headline_reason"] == ["baseline"]
+                metric_worthy.append(False)
+                continue
+
+            deltas = rl.paired_deltas(records[MINI], records[model_id], metric)
+            expected_delta = math.fsum(deltas) / len(deltas)
+            assert stats["delta"] == pytest.approx(expected_delta, abs=1e-12)
+            assert stats["delta_points"] == pytest.approx(100.0 * expected_delta, abs=1e-12)
+
+            low, high = stats["ci95"]
+            assert low <= high
+            assert stats["ci95_points"] == pytest.approx([100.0 * low, 100.0 * high], abs=1e-12)
+
+            worthy, reasons = rl.headline_verdict(stats["delta_points"], stats["ci95_points"])
+            assert stats["headline_worthy"] is worthy
+            assert stats["not_headline_reason"] == reasons
+            metric_worthy.append(worthy)
+            for reason in reasons:
+                if reason not in expected_row_reasons:
+                    expected_row_reasons.append(reason)
+
+        assert row["headline_worthy"] is all(metric_worthy)
+        if model_id == MINI:
+            assert row["not_headline_reason"] == ["baseline"]
+        else:
+            assert row["not_headline_reason"] == expected_row_reasons
+
+    by_model = {row["model"]: row for row in rows}
+    # The recorded conclusion: bge-base is a sub-2-point, zero-crossing gap;
+    # bge-small is a real regression. Both follow from the flags above.
+    assert by_model[BGE_BASE]["headline_worthy"] is False
+    assert by_model[BGE_SMALL]["headline_worthy"] is True

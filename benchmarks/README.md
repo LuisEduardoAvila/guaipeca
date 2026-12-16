@@ -324,6 +324,33 @@ The previous 20-query baselines were replaced. Relabelling two queries and
 adding five changed the mix, so those numbers are not comparable with these;
 git history keeps them.
 
+## LIMIT (external comparator)
+
+LIMIT is a separate, external embedding-model benchmark (Google DeepMind,
+arXiv:2508.21038): 1,000 queries over a 46-document or 50,000-document corpus,
+with exactly two binary-relevance positives per query. It is run through MTEB
+(`mteb==2.28.8`) by `benchmarks/limit/run_limit.py`, not through
+`tools/eval_retrieval.py`. Recorded 2026-12-16 on LIMIT-small:
+
+| model | NDCG@10 | R@10 | R@2 | ΔNDCG@10 vs all-MiniLM-L6-v2 [95% CI] | ΔR@10 vs all-MiniLM-L6-v2 [95% CI] | headline |
+|---|---:|---:|---:|---|---|---|
+| `sentence-transformers/all-MiniLM-L6-v2` | 0.3136 | 0.4805 | 0.1620 | baseline | baseline | — |
+| `BAAI/bge-base-en-v1.5` | 0.3289 | 0.4925 | 0.1715 | +1.52 [-0.72, +3.77]† | +1.20 [-1.70, +4.10]† | no |
+| `BAAI/bge-small-en-v1.5` | 0.2267 | 0.3790 | 0.0955 | -8.69 [-10.68, -6.73] | -10.15 [-12.80, -7.55] | yes |
+
+† not headline-worthy: |Δ| < 2 points or the 95% interval includes 0.
+
+**These numbers are not recall@k on this fixture and must never be put in the
+same table as the `baseline-*.json` numbers above; they are a separate,
+external claim.**
+
+LIMIT-full is recorded for MiniLM only (NDCG@10 0.0039, R@10 0.0060, R@2
+0.0010); the bge full runs are an offline follow-up and no number is written for
+them until measured.
+
+See `benchmarks/limit/README.md` for pins, per-query evidence and the pending
+runs. No CI job downloads LIMIT, loads a model, or imports `mteb`.
+
 ## CI decision
 
 The fixture E2E test (`tests/test_eval_benchmark.py`) runs in CI with the
