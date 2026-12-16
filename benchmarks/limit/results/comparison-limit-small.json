@@ -1,0 +1,166 @@
+{
+  "schema": "limit-comparison/1",
+  "generated_at": "2026-12-16T15:00:09.969216+00:00",
+  "dataset": {
+    "key": "limit-small",
+    "name": "orionweller/LIMIT-small",
+    "revision": "ff4a8f2476ae77476c1912f1f3cb5bb5f2d766d4",
+    "corpus_sha256": "ebc38fa10c96fa02e4501e41968edf586efffc6241b6cd10f1c8757c1854dc53",
+    "documents": 46,
+    "queries": 1000
+  },
+  "baseline": "sentence-transformers/all-MiniLM-L6-v2",
+  "queries": 1000,
+  "bootstrap": {
+    "statistic": "mean per-query difference (candidate - baseline)",
+    "unit": "query",
+    "paired": true,
+    "resamples": 10000,
+    "seed": 153,
+    "level": 0.95,
+    "interval": "percentile",
+    "percentile_method": "linear interpolation at q*(B-1)"
+  },
+  "headline_rule": {
+    "min_points": 2.0,
+    "requires_ci_excludes_zero": true,
+    "rule": "a metric gap is headline-worthy only if the 95% interval excludes 0 and |delta| is at least 2 points; a row is headline-worthy only if both bootstrapped metrics are"
+  },
+  "rows": [
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "source": "sentence-transformers__all-MiniLM-L6-v2-limit-small.json",
+      "n": 1000,
+      "recall_at_2": 0.162,
+      "metrics": {
+        "ndcg_at_10": {
+          "mean": 0.3136420249502341,
+          "delta": 0.0,
+          "delta_points": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "ci95_points": [
+            0.0,
+            0.0
+          ],
+          "headline_worthy": false,
+          "not_headline_reason": [
+            "baseline"
+          ]
+        },
+        "recall_at_10": {
+          "mean": 0.4805,
+          "delta": 0.0,
+          "delta_points": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "ci95_points": [
+            0.0,
+            0.0
+          ],
+          "headline_worthy": false,
+          "not_headline_reason": [
+            "baseline"
+          ]
+        }
+      },
+      "headline_worthy": false,
+      "not_headline_reason": [
+        "baseline"
+      ]
+    },
+    {
+      "model": "BAAI/bge-base-en-v1.5",
+      "source": "BAAI__bge-base-en-v1.5-limit-small.json",
+      "n": 1000,
+      "recall_at_2": 0.1715,
+      "metrics": {
+        "ndcg_at_10": {
+          "mean": 0.3288693892582766,
+          "delta": 0.015227364308042463,
+          "delta_points": 1.5227364308042464,
+          "ci95": [
+            -0.00716616602702355,
+            0.03767159404442766
+          ],
+          "ci95_points": [
+            -0.7166166027023549,
+            3.767159404442766
+          ],
+          "headline_worthy": false,
+          "not_headline_reason": [
+            "point estimate under 2 points",
+            "95% interval includes 0"
+          ]
+        },
+        "recall_at_10": {
+          "mean": 0.4925,
+          "delta": 0.012,
+          "delta_points": 1.2,
+          "ci95": [
+            -0.017,
+            0.041
+          ],
+          "ci95_points": [
+            -1.7000000000000002,
+            4.1000000000000005
+          ],
+          "headline_worthy": false,
+          "not_headline_reason": [
+            "point estimate under 2 points",
+            "95% interval includes 0"
+          ]
+        }
+      },
+      "headline_worthy": false,
+      "not_headline_reason": [
+        "point estimate under 2 points",
+        "95% interval includes 0"
+      ]
+    },
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "source": "BAAI__bge-small-en-v1.5-limit-small.json",
+      "n": 1000,
+      "recall_at_2": 0.0955,
+      "metrics": {
+        "ndcg_at_10": {
+          "mean": 0.22670057023163306,
+          "delta": -0.08694145471860103,
+          "delta_points": -8.694145471860102,
+          "ci95": [
+            -0.10679866940815064,
+            -0.06733638478545186
+          ],
+          "ci95_points": [
+            -10.679866940815064,
+            -6.733638478545186
+          ],
+          "headline_worthy": true,
+          "not_headline_reason": []
+        },
+        "recall_at_10": {
+          "mean": 0.379,
+          "delta": -0.1015,
+          "delta_points": -10.15,
+          "ci95": [
+            -0.128,
+            -0.0755
+          ],
+          "ci95_points": [
+            -12.8,
+            -7.55
+          ],
+          "headline_worthy": true,
+          "not_headline_reason": []
+        }
+      },
+      "headline_worthy": true,
+      "not_headline_reason": []
+    }
+  ]
+}
