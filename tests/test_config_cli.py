@@ -350,3 +350,44 @@ def test_two_concurrent_sets_both_survive(tmp_path):
     # expected to remain after a real write.
     leftovers = [q.name for q in tmp_path.iterdir() if q.name.startswith(".guaipeca-set-")]
     assert leftovers == []
+
+# ---- browser UI token masking (#87) ---------------------------------------
+
+
+def test_set_ui_auth_token_output_hidden(tmp_path):
+    """`config set ui.auth_token` never prints the old or new secret."""
+    p = tmp_path / "guaipeca.yaml"
+    p.write_text(
+        "ui:\n  host: 127.0.0.1\n  port: 8091\n  auth_token: MARKER-OLD\n",
+        encoding="utf-8",
+    )
+    r = _run_cli("--config", str(p), "config", "set", "ui.auth_token", "MARKER-NEW")
+    assert r.returncode == 0, r.stderr
+    assert "ui.auth_token = (set, value hidden)" in r.stdout
+    assert "MARKER-OLD" not in r.stdout + r.stderr
+    assert "MARKER-NEW" not in r.stdout + r.stderr
+
+    before = p.read_bytes()
+    r = _run_cli(
+        "--config", str(p), "config", "set", "ui.auth_token", "MARKER-OTHER",
+        "--dry-run",
+    )
+    assert r.returncode == 0, r.stderr
+    assert "@@ ui.auth_token @@" in r.stdout
+    assert "(current value hidden)" in r.stdout
+    assert "MARKER-NEW" not in r.stdout + r.stderr
+    assert "MARKER-OTHER" not in r.stdout + r.stderr
+    assert p.read_bytes() == before
+
+
+def test_dry_run_of_ui_port_masks_ui_token(tmp_path):
+    p = tmp_path / "guaipeca.yaml"
+    p.write_text(
+        "ui:\n  host: 127.0.0.1\n  port: 8091\n  auth_token: MARKER-UI-TOKEN\n",
+        encoding="utf-8",
+    )
+    r = _run_cli("--config", str(p), "config", "set", "ui.port", "8092", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "MARKER-UI-TOKEN" not in r.stdout + r.stderr
+    assert "(hidden)" in r.stdout
+    assert "+  port: 8092" in r.stdout

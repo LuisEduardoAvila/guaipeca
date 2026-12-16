@@ -541,10 +541,11 @@ guaipeca config set <section.key> <value> [--dry-run]  # Replace the value of an
 guaipeca config validate [--transport stdio|http|both]  # Check the config and print every failure
 guaipeca config get <section.key>      # Print an effective config value
 guaipeca serve [--transport both] [--port 8090]  # Start MCP server
+guaipeca ui [--port 8091]              # Start the read-only browser UI
 ```
 
-The CLI mirrors the MCP tools one-for-one (except `serve` and `config`, which
-are CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
+The CLI mirrors the MCP tools one-for-one (except `serve`, `config`, and `ui`,
+which are CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
 commands — `search`, `status`, `index`, `uploads-status`, `uploads-prune`, and
@@ -560,6 +561,55 @@ the MCP `search` tool: `--return-mode`, `--max-chars`, `--section-mode`, and
 `--section-filter` (in addition to `--top-k`, `--corpora`, and `--hybrid`). A
 parity test (`tests/test_cli_mcp_parity.py`) fails if the two surfaces drift
 apart.
+
+## Browser UI
+
+`guaipeca ui` starts a separate, read-only web app. It reuses the same `Searcher`
+and `manifest_status` code as the CLI and MCP tools; no upload, delete or adopt
+action is reachable from the browser.
+
+```bash
+guaipeca --config ~/.guaipeca/guaipeca.yaml ui --port 8091
+```
+
+Default config:
+
+```yaml
+ui:
+  host: 127.0.0.1
+  port: 8091
+  auth_token: <your-secret-token>   # optional; falls back to server.auth_token
+  allowed_hosts:
+    - host.tailnet-name.ts.net:*
+```
+
+Routes: `GET /` (corpora and stats), `GET /corpus/<name>` (documents and upload
+manifest status), `GET /corpus/<name>/doc/<doc_id>` (converted text),
+`GET /search`, `GET /login`, `POST /login`, `POST /logout`. Documents are
+addressed by an opaque `sha256(source_path)[:32]` id, never by a path.
+
+**Token and sessions.** When a token is configured, the login form exchanges it
+for an opaque per-process session id in an `HttpOnly`, `SameSite=Strict` cookie.
+Sessions live in memory with a 12-hour TTL, are cleared on restart, and are
+revoked on logout. `ui.auth_token` is masked like `server.auth_token` in
+`config get`, `config set` (including `--dry-run`) and config-editor diffs. The
+token never appears in a URL or an error. Tokens are printable ASCII; an empty
+`auth_token` is rejected, and `None` (the key absent) is how you disable auth.
+
+**Network rule.** The UI is loopback or tailnet only, never a plain LAN bind. A
+non-loopback `ui.host` refuses to start without an effective token, and
+`ui.allowed_hosts` is an exact Host allowlist separate from
+`server.allowed_hosts`. Cross-origin POSTs to `/login` and `/logout` are refused;
+there is no CORS. Responses carry a `default-src 'none'` CSP and `no-store`.
+
+**Freshness.** Each request checks a read-only signature of the on-disk index
+(metadata, FAISS primary and backup, file hashes, BM25). An external
+`guaipeca index` run is picked up without restarting the UI, and a before/after
+stability gate prevents serving a half-written snapshot. Config changes still
+require a restart.
+
+**Not in the container.** The Docker image starts only the MCP server. Run
+`guaipeca ui` on the host, or install the separate unit described below.
 
 ## Running as a systemd Service
 
@@ -615,6 +665,24 @@ sudo systemctl stop guaipeca       # stop
 sudo systemctl restart guaipeca    # restart
 sudo systemctl disable guaipeca    # stop starting on boot
 ```
+
+### Browser UI service
+
+The read-only UI is a second unit with its own port and its own service file:
+
+```bash
+sed -e 's|CHANGEME|'"$USER"'|g' guaipeca-ui.service.template > /tmp/guaipeca-ui.service
+sudo cp /tmp/guaipeca-ui.service /etc/systemd/system/guaipeca-ui.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now guaipeca-ui
+```
+
+It listens on `http://127.0.0.1:8091` by default (`ui.host` / `ui.port`) and
+refuses a non-loopback bind unless an effective `ui.auth_token` exists. A
+loopback UI with no token is announced and open to local users; set
+`GUAIPECA_UI_AUTH_TOKEN` or `ui.auth_token` to require the login form. If the
+token is unset, it falls back to `server.auth_token` / `GUAIPECA_AUTH_TOKEN`, so
+one shared token protects both units.
 
 ### Notes
 
@@ -689,6 +757,9 @@ Indexer     Searcher     MCP Server
 | bm25s | BM25 sparse keyword search | <1MB |
 | pyyaml | Config parsing | <1MB |
 | numpy | Array operations | ~15MB |
+| starlette | Read-only browser UI ASGI app | <1MB |
+| uvicorn | Browser UI HTTP server | ~1MB |
+| jinja2 | Autoescaped UI templates | ~1MB |
 
 ## ARM64 / Low-Resource System Dependencies
 
@@ -716,6 +787,10 @@ sudo apt install build-essential python3-dev
 ## Container Deployment (Docker)
 
 Guaipeca ships with a Docker container for easy deployment on any platform (ARM64 or x86_64). Run it on a VM, a cloud instance, or alongside other containers — the image is multi-arch and ~643MB before model download. The commands are in [Quick Start (Docker)](#quick-start-docker); this section covers the deployment details around them.
+
+The image starts only the MCP server. The read-only browser UI is not started by the
+container entrypoint: run `guaipeca ui` on the host, or install the separate
+`guaipeca-ui` unit.
 
 ### Building from Source
 
@@ -773,7 +848,7 @@ Push to `main` triggers a GitHub Actions workflow that:
     host: 100.x.y.z          # this host's tailnet address, not 0.0.0.0
     port: 8090
     allowed_origins:
-      - http://host.tailnet-name.ts.net:8090   # if a browser UI uses it
+      - http://host.tailnet-name.ts.net:8090   # for browser-based MCP clients
   ```
   An overlay bind still **requires `auth_token`**: the network authenticates
   *devices*, not *users of the service*, and a compromised device on your tailnet is
@@ -799,9 +874,9 @@ Push to `main` triggers a GitHub Actions workflow that:
   rejected with `403 Forbidden` before the auth check. By default only loopback
   origins are accepted (`http://localhost:<port>`, `http://127.0.0.1:<port>`,
   `http://[::1]:<port>`, any port). Requests with **no** `Origin` header (curl,
-  CLI tools, non-browser MCP clients) are always allowed. If you serve a browser
-  UI from any other host — including over a LAN address — you must add it
-  explicitly, or its requests will be rejected:
+  CLI tools, non-browser MCP clients) are always allowed. If you serve a
+  browser-based MCP client from any other host — including over a LAN address —
+  you must add it explicitly, or its requests will be rejected:
   ```yaml
   server:
     allowed_origins:
@@ -817,6 +892,12 @@ Push to `main` triggers a GitHub Actions workflow that:
   preflights (`OPTIONS`) advertise only the methods the requested route
   actually serves (e.g. `GET` on `/health`), and a preflight for a path the
   app does not serve gets the same `404` the real request would.
+- **Browser UI is same-origin, not CORS:** `guaipeca ui` runs on its own port
+  (default 8091) and does not use `server.allowed_origins`. It validates its own
+  `ui.allowed_hosts` (same exact-Host syntax as the server) and requires
+  same-origin `Origin` on `POST /login` and `/logout`; a cross-origin form post
+  gets `403`. Its token comes from `ui.auth_token` / `GUAIPECA_UI_AUTH_TOKEN` and
+  falls back to `server.auth_token`. See [Browser UI](#browser-ui).
 - **Host validation (DNS-rebinding protection):** every HTTP route —
   `POST /mcp`, the SSE routes, and the custom ones (`/health`, `/tools`,
   `/download`, `DELETE /documents`) — answers `421 Invalid Host header` when

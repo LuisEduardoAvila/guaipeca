@@ -1656,3 +1656,45 @@ class CorpusIndex:
                 "files_tracked": len(self._file_hashes),
                 "bm25_available": self._bm25_retriever is not None,
             }
+
+    @property
+    def indexed_at(self) -> int:
+        """Metadata mtime as a UNIX timestamp, or 0 when nothing is indexed.
+
+        The metadata file is written by :meth:`_save` before the FAISS bytes, so
+        this is the "last index run finished writing metadata" time. It is a
+        display value only; freshness decisions use :meth:`index_signature`.
+        """
+        try:
+            return int(self.metadata_path.stat().st_mtime)
+        except OSError:
+            return 0
+
+    def index_signature(self) -> tuple:
+        """Read-only fingerprint of this corpus's index files on disk.
+
+        Returns one ``(mtime_ns, size, ino)`` triple per file, or ``None`` for a
+        missing one, in a fixed order: metadata, FAISS primary and its backup,
+        file hashes, the BM25 directory and its signature file. The UI compares
+        this before and after loading a fresh Searcher so an external reindex is
+        noticed without touching the load/save path, inode is included so an
+        atomic replace that keeps mtime and size is still visible, and the
+        directory entry catches a BM25 snapshot swapped in as a whole.
+        """
+        paths = (
+            self.metadata_path,
+            self.faiss_path,
+            self.faiss_path.with_suffix(".fai.bak"),
+            self.hashes_path,
+            self.bm25_path,
+            self.bm25_path / BM25_SIGNATURE_FILE,
+        )
+        signature = []
+        for path in paths:
+            try:
+                st = path.stat()
+            except OSError:
+                signature.append(None)
+            else:
+                signature.append((st.st_mtime_ns, st.st_size, st.st_ino))
+        return tuple(signature)

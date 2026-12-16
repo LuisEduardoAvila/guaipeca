@@ -91,6 +91,16 @@ server:
   #   - guaipeca.example.com
   #   - guaipeca.example.com:*
 
+# Browser UI (read-only; separate process). Loopback or tailnet only.
+# Started by `guaipeca ui`; not by the container entrypoint.
+ui:
+  host: 127.0.0.1                # HTTP bind address; non-loopback REQUIRES a token
+  port: 8091
+  # auth_token: <your-secret-token>   # GUAIPECA_UI_AUTH_TOKEN overrides this.
+                                      # Unset falls back to server.auth_token.
+  # allowed_hosts:                    # exact Host header values, like server.allowed_hosts
+  #   - host.tailnet-name.ts.net:*
+
 # Upload configuration (MCP file ingestion)
 # Controls which corpora accept uploaded files via the upload tool.
 upload:

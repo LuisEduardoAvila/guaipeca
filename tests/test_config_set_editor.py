@@ -1900,3 +1900,97 @@ def test_edit_the_shipped_config_template(tmp_path):
     assert cfg.server.port == 9091
     assert cfg.server.auth_token == "s3cret-token"
     assert cfg.embedding.cache_dir  # untouched sections still load
+
+
+# ---- browser UI guards and masking (#87) ----------------------------------
+
+
+def test_set_ui_host_public_bind_refused(tmp_path):
+    """`config set ui.host 0.0.0.0` without an effective token is refused."""
+    p = _write(tmp_path, "ui:\n  host: 127.0.0.1\n  port: 8091\n")
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="unauthenticated public UI bind"):
+        write_config_value(str(p), "ui", "host", "0.0.0.0")
+    assert p.read_bytes() == before
+
+
+def test_ui_bind_guard_runs_even_when_server_is_stdio(tmp_path):
+    """The UI binds its own socket, so server.transport cannot exempt it."""
+    p = _write(
+        tmp_path,
+        "server:\n  transport: stdio\n"
+        "ui:\n  host: 0.0.0.0\n  port: 8091\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="unauthenticated public UI bind"):
+        write_config_value(str(p), "ui", "port", 8092)
+    assert p.read_bytes() == before
+
+
+def test_ui_server_token_fallback_passes_bind_guard(tmp_path):
+    p = _write(
+        tmp_path,
+        "server:\n  auth_token: server-secret\n"
+        "ui:\n  host: 100.x.y.z\n  port: 8091\n",
+    )
+    assert write_config_value(str(p), "ui", "port", 8092) == "8092"
+
+
+def test_ui_allowed_hosts_guard_refused(tmp_path):
+    p = _write(
+        tmp_path,
+        "ui:\n  host: 127.0.0.1\n  port: 8091\n"
+        "  allowed_hosts: ['https://host.tailnet-name.ts.net']\n",
+    )
+    before = p.read_bytes()
+    with pytest.raises(ValueError, match="ui.allowed_hosts is invalid"):
+        write_config_value(str(p), "ui", "port", 8092)
+    assert p.read_bytes() == before
+
+
+def test_ui_token_masked_in_dry_run_block_and_flow(tmp_path):
+    for body in (
+        "ui:\n  host: 127.0.0.1\n  port: 8091\n  auth_token: MARKER-UI-TOKEN\n",
+        "ui: {host: 127.0.0.1, port: 8091, auth_token: MARKER-UI-TOKEN}\n",
+    ):
+        p = _write(tmp_path, body)
+        diff = write_config_value(str(p), "ui", "port", 8092, dry_run=True)
+        assert "MARKER-UI-TOKEN" not in diff
+        assert "(hidden)" in diff
+        assert "8092" in diff
+
+        diff = write_config_value(str(p), "ui", "auth_token", "MARKER-NEW", dry_run=True)
+        assert "MARKER-UI-TOKEN" not in diff
+        assert "MARKER-NEW" not in diff
+        # Both sides of the diff are masked to the same text, so a token-only
+        # edit has no displayable change; the CLI prints its own value-free
+        # preview instead of this empty diff.
+        assert diff == ""
+
+
+def test_ui_token_masked_in_merge_and_duplicate_section(tmp_path):
+    merge_body = (
+        "embedding:\n"
+        "  model: x\n"
+        "defaults: &ui_defaults\n"
+        "  auth_token: MARKER-MERGED\n"
+        "ui:\n"
+        "  <<: *ui_defaults\n"
+        "  host: 127.0.0.1\n"
+        "  port: 8091\n"
+    )
+    p = _write(tmp_path, merge_body, name="merge.yaml")
+    diff = write_config_value(str(p), "embedding", "model", "other", dry_run=True)
+    assert "MARKER-MERGED" not in diff
+    assert "(hidden)" in diff
+
+    duplicate_body = (
+        "embedding:\n"
+        "  model: x\n"
+        "ui:\n  auth_token: MARKER-FIRST\n"
+        "ui:\n  auth_token: MARKER-SECOND\n  host: 127.0.0.1\n  port: 8091\n"
+    )
+    p = _write(tmp_path, duplicate_body, name="duplicate.yaml")
+    diff = write_config_value(str(p), "embedding", "model", "other", dry_run=True)
+    assert "MARKER-FIRST" not in diff
+    assert "MARKER-SECOND" not in diff

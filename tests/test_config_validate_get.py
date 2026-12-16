@@ -567,3 +567,67 @@ def test_serve_corpus_missing_name_is_one_line(tmp_path):
     assert len(lines) == 2, r.stderr
     assert "missing the required key 'name'" in lines[0]
     assert "Traceback" not in r.stderr
+
+
+# ---------------------------------------------------------------------------
+# browser UI guards and masking (#87)
+# ---------------------------------------------------------------------------
+
+
+def test_validate_checks_ui_bind_and_allowed_hosts(tmp_path):
+    """The UI binds regardless of server.transport, so its guards always run."""
+    public_ui = _write(
+        tmp_path,
+        "server:\n  transport: stdio\n"
+        "ui:\n  host: 0.0.0.0\n",
+    )
+    r = _run_cli("--config", str(public_ui), "config", "validate")
+    assert r.returncode == 1, r.stderr
+    errors = _error_lines(r.stderr)
+    assert any("ui.host='0.0.0.0'" in e for e in errors), errors
+    assert any("ui.auth_token" in e for e in errors), errors
+    assert "GUAIPECA_UI_AUTH_TOKEN" in r.stderr
+    # Explicit stdio does not skip the UI guard either.
+    r = _run_cli(
+        "--config", str(public_ui), "config", "validate", "--transport", "stdio"
+    )
+    assert r.returncode == 1, r.stderr
+    assert any("ui.host" in e for e in _error_lines(r.stderr))
+
+
+def test_validate_ui_server_token_fallback_passes(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "server:\n  transport: stdio\n  auth_token: server-secret\n"
+        "ui:\n  host: 0.0.0.0\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 0, r.stderr
+    assert "Config is valid" in r.stdout
+
+
+def test_validate_ui_allowed_hosts_named(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "ui:\n  allowed_hosts: ['https://host.tailnet-name.ts.net']\n",
+    )
+    r = _run_cli("--config", str(cfg), "config", "validate")
+    assert r.returncode == 1, r.stderr
+    errors = _error_lines(r.stderr)
+    assert any("ui.allowed_hosts" in e for e in errors), errors
+
+
+def test_get_ui_token_from_file_and_env_hidden(tmp_path):
+    cfg = _write(tmp_path, "ui:\n  auth_token: MARKER-UI-TOKEN\n")
+    r = _run_cli("--config", str(cfg), "config", "get", "ui.auth_token")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "(set, value hidden)"
+    assert "MARKER-UI-TOKEN" not in r.stdout + r.stderr
+
+    r = _run_cli(
+        "--config", str(cfg), "config", "get", "ui.auth_token",
+        env_extra={"GUAIPECA_UI_AUTH_TOKEN": "MARKER-ENV-TOKEN"},
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "(set, value hidden)"
+    assert "MARKER-ENV-TOKEN" not in r.stdout + r.stderr

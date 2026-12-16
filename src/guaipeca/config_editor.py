@@ -664,9 +664,9 @@ def _prove_result(
 
     1. **Structural.** Compose both texts; every node outside the target
        ``section.key`` value must be identical in type, tag, value and order.
-    2. **Shape.** The four weakly-typed fields serve depends on must hold a
+    2. **Shape.** The five weakly-typed fields serve depends on must hold a
        shape it accepts in the composed result: a plain/quoted scalar (a
-       string) for ``server.host``, ``embedding.cache_dir`` and
+       string) for ``server.host``, ``ui.host``, ``embedding.cache_dir`` and
        ``indexing.data_dir``; a sequence of such scalars for
        ``upload.allowed_extensions``. A missing section or key is fine: the
        loader fills a default.
@@ -679,8 +679,9 @@ def _prove_result(
        with the environment token override off - the file as written, not the
        calling shell.
     5. **Serve guards.** When the staged transport opens a socket, the three
-       pre-construction guards ``serve`` runs (bind exposure, origin and host
-       allowlists) must pass on it.
+       pre-construction server guards (bind exposure, origin and host
+       allowlists) must pass on it; the UI bind and `ui.allowed_hosts` guards
+       always run because `guaipeca ui` binds regardless of `server.transport`.
     """
     try:
         orig_root = yaml.compose(original_text)
@@ -754,7 +755,7 @@ def _prove_result(
     # value is refused by the strict-load gate regardless.
     server_transport = decoded_field("server", "transport")
 
-    for sec, fld in (("server", "host"), ("embedding", "cache_dir"),
+    for sec, fld in (("server", "host"), ("ui", "host"), ("embedding", "cache_dir"),
                      ("indexing", "data_dir")):
         entry = _live_section(new_root, sec)
         node = _field_node(entry[1], fld) if entry is not None else None
@@ -787,13 +788,14 @@ def _prove_result(
         # shape-gate-decoded-blind). transport: stdio never binds, so it
         # is exempt (review-146 r3 P1, host-gate-scope). The path fields
         # keep any string: whitespace is legal in a path.
-        if (sec == "server" and isinstance(val, str)
-                and server_transport != "stdio"
+        host_field = (sec == "ui"
+                      or (sec == "server" and server_transport != "stdio"))
+        if (host_field and isinstance(val, str)
                 and _UNSERVEABLE_HOST.search(val)):
             raise ValueError(_fmt(
                 path, node.start_mark.line + 1 if node is not None
                 else section_line(entry),
-                "server.host cannot be bound: the host string contains "
+                f"{sec}.{fld} cannot be bound: the host string contains "
                 "whitespace or control characters; the edit would leave "
                 "serve unable to start"))
     entry = _live_section(new_root, "upload")
@@ -844,12 +846,13 @@ def _prove_result(
         raise ValueError(
             f"{path}: the edited config would not load with the current checks") from None
 
+    from .mcp_sdk.http import (
+        _allowed_origin_patterns,
+        _check_bind_exposure_and_announce,
+        _validate_allowed_hosts,
+    )
+
     if cfg.server.transport in ("http", "both"):
-        from .mcp_sdk.http import (
-            _allowed_origin_patterns,
-            _check_bind_exposure_and_announce,
-            _validate_allowed_hosts,
-        )
         # announce=False: the editor is not starting a server, so the
         # loopback-without-auth announcement would say something untrue; the
         # refusal itself is identical. Each guard gets a fixed string: the
@@ -873,6 +876,27 @@ def _prove_result(
             raise ValueError(
                 f"{path}: server.allowed_hosts is invalid for serve: an entry "
                 "carries a scheme or an '*' that is not a trailing ':*' wildcard") from None
+
+    # The UI opens its own socket regardless of server.transport, so the same
+    # bind and Host guards are proved unconditionally, with a fixed,
+    # value-free refusal for the same reason as the server guards above.
+    try:
+        _check_bind_exposure_and_announce(
+            cfg.ui.host,
+            cfg.effective_ui_auth_token,
+            announce=False,
+            section="ui",
+            env_var="GUAIPECA_UI_AUTH_TOKEN",
+        )
+    except ValueError:
+        raise ValueError(
+            f"{path}: refusing to serve an unauthenticated public UI bind") from None
+    try:
+        _validate_allowed_hosts(cfg.ui.allowed_hosts, key="ui.allowed_hosts")
+    except ValueError:
+        raise ValueError(
+            f"{path}: ui.allowed_hosts is invalid: an entry carries a scheme "
+            "or an '*' that is not a trailing ':*' wildcard") from None
 
 
 def write_config_value(
@@ -1008,7 +1032,7 @@ def _collect_auth_token_spans(
     spans: set[tuple[int, int]],
     seen: set[int],
 ) -> None:
-    """Collect the ``auth_token`` values and source spans of one server mapping.
+    """Collect the ``auth_token`` values and source spans of one section mapping.
 
     Direct pairs and pairs reached through merge keys (plain ``<<`` or
     tagged, dispatched by key TAG, see ``_is_merge_key``), with a cycle
@@ -1046,21 +1070,20 @@ def _collect_auth_token_spans(
                 spans.add((v.start_mark.index, v.end_mark.index))
 
 
-def _root_server_sections(root: MappingNode, seen: set[int]):
-    """Yield every top-level ``server:`` mapping the loader can reach.
+def _root_named_sections(root: MappingNode, name: str, seen: set[int]):
+    """Yield every top-level *name* mapping the loader can reach.
 
     Direct pairs of the root mapping, plus sections reached through any
     root-level merge key (plain ``<<`` or tagged, see ``_is_merge_key``):
     PyYAML flattens merges at load time and keeps the pair as-is in the
-    composed tree, so a document-level merge supplying ``server:`` leaves
-    no literal ``server`` pair at the composed root even though the loader
-    keeps the merged section (review-146 P0, mask-merge-bypass). The merge
-    value is a mapping or a sequence of
-    mappings, and a merge target may itself carry further ``<<`` keys
-    (merge-of-merge). The seen set is the WALK'S OWN cycle guard and must
-    not be shared with ``_collect_auth_token_spans``: a mark registered
-    here would silence collection of the same anchor from inside a server
-    section (review-146 r3 P0).
+    composed tree, so a document-level merge supplying ``server:`` or
+    ``ui:`` leaves no literal section pair at the composed root even though
+    the loader keeps the merged section (review-146 P0, mask-merge-bypass).
+    The merge value is a mapping or a sequence of mappings, and a merge
+    target may itself carry further ``<<`` keys (merge-of-merge). The seen set
+    is the WALK'S OWN cycle guard and must not be shared with
+    ``_collect_auth_token_spans``: a mark registered here would silence
+    collection of the same anchor from inside a section (review-146 r3 P0).
     """
     if id(root) in seen:
         return
@@ -1074,39 +1097,39 @@ def _root_server_sections(root: MappingNode, seen: set[int]):
         # section and never followed the merge.
         if _is_merge_key(k):
             for target in _merge_targets(v):
-                yield from _root_server_sections(target, seen)
-        elif k.value == "server" and isinstance(v, MappingNode):
+                yield from _root_named_sections(target, name, seen)
+        elif k.value == name and isinstance(v, MappingNode):
             yield v
 
 
 def _mask_token_for_display(text: str) -> str:
-    """A display copy of *text* with every ``server.auth_token`` value masked.
+    """A display copy of *text* with every ``server``/``ui`` auth_token masked.
 
     Used only for the dry-run diff: the real write, the proof and the staged
     payload keep the true text. Each text is composed independently, so an
     offset shift from the edit cannot misplace the mask.
 
     The loader resolves ``<<`` merge keys and keeps the LAST duplicate
-    top-level ``server:`` section, so the live token is not necessarily the
-    first section's first pair - and the same literal can sit in a comment,
-    another key's value, or an anchor definition outside any server mapping
-    (README: the token is masked "wherever it appears in a diff - including
-    as context of an unrelated edit"). Redaction is therefore by VALUE, in
-    two passes over every top-level ``server:`` mapping the loader can
-    reach - direct pairs and root-level merges (plain ``<<`` or tagged, by
-    key TAG) - with merges inside each section resolved. The two walks keep SEPARATE cycle guards: the
-    root walk's marks must not silence the collector (review-146 r3 P0),
-    and collecting a node twice is idempotent:
+    top-level ``server:`` (or ``ui:``) section, so the live token is not
+    necessarily the first section's first pair - and the same literal can sit
+    in a comment, another key's value, or an anchor definition outside any
+    section mapping (README: the token is masked "wherever it appears in a
+    diff - including as context of an unrelated edit"). Redaction is therefore
+    by VALUE, in two passes over every top-level ``server:``/``ui:`` mapping
+    the loader can reach - direct pairs and root-level merges (plain ``<<`` or
+    tagged, by key TAG) - with merges inside each section resolved. Each walk
+    keeps a SEPARATE cycle guard: a root walk's marks must not silence the
+    collector (review-146 r3 P0), and collecting a node twice is idempotent:
 
     1. span-mask every ``auth_token`` value node (scalar or not) so the key
        itself reads ``(hidden)``;
     2. literal-replace every collected decoded token string anywhere in the
        copy, which catches the comment, other-key and anchor-site copies.
 
-    A text with no ``server.auth_token`` value - or one that does not
-    compose - is returned unchanged. Spans are masked back-to-front so
-    offsets stay valid; the mask text is display-only, so collapsing a
-    block-scalar span into it is acceptable.
+    A text with no ``auth_token`` value - or one that does not compose - is
+    returned unchanged. Spans are masked back-to-front so offsets stay valid;
+    the mask text is display-only, so collapsing a block-scalar span into it
+    is acceptable.
     """
     try:
         root = yaml.compose(text)
@@ -1116,15 +1139,16 @@ def _mask_token_for_display(text: str) -> str:
         return text
     tokens: set[str] = set()
     spans: set[tuple[int, int]] = set()
-    # TWO guards, never one set (review-146 r3 P0, mask-merge-bypass): the
-    # root walk marks every root-level << merge target it visits, and a
+    # TWO guards per walk, never one set (review-146 r3 P0, mask-merge-bypass):
+    # the root walk marks every root-level << merge target it visits, and a
     # shared set let those marks make the collector skip the SAME anchor
     # when a section merged it in-section - the live token then printed
     # verbatim in an unrelated diff. A double collection costs nothing.
-    root_seen: set[int] = set()
     collect_seen: set[int] = set()
-    for section in _root_server_sections(root, root_seen):
-        _collect_auth_token_spans(section, tokens, spans, collect_seen)
+    for name in ("server", "ui"):
+        root_seen: set[int] = set()
+        for section in _root_named_sections(root, name, root_seen):
+            _collect_auth_token_spans(section, tokens, spans, collect_seen)
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "(hidden)" + text[end:]
     # Longest first: a shorter token that is a substring of a longer one
@@ -1142,8 +1166,9 @@ def _dry_run(real: str, section: str, key: str, value: object) -> str:
     the proof temp lives in the system temp dir, so a dry run succeeds in
     a read-only directory and leaves no lock file or temp behind.
     Returns the unified diff the write would have made. The diff never
-    carries ``server.auth_token``: its value span is masked in both display
-    copies before the diff is computed, whatever key is being edited.
+    carries ``server.auth_token`` or ``ui.auth_token``: its value span is
+    masked in both display copies before the diff is computed, whatever key
+    is being edited.
     """
     text, new_text, _rendered, payload = _read_and_render(real, section, key, value)
     fd, tmp = tempfile.mkstemp(prefix=".guaipeca-set-", dir=tempfile.gettempdir())

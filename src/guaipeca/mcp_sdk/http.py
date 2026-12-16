@@ -165,8 +165,10 @@ def _allowed_origin_patterns(allowed_origins: list[str] | None) -> list[str]:
     return patterns
 
 
-def _validate_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
-    """Normalise ``server.allowed_hosts`` and refuse entries that could never match.
+def _validate_allowed_hosts(
+    allowed_hosts: list[str] | None, *, key: str = "server.allowed_hosts"
+) -> list[str]:
+    """Normalise an allowed-hosts list and refuse entries that could never match.
 
     An entry is an exact Host header value: host and port only. A scheme
     would never match (the Host header carries none), and the SDK's matcher
@@ -176,6 +178,10 @@ def _validate_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
     (#37). Entries are stripped; one that is empty after stripping is named
     and skipped (#79 precedent). There is no case-folding: the SDK compares
     the exact header bytes.
+
+    *key* names the config field in messages; it defaults to
+    ``server.allowed_hosts`` so existing callers and text are unchanged. The
+    browser UI passes ``ui.allowed_hosts``.
 
     Returns:
         The cleaned entries; an empty list when nothing is allowed.
@@ -190,11 +196,11 @@ def _validate_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
     for entry in allowed_hosts:
         stripped = entry.strip()
         if not stripped:
-            logger.warning(f"ignoring empty server.allowed_hosts entry {entry!r}")
+            logger.warning(f"ignoring empty {key} entry {entry!r}")
             continue
         if "://" in stripped:
             raise ValueError(
-                f"server.allowed_hosts entry {entry!r} carries a scheme. Host "
+                f"{key} entry {entry!r} carries a scheme. Host "
                 f"entries are exact Host header values (host and port only, "
                 f"no scheme); the scheme would never match."
             )
@@ -202,13 +208,13 @@ def _validate_allowed_hosts(allowed_hosts: list[str] | None) -> list[str]:
             base = stripped[:-2]
             if not base or "*" in base:
                 raise ValueError(
-                    f"server.allowed_hosts entry {entry!r} is not a valid "
+                    f"{key} entry {entry!r} is not a valid "
                     f"'<host>:*' wildcard: the part before ':*' must be a "
                     f"plain host."
                 )
         elif "*" in stripped:
             raise ValueError(
-                f"server.allowed_hosts entry {entry!r} contains '*'. The "
+                f"{key} entry {entry!r} contains '*'. The "
                 f"matcher understands only a trailing ':*' wildcard (any "
                 f"port); list each host explicitly, with a port when it is "
                 f"not the default."
@@ -1002,7 +1008,12 @@ def _check_bind_exposure(bind_host: str, auth_token: str | None) -> None:
 
 
 def _check_bind_exposure_and_announce(
-    bind_host: str, auth_token: str | None, *, announce: bool
+    bind_host: str,
+    auth_token: str | None,
+    *,
+    announce: bool,
+    section: str = "server",
+    env_var: str = "GUAIPECA_AUTH_TOKEN",
 ) -> None:
     """Body of :func:`_check_bind_exposure`, with announcement made optional.
 
@@ -1011,6 +1022,11 @@ def _check_bind_exposure_and_announce(
     last line of defence for callers that build the app directly. The
     *announcement* must happen once per process, so only the first caller asks
     for it; the refusal is raised by whichever runs.
+
+    *section* and *env_var* name the config fields and environment variable in
+    the refusal. The defaults reproduce ``server.host`` / ``server.auth_token`` /
+    ``GUAIPECA_AUTH_TOKEN`` byte-for-byte; the browser UI passes ``ui`` and
+    ``GUAIPECA_UI_AUTH_TOKEN``.
     """
     if auth_token:
         return
@@ -1019,14 +1035,25 @@ def _check_bind_exposure_and_announce(
             globals()["_BIND_ANNOUNCED"] = True
             _announce_unauthenticated_loopback(bind_host)
         return
+    if section == "server":
+        exposure = (
+            "Every route would be reachable without authentication, including "
+            "/download and the upload/delete tools.\n"
+        )
+    else:
+        exposure = (
+            "Every page would be reachable without authentication, including "
+            "indexed documents and search results.\n"
+        )
     raise ValueError(
-        f"refusing to serve an unauthenticated public bind: server.host={bind_host!r} "
-        "is not loopback-only and no server.auth_token is configured.\n"
-        "Every route would be reachable without authentication, including "
-        "/download and the upload/delete tools.\n"
-        "Set GUAIPECA_AUTH_TOKEN in the service environment (recommended - "
-        "it keeps the secret out of the config file), or set server.auth_token "
-        "in the config, to require auth. Or set server.host to 127.0.0.1 to "
+        f"refusing to serve an unauthenticated public bind: {section}.host={bind_host!r} "
+        f"is not loopback-only and no {section}.auth_token is configured.\n"
+        f"{exposure}"
+        f"Set {env_var} in the service environment (recommended - "
+        "it keeps the secret out of the config file), or set "
+        f"{section}.auth_token "
+        "in the config, to require auth. Or set "
+        f"{section}.host to 127.0.0.1 to "
         "serve this machine only."
     )
 

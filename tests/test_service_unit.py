@@ -1,15 +1,16 @@
-"""Tests for ``guaipeca.service``, the systemd unit shipped with the repo.
+"""Tests for the systemd units shipped with the repo.
 
-The unit is a real artefact with real failure modes that no runtime test
-covers: a directive in the wrong section is silently ignored by systemd, and a
-wrong transport makes the daemon spawn a listener it cannot serve. Both
-happened in this repo — ``StartLimitIntervalSec`` sat in ``[Service]`` (systemd
-logged "Unknown key ... ignoring") and ``--transport both`` started a stdio
-listener with no stdin, which exits immediately.
+Both ``guaipeca.service`` (MCP server) and ``guaipeca-ui.service`` (browser UI)
+are real artefacts with real failure modes that no runtime test covers: a
+directive in the wrong section is silently ignored by systemd, and a wrong
+transport makes the daemon spawn a listener it cannot serve. Both happened in
+this repo — ``StartLimitIntervalSec`` sat in ``[Service]`` (systemd logged
+"Unknown key ... ignoring") and ``--transport both`` started a stdio listener
+with no stdin, which exits immediately.
 
 ``systemd-analyze verify`` is the authoritative check, but it is not present
 everywhere and it validates the *installed* copy, not the repo's. These tests
-parse the repo file directly so they run in CI on any machine, and they assert
+parse the repo files directly so they run in CI on any machine, and they assert
 the specific mistakes that actually occurred rather than restating the file.
 """
 
@@ -24,11 +25,25 @@ from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).parent.parent
-# The installable unit (``guaipeca.service``) is gitignored because it embeds
-# absolute personal paths. The tracked artefact is the template, so that is
-# what these tests validate - otherwise they would pass locally and fail on a
-# fresh clone.
-UNIT_PATH = PROJECT_ROOT / "guaipeca.service.template"
+# The installable units are gitignored because they embed absolute personal
+# paths. The tracked artefacts are the templates, so those are what these tests
+# validate - otherwise they would pass locally and fail on a fresh clone.
+UNIT_CASES = {
+    "mcp": {
+        "path": PROJECT_ROOT / "guaipeca.service.template",
+        "unit_name": "guaipeca.service",
+        "command": "serve",
+        "port": "8090",
+        "transport": "http",
+    },
+    "ui": {
+        "path": PROJECT_ROOT / "guaipeca-ui.service.template",
+        "unit_name": "guaipeca-ui.service",
+        "command": "ui",
+        "port": "8091",
+        "transport": None,
+    },
+}
 
 # Directives systemd only honours in [Unit]. In [Service] they are ignored and
 # logged as "Unknown key ... in section [Service], ignoring".
@@ -60,20 +75,25 @@ SERVICE_ONLY_DIRECTIVES = (
 )
 
 
+@pytest.fixture(scope="module", params=list(UNIT_CASES), ids=list(UNIT_CASES))
+def case(request) -> dict:
+    return UNIT_CASES[request.param]
+
+
 @pytest.fixture(scope="module")
-def unit() -> configparser.ConfigParser:
+def unit(case) -> configparser.ConfigParser:
     """The unit file parsed as INI.
 
     ``strict=False`` because systemd allows repeated keys (Environment= twice)
     and configparser otherwise rejects them. ``optionxform`` is the identity so
     keys keep their CamelCase spelling, which is how systemd names them.
     """
-    # The template uses systemd specifiers (``%h``) and ``CHANGEME`` user
+    # The templates use systemd specifiers (``%h``) and ``CHANGEME`` user
     # placeholders; neither affects directive placement or values under test.
     parser = configparser.ConfigParser(strict=False, interpolation=None)
     parser.optionxform = str  # type: ignore[assignment]
-    assert UNIT_PATH.exists(), f"missing unit file: {UNIT_PATH}"
-    parser.read_string(UNIT_PATH.read_text(encoding="utf-8"))
+    assert case["path"].exists(), f"missing unit file: {case['path']}"
+    parser.read_string(case["path"].read_text(encoding="utf-8"))
     return parser
 
 
@@ -110,34 +130,36 @@ def test_start_rate_limit_is_configured(unit):
     assert unit["Unit"].get("StartLimitBurst")
 
 
-def test_exec_start_serves_http_only(unit):
-    """The daemon must not spawn a stdio transport.
-
-    systemd gives the process no stdin, so a stdio listener sees EOF at once and
-    its thread exits immediately. 'both' therefore means "HTTP, plus a thread
-    that dies". It also made the two transports import the SDK concurrently,
-    which could crash startup with a circular-import error in ``mcp``.
-    """
+def test_exec_start_runs_the_expected_command(unit, case):
+    """The MCP unit pins HTTP; the UI unit runs `ui` and no MCP transport."""
     exec_start = unit["Service"]["ExecStart"]
-    assert "--transport" in exec_start, f"ExecStart does not pin a transport: {exec_start}"
+    if case["transport"] is not None:
+        assert "--transport" in exec_start, (
+            f"ExecStart does not pin a transport: {exec_start}"
+        )
+        match = re.search(r"--transport[= ]+(\S+)", exec_start)
+        assert match, f"cannot parse the transport from ExecStart: {exec_start}"
+        transport = match.group(1).strip("\"'")
+        assert transport == "http", (
+            f"ExecStart uses --transport {transport!r}; a systemd daemon should "
+            f"use 'http'. 'both' starts a stdio listener that exits immediately "
+            f"(no stdin) and can race the HTTP transport's SDK import at startup."
+        )
+    else:
+        assert f" {case['command']} " in f" {exec_start} ", (
+            f"ExecStart does not run `{case['command']}`: {exec_start}"
+        )
+        assert "--transport" not in exec_start, (
+            f"the UI does not speak MCP; drop --transport: {exec_start}"
+        )
 
-    match = re.search(r"--transport[= ]+(\S+)", exec_start)
-    assert match, f"cannot parse the transport from ExecStart: {exec_start}"
-    transport = match.group(1).strip("\"'")
 
-    assert transport == "http", (
-        f"ExecStart uses --transport {transport!r}; a systemd daemon should use "
-        f"'http'. 'both' starts a stdio listener that exits immediately (no "
-        f"stdin) and can race the HTTP transport's SDK import at startup."
-    )
-
-
-def test_exec_start_points_at_the_configured_port(unit):
-    """The port in ExecStart must match the one the health check and docs use."""
+def test_exec_start_points_at_the_configured_port(unit, case):
+    """The port in ExecStart must match the one the docs and clients use."""
     exec_start = unit["Service"]["ExecStart"]
     match = re.search(r"--port[= ]+(\d+)", exec_start)
     assert match, f"cannot parse the port from ExecStart: {exec_start}"
-    assert match.group(1) == "8090"
+    assert match.group(1) == case["port"]
 
 
 def test_service_does_not_run_as_root(unit):
@@ -160,14 +182,14 @@ def test_wanted_by_multi_user_target(unit):
     shutil.which("systemd-analyze") is None,
     reason="systemd-analyze not available on this machine",
 )
-def test_systemd_analyze_verify_accepts_the_unit(tmp_path):
+def test_systemd_analyze_verify_accepts_the_unit(tmp_path, case):
     """Authoritative cross-check with systemd's own parser.
 
     Run against a copy in a temp dir so a machine's installed unit cannot make
     this pass or fail: the repo file is what ships.
     """
-    target = tmp_path / "guaipeca.service"
-    target.write_text(UNIT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    target = tmp_path / case["unit_name"]
+    target.write_text(case["path"].read_text(encoding="utf-8"), encoding="utf-8")
 
     result = subprocess.run(
         ["systemd-analyze", "verify", str(target)],
