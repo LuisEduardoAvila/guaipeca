@@ -788,13 +788,14 @@ def _prove_result(
         # shape-gate-decoded-blind). transport: stdio never binds, so it
         # is exempt (review-146 r3 P1, host-gate-scope). The path fields
         # keep any string: whitespace is legal in a path.
-        if (isinstance(val, str)
-                and (sec == "ui" or server_transport != "stdio")
+        host_field = (sec == "ui"
+                      or (sec == "server" and server_transport != "stdio"))
+        if (host_field and isinstance(val, str)
                 and _UNSERVEABLE_HOST.search(val)):
             raise ValueError(_fmt(
                 path, node.start_mark.line + 1 if node is not None
                 else section_line(entry),
-                f"{sec}.host cannot be bound: the host string contains "
+                f"{sec}.{fld} cannot be bound: the host string contains "
                 "whitespace or control characters; the edit would leave "
                 "serve unable to start"))
     entry = _live_section(new_root, "upload")
