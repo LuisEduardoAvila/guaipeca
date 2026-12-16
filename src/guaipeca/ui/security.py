@@ -117,34 +117,69 @@ class SecurityHeadersMiddleware:
 
 
 class BodyLimitMiddleware:
-    """Reject oversized POST/PUT/PATCH bodies from Content-Length."""
+    """Reject oversized POST/PUT/PATCH bodies before the route reads them.
+
+    A declared ``Content-Length`` is rejected up front when it is invalid or
+    too large. The actual byte stream is also bounded, so a request sent with
+    ``Transfer-Encoding: chunked`` (and therefore no Content-Length) cannot
+    stream an unbounded body past the cap. The bounded body is replayed to the
+    inner app so handlers see a normal request.
+    """
 
     def __init__(self, app, max_bytes: int = DEFAULT_BODY_LIMIT):
         self.app = app
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["method"] in ("POST", "PUT", "PATCH"):
-            raw_length = Headers(scope=scope).get("content-length")
-            if raw_length is not None:
-                try:
-                    length = int(raw_length)
-                except ValueError:
-                    await Response("Invalid Content-Length", status_code=400)(
-                        scope, receive, send
-                    )
-                    return
-                if length < 0:
-                    await Response("Invalid Content-Length", status_code=400)(
-                        scope, receive, send
-                    )
-                    return
-                if length > self.max_bytes:
-                    await Response("Request body too large", status_code=413)(
-                        scope, receive, send
-                    )
-                    return
-        await self.app(scope, receive, send)
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
+            await self.app(scope, receive, send)
+            return
+
+        raw_length = Headers(scope=scope).get("content-length")
+        if raw_length is not None:
+            try:
+                length = int(raw_length)
+            except ValueError:
+                length = -1
+            if length < 0:
+                await Response("Invalid Content-Length", status_code=400)(
+                    scope, receive, send
+                )
+                return
+            if length > self.max_bytes:
+                await Response("Request body too large", status_code=413)(
+                    scope, receive, send
+                )
+                return
+
+        body = bytearray()
+        more_body = True
+        while more_body:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body.extend(message.get("body", b""))
+            if len(body) > self.max_bytes:
+                await Response("Request body too large", status_code=413)(
+                    scope, receive, send
+                )
+                return
+            more_body = message.get("more_body", False)
+
+        replayed = False
+
+        async def replay_receive():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {
+                    "type": "http.request",
+                    "body": bytes(body),
+                    "more_body": False,
+                }
+            return {"type": "http.disconnect"}
+
+        await self.app(scope, replay_receive, send)
 
 
 class OriginCheckMiddleware:

@@ -319,15 +319,17 @@ async def login_submit(request: Request):
             status_code=400,
         )
 
-    body = await request.body()
-    if len(body) > _LOGIN_BODY_LIMIT:
-        return render(
-            "login.html",
-            request,
-            error="Login request is too large.",
-            authenticated=False,
-            status_code=413,
-        )
+    body = b""
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > _LOGIN_BODY_LIMIT:
+            return render(
+                "login.html",
+                request,
+                error="Login request is too large.",
+                authenticated=False,
+                status_code=413,
+            )
+        body += chunk
     try:
         fields = urllib.parse.parse_qs(
             body.decode("utf-8"), keep_blank_values=True
