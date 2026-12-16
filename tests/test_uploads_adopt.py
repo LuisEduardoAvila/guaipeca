@@ -273,7 +273,7 @@ def test_relative_index_key_is_reported_not_adopted(tmp_path):
     result = adopt_uploads(config, "uploads", "index", apply=True)
 
     assert result["adopted"] == []
-    assert result["skipped_non_absolute"] == ["corpus/a.md"]
+    assert result["skipped_non_absolute"] == ["a.md"]
     assert _manifest(corpus) == {}
 
 
@@ -316,7 +316,7 @@ def test_relative_key_under_another_path_is_reported(tmp_path, monkeypatch):
     result = adopt_uploads(config, "uploads", "index", apply=False)
 
     assert result["would_adopt"] == []
-    assert result["skipped_non_absolute"] == ["elsewhere/a.md"]
+    assert result["skipped_non_absolute"] == ["a.md"]
 
 
 def test_missing_corpus_directory_is_an_error(tmp_path):
@@ -431,7 +431,7 @@ def test_relative_index_key_reports_an_actionable_note(tmp_path):
 
     result = adopt_uploads(config, "uploads", "index", apply=False)
 
-    assert result["skipped_non_absolute"] == ["corpus/a.md"]
+    assert result["skipped_non_absolute"] == ["a.md"]
     assert any("corpus.path absolute" in note for note in result["notes"])
 
 
@@ -534,7 +534,7 @@ def test_all_with_relative_index_key_warns_about_unindexed(tmp_path):
 
     result = adopt_uploads(config, "uploads", "all", apply=False)
 
-    assert result["skipped_non_absolute"] == ["corpus/a.md"]
+    assert result["skipped_non_absolute"] == ["a.md"]
     assert any("corpus.path absolute" in note for note in result["notes"])
 
 
@@ -871,3 +871,67 @@ def test_outside_corpus_lock_symlink_is_refused_for_every_writer(
         "Could not open lock" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_apply_failure_does_not_echo_the_manifest_path(tmp_path, monkeypatch, caplog):
+    """A write failure must not hand the MCP caller a server path."""
+    from guaipeca import uploads
+
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+
+    def failing_write(corpus_path, manifest):
+        raise OSError(f"cannot write {corpus_path / MANIFEST}")
+
+    monkeypatch.setattr(uploads, "_write_manifest", failing_write)
+    caplog.set_level(logging.ERROR, logger="guaipeca.uploads")
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert "adopted" not in result
+    assert result["error"] == "Failed to adopt into upload manifest; see server log for details"
+    assert str(corpus) not in result["error"]
+    assert str(tmp_path) not in result["error"]
+    # The operator still gets the detail, in the log.
+    details = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "guaipeca.uploads" and record.levelno == logging.ERROR
+    ]
+    assert any(str(corpus) in message for message in details)
+
+
+@pytest.mark.parametrize("source", ["index", "all"])
+def test_escaping_relative_index_key_is_reported_as_a_basename(tmp_path, source):
+    """A ../ key must not leak traversal segments into the report."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {"../../escape.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", source, apply=False)
+
+    assert result["skipped_non_absolute"] == ["escape.md"]
+    reported = result["skipped_non_absolute"][0]
+    assert ".." not in reported
+    assert not os.path.isabs(reported)
+    assert str(tmp_path) not in json.dumps(result)
+
+
+def test_unaddressed_index_key_fallback_is_sanitised(tmp_path, monkeypatch):
+    """The defensive (resolved, name) == (None, None) branch must not echo a key."""
+    from guaipeca import uploads
+
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+    monkeypatch.setattr(uploads, "_address_index_key", lambda *args, **kwargs: (None, None, None))
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert result["would_adopt"] == []
+    assert result["skipped_missing"] == ["a.md"]
+    assert str(corpus) not in json.dumps(result)
