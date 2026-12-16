@@ -3,10 +3,19 @@
 # `guaipeca-ui.service` itself is gitignored because it embeds absolute personal
 # paths. Install from this template instead:
 #
-#   sed -e 's|CHANGEME|<your-user>|g' guaipeca-ui.service.template \
-#     > /tmp/guaipeca-ui.service
+#   sed -e 's|CHANGEME|<your-user>|g' -e 's|%h|<your-home>|g' \
+#     guaipeca-ui.service.template > /tmp/guaipeca-ui.service
 #   sudo cp /tmp/guaipeca-ui.service /etc/systemd/system/guaipeca-ui.service
+#   # Optional auth token (the UI falls back to server.auth_token):
+#   sudo mkdir -p /etc/systemd/system/guaipeca-ui.service.d
+#   printf '[Service]\nEnvironment=GUAIPECA_UI_AUTH_TOKEN=%s\n' "$TOKEN" \
+#     | sudo tee /etc/systemd/system/guaipeca-ui.service.d/10-auth-token.conf >/dev/null
+#   sudo chmod 600 /etc/systemd/system/guaipeca-ui.service.d/10-auth-token.conf
 #   sudo systemctl daemon-reload && sudo systemctl enable --now guaipeca-ui
+#
+# NOTE: %h expands to the *manager's* home (/root when a user unit is started
+# from a root-owned context), not the User= account's. Replace %h above, or
+# systemd will fail with 203/EXEC on an ExecStart under /root.
 #
 # tests/test_service_unit.py validates THIS file, so the shipped unit cannot
 # regress into "Unknown key ... ignoring" without a test failing.
@@ -25,7 +34,7 @@ StartLimitBurst=3
 Type=simple
 User=CHANGEME
 Group=CHANGEME
-WorkingDirectory=%h/projects/guaipeca
+WorkingDirectory=%h/.openclaw/workspace/projects/guaipeca
 # The UI is a separate process from the MCP server and binds its own port.
 # No --transport: the UI does not speak MCP.
 ExecStart=%h/.local/bin/guaipeca --config %h/.guaipeca/guaipeca.yaml ui --port 8091
