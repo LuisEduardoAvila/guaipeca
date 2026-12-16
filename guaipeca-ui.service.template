@@ -3,10 +3,24 @@
 # `guaipeca-ui.service` itself is gitignored because it embeds absolute personal
 # paths. Install from this template instead:
 #
-#   sed -e 's|CHANGEME|<your-user>|g' -e 's|%h|<your-home>|g' \
+#   # Set $HOME_DIR to the absolute home directory of the account named in
+#   # User= below; the installed unit must contain a real path, so it must not
+#   # be left as a placeholder. The sed step substitutes it for every %h, e.g.:
+#   #   HOME_DIR="$(getent passwd <your-user> | cut -d: -f6)"
+#   HOME_DIR=/path/to/service-user-home
+#   sed -e 's|CHANGEME|<your-user>|g' -e "s|%h|$HOME_DIR|g" \
 #     guaipeca-ui.service.template > /tmp/guaipeca-ui.service
 #   sudo cp /tmp/guaipeca-ui.service /etc/systemd/system/guaipeca-ui.service
-#   # Optional auth token (the UI falls back to server.auth_token):
+#   # Optional auth token (the UI falls back to server.auth_token). Two things
+#   # are required for it to take effect:
+#   #   * The [Service] header is REQUIRED. systemd parses a drop-in without it
+#   #     without error and silently ignores the Environment= line, so the UI
+#   #     runs unauthenticated while looking configured.
+#   #   * TOKEN must be non-empty. An empty value is silently dropped by the
+#   #     loader and also leaves the UI unauthenticated. The snippet generates a
+#   #     random token when TOKEN is unset, then refuses to install an empty one.
+#   TOKEN="${TOKEN:-$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')}"
+#   : "${TOKEN:?set TOKEN to a non-empty token first}"
 #   sudo mkdir -p /etc/systemd/system/guaipeca-ui.service.d
 #   printf '[Service]\nEnvironment=GUAIPECA_UI_AUTH_TOKEN=%s\n' "$TOKEN" \
 #     | sudo tee /etc/systemd/system/guaipeca-ui.service.d/10-auth-token.conf >/dev/null
@@ -14,8 +28,10 @@
 #   sudo systemctl daemon-reload && sudo systemctl enable --now guaipeca-ui
 #
 # NOTE: %h expands to the *manager's* home (/root when a user unit is started
-# from a root-owned context), not the User= account's. Replace %h above, or
-# systemd will fail with 203/EXEC on an ExecStart under /root.
+# from a root-owned context), not the User= account's. The sed step above
+# replaces every %h with $HOME_DIR, which is why $HOME_DIR must be the service
+# account's absolute home, or systemd will fail with 203/EXEC on an ExecStart
+# under /root.
 #
 # WorkingDirectory assumes the checkout lives at <your-home>/projects/guaipeca
 # (the same layout as guaipeca.service.template). If you cloned elsewhere,
