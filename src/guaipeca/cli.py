@@ -5,6 +5,7 @@ Commands:
   guaipeca search "query" [--top-k N] [--corpora name1,name2]
   guaipeca status                      Show index stats
   guaipeca serve [--transport stdio|http|both] [--port N]
+  guaipeca ui [--port 8091]           Start the read-only browser UI
   guaipeca get-chunk <chunk_id>        Retrieve full chunk text
   guaipeca get-document --corpus C --path P   Retrieve full document text
   guaipeca list-documents [corpus]     List indexed documents
@@ -23,8 +24,8 @@ Commands:
   guaipeca --check-model              Check/download embedding model
 
 The MCP server exposes the same read/write capabilities as tools; the CLI
-subcommands intentionally mirror them one-for-one (except ``serve`` and
-``config``, which are CLI-only). See ``MCP_TOOL_TO_CLI`` below for the mapping.
+subcommands intentionally mirror them one-for-one (except ``serve``, ``config``
+and ``ui``, which are CLI-only). See ``MCP_TOOL_TO_CLI`` below for the mapping.
 """
 
 from __future__ import annotations
@@ -541,6 +542,55 @@ def cmd_serve(args):
     server.run(transport=transport, host=host, port=port)
 
 
+def cmd_ui(args):
+    """Start the read-only browser UI."""
+    try:
+        config = _load_config(args.config)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
+    except (KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
+        print(
+            f"Error: could not load config: {config_cli.decode_detail(exc)}",
+            file=sys.stderr,
+        )
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
+
+    port = args.port if args.port is not None else config.ui.port
+    host = config.ui.host
+    token = config.effective_ui_auth_token
+
+    # Refuse a public UI bind before constructing the embedder or loading an
+    # index; the UI opens a socket regardless of server.transport, so this
+    # check is unconditional.
+    from .mcp_sdk.http import (
+        _check_bind_exposure_and_announce,
+        _validate_allowed_hosts,
+    )
+
+    try:
+        _check_bind_exposure_and_announce(
+            host,
+            token,
+            announce=False,
+            section="ui",
+            env_var="GUAIPECA_UI_AUTH_TOKEN",
+        )
+        _validate_allowed_hosts(config.ui.allowed_hosts, key="ui.allowed_hosts")
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
+
+    # Imported here, not at module scope: importing guaipeca.cli must not pull
+    # in Starlette, Jinja2 or guaipeca.ui (tests/test_lazy_imports.py).
+    from .ui.app import run_ui
+
+    run_ui(config, host=host, port=port)
+
+
 def cmd_get_chunk(args):
     """Retrieve the full text of a chunk by chunk_id (mirrors MCP get_chunk)."""
     config = _load_config(args.config)
@@ -1040,6 +1090,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--transport", choices=["stdio", "http", "both"], help="Transport type")
     p_serve.add_argument("--port", type=int, help="HTTP port")
     p_serve.set_defaults(func=cmd_serve)
+
+    # ui
+    p_ui = subparsers.add_parser("ui", help="Start the read-only browser UI")
+    p_ui.add_argument("--port", type=int, help="HTTP port (default: ui.port)")
+    p_ui.set_defaults(func=cmd_ui)
 
     # get-chunk
     p_get_chunk = subparsers.add_parser("get-chunk", help="Retrieve full chunk text by chunk ID")

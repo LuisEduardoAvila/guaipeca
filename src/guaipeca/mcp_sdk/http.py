@@ -1035,11 +1035,20 @@ def _check_bind_exposure_and_announce(
             globals()["_BIND_ANNOUNCED"] = True
             _announce_unauthenticated_loopback(bind_host)
         return
+    if section == "server":
+        exposure = (
+            "Every route would be reachable without authentication, including "
+            "/download and the upload/delete tools.\n"
+        )
+    else:
+        exposure = (
+            "Every page would be reachable without authentication, including "
+            "indexed documents and search results.\n"
+        )
     raise ValueError(
         f"refusing to serve an unauthenticated public bind: {section}.host={bind_host!r} "
         f"is not loopback-only and no {section}.auth_token is configured.\n"
-        "Every route would be reachable without authentication, including "
-        "/download and the upload/delete tools.\n"
+        f"{exposure}"
         f"Set {env_var} in the service environment (recommended - "
         "it keeps the secret out of the config file), or set "
         f"{section}.auth_token "

@@ -20,6 +20,12 @@ dependencies = [
     "markitdown>=0.1.10",
     "pymupdf>=1.24.0",
     "bm25s>=0.2.0",
+    # Read-only browser UI (`guaipeca ui`). Starlette and uvicorn are already
+    # pulled in by mcp==2.3.0, but the UI imports them directly, so they are
+    # declared directly. Jinja2 supplies autoescaping for the templates.
+    "starlette>=0.27",
+    "uvicorn>=0.31.1",
+    "jinja2>=3.1",
     # Hard pin, deliberately not a range. guaipeca/mcp_sdk/http.py injects our
     # tool Server through MCPServer._lowlevel_server, which is private API with
     # no public equivalent (see issue #25). MCPServer has no __slots__, so on a

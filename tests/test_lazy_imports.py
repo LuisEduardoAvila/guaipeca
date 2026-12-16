@@ -107,3 +107,30 @@ def test_embed_empty_batch_returns_shaped_array():
     empty = service.embed([])
     assert empty.shape == (0, 4)
     assert empty.dtype == np.float32
+
+
+def test_cli_does_not_import_ui_or_starlette():
+    """`guaipeca ui` is lazy: importing the CLI pulls in no browser stack."""
+    code = (
+        "import sys; import guaipeca.cli; "
+        "names = ('guaipeca.ui', 'starlette', 'jinja2'); "
+        "print(','.join(n for n in names if n in sys.modules))"
+    )
+    env = dict(os.environ)
+    src = str(PROJECT_ROOT / "src")
+    inherited = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{inherited}" if inherited else src
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=300,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    leaked = [name for name in result.stdout.strip().split(",") if name]
+    assert leaked == [], (
+        f"importing guaipeca.cli loaded {leaked}; UI imports belong inside "
+        f"cmd_ui, not at module scope"
+    )

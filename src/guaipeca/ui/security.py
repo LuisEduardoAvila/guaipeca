@@ -1,0 +1,187 @@
+"""Auth and browser hardening for the read-only UI.
+
+The shared token is compared in constant time. A successful login creates an
+opaque server-side session; the cookie only carries that id. Every response
+gets a restrictive CSP and no-store caching, Host and same-origin POST checks
+run before the route, and POST bodies are capped.
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+from http.cookies import CookieError, SimpleCookie
+from urllib.parse import urlsplit
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import RedirectResponse, Response
+
+logger = logging.getLogger(__name__)
+
+COOKIE_NAME = "guaipeca_ui_session"
+
+DEFAULT_BODY_LIMIT = 64 * 1024
+_SAFE_METHODS = ("GET", "HEAD")
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+    "base-uri 'none'; frame-ancestors 'none'"
+)
+
+
+def token_matches(presented: str | None, expected: str | None) -> bool:
+    """Constant-time comparison; any encoding problem fails closed."""
+    if not presented or not expected:
+        return False
+    try:
+        return hmac.compare_digest(
+            presented.encode("utf-8"), expected.encode("utf-8")
+        )
+    except (AttributeError, TypeError, UnicodeEncodeError):
+        return False
+
+
+def _header_values(headers, name: str) -> list[str]:
+    getlist = getattr(headers, "getlist", None)
+    if getlist is not None:
+        return getlist(name)
+    value = headers.get(name)
+    return [] if value is None else [value]
+
+
+def is_same_origin_post(headers) -> bool:
+    """True when a non-GET request is same-origin (or has no browser origin).
+
+    A browser sends exactly one ``Origin`` on a cross-origin POST; a proxy can
+    duplicate the header, so more than one is refused rather than guessed.
+    ``http``/``https`` only, no userinfo, and the origin's netloc must equal the
+    ``Host`` header. With no ``Origin`` (curl, a same-origin form on an old
+    browser), a declared cross-site ``Sec-Fetch-Site`` is still refused.
+    """
+    origins = _header_values(headers, "origin")
+    if len(origins) > 1:
+        return False
+    if origins:
+        try:
+            parsed = urlsplit(origins[0])
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        host = headers.get("host") or ""
+        return bool(parsed.netloc) and parsed.netloc == host
+
+    fetch_site = headers.get("sec-fetch-site")
+    if fetch_site is None:
+        return True
+    return fetch_site.lower() in ("same-origin", "none")
+
+
+def _session_id(headers) -> str | None:
+    raw = headers.get("cookie")
+    if not raw:
+        return None
+    jar = SimpleCookie()
+    try:
+        jar.load(raw)
+    except CookieError:
+        return None
+    morsel = jar.get(COOKIE_NAME)
+    return morsel.value if morsel is not None else None
+
+
+class SecurityHeadersMiddleware:
+    """Add CSP, nosniff, no-referrer, frame denial and no-store to every response."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["content-security-policy"] = CONTENT_SECURITY_POLICY
+                headers["x-content-type-options"] = "nosniff"
+                headers["referrer-policy"] = "no-referrer"
+                headers["x-frame-options"] = "DENY"
+                headers["cache-control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+class BodyLimitMiddleware:
+    """Reject oversized POST/PUT/PATCH bodies from Content-Length."""
+
+    def __init__(self, app, max_bytes: int = DEFAULT_BODY_LIMIT):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] in ("POST", "PUT", "PATCH"):
+            raw_length = Headers(scope=scope).get("content-length")
+            if raw_length is not None:
+                try:
+                    length = int(raw_length)
+                except ValueError:
+                    await Response("Invalid Content-Length", status_code=400)(
+                        scope, receive, send
+                    )
+                    return
+                if length < 0:
+                    await Response("Invalid Content-Length", status_code=400)(
+                        scope, receive, send
+                    )
+                    return
+                if length > self.max_bytes:
+                    await Response("Request body too large", status_code=413)(
+                        scope, receive, send
+                    )
+                    return
+        await self.app(scope, receive, send)
+
+
+class OriginCheckMiddleware:
+    """Refuse cross-origin POSTs before auth and before the route."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http"
+                and scope["method"] not in _SAFE_METHODS
+                and not is_same_origin_post(Headers(scope=scope))):
+            await Response("Cross-origin request refused", status_code=403)(
+                scope, receive, send
+            )
+            return
+        await self.app(scope, receive, send)
+
+
+class SessionAuthMiddleware:
+    """Require a valid session cookie whenever a token is configured."""
+
+    def __init__(self, app, *, token: str | None, sessions):
+        self.app = app
+        self.token = token
+        self.sessions = sessions
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not self.token:
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        headers = Headers(scope=scope)
+        if path == "/login" or self.sessions.valid(_session_id(headers)):
+            await self.app(scope, receive, send)
+            return
+        if scope["method"] in _SAFE_METHODS:
+            await RedirectResponse("/login", status_code=303)(scope, receive, send)
+            return
+        await Response("Unauthorized", status_code=401)(scope, receive, send)
