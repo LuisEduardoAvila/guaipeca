@@ -55,6 +55,10 @@ Two things follow from this table:
 - **The token is required on every non-loopback bind, including the tailnet, and that is the only thing the code enforces.** Tailscale authenticates *devices*, not *users of the service*. A compromised phone in your tailnet is an authenticated device. The token is what separates "on my network" from "allowed to read my documents".
 - **The policy column is advice, not an interlock.** Nothing stops an operator from binding a public address with a token; the code cannot tell that bind apart from a tailnet one. The controls that actually bound exposure live outside this process: what you publish in `docker-compose.yml`, your firewall, and your tailnet ACLs. This document's recommendation is therefore a recommendation, and the failure mode it does not prevent is deliberate misconfiguration.
 
+The browser UI follows the same rule: an effective `ui.auth_token` (or the
+`server.auth_token` fallback) is required on any non-loopback bind, and a plain LAN
+bind remains unsupported for it too.
+
 ## Why the bind check stays conservative
 
 The temptation is to teach `_check_bind_exposure` about `100.64.0.0/10` and skip the warning, on the grounds that a tailnet address is not publicly reachable. The reason not to:
@@ -112,7 +116,14 @@ Inside a bridge-mode container, `server.host: 0.0.0.0` means "the container's ow
 
 ### 3. CORS origins
 
-The UI from [#87](https://github.com/LuisEduardoAvila/guaipeca/issues/87) is the first browser client, so this matters more than it does for CLI/MCP clients. A browser at `http://host.tailnet-name.ts.net:8090` sends that Origin, and `server.allowed_origins` must contain it exactly (scheme, host, port). The `#37` rule applies: no wildcards, list each origin explicitly.
+The read-only browser UI from [#87](https://github.com/LuisEduardoAvila/guaipeca/issues/87)
+is a separate same-origin app on port 8091 (default). It does **not** use CORS and
+does not belong in `server.allowed_origins`: it validates its own `ui.allowed_hosts`
+and refuses cross-origin POSTs to `/login` and `/logout`. `server.allowed_origins`
+remains for browser-based MCP clients at the MCP port (8090). A browser at
+`http://host.tailnet-name.ts.net:8090` sends that Origin, and
+`server.allowed_origins` must contain it exactly (scheme, host, port) when such a
+client is used. The `#37` rule applies: no wildcards, list each origin explicitly.
 
 ### 4. Host validation (every route)
 
@@ -136,7 +147,9 @@ Worth writing down in the deployment doc that the default (before any ACL) is "e
 
 - **`tailscale cert` / HTTPS on the tailnet name.** Available and one command, but not required for a plain HTTP UI. If a future feature needs a secure browser context (clipboard, service workers, camera), this becomes required and is a small follow-up rather than a redesign.
 - **Tailscale Funnel** (public exposure through Tailscale's infrastructure). Out of scope: that is a public bind by another name, and the trust-class table says no.
-- **Whether the UI binds its own port** or reuses the existing one. That is #87's decision.
+- **Whether the UI binds its own port** or reuses the existing one. Decided in
+  [#87](https://github.com/LuisEduardoAvila/guaipeca/issues/87): a separate process,
+  default `127.0.0.1:8091`, with its own service unit.
 
 ## Success criteria for closing #69
 

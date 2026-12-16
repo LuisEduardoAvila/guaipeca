@@ -274,9 +274,11 @@ ports:
 ```
 
 In all cases keep `auth_token` set. A tailnet address authenticates *devices*, not
-*service users*. Browser clients additionally need the exact origin in
+*service users*. Browser-based MCP clients additionally need the exact origin in
 `server.allowed_origins` — see
-[docs/network-access-design.md](network-access-design.md).
+[docs/network-access-design.md](network-access-design.md). The read-only browser UI
+from `guaipeca ui` is a separate same-origin app on port 8091 and is not started by
+this container; run it on the host or as its own unit.
 
 And every route answers `421` to a `Host` header that is not in the allowlist.
 On the container's wildcard bind the allowlist is derived from the container's

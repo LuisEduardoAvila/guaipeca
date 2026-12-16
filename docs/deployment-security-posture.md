@@ -14,6 +14,11 @@ The server refuses to start on any non-loopback bind without `auth_token` — th
 is the only enforcement. Set it via `GUAIPECA_AUTH_TOKEN` (recommended; keeps the
 secret out of the config) or `server.auth_token`.
 
+The read-only browser UI (`guaipeca ui`) is a separate process. It defaults to
+`127.0.0.1:8091`, announces a tokenless loopback bind, and refuses any non-loopback
+bind unless an effective `ui.auth_token` exists — `GUAIPECA_UI_AUTH_TOKEN` or
+`ui.auth_token`, falling back to `server.auth_token` / `GUAIPECA_AUTH_TOKEN`.
+
 ## The three supported shapes
 
 ### 1. Same host / SSH tunnel (default)
@@ -59,10 +64,23 @@ invisible from inside the process, so they must be listed in
 `server.allowed_hosts`. That key lives in the config file — there is no
 environment variable — so adding it means editing the file.
 
+The UI has its own exact Host allowlist, `ui.allowed_hosts`, with the same syntax.
+A tailnet deployment binding the UI to this host's interface might look like:
+
+```yaml
+ui:
+  host: 100.x.y.z
+  port: 8091
+  auth_token: <shared-secret>
+  allowed_hosts:
+    - host.tailnet-name.ts.net:*
+```
+
 ## Not supported
 
 - **Plain LAN bind** — plaintext on the segment; queries, results and `/download`
-  payloads are readable, not just the token. Use a tunnel.
+  payloads are readable, not just the token. Use a tunnel. This applies to the
+  browser UI as well: it must not be bound to a plain LAN address.
 - **Public bind** — a plaintext public address is not a supported configuration.
 
 With a token set the code cannot tell either apart from a tailnet bind; the argument for why, and the trust-class table, live in the design note.

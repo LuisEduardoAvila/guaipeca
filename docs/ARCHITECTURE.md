@@ -39,6 +39,11 @@ MCP Server (mcp_server.py)
   ├─ Streamable HTTP transport (mcp SDK, served by uvicorn)
   ├─ Bearer token auth (optional on loopback, required otherwise)
   └─ Error sanitization (path scrubbing, truncation)
+
+Browser UI (ui/) — separate process, read-only
+  ├─ Searcher (search.py) + manifest_status (uploads.py)
+  ├─ Pages: corpora, corpus documents, document text, search
+  └─ Session-cookie auth; Host/Origin/same-origin guards
 ```
 
 ## PDF Conversion Pipeline
@@ -301,6 +306,83 @@ Summary: reach the service over an encrypted overlay (Tailscale/WireGuard) rathe
 a plaintext LAN bind, publish narrowly rather than broadly, and keep the token required
 even on the tailnet, because an overlay authenticates devices, not service users.
 
+## Browser Surface
+
+Location: `src/guaipeca/ui/`. Started by `guaipeca ui` as a separate process from the
+MCP server; there is no MCP tool for it and no Docker entrypoint for it. It is
+**read-only**: no upload, delete or adopt import is reachable from a browser request.
+
+### Route table
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/` | Corpora, index stats, upload flags, last-indexed time |
+| `GET` | `/corpus/<name>` | Indexed documents and (for upload corpora) manifest status |
+| `GET` | `/corpus/<name>/doc/<doc_id>` | Converted document text |
+| `GET` | `/search` | Query form and hybrid search results |
+| `GET` | `/login` | Token form (only when a token is configured) |
+| `POST` | `/login` | Exchange the shared token for a session cookie |
+| `POST` | `/logout` | Revoke the session and clear the cookie |
+
+`HEAD` is served wherever `GET` is. Nothing else is routed.
+
+### Data sources
+
+The UI reuses the same read paths as the CLI and MCP tools: `Searcher` (`search.py`)
+for status, listing, search and document text, and `manifest_status` (`uploads.py`)
+for upload-manifest drift/orphans. It does not import the upload, delete or adopt
+write paths.
+
+A document is addressed by `doc_id = sha256(source_path)[:32]`, never by a path in
+the URL. The id is resolved against `list_documents(corpus)` and the text is read
+through `get_document`, so containment is actual index membership. Unknown,
+invalid or colliding ids are a `404`.
+
+### Authentication
+
+- `ui.auth_token` (or `GUAIPECA_UI_AUTH_TOKEN`) is the UI token. When it is unset,
+  the UI falls back to `server.auth_token` / `GUAIPECA_AUTH_TOKEN`, so one shared
+  token can protect both surfaces.
+- The token is typed into a form and exchanged for an opaque per-process session id
+  in an `HttpOnly`, `SameSite=Strict`, `Path=/` cookie. The cookie never carries the
+  token. Sessions live in an in-memory store with a 12-hour TTL and are cleared on
+  restart; logout revokes the session.
+- There are no users, roles or per-document permissions.
+- `ui.auth_token` is masked exactly like `server.auth_token` in `config get`,
+  `config set` output (including `--dry-run`) and config-editor diffs. The token is
+  never put in a URL and never echoed in an error.
+
+### Freshness
+
+The UI does not hold a Searcher forever. Each request compares the Searcher's
+per-corpus `index_signature()` (metadata, FAISS primary and backup, file hashes,
+BM25 signature) and rebuilds a fresh Searcher when any file changed. A before/after
+signature gate only swaps in a snapshot that stayed stable while it loaded, so a
+half-written index is not served; if it never stabilises, the previous consistent
+snapshot is kept. Config changes still require a process restart. Read-only caching
+may write under `data_dir`, exactly as any read path in the core already does.
+
+### Network and browser security
+
+- Loopback or tailnet only, never a plain LAN bind. The same
+  `_check_bind_exposure` rule applies, with `section="ui"`: a non-loopback bind with
+  no effective UI token refuses to start.
+- Default bind is `127.0.0.1:8091`. `ui.allowed_hosts` is a separate, exact Host
+  allowlist (same syntax as `server.allowed_hosts`).
+- There is no CORS. `POST /login` and `POST /logout` require a same-origin `Origin`
+  (or a safe `Sec-Fetch-Site`); a missing `Origin` is allowed for curl.
+- Responses carry a `default-src 'none'` CSP, `nosniff`, `no-store`,
+  `Referrer-Policy: no-referrer` and frame denial. POST bodies are capped at 64 KiB.
+- The cookie has no `Secure` flag because the UI is plain HTTP on loopback or a
+  tailnet. Behind a TLS-terminating proxy that is a hardening follow-up, not a
+  claim made here.
+
+### Deployment
+
+`guaipeca-ui.service.template` installs the UI as its own systemd unit on port 8091.
+The Docker entrypoint starts only the MCP server; run `guaipeca ui` on the host or
+as its own unit.
+
 ### Error sanitization
 
 Location: `mcp_server.py` `_sanitize_error_message()` (lines 24–34).
@@ -347,6 +429,7 @@ All config is loaded from a single YAML file. Sections:
 | `chunking` | Max chunk size, overlap, table-aware, split-on-headings |
 | `indexing` | Data directory, incremental flag, max file size, excluded dirs |
 | `server` | Transport, port, host, auth token |
+| `ui` | Browser UI host, port, token, Host allowlist |
 | `upload` | Allowed corpora, max file size, allowed extensions, auto-index |
 | `search` | Hybrid mode, BM25/dense weights, RRF constant |
 
@@ -377,9 +460,14 @@ announce=True wrapper `_check_bind_exposure` is what `cmd_serve` uses — plus
 `_allowed_origin_patterns` / `_validate_allowed_hosts`, so the refusal text is
 shared; it resolves the effective transport from
 `--transport` the same way `serve` does, so the guard set matches the process
-being checked. `cli.py` holds the parser entries and thin
-`cmd_config_*` wrappers. `config set` stays in `config_editor.py` and addresses
-the file, while `get` addresses the merged YAML plus environment config.
+being checked. The UI opens a socket regardless of `server.transport`, so
+`validate` runs the UI bind guard (`section="ui"`, `GUAIPECA_UI_AUTH_TOKEN`)
+and the `ui.allowed_hosts` check unconditionally. `ui.auth_token` is masked
+wherever `server.auth_token` is: `config get`, `config set` output (including
+`--dry-run`) and config-editor display masks. `cli.py` holds the parser entries
+and thin `cmd_config_*` wrappers. `config set` stays in `config_editor.py` and
+addresses the file, while `get` addresses the merged YAML plus environment
+config.
 
 ## Container Architecture
 
