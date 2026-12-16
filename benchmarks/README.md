@@ -140,6 +140,13 @@ a convenient default, so treat `--budget-chars` as the measurement knob. The
 JSON `budget` block records `value` and `origin` (`config` or `flag`) so a
 baseline proves it was recorded at the default.
 
+#122's Ask 5 asked for a fitting hit and a rank-1 budget miss. It was met by
+reusing named fixture queries at `--budget-chars 500` instead of adding
+queries: whether a chunk fits is a property of the budget value, so the same
+queries exercise the new metric at that budget. Adding queries would re-open
+the 25-query, five-per-kind mix settled in #161 and invalidate the recorded
+baselines. No queries were added and no baseline was changed.
+
 Only chunk delivery is modelled. Documents mode is not modelled, so the JSON
 records `budget.return_mode = "chunks"` and `budget.evidence = "chunk_text"`.
 BM25 results go through the same `get_chunk` lookup. A missing or empty chunk

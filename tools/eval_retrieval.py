@@ -747,6 +747,22 @@ def print_report(
     budget: int,
     answerable: dict[str, dict] | None = None,
 ) -> None:
+    def _require_budget_metric(rep: dict, metrics: dict) -> None:
+        if RECALL_BUDGET_KEY not in metrics:
+            raise SystemExit(
+                f"error: eval report '{rep['mode']}' is missing metric "
+                f"'{RECALL_BUDGET_KEY}' (schema_version 1.3)"
+            )
+
+    # Fail once, up front: a pre-1.3 report would otherwise KeyError deep in
+    # _row for the first table it happens to reach.
+    for rep in reports:
+        _require_budget_metric(rep, rep["metrics"])
+        if "macro" in rep:
+            _require_budget_metric(rep, rep["macro"])
+        for kind_metrics in rep.get("by_kind", {}).values():
+            _require_budget_metric(rep, kind_metrics)
+
     print()
     print("=" * 70)
     print(f"Guaipeca retrieval eval  (scored queries: {scored_total})")
@@ -885,6 +901,11 @@ def print_per_query(reports: list[dict]) -> None:
         rank_cells = []
         for rep in reports:
             pq = rep["per_query"][i]
+            if "budget_hit" not in pq:
+                raise SystemExit(
+                    f"error: eval per-query record '{q['query']}' is missing "
+                    f"'budget_hit' (schema_version 1.3)"
+                )
             r = pq["rank"]
             if r is None:
                 rank_cells.append(".")
