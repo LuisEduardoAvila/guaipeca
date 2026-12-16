@@ -284,3 +284,38 @@ corpora:
         assert "127.0.0.1" in err
         # No traceback: a deliberate refusal is not a crash.
         assert "Traceback" not in err
+
+
+class TestUiBindRefusalMessage:
+    """The UI reuses the guard, naming ui.host / ui.auth_token / its env var."""
+
+    def test_ui_public_bind_without_token_names_ui_fields(self):
+        from guaipeca.mcp_sdk.http import _check_bind_exposure_and_announce
+
+        with pytest.raises(ValueError) as excinfo:
+            _check_bind_exposure_and_announce(
+                "0.0.0.0",
+                None,
+                announce=False,
+                section="ui",
+                env_var="GUAIPECA_UI_AUTH_TOKEN",
+            )
+        message = str(excinfo.value)
+        assert "ui.host='0.0.0.0'" in message
+        assert "ui.auth_token" in message
+        assert "GUAIPECA_UI_AUTH_TOKEN" in message
+        # The server text is not leaked into a UI refusal.
+        assert "server.host" not in message
+        assert "GUAIPECA_AUTH_TOKEN" not in message
+
+    def test_ui_loopback_without_token_is_allowed_and_silent(self, caplog):
+        from guaipeca.mcp_sdk.http import _check_bind_exposure_and_announce
+
+        _check_bind_exposure_and_announce(
+            "127.0.0.1",
+            None,
+            announce=False,
+            section="ui",
+            env_var="GUAIPECA_UI_AUTH_TOKEN",
+        )
+        assert not caplog.records

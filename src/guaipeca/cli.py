@@ -863,10 +863,10 @@ def cmd_config_set(args):
         sys.exit(1)
 
     path = _find_config(args.config)
-    # server.auth_token is the one target whose value may never appear in
-    # output: neither the rendered value nor a diff (old or new) is printed,
-    # on a real write or a dry run.
-    is_token = section == "server" and key == "auth_token"
+    # server.auth_token and ui.auth_token are the two targets whose value may
+    # never appear in output: neither the rendered value nor a diff (old or
+    # new) is printed, on a real write or a dry run.
+    is_token = key == "auth_token" and section in ("server", "ui")
     try:
         result = write_config_value(path, section, key, value, dry_run=args.dry_run)
     except ValueError as e:
@@ -882,7 +882,7 @@ def cmd_config_set(args):
             # write_config_value before its diff was discarded.
             print(f"--- {path}")
             print(f"+++ {path}")
-            print("@@ server.auth_token @@")
+            print(f"@@ {section}.{key} @@")
             print("-  (current value hidden)")
             # `set server.auth_token null` really writes null, so the
             # preview says so; any other value stays hidden.

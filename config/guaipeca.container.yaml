@@ -72,6 +72,10 @@ server:
   #   # exactly, or its requests are rejected with 421:
   #   - 100.x.y.z:8090               # e.g. this host's tailnet address as published
 
+# The read-only browser UI is a separate process (`guaipeca ui`, default port
+# 8091) and is not started by this container, so there is no `ui:` block here.
+# Run it on the host or as its own unit if you want it.
+
 # Upload configuration (MCP file ingestion)
 upload:
   allow: []                        # list of corpus names that accept uploads

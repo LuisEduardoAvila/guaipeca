@@ -88,11 +88,12 @@ def validate_config(
 ) -> tuple[list[str], list[str]]:
     """Return ``(errors, warnings)`` for *config*, mirroring what ``serve`` checks.
 
-    Type errors come first, then the three HTTP startup guards. Guards run only
-    for a transport that opens a socket, and each is collected independently so
-    one refusal does not hide another. A guard is skipped when its input is the
-    wrong type: the type error above already names it, and calling the guard
-    would turn that report into a crash.
+    Type errors come first, then the HTTP startup guards. Server guards run
+    only for a transport that opens a socket, and each is collected
+    independently so one refusal does not hide another; the UI guards run
+    unconditionally because the UI process always binds. A guard is skipped
+    when its input is the wrong type: the type error above already names it,
+    and calling the guard would turn that report into a crash.
 
     *transport* is the ``serve --transport`` override when one was given; it is
     resolved with the same ``override or config.server.transport`` expression
@@ -103,13 +104,13 @@ def validate_config(
     warnings = config.validate()
 
     effective_transport = transport or config.server.transport
-    if effective_transport in ("http", "both"):
-        from .mcp_sdk.http import (
-            _allowed_origin_patterns,
-            _check_bind_exposure_and_announce,
-            _validate_allowed_hosts,
-        )
+    from .mcp_sdk.http import (
+        _allowed_origin_patterns,
+        _check_bind_exposure_and_announce,
+        _validate_allowed_hosts,
+    )
 
+    if effective_transport in ("http", "both"):
         if isinstance(config.server.host, str):
             try:
                 _check_bind_exposure_and_announce(
@@ -131,6 +132,27 @@ def validate_config(
                 _validate_allowed_hosts(config.server.allowed_hosts)
             except ValueError as exc:
                 errors.append(str(exc))
+
+    # The UI opens its own socket regardless of server.transport, so its bind
+    # guard and Host allowlist are checked unconditionally. The effective token
+    # is ui.auth_token, falling back to server.auth_token.
+    if isinstance(config.ui.host, str):
+        try:
+            _check_bind_exposure_and_announce(
+                config.ui.host,
+                config.effective_ui_auth_token,
+                announce=False,
+                section="ui",
+                env_var="GUAIPECA_UI_AUTH_TOKEN",
+            )
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    if _type_ok(config.ui.allowed_hosts):
+        try:
+            _validate_allowed_hosts(config.ui.allowed_hosts, key="ui.allowed_hosts")
+        except ValueError as exc:
+            errors.append(str(exc))
 
     return errors, warnings
 
@@ -178,8 +200,9 @@ def get_value(config: GuaipecaConfig, raw_key: str) -> str:
     """Resolve ``section.field`` and return its rendered effective value.
 
     Raises :class:`ConfigKeyError` with a one-line, value-free message for an
-    unknown section/key or a malformed key. ``server.auth_token`` is never
-    rendered: it prints ``(set, value hidden)`` or ``null``.
+    unknown section/key or a malformed key. ``server.auth_token`` and
+    ``ui.auth_token`` are never rendered: each prints ``(set, value hidden)``
+    or ``null``.
     """
     section, sep, key = raw_key.partition(".")
     if (
@@ -206,7 +229,7 @@ def get_value(config: GuaipecaConfig, raw_key: str) -> str:
         )
 
     value = getattr(target, key)
-    if section == "server" and key == "auth_token":
+    if key == "auth_token" and section in ("server", "ui"):
         # Any configured token, including the empty string that `get` can see
         # because it skips validation, is "set" - never the value itself.
         return "(set, value hidden)" if value is not None else "null"

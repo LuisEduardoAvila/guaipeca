@@ -250,6 +250,77 @@ class ServerConfig:
     allowed_hosts: list[str] | None = None
 
 
+@dataclass
+class UiConfig:
+    """Read-only browser UI configuration (``guaipeca ui``).
+
+    A separate process from the MCP server. ``auth_token=None`` falls back to
+    ``server.auth_token`` through :attr:`GuaipecaConfig.effective_ui_auth_token`;
+    an explicit empty string is a type error, not "disabled".
+    """
+    host: str = "127.0.0.1"
+    port: int = 8091
+    auth_token: str | None = None
+    # Exact Host header values, same syntax as server.allowed_hosts.
+    allowed_hosts: list[str] | None = None
+
+
+def _auth_token_errors(token, key: str) -> list[str]:
+    """Type/portability checks shared by ``server.auth_token`` and ``ui.auth_token``.
+
+    The message texts are the server's, with only the key name interpolated:
+    for ``key="server.auth_token"`` every string is byte-identical to the old
+    single-section checks. A token is a secret whether it authenticates the
+    MCP server or the browser UI.
+    """
+    errors: list[str] = []
+    if token is not None and not isinstance(token, str):
+        errors.append(f"{key} must be a string or null, got: {type(token).__name__}")
+    # An explicitly configured but empty token is falsy, so the charset check
+    # below is skipped AND _check_bearer's `if not auth_token: return True`
+    # short-circuits before reading the header at all. Measured: with
+    # auth_token: "" every request authenticated, including one with no
+    # Authorization header. That is worse than an open server, because a
+    # configured token makes it look protected. Absent/null stays the way to
+    # disable auth; an empty string is a typo, not a decision.
+    if isinstance(token, str) and not token.strip():
+        errors.append(
+            f"{key} is empty (or whitespace only). A configured "
+            "token must have a value: an empty one would silently disable "
+            "authentication while appearing to enable it. Remove the "
+            "auth_token key entirely to run without authentication."
+        )
+    # Non-ASCII token carriage is client-dependent, and that is the reason
+    # for this gate (#43). The comparison encodes the secret as UTF-8, so a
+    # client that sends UTF-8 header bytes CAN authenticate with a secret
+    # above U+00FF - this is not a hard protocol limit. But clients that
+    # encode the header as latin-1 (Python's http.client, some proxies) send
+    # different bytes and get a permanent silent 401, and the operator has
+    # no way to tell which kind their client is. Restricting to ASCII makes
+    # the token portable; anything else is a trap waiting for a client swap.
+    #
+    # Control characters are rejected for the same reason from the other
+    # direction: they encode fine but cannot legally appear in an HTTP field
+    # value, so the token could never be presented at all.
+    if isinstance(token, str) and token:
+        try:
+            token.encode("latin-1")
+        except UnicodeEncodeError:
+            errors.append(
+                f"{key} contains characters above U+00FF. Those "
+                "only authenticate with clients that send UTF-8 header "
+                "bytes; latin-1 clients would get a permanent silent 401. "
+                "Use printable ASCII."
+            )
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
+            errors.append(
+                f"{key} contains control characters, which cannot "
+                "appear in an HTTP header value; such a token could never be "
+                "presented. Use printable ASCII."
+            )
+    return errors
+
+
 def _build(cls, data: dict | None, *, section: str, **explicit):
     """Build a config dataclass from a YAML mapping.
 
@@ -280,6 +351,7 @@ class GuaipecaConfig:
     chunking: ChunkingConfig = field(default_factory=ChunkingConfig)
     indexing: IndexingConfig = field(default_factory=IndexingConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    ui: UiConfig = field(default_factory=UiConfig)
     upload: UploadConfig = field(default_factory=UploadConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     config_path: str | None = None
@@ -314,7 +386,7 @@ class GuaipecaConfig:
         # Top-level keys that match no section are a typo or a key for another
         # version; warn so they are not dropped silently.
         known_sections = {"corpora", "embedding", "chunking", "indexing",
-                          "server", "upload", "search"}
+                          "server", "ui", "upload", "search"}
         for key in data:
             if key not in known_sections:
                 logger.warning(
@@ -349,6 +421,16 @@ class GuaipecaConfig:
             if env_token:
                 server.auth_token = env_token
 
+        # Parse the browser UI section. It is a separate process from the MCP
+        # server, so it has its own host/port/token and Host allowlist. The
+        # env override is applied the same way as the server token; leaving
+        # ui.auth_token unset falls back to server.auth_token.
+        ui = _build(UiConfig, data.get("ui"), section="ui")
+        if apply_env_token:
+            env_ui_token = os.environ.get("GUAIPECA_UI_AUTH_TOKEN")
+            if env_ui_token:
+                ui.auth_token = env_ui_token
+
         # Parse upload. Type-shaped checks for allow, max_file_size and replace
         # live in type_errors(), not here: `config validate` must be able to
         # aggregate an upload error with errors in other sections, and
@@ -377,6 +459,7 @@ class GuaipecaConfig:
             chunking=chunking,
             indexing=indexing,
             server=server,
+            ui=ui,
             upload=upload,
             search=search,
             config_path=path,
@@ -546,51 +629,7 @@ class GuaipecaConfig:
         # bind. Both are one clean type error now.
         if not isinstance(self.server.host, str):
             errors.append(f"server.host must be a string, got: {type(self.server.host).__name__}")
-        token = self.server.auth_token
-        if token is not None and not isinstance(token, str):
-            errors.append(f"server.auth_token must be a string or null, got: {type(token).__name__}")
-        # An explicitly configured but empty token is falsy, so the charset check
-        # below is skipped AND _check_bearer's `if not auth_token: return True`
-        # short-circuits before reading the header at all. Measured: with
-        # auth_token: "" every request authenticated, including one with no
-        # Authorization header. That is worse than an open server, because a
-        # configured token makes it look protected. Absent/null stays the way to
-        # disable auth; an empty string is a typo, not a decision.
-        if isinstance(token, str) and not token.strip():
-            errors.append(
-                "server.auth_token is empty (or whitespace only). A configured "
-                "token must have a value: an empty one would silently disable "
-                "authentication while appearing to enable it. Remove the "
-                "auth_token key entirely to run without authentication."
-            )
-        # Non-ASCII token carriage is client-dependent, and that is the reason
-        # for this gate (#43). The comparison encodes the secret as UTF-8, so a
-        # client that sends UTF-8 header bytes CAN authenticate with a secret
-        # above U+00FF - this is not a hard protocol limit. But clients that
-        # encode the header as latin-1 (Python's http.client, some proxies) send
-        # different bytes and get a permanent silent 401, and the operator has
-        # no way to tell which kind their client is. Restricting to ASCII makes
-        # the token portable; anything else is a trap waiting for a client swap.
-        #
-        # Control characters are rejected for the same reason from the other
-        # direction: they encode fine but cannot legally appear in an HTTP field
-        # value, so the token could never be presented at all.
-        if isinstance(token, str) and token:
-            try:
-                token.encode("latin-1")
-            except UnicodeEncodeError:
-                errors.append(
-                    "server.auth_token contains characters above U+00FF. Those "
-                    "only authenticate with clients that send UTF-8 header "
-                    "bytes; latin-1 clients would get a permanent silent 401. "
-                    "Use printable ASCII."
-                )
-            if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
-                errors.append(
-                    "server.auth_token contains control characters, which cannot "
-                    "appear in an HTTP header value; such a token could never be "
-                    "presented. Use printable ASCII."
-                )
+        errors.extend(_auth_token_errors(self.server.auth_token, "server.auth_token"))
         body_ok = (
             isinstance(self.server.max_body_size, int)
             and not isinstance(self.server.max_body_size, bool)
@@ -631,6 +670,23 @@ class GuaipecaConfig:
             errors.append(
                 f"server.allowed_hosts must be a list of strings or null, got: "
                 f"{self.server.allowed_hosts!r}"
+            )
+
+        # Browser UI config. The UI binds its own socket regardless of
+        # server.transport, so its fields are checked here like the server's.
+        if not isinstance(self.ui.host, str):
+            errors.append(f"ui.host must be a string, got: {type(self.ui.host).__name__}")
+        if (not isinstance(self.ui.port, int) or isinstance(self.ui.port, bool)
+                or self.ui.port < 1 or self.ui.port > 65535):
+            errors.append(f"ui.port must be an integer 1-65535, got: {self.ui.port!r}")
+        errors.extend(_auth_token_errors(self.ui.auth_token, "ui.auth_token"))
+        if self.ui.allowed_hosts is not None and (
+            not isinstance(self.ui.allowed_hosts, list)
+            or not all(isinstance(h, str) for h in self.ui.allowed_hosts)
+        ):
+            errors.append(
+                f"ui.allowed_hosts must be a list of strings or null, got: "
+                f"{self.ui.allowed_hosts!r}"
             )
 
         # Search config
@@ -716,3 +772,14 @@ class GuaipecaConfig:
     def data_dir(self) -> Path:
         """Corpora data directory."""
         return Path(self.indexing.data_dir) / "corpora"
+
+    @property
+    def effective_ui_auth_token(self) -> str | None:
+        """The token the browser UI will require.
+
+        ``ui.auth_token`` wins when it is not None; otherwise the UI falls back
+        to ``server.auth_token`` (and therefore ``GUAIPECA_AUTH_TOKEN``), so the
+        common single-token deployment keeps working. An explicit empty string
+        is a type error, never "disabled": None is the only way to unset.
+        """
+        return self.ui.auth_token if self.ui.auth_token is not None else self.server.auth_token

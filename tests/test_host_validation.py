@@ -125,6 +125,15 @@ def test_allowed_hosts_rejects_wildcards_cleanly(caplog):
     assert _validate_allowed_hosts([]) == []
 
 
+def test_allowed_hosts_key_can_name_the_ui_section(caplog):
+    """The UI reuses the matcher but names its own config key in messages."""
+    with pytest.raises(ValueError, match="ui.allowed_hosts entry"):
+        _validate_allowed_hosts(["https://host.tailnet-name.ts.net"], key="ui.allowed_hosts")
+    with caplog.at_level(logging.WARNING):
+        assert _validate_allowed_hosts(["  "], key="ui.allowed_hosts") == []
+    assert "ui.allowed_hosts" in caplog.text
+
+
 # ---------------------------------------------------------------------------
 # #59 task 1.3: pattern derivation — wildcard binds, the '::1' fix
 # ---------------------------------------------------------------------------
