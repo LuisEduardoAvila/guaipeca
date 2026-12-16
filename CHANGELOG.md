@@ -7,6 +7,18 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Added
 
+- **Read-only browser UI (`guaipeca ui`, issue #87).** A separate Starlette
+  process serves corpora, document text and hybrid search from the existing
+  `Searcher` and `manifest_status` code. `ui.host` defaults to `127.0.0.1`,
+  `ui.port` to 8091, with `ui.auth_token` / `GUAIPECA_UI_AUTH_TOKEN` falling back
+  to the server token. Login exchanges the token for an opaque per-process
+  session id in an `HttpOnly`, `SameSite=Strict` cookie (12 h TTL, cleared on
+  restart, revoked on logout); the token is never in a URL. Documents are
+  addressed by `sha256(source_path)[:32]`, never a path. A read-only
+  `index_signature()` notices an external reindex and a before/after stability
+  gate avoids serving a half-written snapshot. Host/same-origin/CSP/no-store
+  guards apply; `guaipeca-ui.service.template` ships the separate unit. There is
+  no upload/delete/adopt route, no MCP tool and no Docker entrypoint for it.
 - **Answerable-rate harness (`--answerable`, part of #123)** —
   `tools/eval_retrieval.py` can now run a second pass over the delivered
   context: the rank-order prefix that fits the character budget is sent to an
@@ -132,6 +144,12 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **Config validation now covers the browser UI.** `config validate` always
+  runs the UI bind and `ui.allowed_hosts` guards (the UI binds regardless of
+  `server.transport`), and `config set` proves them before writing.
+  `ui.auth_token` is masked wherever `server.auth_token` is — `config get`,
+  `config set` output including `--dry-run`, and config-editor diffs.
+  `GUAIPECA_UI_AUTH_TOKEN` and the `server.auth_token` fallback are documented.
 - **`toc_metadata.json` is no longer written or read.** The file held
   `section_map`, `toc_trees` and `section_to_positions`, all of which are
   derivable from `metadata.json` and were already rebuilt before every save and
