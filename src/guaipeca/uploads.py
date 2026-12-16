@@ -25,12 +25,14 @@ import json
 import logging
 import os
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import GuaipecaConfig
 from .file_lock import file_lock
+from .hashing import sha256_file
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .search import Searcher
@@ -43,6 +45,10 @@ MANIFEST_FILENAME = "uploaded.json"
 
 # Lock file guarding read-modify-write of the manifest.
 MANIFEST_LOCK_FILENAME = ".guaipeca-manifest.lock"
+
+# Serialises the umask read/restore used to pick an upload's file mode. The
+# umask is process-global, so the pair is not safe to run concurrently.
+_UMASK_LOCK = threading.Lock()
 
 @contextmanager
 def _manifest_lock(corpus_path: Path):
@@ -135,15 +141,6 @@ def _write_manifest(corpus_path: Path, manifest: dict) -> None:
         except OSError:
             pass
         raise
-
-
-def _sha256_file(path: Path) -> str:
-    """SHA256 hex digest of a file's content."""
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _is_manageable_file(corpus_path: Path, candidate: Path) -> bool:
@@ -320,7 +317,7 @@ def save_upload(
         entry = manifest[filename]
         expected = _entry_sha256(entry)
         if expected is not None and dest.is_file():
-            actual = _sha256_file(dest)
+            actual = sha256_file(dest)
             if actual != expected:
                 logger.warning(
                     f"Upload of '{filename}' to corpus '{corpus_name}' overwrites a "
@@ -343,6 +340,35 @@ def save_upload(
             f.write(content_bytes)
             f.flush()
             os.fsync(f.fileno())
+            # mkstemp creates 0600 and os.replace preserves that mode, so the
+            # uploaded file would ignore the process umask. Give the document
+            # the mode a normal create would produce (0666 & ~umask); the
+            # manifest is internal state and keeps 0600.
+            #
+            # os.umask and os.fchmod are Unix-only (Availability: Unix). On a
+            # platform without them, skip the chmod and keep mkstemp's 0600
+            # rather than failing the upload (same best-effort convention as
+            # index.py's _fsync_dir).
+            #
+            # Reading the umask means setting it to 0 and restoring it, and the
+            # umask is process-global. Uploads run on worker threads, so two at
+            # once would interleave: the second would read 0 as the "previous"
+            # value and restore 0, leaving the whole process with no umask. The
+            # lock serialises the read/restore pair. Keep this section to these
+            # three calls, since other threads creating files in the same window
+            # still see umask 0.
+            if hasattr(os, "umask") and hasattr(os, "fchmod"):
+                with _UMASK_LOCK:
+                    umask = os.umask(0)
+                    try:
+                        os.fchmod(f.fileno(), 0o666 & ~umask)
+                    finally:
+                        os.umask(umask)
+            else:
+                logger.debug(
+                    f"os.umask/os.fchmod unavailable on this platform; "
+                    f"'{filename}' keeps mkstemp's 0600 mode"
+                )
         # os.replace, not os.rename: on Windows os.rename raises
         # FileExistsError (WinError 183) when the destination exists.
         # Re-uploading a file under an existing name is the normal path, so
@@ -492,7 +518,7 @@ def delete_upload(
     # Drift check: the on-disk content must still match what the server
     # wrote. A mismatch means the file was edited outside the API; deleting
     # it would destroy changes the server has no record of.
-    actual = _sha256_file(file_path)
+    actual = sha256_file(file_path)
     expected = entry["sha256"]
     if actual != expected:
         return {
@@ -591,7 +617,7 @@ def manifest_status(config: GuaipecaConfig, corpus_name: str) -> dict:
             continue
         tracked += 1
         expected = _entry_sha256(entry)
-        actual = _sha256_file(file_path)
+        actual = sha256_file(file_path)
         if expected != actual:
             drifted.append({"filename": filename, "expected": expected, "actual": actual})
 
@@ -891,7 +917,7 @@ def adopt_uploads(
                 if not resolved.is_file():
                     skipped_missing.append(name)
                     continue
-                actual = _sha256_file(resolved)
+                actual = sha256_file(resolved)
                 size_bytes = resolved.stat().st_size
             except (OSError, RuntimeError, ValueError):
                 skipped_missing.append(name)
@@ -922,7 +948,7 @@ def adopt_uploads(
         ):
             try:
                 candidates[name] = {
-                    "sha256": _sha256_file(path),
+                    "sha256": sha256_file(path),
                     "size_bytes": path.stat().st_size,
                 }
             except (OSError, RuntimeError, ValueError):
@@ -962,7 +988,7 @@ def adopt_uploads(
                         skipped_missing.append(name)
                         continue
                     try:
-                        actual = _sha256_file(path)
+                        actual = sha256_file(path)
                         size_bytes = path.stat().st_size
                     except (OSError, RuntimeError, ValueError):
                         skipped_missing.append(name)

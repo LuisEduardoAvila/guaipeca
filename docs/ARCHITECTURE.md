@@ -140,7 +140,7 @@ Location: `embedding.py`
 Before embedding, chunk text is preprocessed to improve semantic signal: the heading is prepended to the first 500 characters of the chunk body. This gives the embedding model a concise, heading-anchored representation rather than a potentially long, diluted chunk.
 
 - **Preprocessing function:** `EmbeddingService.preprocess_text(text, heading, max_chars=500)` — static method
-- **Applied during:** indexing (`embed()` when `headings` are provided) and stale-vector rebuilds (`_rebuild_index()`)
+- **Applied during:** indexing (`index.py` preprocesses each chunk with `preprocess_text` before calling `embed()`) and stale-vector rebuilds (`_rebuild_index()`, which does the same)
 - **Not applied to:** query embeddings (`embed_query()`) — queries are already short user input
 - **Full text preserved:** The complete chunk text is stored in `metadata.json` for retrieval via `get_chunk()` — only the embedding input is preprocessed
 - **Config:** `embedding.preprocess: true` (default). Set to `false` to send raw chunk text to the embedder.
@@ -174,16 +174,17 @@ Location: `index.py`
 
 - **SHA256 file hashing** — Each file's content is hashed. If the hash matches the stored value in `file_hashes.json`, the file is skipped.
 - **Force re-index** — When `force=True`, the index is reset (FAISS, chunks, hashes, stable ID map) before re-processing all files. This ensures idempotent re-indexing without duplicate vectors.
+- **Corpus scanning** — `_scan_files()` walks the corpus directory with `os.walk`, skipping `indexing.exclude_dirs`, files whose extension is not in the corpus's `extensions`, files larger than `indexing.max_file_size`, and symlinked files. Symlinked files are skipped (with a debug log and a per-run tally) because a link can point outside the corpus; `os.walk` already does not follow directory symlinks.
 
 ### Atomic writes
 
 All persistent state is written atomically using the temp-file-then-rename pattern:
 
-- **Metadata JSON** (`metadata.json`) — `_atomic_write_json()` (lines 167–183): writes to temp file, `fsync`, then `os.rename`.
-- **FAISS index** (`faiss_index.fai`) — `_atomic_write_faiss()` (lines 184–200): `faiss.write_index` to temp file, then `os.rename`.
+- **Metadata JSON** (`metadata.json`) — `_atomic_write_json()`: writes to temp file, `fsync` the temp file, `os.replace`, then `fsync` the containing directory.
+- **FAISS index** (`faiss_index.fai`) — `_atomic_write_faiss()`: `faiss.write_index` to temp file, reopen and `fsync` the temp file, `os.replace`, then `fsync` the containing directory.
 - **File hashes** (`file_hashes.json`) — same atomic JSON pattern.
 
-This ensures a crash during write doesn't corrupt files — the old version remains intact until the rename succeeds.
+This ensures a crash during write doesn't corrupt files — the old version remains intact until the replace succeeds. The directory fsync (`_fsync_dir()`) makes the rename itself durable: fsyncing only the temp file leaves the directory entry vulnerable to a power loss that can leave the old name in place. It is best-effort — `OSError`/`AttributeError` (platforms or filesystems with no directory fsync, e.g. Windows) are swallowed so a durability hint never fails a write that already succeeded.
 
 ### FAISS backup before writes
 
@@ -312,7 +313,7 @@ Location: `search.py`
 
 - **Multi-corpus weighted merge** — Searches all configured corpora (or a specified subset), applies corpus weights to scores, merges and sorts results.
 - **Over-fetch** — Fetches `top_k * 2` results per corpus to compensate for stale entries that will be filtered out, improving merge quality.
-- **Stale filtering** — Results from deleted files are filtered out at query time via `os.path.exists()` check.
+- **Stale filtering** — Results from deleted files are filtered out at query time via `os.path.exists()` check. Stale candidates are skipped without consuming a `top_k` slot, so truncation never drops a valid hit to make room for a deleted one — this holds for the dense `search()`, `search_section()` and BM25 paths alike.
 - **Query length limit** — 10,000 characters max (`MAX_QUERY_LENGTH = 10_000`) to prevent DoS via memory exhaustion.
 
 ### Hybrid BM25 + FAISS Search
@@ -359,6 +360,13 @@ an earlier-section check: those upload checks moved into `type_errors()` so
 section now sorts first. `from_yaml(validate_types=False)`
 is used by the config CLI, which reports the whole list. Corpus weights must be
 numbers `>= 0` (rejected, not defaulted); `server.host` must be a string.
+A corpus `name` must be non-empty, must not contain `/`, `\`, NUL or `:`, and
+must not be `.` or `..`: the name is the `data_dir/corpora/<name>` path component
+and the `<name>:<chunk_id>` stable-ID prefix, so a separator escapes the data
+directory and a colon corrupts ID parsing. Leading dots, spaces, `-` and `_` are
+allowed (there is no alphanumeric allowlist). `CorpusIndex.__init__` repeats the
+check with a `ValueError` naming the corpus, so a hand-built config cannot
+escape either.
 `GuaipecaConfig.validate()` is separate: it returns warnings (duplicate names,
 missing paths, a `server.max_body_size` above 100 MB), printed as `Warning:` and
 never a failure.
@@ -488,7 +496,7 @@ The `get_toc` MCP tool (ninth tool) returns the table of contents for a corpus o
 - If `document` specified: returns nested tree `{title, heading, level, children, chunk_count, structured}`
 - If no document: returns list of `{filename, title, top_level_headings, chunk_count, structured}`
 - Non-structured docs: returns `{structured: false, children: []}`
-- ToC trees are built during indexing and stored in `toc_metadata.json`
+- ToC trees are built from the chunk metadata on load and after indexing; they are not persisted separately
 
 Location: `index.py` `_build_toc_tree_for_doc()`, `get_toc_tree()`, `search.py` `get_toc()`, `mcp_server.py` get_toc tool.
 
@@ -508,17 +516,22 @@ Location: `index.py` `search_section()`, `search.py` `_search_with_section_filte
 
 ### Data Storage
 
-ToC metadata is persisted in `toc_metadata.json` alongside each corpus index:
+ToC metadata is derived from the chunk metadata and rebuilt on every load
+(`_rebuild_toc_metadata()`); it is not persisted in its own file:
 - `section_map`: `dict[str, list[str]]` mapping section_id to chunk_ids
 - `toc_trees`: `dict[str, dict]` mapping source_path to ToC tree
 - `section_to_positions`: `dict[str, list[int]]` mapping section_id to FAISS positions
+
+A `toc_metadata.json` left behind by an older install is ignored and left
+untouched — nothing reads or writes it.
 
 ### Migration / Backward Compatibility
 
 Old indexes without ToC fields are handled gracefully:
 - `heading_path` missing in metadata.json: defaults to `[]`
 - `section_id` missing: defaults to `""`, recomputed by `_rebuild_toc_metadata()`
-- `toc_metadata.json` missing: all ToC metadata is rebuilt from chunk data on load
+- ToC metadata is always rebuilt from chunk data on load
+- A stale `toc_metadata.json` from an older install is ignored
 - Chunk dataclass new fields have safe defaults: `heading_path=[]`, `section_id=""`
 
 ## Re-ranking: why it is not adopted

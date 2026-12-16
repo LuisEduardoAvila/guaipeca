@@ -132,6 +132,23 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **`toc_metadata.json` is no longer written or read.** The file held
+  `section_map`, `toc_trees` and `section_to_positions`, all of which are
+  derivable from `metadata.json` and were already rebuilt before every save and
+  on load when missing or empty. Load now always calls `_rebuild_toc_metadata()`
+  and `_save()` writes metadata, FAISS, hashes and BM25 only. The behaviour
+  change is intended: a cold load builds the ToC from chunks instead of reading
+  it from disk.
+- **Every search result now has the same keys, including BM25 hits.** The three
+  search paths built their own result dicts (`search_bm25` 10 keys, the two
+  dense paths 13), so a caller could not read `heading_path`/`section_id`/
+  `distance` from a sparse hit. `CorpusIndex._result_dict()` builds the dict
+  once; BM25 results gain `distance` (`None` — a sparse-only hit has no dense
+  score), `heading_path` and `section_id` (issue #68).
+- **Heading validation is linear on large documents.** Signal 1 (collapse
+  ratio) used to rescan the rest of the heading list for every H2, which is
+  quadratic on a manual with a thousand headings. It is now one right-to-left
+  pass with the same count, ratio and failure reasons (issue #68).
 - **Fixture benchmark revised to 25 queries, five per kind.** Five semantic
   queries (overview, FAQ, troubleshooting, API reference, retention policy)
   join the set, and two former semantic queries are relabelled lexical without
@@ -175,6 +192,65 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **A stale BM25 generation is no longer served against new chunks.** BM25
+  rows are positions in the chunk list they were built from, but `_save_bm25`
+  only wrote when a retriever existed (never deleted) and `_load_bm25` loaded
+  any `bm25_index/` it found with no validation, so a failed or empty rebuild —
+  or a crash between `metadata.json` and the BM25 swap — left the previous
+  generation to be paired with the new chunk texts. A chunk-count check cannot
+  catch it: `chunk.id` hashes source + heading + offset and omits the text, so
+  a one-chunk-to-one-chunk edit keeps the id and the count. A failed or empty
+  rebuild now removes the persisted generation; a successful save writes into a
+  sibling temp directory carrying a `bm25_signature.json` sidecar (SHA256 over
+  the ordered chunk texts) and swaps it in, so an index is never published
+  without its signature; and a load recomputes the signature from the current
+  chunks and fails closed — retriever discarded, `has_bm25_index` False,
+  `search_bm25` refusing — on a mismatch, a missing sidecar (a pre-fix index),
+  or any load error, until the next reindex (issue #139).
+ `save_upload` writes through a
+  `mkstemp` temp file (mode 0600) and `os.replace` preserves that mode, so every
+  uploaded document landed 0600 regardless of `umask` — unreadable by other
+  users or a served corpus process running as a different account. The temp
+  file is now `fchmod`ed to `0o666 & ~umask` before the rename. Reading the
+  umask means temporarily setting it to 0, which is process-global and therefore
+  unsafe with the worker threads uploads run on: two concurrent uploads could
+  each see the other's 0 and restore it, leaving the process with no umask at
+  all. The read/restore pair now runs under a lock. The upload manifest is
+  internal state and stays 0600 (issue #68).
+- **Atomic writes now fsync the directory (and the FAISS temp file).** Both
+  atomic writers ended at `os.replace` with no directory fsync, and
+  `_atomic_write_faiss` never fsynced its temp file at all, so a power loss
+  could leave a rename pointing at unwritten blocks or lose the new directory
+  entry. `_fsync_dir()` opens the parent read-only and fsyncs it after both
+  replaces, the FAISS temp path is reopened and fsynced before the replace, and
+  an unsupported directory fsync (`OSError`/`AttributeError`) is swallowed so
+  the write still succeeds (issue #68).
+- **Invalid corpus names are rejected before they reach the filesystem.** A
+  corpus name becomes the `data_dir/corpora/<name>` path component and the
+  `<name>:<chunk_id>` stable-ID prefix, but nothing checked it: `../../x`
+  escaped the data directory and `:` corrupted ID parsing. `type_errors()` now
+  rejects an empty name, `/`, `\`, NUL, `:` and the names `.`/`..` (so
+  `config validate` reports them), and `CorpusIndex.__init__` repeats the check
+  with a `ValueError` naming the corpus so a hand-built config cannot escape.
+  Leading dots and other punctuation remain valid — there is no allowlist
+  (issue #68).
+- **Symlinked files are no longer indexed.** `_scan_files()` skipped excluded
+  directories but returned every matching file, including symlinks, so a link
+  placed in a corpus could make content from outside the corpus searchable.
+  File symlinks are now skipped with a debug log and counted in a per-run tally;
+  directory symlinks were already not followed by `os.walk` (issue #68).
+- **`search_section` no longer returns fewer than `top_k` because of stale
+  files.** It sliced the ranked positions to `top_k` before dropping chunks
+  whose source file had been deleted, so each stale candidate silently shrank
+  the result set; six candidates of which three were stale returned two hits for
+  `top_k=5`. It now walks the whole ranked list and stops once `top_k` valid
+  hits are collected, the same shape `search()` uses (issue #68).
+- **ToC root no longer double-counts chunks.** The root node was seeded with
+  `len(doc_chunks)` and then incremented again for every chunk whose heading
+  path resolved back to it, so a document of three top-level chunks reported
+  six. The root now starts at zero and every node is incremented on the way
+  down, so a node's `chunk_count` is its whole subtree and the root equals the
+  sum of its children (issue #68).
 - **Answerable replay now verifies the delivery record, not only the
   verdicts.** The judge cache entry stores the walk's `delivery` block (the
   delivered `{ordinal, text}` context, chunk ids, characters and stop), and
@@ -270,6 +346,14 @@ Two chunking migrations:
 - **Existing indexes keep their old chunks.** The overlap fix changes chunk
   boundaries, but an incremental `index` skips unchanged files, so run
   `guaipeca index --force` once after upgrading to re-chunk the corpus.
+
+ToC metadata migration:
+
+- **`toc_metadata.json` is now ignored.** Existing installs keep the file; it
+  is never read or written again, and it can be deleted safely. The ToC is
+  rebuilt from `metadata.json` on every load, so no re-index is needed — a
+  corpus indexed before this change serves the same ToC without touching its
+  files.
 
 ## [0.6.1] — 2026-11-23
 

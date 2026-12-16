@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -30,11 +31,35 @@ if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
 from .chunking import Chunk, chunk_file
-from .config import ChunkingConfig, CorpusConfig, IndexingConfig
+from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
 from .converter import Converter
 from .embedding import EmbeddingService
+from .hashing import sha256_file
 
 logger = logging.getLogger(__name__)
+
+# Sidecar file, written inside the persisted BM25 directory, recording which
+# ordered chunk texts that generation was built from (issue #139).
+BM25_SIGNATURE_FILE = "bm25_signature.json"
+
+
+def _bm25_signature(texts: list[str]) -> str:
+    """Return a signature over the ordered chunk texts a BM25 index was built from.
+
+    A BM25 index is a *generation*: its rows are positions in this list, so it
+    is only valid for exactly these texts in this order. Chunk ids cannot stand
+    in for it, because ``chunk.id`` hashes source + heading + offset and omits
+    the text, so a text-only edit keeps the id and even the chunk count.
+
+    NUL terminates each text: chunk text cannot contain a NUL, so no two
+    different text lists (not even ``["a", "b"]`` and ``["a\\x00b"]``) join into
+    the same preimage.
+    """
+    digest = hashlib.sha256()
+    for text in texts:
+        digest.update(text.encode("utf-8", errors="surrogatepass"))
+        digest.update(b"\x00")
+    return digest.hexdigest()
 
 
 def _scores_are_cosine(index) -> bool:
@@ -156,6 +181,14 @@ class CorpusIndex:
         self.embedder = embedding_service
         self.converter = converter or Converter()
 
+        # Defensive: a hand-built CorpusConfig bypasses config validation, and
+        # the name becomes a path component under data_dir immediately below.
+        problem = corpus_name_problem(corpus.name)
+        if problem is not None:
+            raise ValueError(
+                f"Invalid corpus name {corpus.name!r}: {problem}"
+            )
+
         # Paths
         self.index_dir = Path(indexing.data_dir) / "corpora" / corpus.name
         self.index_dir.mkdir(parents=True, exist_ok=True)
@@ -198,13 +231,32 @@ class CorpusIndex:
         self._lock_fd = None
         self._lock_failure: str | None = None
 
-    def _file_hash(self, file_path: str) -> str:
-        """SHA256 hash of file content."""
-        h = hashlib.sha256()
-        with open(file_path, "rb") as f:
-            for chunk in iter(lambda: f.read(8192), b""):
-                h.update(chunk)
-        return h.hexdigest()
+    @staticmethod
+    def _fsync_dir(path: Path) -> None:
+        """fsync the directory holding ``path`` so a rename survives power loss.
+
+        fsync on a file makes its bytes durable; the directory entry created by
+        the rename needs its own fsync or a power loss can leave the old name
+        (or no name) in place even though the data blocks are on disk.
+
+        Best-effort by design: opening a directory read-only and fsyncing it is
+        not portable (Windows has no directory fsync, some filesystems refuse
+        the open), and a durability hint must never turn a write that already
+        succeeded into a failure.
+        """
+        try:
+            fd = os.open(str(path.parent), os.O_RDONLY)
+        except (OSError, AttributeError):
+            return
+        try:
+            os.fsync(fd)
+        except (OSError, AttributeError):
+            pass
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     @staticmethod
     def _atomic_write_json(path: Path, data) -> None:
@@ -227,6 +279,8 @@ class CorpusIndex:
             # which it always does on a re-index. os.replace overwrites on
             # every platform and keeps the atomic-replace guarantee.
             os.replace(tmp_path, str(path))
+            # Make the rename itself durable, not just the temp file's bytes.
+            CorpusIndex._fsync_dir(path)
         except Exception:
             # Clean up temp file on error
             try:
@@ -251,7 +305,16 @@ class CorpusIndex:
         try:
             os.close(tmp_fd)
             faiss.write_index(faiss_index, tmp_path)
+            # faiss writes through its own handle, so the temp file was never
+            # fsynced. Reopen it and fsync before the rename publishes it;
+            # otherwise a power loss can leave a rename to unwritten blocks.
+            tmp_fd = os.open(tmp_path, os.O_RDONLY)
+            try:
+                os.fsync(tmp_fd)
+            finally:
+                os.close(tmp_fd)
             os.replace(tmp_path, str(path))
+            CorpusIndex._fsync_dir(path)
         except Exception:
             try:
                 os.unlink(tmp_path)
@@ -274,7 +337,8 @@ class CorpusIndex:
     def _rebuild_toc_metadata(self) -> None:
         """Rebuild section_map, toc_trees, and section_to_positions from chunk metadata.
 
-        Called during load (migration guard) and after indexing.
+        Called on every load (the ToC is derived state, not a persisted file)
+        and after indexing.
         """
         # Rebuild section_map: section_id → list of chunk_ids
         self._section_map = {}
@@ -332,7 +396,7 @@ class CorpusIndex:
             "heading": title,
             "level": 1,
             "children": [],
-            "chunk_count": len(doc_chunks),
+            "chunk_count": 0,
             "structured": True,
         }
 
@@ -341,6 +405,11 @@ class CorpusIndex:
 
         for chunk in doc_chunks:
             hp = chunk.heading_path
+            # Every chunk belongs to the root, including one with no heading
+            # path. Ancestors are incremented on the way down, so each node's
+            # count is its whole subtree and the root is the sum of its
+            # children rather than a second tally of len(doc_chunks).
+            root["chunk_count"] += 1
             if not hp:
                 continue
 
@@ -362,9 +431,7 @@ class CorpusIndex:
                     current_node["children"].append(new_node)
                     nodes_by_path[current_path] = new_node
                 current_node = nodes_by_path[current_path]
-
-            # Increment chunk count for the leaf node
-            current_node["chunk_count"] += 1
+                current_node["chunk_count"] += 1
 
         return root
 
@@ -401,19 +468,103 @@ class CorpusIndex:
             self._bm25_retriever = None
             self._bm25_corpus_texts = []
 
+    def _remove_bm25_dir(self) -> None:
+        """Remove the persisted BM25 generation, tolerating its absence.
+
+        Handles both the directory ``bm25s`` writes today and a legacy single
+        file at the same path. Best-effort: a removal that fails is logged, not
+        raised, because the save path must not fail the whole index for a
+        best-effort sparse index.
+        """
+        try:
+            if self.bm25_path.is_dir():
+                shutil.rmtree(self.bm25_path)
+            elif self.bm25_path.exists():
+                self.bm25_path.unlink()
+        except OSError as e:
+            logger.warning(
+                f"Failed to remove BM25 index for '{self.corpus.name}': {e}"
+            )
+
+    def _read_bm25_signature(self) -> str:
+        """Return the signature stored with the on-disk generation, or "".
+
+        Fail-closed: a missing sidecar (OSError) or a corrupt one (malformed
+        JSON / undecodable bytes, i.e. ValueError subclasses such as
+        ``json.JSONDecodeError`` and ``UnicodeDecodeError``) both yield "" so
+        the caller discards the generation instead of propagating the error
+        through ``_load()``.
+        """
+        try:
+            with open(self.bm25_path / BM25_SIGNATURE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        return str(data.get("signature", ""))
+
     def _save_bm25(self) -> None:
-        """Save BM25 index to disk."""
-        if self._bm25_retriever is not None:
-            try:
-                self._bm25_retriever.save(
-                    str(self.bm25_path),
-                    corpus=self._bm25_corpus_texts,
-                )
-            except Exception as e:
-                logger.error(f"Failed to save BM25 index for '{self.corpus.name}': {e}")
+        """Make the on-disk BM25 generation match the in-memory retriever.
+
+        The retriever's existence is the single source of truth on this path: a
+        rebuild that failed or produced nothing leaves no retriever, so the
+        previous generation is *removed* rather than left for a later load to
+        pair with the new chunks (issue #139).
+
+        A real generation is written into a sibling temp dir and swapped in, so
+        a crash can never publish a half-written or mixed directory. The
+        signature sidecar goes inside the temp dir, before the swap, so an
+        index is never visible without the signature that validates it.
+        """
+        if self._bm25_retriever is None:
+            self._remove_bm25_dir()
+            return
+
+        texts = list(self._bm25_corpus_texts)
+        tmp_dir: Path | None = None
+        try:
+            # Same parent as the live dir: the publish rename must not cross a
+            # filesystem boundary and degrade into a copy.
+            tmp_dir = Path(
+                tempfile.mkdtemp(dir=str(self.index_dir), prefix=".bm25_index.")
+            )
+            self._bm25_retriever.save(str(tmp_dir), corpus=texts)
+            self._atomic_write_json(
+                tmp_dir / BM25_SIGNATURE_FILE,
+                {"signature": _bm25_signature(texts)},
+            )
+        except Exception as e:
+            logger.error(f"Failed to save BM25 index for '{self.corpus.name}': {e}")
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            return
+
+        # Replacing a non-empty directory is not portable (os.replace onto an
+        # existing dir fails), so the old generation goes first. This index is
+        # cheap to rebuild and the failure directions are not symmetric: a
+        # missing dir fails closed, a stale one is the bug this fixes.
+        self._remove_bm25_dir()
+        try:
+            os.replace(str(tmp_dir), str(self.bm25_path))
+            self._fsync_dir(self.bm25_path)
+        except OSError as e:
+            logger.error(
+                f"Failed to publish BM25 index for '{self.corpus.name}': {e}"
+            )
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _load_bm25(self) -> None:
-        """Load BM25 index from disk."""
+        """Load the BM25 generation only if it matches the current chunks.
+
+        Fails closed. A signature mismatch, a missing sidecar (a pre-fix dir),
+        or any load error leaves ``_bm25_retriever`` None, so ``has_bm25_index``
+        is False and ``search_bm25`` refuses, instead of pairing the old rows
+        with the new chunks.
+
+        The directory is deliberately not touched here: this runs under the read
+        lock, and the next successful build replaces the generation anyway.
+        """
         try:
             import bm25s
         except ImportError:
@@ -421,16 +572,26 @@ class CorpusIndex:
             self._bm25_retriever = None
             return
 
-        if self.bm25_path.exists():
-            try:
-                self._bm25_retriever = bm25s.BM25.load(
-                    str(self.bm25_path),
-                )
-                logger.debug(f"Loaded BM25 index for '{self.corpus.name}'")
-            except Exception as e:
-                logger.error(f"Failed to load BM25 index for '{self.corpus.name}': {e}")
-                self._bm25_retriever = None
-        else:
+        self._bm25_retriever = None
+        if not self.bm25_path.exists():
+            return
+
+        expected = _bm25_signature([c.text for c in self._chunks])
+        if self._read_bm25_signature() != expected:
+            logger.warning(
+                "BM25 index for '%s' was built from different chunk texts "
+                "(stale generation); discarding it until the next reindex",
+                self.corpus.name,
+            )
+            return
+
+        try:
+            self._bm25_retriever = bm25s.BM25.load(
+                str(self.bm25_path),
+            )
+            logger.debug(f"Loaded BM25 index for '{self.corpus.name}'")
+        except Exception as e:
+            logger.error(f"Failed to load BM25 index for '{self.corpus.name}': {e}")
             self._bm25_retriever = None
 
     @property
@@ -446,6 +607,38 @@ class CorpusIndex:
         lock), as ``search_bm25`` and the eval preflight already do.
         """
         return self._bm25_retriever is not None
+
+    def _result_dict(
+        self,
+        chunk: Chunk,
+        score: float,
+        raw_score: float,
+        distance: float | None,
+    ) -> dict:
+        """Build a search-result dict shared by every search path.
+
+        Args:
+            chunk: The chunk being returned.
+            score: Corpus-weighted score.
+            raw_score: Unweighted score as the backend reported it.
+            distance: ``1 - raw_score`` for a dense (cosine) hit, or ``None``
+                for a sparse-only hit: there is no dense score to measure, so
+                there is no distance either.
+        """
+        return {
+            "chunk_id": f"{self.corpus.name}:{chunk.id}",
+            "summary": chunk.summary,
+            "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
+            "source_path": chunk.source_path,
+            "filename": os.path.basename(chunk.source_path),
+            "corpus": self.corpus.name,
+            "topic": self.corpus.topic,
+            "score": score,
+            "raw_score": raw_score,
+            "distance": distance,
+            "heading_path": chunk.heading_path,
+            "section_id": chunk.section_id,
+        }
 
     def search_bm25(self, query: str, top_k: int = 5) -> list[dict]:
         """BM25 keyword search on this corpus.
@@ -507,17 +700,9 @@ class CorpusIndex:
             # Apply corpus weight
             weighted_score = float(score) * self.corpus.weight
 
-            out.append({
-                "chunk_id": f"{self.corpus.name}:{chunk.id}",
-                "summary": chunk.summary,
-                "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
-                "source_path": chunk.source_path,
-                "filename": os.path.basename(chunk.source_path),
-                "corpus": self.corpus.name,
-                "topic": self.corpus.topic,
-                "score": weighted_score,
-                "raw_score": float(score),
-            })
+            out.append(
+                self._result_dict(chunk, weighted_score, float(score), None)
+            )
 
             if len(out) >= top_k:
                 break
@@ -653,23 +838,12 @@ class CorpusIndex:
                     )
                     for c in meta
                 ]
-                # Try loading ToC metadata from file, fall back to rebuild
-                toc_meta_path = self.index_dir / "toc_metadata.json"
-                if toc_meta_path.exists():
-                    try:
-                        with open(toc_meta_path, "r") as tf:
-                            toc_meta = json.load(tf)
-                        self._section_map = toc_meta.get("section_map", {})
-                        self._toc_trees = toc_meta.get("toc_trees", {})
-                        self._section_to_positions = toc_meta.get("section_to_positions", {})
-                        # If any are empty but we have chunks, rebuild
-                        if not self._section_map and self._chunks:
-                            self._rebuild_toc_metadata()
-                    except Exception:
-                        self._rebuild_toc_metadata()
-                else:
-                    # Migration: old index without toc_metadata.json -- rebuild from chunks
-                    self._rebuild_toc_metadata()
+
+        # The ToC (section_map, toc_trees, section_to_positions) is derived
+        # from the chunks, so rebuild it on every load instead of persisting a
+        # cache. A stale toc_metadata.json from an older install is left
+        # untouched and never read.
+        self._rebuild_toc_metadata()
 
         # Load FAISS index (with backup recovery)
         self._faiss_index = self._load_faiss_with_recovery()
@@ -710,15 +884,6 @@ class CorpusIndex:
 
         # 3. Write file hashes (atomic)
         self._atomic_write_json(self.hashes_path, self._file_hashes)
-
-        # 1c. Write ToC metadata (atomic)
-        toc_meta_path = self.index_dir / "toc_metadata.json"
-        toc_meta = {
-            "section_map": self._section_map,
-            "toc_trees": self._toc_trees,
-            "section_to_positions": self._section_to_positions,
-        }
-        self._atomic_write_json(toc_meta_path, toc_meta)
 
         # 4. Write BM25 index (best-effort)
         self._save_bm25()
@@ -855,6 +1020,7 @@ class CorpusIndex:
             return []
 
         files = []
+        skipped_symlinks = 0
         for root, dirs, filenames in os.walk(corpus_path):
             # Filter out excluded dirs
             dirs[:] = [d for d in dirs if d not in self.indexing.exclude_dirs]
@@ -864,6 +1030,14 @@ class CorpusIndex:
                 ext = Path(filename).suffix.lower()
 
                 if ext not in self.corpus.extensions:
+                    continue
+
+                # A symlink can point outside the corpus (os.walk already does
+                # not follow directory symlinks; file symlinks need the same
+                # treatment), so index only files that live in the corpus.
+                if os.path.islink(file_path):
+                    logger.debug(f"Skipping symlinked file: {file_path}")
+                    skipped_symlinks += 1
                     continue
 
                 # Check file size
@@ -876,6 +1050,11 @@ class CorpusIndex:
                     continue
 
                 files.append(file_path)
+
+        if skipped_symlinks:
+            logger.debug(
+                f"Skipped {skipped_symlinks} symlinked file(s) in '{self.corpus.name}'"
+            )
 
         return sorted(files)
 
@@ -997,7 +1176,7 @@ class CorpusIndex:
             current_files.add(file_path)
 
             # Compute file hash once (used for both change detection and storage)
-            file_hash = self._file_hash(file_path)
+            file_hash = sha256_file(file_path)
 
             # Check if file changed (incremental)
             if not force and self.indexing.incremental and \
@@ -1169,25 +1348,11 @@ class CorpusIndex:
             # Apply corpus weight
             weighted_score = float(score) * self.corpus.weight
 
-            # Use stable chunk ID for retrieval
-            stable_id = chunk.id
-
-            results.append({
-                "chunk_id": f"{self.corpus.name}:{stable_id}",
-                "summary": chunk.summary,
-                "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
-                "source_path": chunk.source_path,
-                "filename": os.path.basename(chunk.source_path),
-                "corpus": self.corpus.name,
-                "topic": self.corpus.topic,
-                "score": weighted_score,
-                "raw_score": float(score),
-                # 1 - cosine similarity. Debug field: distance is None means the
-                # hit came only from BM25 (no dense score to measure).
-                "distance": 1.0 - float(score),
-                "heading_path": chunk.heading_path,
-                "section_id": chunk.section_id,
-            })
+            results.append(
+                self._result_dict(
+                    chunk, weighted_score, float(score), 1.0 - float(score)
+                )
+            )
 
             # Stop once we have enough valid results
             if len(results) >= top_k:
@@ -1302,7 +1467,10 @@ class CorpusIndex:
         sorted_indices = np.argsort(-scores)
 
         results = []
-        for i in sorted_indices[:top_k]:
+        # Walk the whole ranked list and stop once top_k *valid* chunks are
+        # collected, the same shape search() uses: a stale candidate must not
+        # consume a slot and silently shrink the result set below top_k.
+        for i in sorted_indices:
             pos = valid_positions[i]
             chunk = chunks_snapshot[pos]
 
@@ -1311,21 +1479,11 @@ class CorpusIndex:
 
             weighted_score = float(scores[i]) * self.corpus.weight
 
-            results.append({
-                "chunk_id": f"{self.corpus.name}:{chunk.id}",
-                "summary": chunk.summary,
-                "location": f"{chunk.source_path}#{chunk.heading}".rstrip("#"),
-                "source_path": chunk.source_path,
-                "filename": os.path.basename(chunk.source_path),
-                "corpus": self.corpus.name,
-                "topic": self.corpus.topic,
-                "score": weighted_score,
-                "raw_score": float(scores[i]),
-                # 1 - cosine similarity (see search()).
-                "distance": 1.0 - float(scores[i]),
-                "heading_path": chunk.heading_path,
-                "section_id": chunk.section_id,
-            })
+            results.append(
+                self._result_dict(
+                    chunk, weighted_score, float(scores[i]), 1.0 - float(scores[i])
+                )
+            )
 
             if len(results) >= top_k:
                 break
@@ -1396,20 +1554,6 @@ class CorpusIndex:
             })
 
         return {"documents": docs, "total": len(docs)}
-
-    @property
-    def toc_trees(self) -> dict[str, dict]:
-        """Access to toc trees dict (read-only)."""
-        with self._rwlock.read_lock():
-            self._load()
-            return dict(self._toc_trees)
-
-    @property
-    def section_map(self) -> dict[str, list[str]]:
-        """Access to section map (read-only)."""
-        with self._rwlock.read_lock():
-            self._load()
-            return dict(self._section_map)
 
     def list_documents(self) -> list[dict]:
         """List all indexed documents in this corpus.

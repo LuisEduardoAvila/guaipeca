@@ -226,3 +226,82 @@ def _make_index(tmp_path):
         indexing=IndexingConfig(data_dir=str(tmp_path)),
         embedding_service=_NullEmbedder(),
     ), None
+
+
+class TestFsyncDurability:
+    """A rename is only crash-safe once its directory entry is fsynced.
+
+    ``_atomic_write_json`` fsynced the temp file but not the directory, and
+    ``_atomic_write_faiss`` fsynced neither the temp file nor the directory.
+    The writes are recorded by patching ``os.open``/``os.fsync`` so the test
+    asserts which calls happen, not that this particular filesystem honours
+    them (a tmpfs may not).
+    """
+
+    def _record(self, monkeypatch):
+        opened = []   # (path, flags, fd)
+        fsynced = []  # fd
+
+        real_open = os.open
+        real_fsync = os.fsync
+
+        def fake_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            opened.append((str(path), flags, fd))
+            return fd
+
+        def fake_fsync(fd):
+            fsynced.append(fd)
+            return real_fsync(fd)
+
+        monkeypatch.setattr(os, "open", fake_open)
+        monkeypatch.setattr(os, "fsync", fake_fsync)
+        return opened, fsynced
+
+    def test_json_write_fsyncs_file_then_directory(self, tmp_path, monkeypatch):
+        opened, fsynced = self._record(monkeypatch)
+
+        CorpusIndex._atomic_write_json(tmp_path / "m.json", {"k": 1})
+
+        dir_opens = [o for o in opened if o[0] == str(tmp_path) and o[1] == os.O_RDONLY]
+        assert len(dir_opens) == 1, f"expected one directory open, saw {opened}"
+        assert dir_opens[0][2] in fsynced, "directory fd was not fsynced"
+        # Both the temp file's bytes and the directory entry are durable.
+        assert len(fsynced) == 2, f"expected 2 fsyncs, saw {fsynced}"
+
+    def test_faiss_write_fsyncs_temp_and_directory(self, tmp_path, monkeypatch):
+        import faiss
+        import numpy as np
+
+        index = faiss.IndexFlatIP(DIM)
+        index.add(np.zeros((1, DIM), dtype=np.float32))
+
+        opened, fsynced = self._record(monkeypatch)
+
+        CorpusIndex._atomic_write_faiss(index, tmp_path / "faiss_index.fai")
+
+        dir_opens = [o for o in opened if o[0] == str(tmp_path) and o[1] == os.O_RDONLY]
+        assert len(dir_opens) == 1, f"expected one directory open, saw {opened}"
+        assert dir_opens[0][2] in fsynced, "directory fd was not fsynced"
+
+        temp_opens = [o for o in opened if o[0].endswith(".tmp")]
+        assert temp_opens, f"FAISS temp file was never reopened, saw {opened}"
+        # The temp file's bytes must reach disk before the rename publishes it.
+        assert temp_opens[-1][2] in fsynced, "FAISS temp file was not fsynced"
+
+    def test_unsupported_directory_fsync_still_writes(self, tmp_path, monkeypatch):
+        """A platform that refuses to open the directory must not fail the write."""
+        real_open = os.open
+
+        def fake_open(path, flags, *args, **kwargs):
+            if os.path.isdir(path):
+                raise OSError("directory fsync unsupported")
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", fake_open)
+
+        path = tmp_path / "m.json"
+        CorpusIndex._atomic_write_json(path, {"k": 1})
+
+        assert json.loads(path.read_text()) == {"k": 1}
+

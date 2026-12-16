@@ -154,6 +154,26 @@ def indexed_toc_corpus(temp_corpus, embedder):
     return searcher
 
 
+class _DimsOnlyEmbedder:
+    """Supplies dimensions only; these tests never embed."""
+
+    dimensions = 384
+    preprocess = False
+
+    def embed(self, texts):
+        raise AssertionError("no embedding in these tests")
+
+
+def _make_index(tmp_path, corpus_dir, name):
+    """A CorpusIndex with its own isolated data dir, no real model."""
+    return CorpusIndex(
+        corpus=CorpusConfig(name=name, path=str(corpus_dir), extensions=[".md"]),
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        embedding_service=_DimsOnlyEmbedder(),
+    )
+
+
 # ===========================================================================
 # 1. heading_path with structured documents (Feature A)
 # ===========================================================================
@@ -660,6 +680,71 @@ class TestBackwardCompat:
         )
         assert c.heading_path == []
         assert c.section_id == ""
+
+    # ---- SI-10: toc_metadata.json is no longer persisted (guaipeca#68) ----
+
+    def _index_with_one_chunk(self, tmp_path):
+        corpus_dir = tmp_path / "corpus"
+        corpus_dir.mkdir()
+        source = corpus_dir / "test.md"
+        source.write_text("# Root\n\n## A\n\ncontent\n", encoding="utf-8")
+
+        idx = _make_index(tmp_path, corpus_dir, "toc-json")
+        idx._chunks = [
+            Chunk(
+                id="chunk-1",
+                heading="A",
+                text="content",
+                source_path=str(source),
+                heading_path=["Root", "A"],
+                section_id="root/a",
+            )
+        ]
+        import faiss
+        if idx._faiss_index is None:
+            idx._faiss_index = faiss.IndexFlatIP(idx.embedder.dimensions)
+        idx._rebuild_stable_id_map()
+        idx._rebuild_toc_metadata()
+        idx._loaded = True
+        return idx
+
+    def test_save_does_not_write_toc_metadata(self, tmp_path):
+        """The ToC is derived state; it must not be persisted any more."""
+        idx = self._index_with_one_chunk(tmp_path)
+        idx._save()
+
+        assert (idx.index_dir / "metadata.json").exists()
+        assert not (idx.index_dir / "toc_metadata.json").exists(), (
+            "toc_metadata.json is derivable from chunks and must not be written"
+        )
+
+    def test_stale_toc_metadata_is_ignored_on_load(self, tmp_path):
+        """An existing install has the old file; it must be ignored, not trusted.
+
+        The junk section map would win under the old load path (it is non-empty,
+        so no rebuild was triggered) and produce a bogus section. Load must
+        rebuild from chunks instead and leave the stale file untouched.
+        """
+        idx = self._index_with_one_chunk(tmp_path)
+        idx._save()
+
+        stale_path = idx.index_dir / "toc_metadata.json"
+        stale_payload = json.dumps({
+            "section_map": {"bogus": ["chunk-1"]},
+            "toc_trees": {},
+            "section_to_positions": {},
+        })
+        stale_path.write_text(stale_payload, encoding="utf-8")
+
+        fresh = _make_index(tmp_path, tmp_path / "corpus", "toc-json")
+        with fresh._rwlock.read_lock():
+            fresh._load()
+
+        assert "bogus" not in fresh._section_map
+        assert fresh._section_map.get("root/a") == ["chunk-1"]
+        # Rebuilt on load from the ToC tree, not read from the stale file.
+        assert str(tmp_path / "corpus" / "test.md") in fresh._toc_trees
+        assert stale_path.read_text(encoding="utf-8") == stale_payload
 
     def test_search_results_include_heading_path(self, indexed_toc_corpus):
         """Search results should include heading_path field."""

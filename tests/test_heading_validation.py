@@ -297,3 +297,60 @@ class TestEdgeCases:
         assert not valid
         # Should have first-heading + saturation
         assert len(reasons) >= 2
+
+
+def _large_tree(
+    h2_count: int,
+    h2_with_children: int,
+    extra_h3: int = 0,
+) -> list[tuple[int, str, float]]:
+    """1 H1, *h2_count* H2 sections, one H3 under the first
+    *h2_with_children* of them, plus *extra_h3* further H3s.
+
+    The extras land under early sections, so the H2/H3 interleaving that the
+    right-to-left scan sees is the normal one, not a single trailing bloc.
+    """
+    headings: list[tuple[int, str, float]] = [(1, "Title", 24.0)]
+    extras_left = extra_h3
+    for i in range(h2_count):
+        headings.append((2, f"Section {i}", 20.0))
+        if i < h2_with_children:
+            headings.append((3, f"Subsection {i}", 16.0))
+            while extras_left:
+                headings.append((3, f"Subsection {i}.{extras_left}", 16.0))
+                extras_left -= 1
+    return headings
+
+
+class TestCollapseRatioOnLargeDocuments:
+    """Signal 1 used to rescan the tail for every H2 (O(n²)).
+
+    A single right-to-left pass must return the same count, ratio and verdict.
+    """
+
+    SIZE_TO_LEVEL = {24.0: 1, 20.0: 2, 16.0: 3}
+
+    def test_1500_headings_half_with_children_is_valid(self):
+        """1 H1 + 998 H2 (499 with children) + 501 H3 → ratio exactly 0.5."""
+        headings = _large_tree(h2_count=998, h2_with_children=499, extra_h3=2)
+        assert len(headings) == 1500
+        assert sum(1 for level, _, _ in headings if level == 2) == 998
+        assert sum(1 for level, _, _ in headings if level == 3) == 501
+
+        valid, reasons = _validate_heading_tree(headings, self.SIZE_TO_LEVEL)
+
+        # 1 - 499/998 == 0.50 and the check is ``ratio > 0.50``, so this is
+        # the exact boundary: a collapsed tree here would mean the pass has
+        # drifted from the quadratic count.
+        assert (valid, reasons) == (True, [])
+
+    def test_three_quarters_collapsed_reports_the_ratio(self):
+        """600 H2 of which 150 have children → ratio 0.75 → invalid."""
+        headings = _large_tree(h2_count=600, h2_with_children=150)
+
+        valid, reasons = _validate_heading_tree(headings, self.SIZE_TO_LEVEL)
+
+        assert not valid
+        assert any(
+            r.startswith("collapse ratio 0.75 > 0.5") for r in reasons
+        ), reasons

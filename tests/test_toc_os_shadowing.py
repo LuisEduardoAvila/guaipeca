@@ -135,3 +135,36 @@ class TestBuildTocTreeWithoutOsShadowing:
         assert set(idx._toc_trees) == {structured, flat}
         assert idx._toc_trees[structured]["structured"] is True
         assert idx._toc_trees[flat]["structured"] is False
+
+
+class TestRootChunkCount:
+    """CR-5: the root used to be seeded with ``len(doc_chunks)`` *and* bumped
+    for every chunk whose heading path resolved back to it, so top-level
+    chunks were counted twice (3 chunks → root 6).
+    """
+
+    def test_root_counts_each_top_level_chunk_once(self, tmp_path):
+        idx = _make_index(tmp_path)
+        source = str(tmp_path / "single.md")
+        idx._chunks = _chunks(source, [["Root"], ["Root"], ["Root"]])
+
+        tree = idx._build_toc_tree_for_doc(source)
+
+        assert tree["heading"] == "Root"
+        assert tree["chunk_count"] == 3
+
+    def test_root_equals_sum_of_children(self, tmp_path):
+        idx = _make_index(tmp_path)
+        source = str(tmp_path / "nested.md")
+        idx._chunks = _chunks(
+            source,
+            [["Root", "A"], ["Root", "A", "B"], ["Root", "C"]],
+        )
+
+        tree = idx._build_toc_tree_for_doc(source)
+
+        assert tree["chunk_count"] == 3
+        assert sum(c["chunk_count"] for c in tree["children"]) == tree["chunk_count"]
+        by_heading = {c["heading"]: c for c in tree["children"]}
+        assert by_heading["A"]["chunk_count"] == 2  # A itself plus its child B
+        assert by_heading["C"]["chunk_count"] == 1

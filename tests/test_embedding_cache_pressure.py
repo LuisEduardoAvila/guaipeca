@@ -1,0 +1,123 @@
+"""Deterministic tests for the embedding cache's memory-pressure knob.
+
+``_EmbeddingCache.put`` evicts down to ``int(maxsize * 0.7)`` when the host
+looks short on RAM. The knob is a deliberate degradation path, so it should
+not be left to whatever the CI machine happens to be doing: these tests make
+psutil unavailable and feed a fake ``/proc/meminfo`` through ``builtins.open``.
+
+Only the reader is patched. ``/proc`` is never touched, so the tests are equal
+on Linux, macOS and Windows (there the fallback simply sees no file).
+"""
+
+from __future__ import annotations
+
+import builtins
+import sys
+
+import numpy as np
+import pytest
+
+from guaipeca.embedding import _EmbeddingCache
+
+MEMINFO_PATH = "/proc/meminfo"
+
+
+def _meminfo_lines(total_kb: int, available_kb: int) -> list[str]:
+    """The two lines ``_is_memory_pressure_high`` actually reads."""
+    return [
+        f"MemTotal:       {total_kb} kB\n",
+        f"MemAvailable:   {available_kb} kB\n",
+        "Buffers:             0 kB\n",
+    ]
+
+
+class _FakeMeminfo:
+    """Minimal stand-in for the file object returned by ``open``."""
+
+    def __init__(self, lines: list[str]):
+        self._lines = lines
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def readlines(self) -> list[str]:
+        return list(self._lines)
+
+
+@pytest.fixture
+def meminfo(monkeypatch):
+    """Serve ``/proc/meminfo`` from memory, delegating every other open()."""
+    state = {"lines": _meminfo_lines(1000, 900)}  # 10% used: no pressure
+    real_open = builtins.open
+
+    def fake_open(path, *args, **kwargs):
+        if str(path) == MEMINFO_PATH:
+            return _FakeMeminfo(state["lines"])
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    return state
+
+
+@pytest.fixture
+def no_psutil(monkeypatch):
+    """Force the /proc fallback even on a host that has psutil installed."""
+    monkeypatch.setitem(sys.modules, "psutil", None)
+
+
+def _vector() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+class TestMemoryPressureEviction:
+    def test_pressure_evicts_to_seventy_percent_then_inserts(self, meminfo, no_psutil):
+        """A full 10-entry cache is trimmed to 7 under pressure, then grows to 8."""
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+        for i in range(10):
+            cache.put(f"k{i}", _vector())
+
+        assert cache.stats["size"] == 10
+        assert cache.stats["evictions"] == 0
+
+        # 1000 MiB total, 100 MiB available -> 90% used -> above the 85% bar.
+        meminfo["lines"] = _meminfo_lines(1000, 100)
+        assert cache._is_memory_pressure_high() is True
+
+        cache.put("new", _vector())
+
+        assert cache.stats["size"] == 8
+        assert cache.stats["evictions"] == 3
+        assert list(cache._cache) == [f"k{i}" for i in range(3, 10)] + ["new"]
+
+    def test_no_pressure_keeps_full_cache(self, meminfo, no_psutil):
+        """At 10% used only the maxsize rule evicts, one entry at a time."""
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+        for i in range(10):
+            cache.put(f"k{i}", _vector())
+
+        assert cache.stats["size"] == 10
+        assert cache.stats["evictions"] == 0
+        assert cache._is_memory_pressure_high() is False
+
+        cache.put("k10", _vector())
+
+        assert cache.stats["size"] == 10
+        assert cache.stats["evictions"] == 1
+        assert "k0" not in cache._cache
+        assert "k10" in cache._cache
+
+    def test_no_psutil_and_unreadable_meminfo_is_not_pressure(
+        self, no_psutil, monkeypatch
+    ):
+        """Both readers unavailable: report no pressure instead of raising."""
+        def unreadable_open(path, *args, **kwargs):
+            raise OSError("no /proc/meminfo on this platform")
+
+        monkeypatch.setattr(builtins, "open", unreadable_open)
+
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+
+        assert cache._is_memory_pressure_high() is False
