@@ -1,0 +1,71 @@
+{
+  "schema": "limit/1",
+  "generated_at": "2026-12-16T14:59:39.876950+00:00",
+  "task": "LIMITSmallRetrieval",
+  "dataset": {
+    "key": "limit-small",
+    "name": "orionweller/LIMIT-small",
+    "revision": "ff4a8f2476ae77476c1912f1f3cb5bb5f2d766d4",
+    "corpus_file": "corpus.jsonl",
+    "corpus_sha256": "ebc38fa10c96fa02e4501e41968edf586efffc6241b6cd10f1c8757c1854dc53",
+    "documents": 46,
+    "queries": 1000
+  },
+  "model": {
+    "hf_id": "BAAI/bge-base-en-v1.5",
+    "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "mteb_model_meta_revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
+  "mteb_version": "2.28.8",
+  "k_values": [
+    1,
+    2,
+    3,
+    5,
+    10,
+    20,
+    100,
+    1000
+  ],
+  "main_score": "recall_at_2",
+  "scores": {
+    "ndcg_at_10": 0.32887,
+    "recall_at_10": 0.4925,
+    "recall_at_2": 0.1715,
+    "main_score": 0.1715
+  },
+  "per_query": {
+    "file": "BAAI__bge-base-en-v1.5-limit-small.jsonl",
+    "records": 1000,
+    "sha256": "eede0c4762f66b3707b5907e1cf47fb4c33a69733d87d1edf7d5a108005e75a2",
+    "metrics": {
+      "ndcg_at_10": 0.3288693892582766,
+      "recall_at_10": 0.4925,
+      "recall_at_2": 0.1715
+    },
+    "rule": "binary relevance; two positives per query; IDCG@10 = 1 + 1/log2(3); means use math.fsum; MTEB rounds the aggregate to 5 dp"
+  },
+  "relevance": {
+    "type": "binary",
+    "positives_per_query": 2,
+    "idcg_at_10": 1.6309297535714575
+  },
+  "run": {
+    "wall_seconds": 133.39183333294932,
+    "evaluate_seconds": 117.86292129394133,
+    "batch_size": 32,
+    "cache": "none",
+    "overwrite_strategy": "always",
+    "prediction_queries": 1000,
+    "predictions": "written to a temporary directory, compacted to per_query.file, never committed",
+    "environment": {
+      "python": "3.12.3",
+      "mteb": "2.28.8",
+      "torch": "2.15.0+cpu",
+      "sentence_transformers": "6.3.0",
+      "datasets": "5.2.0",
+      "numpy": "2.5.5"
+    }
+  },
+  "measures": "external LIMIT ranking headroom under MTEB; not recall@k on the Guaipeca corpus and not comparable with benchmarks/baseline-*.json"
+}
