@@ -118,7 +118,8 @@ Notable changes to Guaipeca. Format loosely follows
   indexing; `--all` hashes every allowed-extension file in the corpus
   directory and lists files the index never read. Dry run by default, and
   existing entries are never overwritten. Only flat files in the corpus root
-  are adopted; nested, outside and non-absolute index keys are reported.
+  are adopted; nested, outside and non-absolute index keys are reported by a
+  display path, not by the raw index key.
 - **Sanitisation gate for the staged diff (`tools/check_sanitised.py`).**
   `python3 tools/check_sanitised.py` scans the lines a commit would add
   (`git diff --cached`) for real IP addresses, personal `/home/<name>` and
@@ -210,6 +211,16 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **`uploads-adopt` no longer echoes server paths for index keys it skips
+  (issue #142).** A key that is not absolute, or that cannot be addressed to a
+  corpus-root file, is now reported in `skipped_non_absolute` /
+  `skipped_missing` as a corpus-relative path or bare filename instead of the
+  full path from `file_hashes.json`. A manifest write that fails during
+  `--apply` now returns `Failed to adopt into upload manifest; see server log
+  for details` instead of the exception text; the errno detail is still logged
+  server-side. Keys written on a different OS are not reduced — a
+  backslash-separated key is reported verbatim. Exit codes, bucket names and
+  the JSON shape are unchanged.
 - **The manifest lock no longer follows a planted symlink (issue #143).**
   `_manifest_lock` opened `corpus/.guaipeca-manifest.lock` through
   `file_lock(..., raise_on_open_error=False)` without `no_follow`, so a symlink

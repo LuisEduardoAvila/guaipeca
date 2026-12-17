@@ -954,7 +954,7 @@ def adopt_uploads(
                 corpus_path, corpus_resolved, key
             )
             if skip == "non_absolute":
-                skipped_non_absolute.append(key)
+                skipped_non_absolute.append(_display_path(corpus_path, key))
                 continue
             if skip == "missing":
                 skipped_missing.append(_display_path(corpus_path, key))
@@ -968,7 +968,7 @@ def adopt_uploads(
                 skipped_nested.append(_display_path(corpus_path, key))
                 continue
             if resolved is None or name is None:
-                skipped_missing.append(key)
+                skipped_missing.append(_display_path(corpus_path, key))
                 continue
             if name.startswith(".") or _is_reserved_name(name):
                 skipped_reserved.append(name)
@@ -1009,7 +1009,7 @@ def adopt_uploads(
                 if skip is None and name is not None:
                     index_names.add(name)
                 elif skip == "non_absolute":
-                    skipped_non_absolute.append(key)
+                    skipped_non_absolute.append(_display_path(corpus_path, key))
         for name, path in _iter_manageable_documents(
             corpus_path, config.upload.allowed_extensions
         ):
@@ -1076,7 +1076,7 @@ def adopt_uploads(
                     _write_manifest(corpus_path, fresh)
         except OSError as e:
             logger.error(f"Failed to write upload manifest in {corpus_path}: {e}")
-            return {"error": f"Failed to adopt into upload manifest: {e}"}
+            return {"error": "Failed to adopt into upload manifest; see server log for details"}
 
     return {
         "corpus": corpus_name,

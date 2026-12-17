@@ -385,7 +385,8 @@ as its own unit.
 
 ### Error sanitization
 
-Location: `mcp_server.py` `_sanitize_error_message()` (lines 24–34).
+Location: `mcp_server.py` `_client_error_message()` (line 530), with
+`_sanitise_index_errors()` (line 550) and `_sanitise_write_result()` (line 600).
 
 Replaces absolute file paths with `[path]` placeholder and truncates overly long messages to 300 characters. Prevents information leakage through error responses.
 
