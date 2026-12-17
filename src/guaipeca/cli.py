@@ -74,6 +74,13 @@ def _placeholder_corpus_paths(path: str) -> list[str]:
     with plain UTF-8 here would make such a sample silently stop being
     recognised, which is the failure this issue is about.
 
+    The read is ``warn=False``. Every caller of this function runs after the
+    file was already loaded once through the same cascade (``from_yaml`` or
+    ``decode_config``), which is where the user-visible encoding warning comes
+    from; a second loud read would print "is not UTF-8; decoded as cp1252"
+    twice per command. The quiet read decodes identically, so the marker check
+    is no weaker.
+
     Returns ``[]`` for anything that is not a config this guard can judge:
     unreadable file, malformed YAML, ``corpora`` that is not a list, entries
     that are not mappings, a missing or non-string ``path``. This runs on every
@@ -81,7 +88,7 @@ def _placeholder_corpus_paths(path: str) -> list[str]:
     load, so no shape may raise from here.
     """
     try:
-        data = yaml.safe_load(_read_config_text(path))
+        data = yaml.safe_load(_read_config_text(path, warn=False))
     except (OSError, ValueError, yaml.YAMLError):
         return []
     if not isinstance(data, dict):
@@ -213,6 +220,8 @@ def _load_config(explicit: str | None = None) -> GuaipecaConfig:
     # is named by the image, not by a person - and the guard cannot tell those
     # two apart once it has only a path. An unedited sample is refused either
     # way; only the advice below differs.
+    sample_placeholders = _placeholder_corpus_paths(path)
+    config._sample_placeholders = sample_placeholders
     config._is_sample_config = _is_unedited_sample(path)
     if config._is_sample_config:
         if explicit is None:
@@ -317,8 +326,10 @@ def cmd_index(args):
     if getattr(config, "_is_sample_config", False):
         # Name the placeholder that was *found*: a hardcoded /path/to/your/docs
         # would mislead anyone whose entry differs, and the marker check
-        # accepts any path under the prefix.
-        found = _placeholder_corpus_paths(config_path)
+        # accepts any path under the prefix. Read from what _load_config already
+        # recorded rather than re-reading the file: a third read would reopen a
+        # TOCTOU window between the verdict and the message that quotes it.
+        found = getattr(config, "_sample_placeholders", [])
         placeholder = ", ".join(found) if found else SAMPLE_PLACEHOLDER_PREFIX
         print(
             "Error: refusing to index with the unmodified sample config - corpus paths "

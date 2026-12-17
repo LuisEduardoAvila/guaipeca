@@ -55,6 +55,7 @@ def _sample_text() -> str:
 # The placeholder the sample's only corpus uses. The refusal must name the path
 # it found rather than a hardcoded one, so the tests look for this value.
 PLACEHOLDER = "/path/to/your/docs"
+_PLACEHOLDER_BYTES = PLACEHOLDER.encode("ascii")
 
 
 def _installed_layout(tmp_path: Path) -> Path:
@@ -341,32 +342,95 @@ def test_installed_layout_malformed_yaml_is_not_the_sample(tmp_path):
     assert "Traceback" not in r.stderr
 
 
-def test_installed_layout_cp1252_sample_is_still_detected(tmp_path):
-    """A cp1252-saved sample is still recognised as the sample.
+def _cp1252_sample_bytes() -> bytes:
+    """The sample, saved as cp1252, with a byte that is genuinely non-UTF-8.
 
-    The marker fallback must decode the way ``config._read_config_text`` does
-    (utf-8-sig, then cp1252). Opening with plain UTF-8 would raise on the sample
-    comments' em dashes, the guard would fall back to False, and the refusal
-    would silently stop working for exactly the Windows user this guards.
+    A pure-ASCII file is NOT a repro: ``utf-8-sig`` decodes it, the loader never
+    warns, and the double-warning defect cannot show. cp1252 cannot encode the
+    sample comments' box-drawing and warning-sign characters, so those are
+    replaced; every decodable character is written as its cp1252 byte, which
+    makes the em dashes single bytes (0x97 etc.) that strict UTF-8 rejects.
     """
-    text = _sample_text()
-    # The sample's comments carry non-ASCII characters (em dashes, box drawing,
-    # a warning sign). cp1252 cannot encode the last two, so encode with
-    # replacement: they become '?' in a comment, which keeps the file decodable
-    # by cp1252 and valid YAML while leaving the corpora untouched.
-    body = text.encode("cp1252", errors="replace")
+    body = _sample_bytes().decode("utf-8").encode("cp1252", errors="replace")
+    assert _PLACEHOLDER_BYTES in body
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    else:  # pragma: no cover - only if cp1252 became a UTF-8 subset
+        raise AssertionError("the cp1252 sample decoded as UTF-8: not a repro")
+    return body
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_rc"),
+    [
+        (("index",), 2),
+        (("config", "validate"), 0),
+    ],
+)
+def test_installed_layout_cp1252_sample_is_still_detected(tmp_path, command, expected_rc):
+    """A cp1252-saved sample is recognised, and its encoding warns exactly once.
+
+    Two properties at once:
+
+    * the marker fallback must decode the way ``config._read_config_text`` does
+      (utf-8-sig, then cp1252). Opening with plain UTF-8 would raise on the
+      sample's non-ASCII bytes, the guard would fall back to False, and the
+      refusal would silently stop working for exactly the Windows user it
+      guards;
+    * the user must see "not UTF-8" once, not per read. The guard makes a
+      secondary read of a file the loader already read, so a loud second read
+      printed the same warning twice (issue #183 review). A count assertion is
+      the only way to catch that - the exit code was right either way.
+
+    ``status`` is not parametrised here: it loads faiss, whose INFO log lines
+    on stderr are unrelated noise. Its warning count is checked separately by
+    ``test_installed_layout_cp1252_status_warns_once``.
+    """
+    body = _cp1252_sample_bytes()
 
     layout = _installed_layout(tmp_path)
     _assert_layout_is_not_the_checkout(layout)
     home = _guaipeca_home(tmp_path)
     (home / ".guaipeca").mkdir()
-    cfg = home / ".guaipeca" / "guaipeca.yaml"
-    cfg.write_bytes(body)
+    (home / ".guaipeca" / "guaipeca.yaml").write_bytes(body)
 
-    r = _run_cli(layout, home, "index")
+    r = _run_cli(layout, home, *command)
 
-    assert r.returncode == 2, f"rc={r.returncode}\nstderr:\n{r.stderr}"
-    assert PLACEHOLDER in r.stderr, r.stderr
+    encoding_warnings = [
+        line for line in r.stderr.splitlines() if "is not UTF-8" in line
+    ]
+    assert len(encoding_warnings) == 1, (
+        f"expected exactly one encoding warning, got {len(encoding_warnings)}:\n{r.stderr}"
+    )
+    assert r.returncode == expected_rc, f"rc={r.returncode}\nstderr:\n{r.stderr}"
+    if expected_rc == 2:
+        assert PLACEHOLDER in r.stderr, r.stderr
+    else:
+        assert "unmodified sample config" in r.stderr, r.stderr
+
+
+def test_installed_layout_cp1252_status_warns_once(tmp_path):
+    """``status`` shows the encoding warning once too.
+
+    Split from the parametrised test because ``status`` imports faiss, which
+    logs two INFO lines to stderr in this environment; the count is taken over
+    the encoding warning only.
+    """
+    layout = _installed_layout(tmp_path)
+    _assert_layout_is_not_the_checkout(layout)
+    home = _guaipeca_home(tmp_path)
+    (home / ".guaipeca").mkdir()
+    (home / ".guaipeca" / "guaipeca.yaml").write_bytes(_cp1252_sample_bytes())
+
+    r = _run_cli(layout, home, "status")
+
+    encoding_warnings = [line for line in r.stderr.splitlines() if "is not UTF-8" in line]
+    assert len(encoding_warnings) == 1, (
+        f"expected exactly one encoding warning, got {len(encoding_warnings)}:\n{r.stderr}"
+    )
+    assert "sample config" in r.stderr, r.stderr
 
 
 @pytest.mark.parametrize(
