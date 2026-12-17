@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+
+import pytest
 
 from guaipeca.config import (
     CorpusConfig,
@@ -594,3 +597,53 @@ def test_symlink_loop_index_entry_is_skipped_not_crash(tmp_path):
 
     assert result["would_adopt"] == []
     assert result["skipped_missing"] == ["loop.md"]
+
+
+# --- guaipeca#143: a planted manifest lock symlink must not be followed -----
+
+_MANIFEST_LOCK = ".guaipeca-manifest.lock"
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "symlink"), reason="platform has no symlinks"
+)
+def test_symlinked_manifest_lock_does_not_create_target_outside_corpus(
+    tmp_path, caplog
+):
+    """adopt must complete under the in-process lock, not write outside."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"hello")})
+    outside = tmp_path / "outside-created-by-lock"
+    (corpus / _MANIFEST_LOCK).symlink_to(outside)
+
+    with caplog.at_level(logging.WARNING, logger="guaipeca.file_lock"):
+        result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert result["adopted"] == ["a.md"]
+    assert not outside.exists()
+    assert os.path.islink(corpus / _MANIFEST_LOCK)
+    assert _manifest(corpus)["a.md"]["sha256"] == _sha(b"hello")
+    assert any(
+        "Could not open lock" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_regular_manifest_lock_still_serialises_writers(tmp_path):
+    """Two saves through a regular lock file both land in the manifest."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+
+    (corpus / _MANIFEST_LOCK).touch()
+    assert not os.path.islink(corpus / _MANIFEST_LOCK)
+
+    first = save_upload(config, "uploads", "a.md", b"aaa", do_index=False)
+    second = save_upload(config, "uploads", "b.md", b"bbb", do_index=False)
+
+    assert first.get("saved") is True
+    assert second.get("saved") is True
+    manifest = _manifest(corpus)
+    assert manifest["a.md"]["sha256"] == _sha(b"aaa")
+    assert manifest["b.md"]["sha256"] == _sha(b"bbb")

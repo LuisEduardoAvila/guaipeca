@@ -65,10 +65,12 @@ def _manifest_lock(corpus_path: Path):
     BLOCKING: an upload waits the fraction of a second the other upload needs.
     An unopenable lock file is a warning that proceeds in-process only - a
     corrupt lock must not block an upload - so ``raise_on_open_error`` is
-    False here (the config editor asks for the opposite).
+    False here (the config editor asks for the opposite). ``no_follow`` is
+    True so a symlink planted at the lock path is refused rather than
+    followed and created outside the corpus.
     """
     lock_path = corpus_path / MANIFEST_LOCK_FILENAME
-    with file_lock(lock_path, raise_on_open_error=False):
+    with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
         yield
 
 

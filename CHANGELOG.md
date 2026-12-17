@@ -210,6 +210,20 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **The manifest lock no longer follows a planted symlink (issue #143).**
+  `_manifest_lock` opened `corpus/.guaipeca-manifest.lock` through
+  `file_lock(..., raise_on_open_error=False)` without `no_follow`, so a symlink
+  planted at that path was followed and the lock open created an empty file
+  outside the corpus. It now passes `no_follow=True` (`uploads.py:71`), so a
+  symlinked lock is refused and the write proceeds under the in-process lock
+  with a warning instead of creating the target. This covers all four manifest
+  writers — `save_upload`, `delete_upload`, `prune_orphans` (`uploads.py:675`,
+  which the issue did not list) and `adopt_uploads`. Regular lock files still
+  serialise writers unchanged; `file_lock`'s default and `file_lock.py` are not
+  touched. Deferred: `file_lock` has no `fstat`/`S_ISREG` check, so a FIFO or
+  device node at the lock path still opens successfully — that hardening
+  changes behaviour for the config editor's lock too and is tracked as a
+  follow-up.
 - **A stale BM25 generation is no longer served against new chunks.** BM25
   rows are positions in the chunk list they were built from, but `_save_bm25`
   only wrote when a retriever existed (never deleted) and `_load_bm25` loaded
