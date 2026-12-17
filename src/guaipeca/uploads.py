@@ -883,7 +883,8 @@ def adopt_uploads(
 
     Only corpora in ``upload.allow`` are adopted, only flat files in the
     corpus root are addressable by the API, and nothing outside the corpus
-    directory is ever written.
+    directory is written (the lock-symlink containment check is best-effort,
+    see ``_lock_symlink_resolves_inside``).
     """
     if corpus_name not in config.upload.allow:
         return {"error": f"Corpus '{corpus_name}' does not accept uploads"}

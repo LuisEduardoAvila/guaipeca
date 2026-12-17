@@ -214,18 +214,23 @@ Notable changes to Guaipeca. Format loosely follows
   `_manifest_lock` opened `corpus/.guaipeca-manifest.lock` through
   `file_lock(..., raise_on_open_error=False)` without `no_follow`, so a symlink
   planted at that path was followed and the lock open created an empty file
-  outside the corpus. It now passes `no_follow=True` (`uploads.py:83`), so a
+  outside the corpus. It now passes `no_follow=True` (`uploads.py:82`), so a
   symlink planted at that path is not followed and the target outside the
-  corpus is never created. This covers all four manifest writers —
-  `save_upload` (`uploads.py:432`), `delete_upload` (`uploads.py:587`),
-  `prune_orphans` (`uploads.py:715`, which the issue did not list) and
-  `adopt_uploads` (`uploads.py:1020`) — and each has a test that plants an
-  escaping symlink and asserts the target stays absent. Regular lock files
+  corpus is never created. This covers all four manifest writers, each at its
+  `_manifest_lock` call site — `save_upload` (`uploads.py:458`),
+  `delete_upload` (`uploads.py:613`), `prune_orphans` (`uploads.py:741`, which
+  the issue did not list) and `adopt_uploads` (`uploads.py:1047`). All four are
+  tested with an escaping symlink whose target is asserted absent, though not
+  in one uniform test: three of the writers share a parametrised test
+  (`tests/test_uploads_adopt.py:829`) and `adopt_uploads` has its own
+  (`tests/test_uploads_adopt.py:611`). Regular lock files
   still serialise writers unchanged; `file_lock`'s default and `file_lock.py`
   are not touched. Deferred: `file_lock` has no `fstat`/`S_ISREG` check, so a
-  FIFO or device node at the lock path still opens successfully — that
-  hardening changes behaviour for the config editor's lock too and is tracked
-  as a follow-up.
+  FIFO or device node at the lock path is not refused as a non-regular file;
+  a FIFO survives the `os.open` and then fails the `fdopen` step with "not
+  seekable", so it degrades to the same warned in-process fallback rather than
+  being rejected up front. That hardening changes behaviour for the config
+  editor's lock too and is tracked as a follow-up.
 
   **What changes for an existing setup, stated plainly.** `O_NOFOLLOW` refuses
   *every* symlink at the lock path, not only an escaping one, so this bullet
