@@ -226,6 +226,33 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **The unmodified-sample guard now fires on a `pip` install and in the
+  container, not only in a source checkout (issue #183).** A first-time user who
+  follows the README's copy-the-sample step and leaves the placeholder corpus
+  path in place got the ordinary corpus-path error with exit 1 — the exact
+  failure exit 2 exists to tell apart from a real index error — and nothing said
+  "you are on the sample". The installed package ships no copy of the sample to
+  compare against, so the comparison found nothing and the guard switched itself
+  off silently. It now also recognises the sample by its `/path/to/your/…`
+  placeholder corpus paths when that reference is absent, so an installed
+  package behaves like a checkout. The refusal reads as an onboarding checklist:
+  it names the config file, quotes the placeholder it actually found (not a
+  hardcoded one), and points at `guaipeca config validate` to see every other
+  problem in one pass. `guaipeca config validate` now agrees with `index` and
+  warns that the file is the unmodified sample and that `index` will refuse it,
+  instead of printing `Config is valid` while the next command exits 2; it still
+  exits 0, since a warning does not fail a validation run.
+
+  **An explicit `--config` pointing at the unmodified sample is now refused
+  too, which reverses the earlier behaviour.** The old rule was that naming a
+  path is deliberate, so the file was exempted from the guard. That premise did
+  not hold: the container's own entrypoint names `/data/config/guaipeca.yaml`,
+  so the path was named by the image, not by a person, and the guard could not
+  tell the two apart. A file is now judged by its content, whoever named it; the
+  only difference is the advice — a sample found by falling back is told to be
+  copied to `~/.guaipeca/guaipeca.yaml`, one named explicitly is told to be
+  edited in place. `serve` is unaffected: the sample produces a warning there,
+  as before. A config whose corpus paths were edited is not refused.
 - **`uploads-adopt` no longer echoes server paths for index keys it skips
   (issue #142).** A key that is not absolute, or that cannot be addressed to a
   corpus-root file, is now reported in `skipped_non_absolute` /

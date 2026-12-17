@@ -54,12 +54,11 @@ These are the items a reviewer should treat as **unverified by source** and conf
 
 ## Current expected failures
 
-P1's `unedited sample config is refused with exit 2` assertion **fails today**. That is the
-procedure working: it catches #183, where an installed package cannot recognise the sample config
-because the wheel ships no `config/` to compare against, so the guard exits 1 instead of 2. The
-sample is carried as `tests/user/fixtures/sample-config.yaml` precisely so this assertion runs
-instead of skipping. Expect `p1_fresh_install.sh: N passed, 2 failed` until #183 is fixed through
-the close-issue workflow. Do not weaken the assertion to get green.
+None. P1's `unedited sample config is refused with exit 2` assertion **passes** as of the #183 fix: an
+installed package now recognises the sample config without a `config/` directory to compare against,
+so the guard exits 2 as designed. The sample is still carried as
+`tests/user/fixtures/sample-config.yaml` so this assertion runs instead of skipping. If it ever fails
+again, that is the defect — do not weaken the assertion to get green.
 
 Everything else (P2, P3, P8, P9) passes.
 
