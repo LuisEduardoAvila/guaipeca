@@ -160,19 +160,28 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
-- **A blank `corpus.path` or `indexing.data_dir` is now a config error
-  (issue #144).** `Path("")` is the process working directory, so a config with
-  `path: ''` made `upload`, `delete`, `uploads-status`, `uploads-prune` and
-  `uploads-adopt --all --apply` read and write the directory Guaipeca was
-  started in - `upload` wrote the file and `uploaded.json` there, and
-  `uploads-adopt --apply` granted upload/delete authority over it. Config load
-  refuses an empty or whitespace-only `corpora[].path` and `indexing.data_dir`
-  (the same defect shape, previously silent), `config validate` reports one
-  `Error:` line and no longer adds a misleading `Corpus path does not exist`
-  warning, and `config set` refuses to write a blank value. This refuses the
-  config for every command, not only the upload family. Relative paths such as
-  `corpus`, `~` paths and absolute paths are unchanged. A deployment that
-  relied on a blank path meaning the CWD must set the path explicitly.
+- **A `corpus.path` or `indexing.data_dir` that is the process working
+  directory is now a config error (issue #144).** `Path("")` is
+  `Path(".")`, so such a config made `upload`, `delete`, `uploads-status`,
+  `uploads-prune` and `uploads-adopt --all --apply` read and write the
+  directory Guaipeca was started in - `upload` wrote the file and
+  `uploaded.json` there, and `uploads-adopt --apply` granted upload/delete
+  authority over it. Config load refuses every spelling that normalises to the
+  empty relative path - `''`, whitespace only, `.`, `./`, `./.` and `sub/..`
+  (and `' . '`) - for both fields; `config validate` reports one `Error:` line
+  per field and no longer adds a misleading `Corpus path does not exist`
+  warning; `config set` refuses to write a refused value. A blank path and a
+  `.`-equivalent path get different messages. This refuses the config for every
+  command that reads or writes a corpus or the index, not only the upload
+  family; the `config get` / `config set` / `config validate` repair path still
+  loads the file (`config get` and `config set` exit 0, `config validate`
+  exits 1 and names the field). Named relative paths such as `corpus` and
+  `./tests/fixtures`, `~` paths, `..`, and absolute paths remain accepted -
+  including an absolute path that happens to equal the working directory,
+  which is the explicit way to mean the launch directory. `..` and symlinks
+  pointing at the CWD are deliberately out of scope for #144. A deployment
+  that relied on a blank or `.` path meaning the CWD must write the absolute
+  path instead.
 - **Config validation now covers the browser UI.** `config validate` always
   runs the UI bind and `ui.allowed_hosts` guards (the UI binds regardless of
   `server.transport`), and `config set` proves them before writing.

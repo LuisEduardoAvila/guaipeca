@@ -328,8 +328,28 @@ def _auth_token_errors(token, key: str) -> list[str]:
     return errors
 
 
+def _is_cwd_path(path) -> bool:
+    """True when ``path`` lexically denotes the process working directory.
+
+    ``Path("")`` is ``Path(".")``, and ``normpath`` folds every spelling of
+    the current directory - ``''``, ``'   '``, ``'.'``, ``'./'``, ``'./.'``,
+    ``'sub/..'``, ``' . '`` - to ``'.'``. This is the predicate every channel
+    that treats such a value as a refusal must share, so ``type_errors()`` and
+    ``validate()`` cannot disagree (a ``'sub/..'`` whose ``sub`` is absent is
+    not a directory, so a duplicated, narrower check would print an error and
+    a contradicting "does not exist" warning for the same field).
+
+    Lexical only - no ``resolve()`` and no ``Path.cwd()`` - so config
+    validity never depends on the directory the command was started in. An
+    absolute path is a deliberate choice even when it happens to equal the
+    CWD, and ``'..'`` names the parent, not the launch directory, so both stay
+    accepted (recorded decisions for #144).
+    """
+    return isinstance(path, str) and os.path.normpath(path.strip()) == os.curdir
+
+
 def _blank_path_errors(path, key: str) -> list[str]:
-    """Refuse a configured directory that is empty or whitespace only.
+    """Refuse a configured directory that is blank or is the working directory.
 
     Same shape and intent as :func:`_auth_token_errors`: a blank value is a
     typo, not a request. ``Path("")`` is the process working directory, so a
@@ -337,20 +357,36 @@ def _blank_path_errors(path, key: str) -> list[str]:
     ``delete_upload``, ``manifest_status``, ``prune_orphans``,
     ``adopt_uploads``, ``CorpusIndex._scan_files`` and the MCP file-download
     handler - address wherever Guaipeca was started, with upload and delete
-    authority over it. A whitespace-only value is refused for the same reason
-    (and because ``mkdir`` would create a directory literally named that).
+    authority over it. ``'.'``, ``'./'``, ``'./.'`` and ``'sub/..'`` are the
+    same value and get their own message, because "empty" and "points at the
+    launch directory" are different mistakes to fix. A whitespace-only value
+    is refused as empty (and because ``mkdir`` would create a directory
+    literally named that).
 
-    This guards everything loaded through ``GuaipecaConfig.from_yaml``, which
-    is every shipped entry point. A hand-built ``GuaipecaConfig`` skips this
-    check, exactly as it skips every other ``type_errors`` check.
+    This guards everything loaded through ``GuaipecaConfig.from_yaml``; the
+    ``config get``/``config set`` repair path loads with
+    ``validate_types=False`` and is unaffected. A hand-built
+    ``GuaipecaConfig`` skips this check, exactly as it skips every other
+    ``type_errors`` check.
     """
-    if isinstance(path, str) and not path.strip():
+    if not isinstance(path, str):
+        return []
+    if not path.strip():
         return [
             (
                 f"{key} is empty (or whitespace only), got: {path!r}. "
                 "An empty path resolves to the process working directory, so files "
                 "would be read or written wherever Guaipeca was started. "
                 "Set an explicit directory."
+            )
+        ]
+    if _is_cwd_path(path):
+        return [
+            (
+                f"{key} is the process working directory, got: {path!r}. "
+                "That path resolves to the process working directory, so files "
+                "would be read or written wherever Guaipeca was started. "
+                "Set a named directory, or the absolute path if you really mean it."
             )
         ]
     return []
@@ -787,11 +823,13 @@ class GuaipecaConfig:
                 if c.name in seen_names:
                     warnings.append(f"Duplicate corpus name: {c.name}")
                 seen_names.add(c.name)
-            # type_errors() names a blank path; the "does not exist" text would
-            # contradict it (os.path.isdir('') is False for the CWD). Same rule
-            # as the max_body_size advisory below: a field with an error is not
-            # also warned about.
-            if isinstance(c.path, str) and not c.path.strip():
+            # type_errors() refuses a blank path or one that is the working
+            # directory; the "does not exist" text would contradict it
+            # (os.path.isdir('') is False for the CWD, and 'sub/..' is not a
+            # directory when 'sub' is absent). Shared predicate, so the two
+            # channels cannot drift apart. Same rule as the max_body_size
+            # advisory below: a field with an error is not also warned about.
+            if _is_cwd_path(c.path):
                 continue
             if not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")

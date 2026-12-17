@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).parent.parent
 
 VICTIM_BODY = b"# victim\n\nnot yours to adopt\n"
@@ -65,6 +67,21 @@ def _blank_path_config(tmp_path: Path, *, data_dir: str | None = None) -> Path:
         "corpora:\n"
         "  - name: uploads\n"
         "    path: ''\n"
+        "indexing:\n"
+        f"  data_dir: {data_dir}\n"
+        "upload:\n"
+        "  allow: [uploads]\n",
+    )
+
+
+def _cwd_path_config(tmp_path: Path, spelling: str) -> Path:
+    """Same config, but the corpus path is a spelling of the CWD instead of ''."""
+    data_dir = str(tmp_path.parent / (tmp_path.name + "-data"))
+    return _write_config(
+        tmp_path,
+        "corpora:\n"
+        "  - name: uploads\n"
+        f"    path: {json.dumps(spelling)}\n"
         "indexing:\n"
         f"  data_dir: {data_dir}\n"
         "upload:\n"
@@ -295,3 +312,54 @@ def test_relative_corpus_path_still_writes_inside_the_corpus_dir(tmp_path):
     assert json.loads(r.stdout)["adopted"] == ["victim.md"]
     assert (corpus / "uploaded.json").is_file()
     assert not (cwd / "uploaded.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# the CWD-identity spellings: '.' and 'sub/..' are the same harm as '' (#144)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("spelling", [".", "sub/.."])
+def test_adopt_with_a_cwd_spelling_writes_nothing(tmp_path, spelling):
+    """Before the widened guard, '.' adopted victim.md and wrote uploaded.json
+    into the CWD; 'sub/..' did the same with an intermediate directory."""
+    cwd = _prepare(tmp_path)
+    if spelling == "sub/..":
+        (cwd / "sub").mkdir()
+    before = _snapshot(cwd)
+    cfg = _cwd_path_config(cwd, spelling)
+
+    r = _run(cwd, cfg, "uploads-adopt", "--corpus", "uploads", "--all", "--apply")
+
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert "corpora[0].path is the process working directory" in r.stderr
+    assert "Adopt" not in r.stdout
+    assert "victim.md" not in r.stdout
+    _assert_cwd_untouched(before, cwd, r)
+    # No manifest in the CWD, its parent, or anywhere else under the temp tree.
+    assert not (cwd / "uploaded.json").exists()
+    assert not (cwd.parent / "uploaded.json").exists()
+    assert list(tmp_path.rglob("uploaded.json")) == []
+    assert (cwd / "victim.md").read_bytes() == VICTIM_BODY
+
+
+@pytest.mark.parametrize("spelling", [".", "sub/.."])
+def test_upload_with_a_cwd_spelling_writes_nothing(tmp_path, spelling):
+    cwd = _prepare(tmp_path)
+    if spelling == "sub/..":
+        (cwd / "sub").mkdir()
+    before = _snapshot(cwd)
+    victim_sha = _sha256(cwd / "victim.md")
+    new_file = tmp_path / "new.md"
+    new_file.write_text("# new\n", encoding="utf-8")
+    cfg = _cwd_path_config(cwd, spelling)
+
+    r = _run(cwd, cfg, "upload", str(new_file), "--corpus", "uploads", "--no-index")
+
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert "corpora[0].path is the process working directory" in r.stderr
+    assert "Uploaded" not in r.stdout
+    _assert_cwd_untouched(before, cwd, r)
+    assert not (cwd / "new.md").exists()
+    assert not (cwd / "uploaded.json").exists()
+    assert not (cwd.parent / "uploaded.json").exists()
+    assert _sha256(cwd / "victim.md") == victim_sha

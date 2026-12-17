@@ -2,9 +2,11 @@
 
 ``Path("")`` is the process working directory, so a blank path made every
 reader and writer address wherever Guaipeca was started. ``type_errors()``
-refuses it now; ``validate()`` no longer contradicts that refusal with a
-``Corpus path does not exist`` warning. Relative, ``~`` and absolute paths are
-unchanged (non-regression, plan T5).
+refuses it now, in every lexical spelling that normalises to the empty
+relative path (``''``, whitespace, ``'.'``, ``'./'``, ``'./.'``, ``'sub/..'``);
+``validate()`` no longer contradicts that refusal with a ``Corpus path does
+not exist`` warning. Named relative paths, ``~`` paths, absolute paths and
+``'..'`` are unchanged (non-regression).
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from guaipeca.config import GuaipecaConfig
+from guaipeca.config import CorpusConfig, GuaipecaConfig, IndexingConfig
 
 PROJECT_ROOT = Path(__file__).parent.parent
 
@@ -206,6 +208,109 @@ def test_blank_paths_sort_inside_their_sections(tmp_path):
     ]
     assert errors[1] == "chunking.max_size must be a positive integer, got: 0"
     assert errors[2].startswith("indexing.data_dir is empty")
+
+
+# ---------------------------------------------------------------------------
+# the CWD-identity spellings: same value as '', same harm (#144 fix round)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("spelling", ["'.'", "'./'", "'./.'", "sub/..", "' . '"])
+def test_cwd_spelling_corpus_path_is_rejected_at_load(tmp_path, spelling):
+    # ``sub`` need not exist: the refusal is lexical, not filesystem-based.
+    cfg = _write(
+        tmp_path,
+        "cwd.yaml",
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {spelling}\n",
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        GuaipecaConfig.from_yaml(cfg)
+
+    message = str(excinfo.value)
+    assert message.startswith("corpora[0].path is the process working directory, got: ")
+    assert "process working directory" in message
+    assert "\n" not in message
+    # A blank path and a '.'-equivalent path are different mistakes; the
+    # message must not claim the value is empty.
+    assert "is empty" not in message
+
+
+def test_cwd_spelling_data_dir_is_rejected_at_load(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "dd-dot.yaml",
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {tmp_path / 'docs'}\n"
+        "indexing:\n"
+        "  data_dir: '.'\n",
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        GuaipecaConfig.from_yaml(cfg)
+
+    assert str(excinfo.value).startswith("indexing.data_dir is the process working directory")
+
+
+@pytest.mark.parametrize("spelling", ["'.'", "'   '", "''", "sub/.."])
+def test_validate_never_contradicts_a_refused_path(tmp_path, spelling):
+    """An Error line is never accompanied by a 'does not exist' warning.
+
+    ``'sub/..'`` is the sharp case: ``os.path.isdir`` is False when ``sub``
+    is absent, so ``validate()`` must exclude the field by the same rule
+    ``type_errors()`` refuses it by, not by its own copy of the predicate.
+    """
+    cfg = _write(
+        tmp_path,
+        "warn.yaml",
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {spelling}\n",
+    )
+    config = GuaipecaConfig.from_yaml(cfg, validate_types=False)
+
+    errors = config.type_errors()
+    warnings = config.validate()
+
+    assert len(errors) == 1, errors
+    assert errors[0].startswith("corpora[0].path")
+    assert not any("Corpus path does not exist" in w for w in warnings), warnings
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["corpus", "./tests/fixtures", "/abs/dir", "~/somewhere", ".."],
+)
+def test_named_and_parent_paths_stay_accepted(spelling):
+    """The guard is lexical and covers the null path only - not named paths."""
+    config = GuaipecaConfig(
+        corpora=[CorpusConfig(name="docs", path=spelling)],
+        indexing=IndexingConfig(data_dir=spelling),
+    )
+
+    assert config.type_errors() == []
+    # Only the "not a directory here" advisory may fire - never a refusal.
+    for warning in config.validate():
+        assert "Corpus path does not exist" in warning, warning
+
+
+@pytest.mark.parametrize("spelling", [".", "./", "./.", "sub/..", " . ", "", "   "])
+def test_cwd_spelling_predicate_matches_the_documented_set(spelling):
+    """Pin the predicate itself: every spelling that folds to '.' is refused."""
+    from guaipeca.config import _is_cwd_path
+
+    assert _is_cwd_path(spelling) is True
+
+
+@pytest.mark.parametrize(
+    "path", ["corpus", "./tests/fixtures", "/abs/dir", "~/somewhere", "..", "../x", "corpus/..x", None, 7]
+)
+def test_cwd_spelling_predicate_leaves_other_values_alone(path):
+    from guaipeca.config import _is_cwd_path
+
+    assert _is_cwd_path(path) is False
 
 
 def test_type_errors_are_empty_for_valid_path_forms(tmp_path):
