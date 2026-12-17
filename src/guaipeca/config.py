@@ -328,6 +328,34 @@ def _auth_token_errors(token, key: str) -> list[str]:
     return errors
 
 
+def _blank_path_errors(path, key: str) -> list[str]:
+    """Refuse a configured directory that is empty or whitespace only.
+
+    Same shape and intent as :func:`_auth_token_errors`: a blank value is a
+    typo, not a request. ``Path("")`` is the process working directory, so a
+    blank ``corpus.path`` makes every reader and writer - ``save_upload``,
+    ``delete_upload``, ``manifest_status``, ``prune_orphans``,
+    ``adopt_uploads``, ``CorpusIndex._scan_files`` and the MCP file-download
+    handler - address wherever Guaipeca was started, with upload and delete
+    authority over it. A whitespace-only value is refused for the same reason
+    (and because ``mkdir`` would create a directory literally named that).
+
+    This guards everything loaded through ``GuaipecaConfig.from_yaml``, which
+    is every shipped entry point. A hand-built ``GuaipecaConfig`` skips this
+    check, exactly as it skips every other ``type_errors`` check.
+    """
+    if isinstance(path, str) and not path.strip():
+        return [
+            (
+                f"{key} is empty (or whitespace only), got: {path!r}. "
+                "An empty path resolves to the process working directory, so files "
+                "would be read or written wherever Guaipeca was started. "
+                "Set an explicit directory."
+            )
+        ]
+    return []
+
+
 def _build(cls, data: dict | None, *, section: str, **explicit):
     """Build a config dataclass from a YAML mapping.
 
@@ -524,6 +552,10 @@ class GuaipecaConfig:
                     errors.append(
                         f"corpora[{index}].name {problem}, got: {c.name!r}"
                     )
+            # Anchored to the index, not the name: the name itself may be
+            # invalid (or unhashable), and corpora[N].path is the field the
+            # operator has to edit.
+            errors.extend(_blank_path_errors(c.path, f"corpora[{index}].path"))
             # Corpus weights must be numeric and non-negative
             if isinstance(c.weight, bool) or not isinstance(c.weight, (int, float)):
                 errors.append(
@@ -578,6 +610,7 @@ class GuaipecaConfig:
                 )
 
         # Indexing config
+        errors.extend(_blank_path_errors(self.indexing.data_dir, "indexing.data_dir"))
         if not isinstance(self.indexing.max_file_size, int) or isinstance(self.indexing.max_file_size, bool) or self.indexing.max_file_size < 1:
             errors.append(f"indexing.max_file_size must be a positive integer, got: {self.indexing.max_file_size!r}")
 
@@ -754,6 +787,12 @@ class GuaipecaConfig:
                 if c.name in seen_names:
                     warnings.append(f"Duplicate corpus name: {c.name}")
                 seen_names.add(c.name)
+            # type_errors() names a blank path; the "does not exist" text would
+            # contradict it (os.path.isdir('') is False for the CWD). Same rule
+            # as the max_body_size advisory below: a field with an error is not
+            # also warned about.
+            if isinstance(c.path, str) and not c.path.strip():
+                continue
             if not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")
         # Advisory, not a refusal: a cap above 100 MB is memory pressure on a
