@@ -66,10 +66,76 @@ def _manifest_lock(corpus_path: Path):
     An unopenable lock file is a warning that proceeds in-process only - a
     corrupt lock must not block an upload - so ``raise_on_open_error`` is
     False here (the config editor asks for the opposite).
+
+    ``no_follow`` is True so a symlink planted at the lock path is not
+    followed to whatever it points at. ``O_NOFOLLOW`` refuses *every* symlink
+    at the final component, so a symlink that resolves inside this corpus (a
+    lock kept in a ``locks/`` subdir, a relative link committed to a corpus
+    repo) would lose its cross-process lock. That layout locked correctly
+    before #143, so it is preserved: when the refused open is a symlink whose
+    ``realpath`` stays inside ``realpath(corpus_path)``, the lock is retried
+    on the link target, once. A symlink resolving outside the corpus is not
+    followed - it degrades to the same warned in-process fallback as any
+    other unopenable lock, which is single-process only.
     """
     lock_path = corpus_path / MANIFEST_LOCK_FILENAME
-    with file_lock(lock_path, raise_on_open_error=False):
+    lock = file_lock(lock_path, raise_on_open_error=True, no_follow=True)
+    try:
+        # Enter before leaving the try: only the *open* may fail here. A body
+        # exception must not be mistaken for a refused symlink.
+        lock.__enter__()
+    except OSError:
+        # Nothing was acquired, so the context manager has nothing to unwind.
+        if not _lock_symlink_resolves_inside(lock_path, corpus_path):
+            with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
+                yield
+            return
+        # In-corpus lock symlink: follow it. The containment check above is
+        # what makes following safe, so no_follow is dropped for this retry
+        # only.
+        with file_lock(lock_path, raise_on_open_error=False, no_follow=False):
+            yield
+        return
+    try:
         yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _lock_symlink_resolves_inside(lock_path: Path, corpus_path: Path) -> bool:
+    """True iff the lock path is a symlink whose ``realpath`` lands inside the corpus.
+
+    Used only to decide whether a ``no_follow`` refusal may be retried on the
+    link target. This is a containment test on the resolved path, not a
+    statement that the target exists or is a regular file:
+
+    - a non-symlink lock path, or a failed ``realpath``/``lstat``, returns
+      False, so the caller keeps the historical warned in-process fallback;
+    - a **dangling** link whose ``realpath`` still stays under the corpus
+      returns True: ``realpath`` resolves the parent directories and does not
+      require the final component to exist. The retry open then *creates* that
+      target inside the corpus - an empty lock file, which is what a lock is
+      meant to be, as the pre-#143 open also did;
+    - a symlink **loop** inside the corpus returns True as well, because
+      ``realpath`` resolves the loop to a path (``realpath`` does not raise for
+      loops); the retry then fails to open and the caller falls back in-process
+      with a warning;
+    - a link to the corpus root itself is excluded (``!= real_corpus``), and a
+      link resolving outside the corpus returns False, so it is never followed.
+
+    The check is best-effort: it decides by ``realpath`` at one instant and the
+    retry opens later, so a local writer able to swap the link in between could
+    still escape. Corpora are assumed not to be writable by untrusted local
+    users; closing that window needs an fd-relative open and is a follow-up.
+    """
+    try:
+        if not lock_path.is_symlink():
+            return False
+        real_lock = Path(os.path.realpath(lock_path))
+        real_corpus = Path(os.path.realpath(corpus_path))
+        return real_lock.is_relative_to(real_corpus) and real_lock != real_corpus
+    except OSError:
+        return False
 
 
 def _is_reserved_name(filename: str) -> bool:
@@ -817,7 +883,8 @@ def adopt_uploads(
 
     Only corpora in ``upload.allow`` are adopted, only flat files in the
     corpus root are addressable by the API, and nothing outside the corpus
-    directory is ever written.
+    directory is written (the lock-symlink containment check is best-effort,
+    see ``_lock_symlink_resolves_inside``).
     """
     if corpus_name not in config.upload.allow:
         return {"error": f"Corpus '{corpus_name}' does not accept uploads"}
