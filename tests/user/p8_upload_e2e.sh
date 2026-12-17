@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ut-network: host
+# ut-network: none
 #
 # P8 — Upload a document through MCP, find it, delete it, watch it disappear.
 #

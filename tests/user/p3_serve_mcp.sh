@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ut-network: host
+# ut-network: none
 #
 # P3 — Serve MCP over HTTP and talk to it like a client.
 #

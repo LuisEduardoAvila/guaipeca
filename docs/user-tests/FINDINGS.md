@@ -88,9 +88,19 @@ procedure that would have caught it, which is the point of having one.
 
 ## Harness observations
 
-- `tests/user/p1_fresh_install.sh` asserts the exit-2 path but **skips** with a visible
-  `SKIP` line when the sample cannot be found in the image. It does not manufacture a
-  pass. The skip is what surfaced F1.
-- `Dockerfile.usertest` pre-caches the model at `/opt/model-cache` and runs tests with
-  `--network none` except P3, which needs loopback. A model download inside P1/P2 would
-  therefore fail loudly rather than silently using the network.
+- `tests/user/p1_fresh_install.sh` asserts the exit-2 path against a fixture,
+  `tests/user/fixtures/sample-config.yaml` (a verbatim copy of `config/guaipeca.yaml`).
+  Asking the image for the sample was wrong: an installed wheel has no `config/`, so the
+  lookup skipped the assertion exactly when the defect was present. With the fixture the
+  assertion runs and **fails** on F1 (`expected '2', got '1'`), which is the intended
+  behaviour until #183 is fixed.
+- `Dockerfile.usertest` pre-caches the model at `/opt/model-cache`. Every procedure runs with
+  `--network none`, including the ones that serve HTTP: the server and its `curl` client share the
+  container's own loopback, so no egress is needed or possible. A model download would therefore
+  fail loudly rather than silently reaching the network. (Earlier revisions ran P3 and P8 under
+  `--network host` on the mistaken belief that loopback needed it; that also gave the container the
+  host's interfaces and its outbound connections, contradicting the isolation claim.)
+- `Dockerfile.usertest` mirrors the production `Dockerfile`'s builder and runtime stages. That is a
+  known maintenance risk: the production image can drift while this one silently keeps older system
+  packages or dependency pins. When the production Dockerfile changes, this one must change with it.
+  Shared build stages would remove the duplication and are the eventual fix.

@@ -80,11 +80,17 @@ assert_file "$HOME/.guaipeca/guaipeca.yaml" "config written under HOME (~/.guaip
 
 echo
 echo "== unedited sample config is refused with exit 2 =="
-# The reported user case: copy the bundled sample to ~/.guaipeca/ and never
-# edit it. The CLI must fail closed with exit 2 (not 1, not 0) and no traceback,
-# so a script can tell "misconfigured" from "index failed".
-# The sample ships inside the wheel's project root, not as a ./config dir.
-SAMPLE="$(python -c 'import pathlib, guaipeca; print(pathlib.Path(guaipeca.__file__).resolve().parents[2] / "config" / "guaipeca.yaml")' 2>/dev/null)"
+# The reported user case: copy the sample config to ~/.guaipeca/ and never edit
+# it. The CLI must fail closed with exit 2 (not 1, not 0) and no traceback, so a
+# script can tell "misconfigured" from "index failed".
+#
+# The sample is carried as a fixture (fixtures/sample-config.yaml, a verbatim
+# copy of the repo's config/guaipeca.yaml) rather than located inside the
+# image. An installed wheel does not ship config/, which is exactly the defect
+# this asserts (#183): asking the image where the sample is would skip the test
+# precisely when the bug is present. A fixture keeps the assertion running, so
+# the defect shows up as a FAIL on the exit code, where it belongs.
+SAMPLE="$(dirname "$0")/fixtures/sample-config.yaml"
 if [ -f "$SAMPLE" ]; then
     cp "$HOME/.guaipeca/guaipeca.yaml" "$UT_DATA/real-config.yaml"
     cp "$SAMPLE" "$HOME/.guaipeca/guaipeca.yaml"
@@ -95,7 +101,8 @@ if [ -f "$SAMPLE" ]; then
     assert_not_contains "$UT_DATA/sample-index.txt" "Files indexed:" "sample guard does not partially index"
     cp "$UT_DATA/real-config.yaml" "$HOME/.guaipeca/guaipeca.yaml"
 else
-    echo "SKIP  bundled sample config not found in the image (looked at $SAMPLE)"
+    echo "FAIL  sample fixture missing: $SAMPLE"
+    fail "sample config fixture is present"
 fi
 
 echo

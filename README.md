@@ -722,10 +722,15 @@ container image.
 
 | Where | What |
 |---|---|
-| [`docs/user-tests/`](docs/user-tests/README.md) | P1–P7 procedures: setup, exact commands, expected observables, FAIL vs false-alarm |
-| [`tests/user/`](tests/user/) | `run.sh` runner + executable `p1`–`p9` scripts |
+| [`docs/user-tests/`](docs/user-tests/README.md) | P1–P9 procedures: setup, exact commands, expected observables, FAIL vs false-alarm, and which are automated |
+| [`tests/user/`](tests/user/) | `run.sh` runner + executable scripts for P1, P2, P3, P8, P9 |
 | [`Dockerfile.usertest`](Dockerfile.usertest) | Disposable image the procedures run in (model pre-cached, no network) |
 | [`docs/user-tests/FINDINGS.md`](docs/user-tests/FINDINGS.md) | Defects these procedures found |
+
+**Automated:** P1, P2, P3, P8, P9. **Specification only (not yet a script):** P4
+(Docker healthcheck) and P5 (upgrade over an old index) — and P6/P7's checks are
+exercised by the P3/P9 scripts rather than separately. The Status column in the
+[procedure index](docs/user-tests/README.md) is authoritative.
 
 ```bash
 ./tests/user/run.sh P1        # fresh install -> index -> search
@@ -735,9 +740,15 @@ container image.
 ```
 
 Each run builds (if needed), starts a **fresh container** with a disposable data
-dir, writes a log to `tests/user/logs/`, and exits non-zero on any failed
-assertion. Docker is required; on a host where the socket needs the `docker`
-group, `run.sh` re-execs itself under `newgrp docker`.
+dir and `--network none`, writes a log to `tests/user/logs/`, and exits non-zero
+on any failed assertion. A procedure that serves HTTP still runs under
+`--network none`: the server and its client share the container's own loopback.
+Docker is required; on a host where the socket needs the `docker` group,
+`run.sh` re-execs itself under `newgrp docker`.
+
+P1 currently reports `2 failed` on the sample-config assertion. That is the
+procedure catching #183, not a harness bug; see
+[`docs/user-tests/README.md`](docs/user-tests/README.md#current-expected-failures).
 
 These scripts are not part of the CI `Tests` job: CI runs on a bare runner with
 no Docker daemon and no KVM, so a container build there would either be skipped

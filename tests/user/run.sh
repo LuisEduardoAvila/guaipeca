@@ -137,11 +137,14 @@ echo "==> log: $LOG"
 echo
 
 set -o pipefail
-# Default: no network at all, which proves the run needed no download (the
-# model comes from the seeded cache). A procedure that serves HTTP sets
-# UT_NETWORK=host so its own loopback works; the container never gets egress to
-# the internet either way, since only the container's own host is reachable and
-# nothing listens for it there.
+# Default: no network at all. Every implemented procedure drives its own server
+# over the container's loopback, which exists with --network none, so none of
+# them needs egress; the model comes from the seeded cache instead.
+#
+# A procedure may declare `# ut-network: host` on line 2 if it genuinely needs
+# the host network namespace. That is a real loss of isolation: the container
+# then shares the host's interfaces and its outbound connections, and its
+# listeners collide with host ports. Prefer `none`.
 NETWORK="${UT_NETWORK:-}"
 if [ -z "$NETWORK" ]; then
     if grep -qE '^# *ut-network: *host' "$SCRIPT"; then
