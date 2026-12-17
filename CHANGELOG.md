@@ -160,6 +160,19 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Changed
 
+- **A blank `corpus.path` or `indexing.data_dir` is now a config error
+  (issue #144).** `Path("")` is the process working directory, so a config with
+  `path: ''` made `upload`, `delete`, `uploads-status`, `uploads-prune` and
+  `uploads-adopt --all --apply` read and write the directory Guaipeca was
+  started in - `upload` wrote the file and `uploaded.json` there, and
+  `uploads-adopt --apply` granted upload/delete authority over it. Config load
+  refuses an empty or whitespace-only `corpora[].path` and `indexing.data_dir`
+  (the same defect shape, previously silent), `config validate` reports one
+  `Error:` line and no longer adds a misleading `Corpus path does not exist`
+  warning, and `config set` refuses to write a blank value. This refuses the
+  config for every command, not only the upload family. Relative paths such as
+  `corpus`, `~` paths and absolute paths are unchanged. A deployment that
+  relied on a blank path meaning the CWD must set the path explicitly.
 - **Config validation now covers the browser UI.** `config validate` always
   runs the UI bind and `ui.allowed_hosts` guards (the UI binds regardless of
   `server.transport`), and `config set` proves them before writing.
