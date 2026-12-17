@@ -40,7 +40,7 @@ from pathlib import Path
 import yaml
 
 from . import __version__, config_cli
-from .config import GuaipecaConfig
+from .config import GuaipecaConfig, _read_config_text
 from .config_editor import write_config_value
 
 DEFAULT_CONFIG_PATHS = [
@@ -51,26 +51,78 @@ DEFAULT_CONFIG_PATHS = [
 
 
 # The bundled sample ships with placeholder corpus paths (/path/to/your/docs).
-# A user who copies it but does not edit it gets an index run that can only ever
-# produce nothing. Detected by comparing file CONTENT against the bundled copy,
-# not by which DEFAULT_CONFIG_PATHS entry matched: a path check would also fire
-# for a user who deliberately keeps ./guaipeca.yaml, and would MISS a user who
-# copied the sample to ~/.guaipeca/ and never edited it - the actual reported case.
+# A user who copies the sample to ~/.guaipeca/ and never edits it gets an index
+# run that can only ever produce nothing. Detected by file CONTENT, not by which
+# DEFAULT_CONFIG_PATHS entry matched: a path check would also fire for a user
+# who deliberately keeps ./guaipeca.yaml, and would MISS the user who copied the
+# sample to ~/.guaipeca/ and never edited it - the actual reported case (#30).
+#
+# Every ``corpora[].path`` in the shipped sample lives under the prefix below.
+# It is the marker of last resort: the wheel and the container image ship no
+# ``config/`` (issue #183), so the content comparison cannot find its reference
+# and used to disable the guard silently. The prefix is an RFC-2606-style
+# documentation path, not a directory anyone creates, so a real corpus under it
+# is not a case worth trading the guard for.
+SAMPLE_PLACEHOLDER_PREFIX = "/path/to/your/"
+
+
+def _placeholder_corpus_paths(path: str) -> list[str]:
+    """Corpora in *path* whose ``path`` is still a sample placeholder.
+
+    Reads through :func:`config._read_config_text` so a UTF-8 BOM or a cp1252
+    save decodes exactly as the rest of the loader decodes it; opening the file
+    with plain UTF-8 here would make such a sample silently stop being
+    recognised, which is the failure this issue is about.
+
+    The read is ``warn=False``. Every caller of this function runs after the
+    file was already loaded once through the same cascade (``from_yaml`` or
+    ``decode_config``), which is where the user-visible encoding warning comes
+    from; a second loud read would print "is not UTF-8; decoded as cp1252"
+    twice per command. The quiet read decodes identically, so the marker check
+    is no weaker.
+
+    Returns ``[]`` for anything that is not a config this guard can judge:
+    unreadable file, malformed YAML, ``corpora`` that is not a list, entries
+    that are not mappings, a missing or non-string ``path``. This runs on every
+    command, and ``config set`` exists to repair files that would fail a strict
+    load, so no shape may raise from here.
+    """
+    try:
+        data = yaml.safe_load(_read_config_text(path, warn=False))
+    except (OSError, ValueError, yaml.YAMLError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    corpora = data.get("corpora")
+    if not isinstance(corpora, list):
+        return []
+    found = []
+    for entry in corpora:
+        if not isinstance(entry, dict):
+            continue
+        corpus_path = entry.get("path")
+        if isinstance(corpus_path, str) and corpus_path.startswith(SAMPLE_PLACEHOLDER_PREFIX):
+            found.append(corpus_path)
+    return found
+
+
 def _is_unedited_sample(path: str) -> bool:
-    """True if *path* is byte-identical to the bundled sample config.
+    """True if *path* is the unedited sample config.
 
-    This is the *accidental fallback* case: no config at ``~/.guaipeca/`` and no
-    ``./guaipeca.yaml``, so ``_find_config`` landed on the sample shipped in
-    ``config/``. Its corpora point at ``/path/to/your/...``, so an index run
-    against it can only ever produce nothing.
+    Two checks, cheapest first:
 
-    A user who *passes* the sample explicitly with ``--config`` knows what they
-    are doing and is not warned about — the caller decides that, by only asking
-    this function when it did not receive an explicit path.
+    1. Byte-identical to the sample in a source checkout's ``config/``. This is
+       exact and catches an edited-in-an-invisible-way copy, so it stays first.
+    2. Any ``corpora[].path`` still under :data:`SAMPLE_PLACEHOLDER_PREFIX`.
+       The fallback for installed packages and the container image, where
+       ``config/`` is not shipped and check 1 cannot find its reference.
 
-    Returns False whenever the comparison target cannot be found (pip-installed
-    package without config/, unusual layouts): a missing reference must never
-    turn into a crash on every command.
+    Returns False whenever the file cannot be read, is malformed YAML, or has no
+    placeholder path: a missing reference or a broken file must never turn into
+    a crash on every command, and never into a refusal to load.
+
+    Whether a *detected* sample is refused is the caller's decision, not this
+    function's: ``_load_config`` warns, ``cmd_index`` escalates to exit 2.
     """
     try:
         sample = Path(__file__).resolve().parents[2] / "config" / "guaipeca.yaml"
@@ -78,9 +130,11 @@ def _is_unedited_sample(path: str) -> bool:
             actual = f.read()
         with open(sample, "rb") as f:
             reference = f.read()
-        return actual == reference
+        if actual == reference:
+            return True
     except (OSError, ValueError):
-        return False
+        pass
+    return bool(_placeholder_corpus_paths(path))
 
 
 def _find_missing_corpora(config: GuaipecaConfig, names: list[str]) -> list:
@@ -159,21 +213,35 @@ def _load_config(explicit: str | None = None) -> GuaipecaConfig:
     # escalate this warning to a refusal, and main() never sees the resolved
     # path. from_yaml() cannot know it: only the caller knows which file won.
     #
-    # Only "we fell through to the bundled sample" counts. An explicit --config
-    # pointing at the same file is a deliberate choice, not the mishap that
-    # issue #30 describes, so it is excluded here rather than inside the helper
-    # (which cannot tell the two apart once it has only a path).
-    config._is_sample_config = explicit is None and _is_unedited_sample(path)
+    # An explicit --config does not exempt the file (issue #183). It used to: the
+    # premise was that naming a path is a deliberate act, so refusing it would
+    # override the user's intent. That premise does not hold for the container,
+    # whose ENTRYPOINT names /data/config/guaipeca.yaml (Dockerfile) - the path
+    # is named by the image, not by a person - and the guard cannot tell those
+    # two apart once it has only a path. An unedited sample is refused either
+    # way; only the advice below differs.
+    sample_placeholders = _placeholder_corpus_paths(path)
+    config._sample_placeholders = sample_placeholders
+    config._is_sample_config = _is_unedited_sample(path)
     if config._is_sample_config:
-        # Point at the file the user is *supposed* to create, not at the bundled
-        # sample they accidentally landed on: telling them to edit the repo's own
-        # config/ sample is advice that silently does nothing after the next
-        # `git pull`.
-        print(
-            "Warning: using the bundled sample config - corpus paths are "
-            "placeholders. Copy it to ~/.guaipeca/guaipeca.yaml and set real paths.",
-            file=sys.stderr,
-        )
+        if explicit is None:
+            # Point at the file the user is *supposed* to create, not at the
+            # bundled sample they accidentally landed on: telling them to edit
+            # the repo's own config/ sample is advice that silently does nothing
+            # after the next `git pull`.
+            print(
+                "Warning: using the bundled sample config - corpus paths are "
+                "placeholders. Copy it to ~/.guaipeca/guaipeca.yaml and set real paths.",
+                file=sys.stderr,
+            )
+        else:
+            # Copying is the wrong advice here: the user named this file and it
+            # exists (in the container, /data/config is the only config).
+            print(
+                f"Warning: {path} is the unmodified sample config - corpus paths "
+                "are placeholders. Edit it to point at your real folders.",
+                file=sys.stderr,
+            )
     warnings = config.validate()
     for w in warnings:
         print(f"Warning: {w}", file=sys.stderr)
@@ -256,10 +324,18 @@ def cmd_index(args):
     # exit 2, not 1: 1 already means "an index run returned an error result".
     # A distinct code lets a script tell "misconfigured" from "index failed".
     if getattr(config, "_is_sample_config", False):
+        # Name the placeholder that was *found*: a hardcoded /path/to/your/docs
+        # would mislead anyone whose entry differs, and the marker check
+        # accepts any path under the prefix. Read from what _load_config already
+        # recorded rather than re-reading the file: a third read would reopen a
+        # TOCTOU window between the verdict and the message that quotes it.
+        found = getattr(config, "_sample_placeholders", [])
+        placeholder = ", ".join(found) if found else SAMPLE_PLACEHOLDER_PREFIX
         print(
             "Error: refusing to index with the unmodified sample config - corpus paths "
-            "are placeholders (/path/to/your/docs). Edit the config to point at your real "
-            "folders, then retry.",
+            f"are placeholders ({placeholder}).\n"
+            f"Edit {config_path}, then retry. Run 'guaipeca config validate' to see "
+            "every other problem in one pass.",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -970,6 +1046,19 @@ def cmd_config_validate(args):
     except config_cli.ConfigDecodeError as exc:
         print(f"Error: could not load config: {exc}", file=sys.stderr)
         sys.exit(1)
+
+    # Agree with ``index`` (issue #183): the same file it refuses with exit 2
+    # would otherwise print "Config is valid". Keyed on the placeholder marker
+    # only - never on a missing path (its own Warning already covers that) and
+    # never on --config being present (every validate call passes one). Printed
+    # before validate()'s warnings so the sample problem reads first.
+    if _is_unedited_sample(path):
+        print(
+            f"Warning: {path} is the unmodified sample config (corpus paths are "
+            "placeholders); 'guaipeca index' will refuse it with exit 2 until you "
+            "edit it.",
+            file=sys.stderr,
+        )
 
     errors, warnings = config_cli.validate_config(config, transport=args.transport)
     for warning in warnings:

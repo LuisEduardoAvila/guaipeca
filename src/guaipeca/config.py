@@ -29,13 +29,20 @@ _CONFIG_ENCODINGS = ("utf-8-sig", "cp1252")
 _MAX_BODY_SIZE_HINT = 1_073_741_824  # 1 GB
 
 
-def _read_config_text(path: str) -> str:
+def _read_config_text(path: str, *, warn: bool = True) -> str:
     """Read a YAML config as text, tolerating common Windows encodings.
 
     UTF-8 (with or without a BOM) is read silently. Any other encoding that
     decodes cleanly produces a warning naming the encoding, the file, and how
     to fix it, because a mis-encoded config will still break other tools that
     touch the same file.
+
+    ``warn=False`` decodes identically but logs nothing. Only callers that are
+    making a *secondary* read of a file already loaded through this function
+    pass it (the sample-config marker check): the user must see the encoding
+    warning once per command, not once per read. The decoding cascade itself is
+    never weakened - a quiet read and a loud read of the same bytes return the
+    same text.
 
     Raises:
         ValueError: if the file cannot be decoded by any known encoding.
@@ -51,7 +58,7 @@ def _read_config_text(path: str) -> str:
             text = raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-        if encoding != "utf-8-sig":
+        if warn and encoding != "utf-8-sig":
             logger.warning(
                 "Config file %s is not UTF-8; decoded as %s. Re-save it as UTF-8 "
                 "to avoid problems in other tools.",
