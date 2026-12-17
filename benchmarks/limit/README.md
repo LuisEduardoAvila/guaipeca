@@ -194,7 +194,8 @@ through the bootstrap rule above.
 
 ## What `record` refuses
 
-`record` fails closed before writing anything. It aborts when:
+`record` fails closed before it writes anything to `results/`. It runs MTEB first and
+aborts when:
 
 - the model is not one of the three pinned candidates, is absent from the MTEB
   registry, or its registry revision does not match the pin;
@@ -205,12 +206,21 @@ through the bootstrap rule above.
 - `corpus.jsonl` cannot be downloaded, its sha256 differs from the pin, or its
   line count differs from the loaded corpus;
 - the mteb version recorded by `TaskResult` is not `2.28.8`;
-- the prediction file is missing or empty, its recorded model metadata
-  disagrees, or its query set differs from the qrels;
-- any query has other than two positives, or predictions, qrels or the split do
-  not have exactly 1,000 queries;
+- the prediction file is missing or empty, or its recorded model metadata
+  disagrees;
+- any query has other than two positives;
 - a per-query metric does not reproduce MTEB's 5-dp aggregate;
+- *(not yet exercised end to end)* the prediction's query set differs from the
+  qrels, or predictions, qrels or the split do not have exactly 1,000 queries.
+  These clauses run against the pinned mteb 2.28.8 `RetrievalSplitData`; they
+  have no automated test.
 - `evaluation_time` is missing, so no measured duration would be recorded.
+
+The per-query aggregate check proves *internal consistency*: `math.fsum` of the
+JSONL, rounded to 5 dp, equals the recorded `scores`. It does **not** prove the
+numbers came from MTEB, and it does not bind them to a particular model — a
+doctored JSONL with recomputed means and shas is accepted. Provenance rests on
+the recorded revision and the operator's process, not on this validator.
 
 It writes the JSONL first and the JSON second, atomically. MTEB's raw
 `*_predictions.json` goes to a temporary directory and is deleted on success;
