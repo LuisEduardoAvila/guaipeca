@@ -1,0 +1,109 @@
+# ─── Guaipeca user-test image ────────────────────────────────────
+#
+# Derived from the REAL Dockerfile: same builder (same pinned deps from
+# pyproject.toml, same extras), same runtime base, same system packages, same
+# venv on PATH. What changes is only what a *user* needs to drive the tool by
+# hand rather than as the MCP daemon the production entrypoint starts:
+#
+#   * no ENTRYPOINT — the test runner is the entrypoint, then the procedure
+#     script drives `guaipeca ...` exactly as a user would (console script on
+#     PATH, not `python -m` and not a source tree import);
+#   * HOME=/home/tester, writable, so ~/.guaipeca/... paths resolve and work;
+#   * the embedding model is pre-cached at build time into /opt/model-cache;
+#     run.sh seeds the /cache volume from it (EMBEDDING_CACHE_DIR=/cache), so a
+#     test run never waits on a live download;
+#   * the installed package is a normal (non-editable) install, so the console
+#     script runs the code a `pip install` would have produced.
+#
+# The real Dockerfile is not edited. Its build is mirrored by the `builder`
+# stage below (same base, same system packages, same pinned install), and the
+# user-test stages layer the test setup on top of that result.
+
+# ─── Stage 1: Builder (identical to Dockerfile stage 1) ─────────
+FROM python:3.13-slim AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    g++ \
+    libxml2-dev \
+    libxslt-dev \
+    libffi-dev \
+    libjpeg-dev \
+    zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /build
+
+COPY pyproject.toml README.md ./
+COPY src/ src/
+
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -e ".[pdf,docx,pptx,xlsx,monitor]"
+
+# ─── Stage 1b: Wheel (non-editable install for the user-test image) ─
+FROM builder AS wheel
+
+# `pip wheel` resolves the same pyproject extras into a single wheel, so the
+# runtime below installs a real package the way a user would, with no source
+# tree on PYTHONPATH shadowing it.
+RUN pip wheel --no-cache-dir --wheel-dir /wheels --no-deps "."
+
+# ─── Stage 2: Runtime (same base + system deps as Dockerfile stage 2) ─
+FROM python:3.13-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libxml2 \
+    libxslt1.1 \
+    libffi8 \
+    libjpeg62-turbo \
+    zlib1g \
+    poppler-utils \
+    antiword \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/venv /opt/venv
+
+# Reinstall guaipeca from the wheel, non-editable, into the same venv. All
+# third-party deps are already satisfied by the builder venv.
+COPY --from=wheel /wheels /wheels
+RUN /opt/venv/bin/pip install --no-cache-dir --no-deps --force-reinstall /wheels/guaipeca-*.whl && \
+    rm -rf /wheels
+
+# User-test additions: writable HOME, model-cache volume, no PYTHONPATH.
+# EMBEDDING_CACHE_DIR is the cache the container sees; the image's own copy
+# lives at /opt/model-cache and the runner seeds the volume from it.
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/home/tester \
+    EMBEDDING_CACHE_DIR=/cache
+
+RUN useradd -m -d /home/tester -s /bin/bash tester && \
+    mkdir -p /opt/model-cache /home/tester/.guaipeca && \
+    chown -R tester:tester /home/tester /opt/model-cache
+
+# Pre-cache the default model (all-MiniLM-L6-v2, short config name -> the
+# sentence-transformers/... name fastembed requires; see
+# EmbeddingService._normalize_model_name) into /opt/model-cache, baked into the
+# image and never written at test time. The runner seeds the /cache volume
+# from it and points EMBEDDING_CACHE_DIR there, so a test run never waits on a
+# live model download. Runs as the same user the procedures run as, so the
+# copied tree has matching ownership.
+USER tester
+WORKDIR /home/tester
+RUN python -c "\
+from fastembed import TextEmbedding; \
+m = TextEmbedding(model_name='sentence-transformers/all-MiniLM-L6-v2', cache_dir='/opt/model-cache'); \
+v = list(m.embed(['warmup'])); \
+assert v and len(v[0]) == 384, ('bad embedding', len(v[0]) if v else None)" && \
+    test -d /opt/model-cache/models--Qdrant--all-MiniLM-L6-v2-onnx && \
+    echo "model cache prewarmed at /opt/model-cache"
+
+# No ENTRYPOINT: run.sh passes the procedure script and its arguments.
+# No EXPOSE/HEALTHCHECK: this image serves no daemon by itself; P3 starts one.
+WORKDIR /home/tester
+CMD ["/bin/bash"]

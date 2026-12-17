@@ -63,3 +63,27 @@ does not run it. If it reports a match, fix the document rather than the check.
 - Commit locally and let the operator push unless the task explicitly says otherwise.
 - Do not modify `docs/` policy, `.gitignore` visibility rules, or this file as part of
   a feature task; raise it instead.
+
+## User-test procedures live in `docs/user-tests/` and `tests/user/`
+
+The procedure specs are under [`docs/user-tests/`](docs/user-tests/README.md)
+(P1–P7). Their executable form is [`tests/user/`](tests/user/), run through
+`tests/user/run.sh` against the disposable build in `Dockerfile.usertest`:
+
+```bash
+./tests/user/run.sh P1     # fresh install -> index -> search
+./tests/user/run.sh P3     # serve over HTTP, real MCP handshake + auth
+./tests/user/run.sh P8     # upload -> search -> delete over MCP HTTP
+./tests/user/run.sh P9     # `guaipeca ui` refuses a public bind with no token
+```
+
+Read the procedure before changing a script: the Markdown is the contract, the
+script implements it. If an assertion cannot be met, that is a finding — add it
+to [`docs/user-tests/FINDINGS.md`](docs/user-tests/FINDINGS.md) and file an
+issue; do not weaken the assertion to get green.
+
+**A defect found by these procedures is fixed through the close-issue workflow,
+not inline.** Analysis stops at the issue and the reproduction; patching `src/`
+during a test-authoring or coverage task is out of scope even when the fix looks
+obvious. The same applies to `tests/`-level regression tests: the fix PR adds
+them, not the analysis session.
