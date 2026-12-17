@@ -1,0 +1,9 @@
+# Benchmark-only pins for the LIMIT harness (issue #153).
+#
+# This is NOT a runtime dependency: guaipeca never imports mteb, and CI never
+# installs this file. It exists so one operator can reproduce the recorded
+# LIMIT numbers in a scratch venv.
+#
+# Install CPU torch first so pip does not pull the CUDA wheels:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch
+mteb==2.28.8
