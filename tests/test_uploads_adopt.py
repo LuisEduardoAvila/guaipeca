@@ -26,6 +26,7 @@ from guaipeca.uploads import (
     adopt_uploads,
     delete_upload,
     manifest_status,
+    prune_orphans,
     save_upload,
 )
 
@@ -647,3 +648,197 @@ def test_regular_manifest_lock_still_serialises_writers(tmp_path):
     manifest = _manifest(corpus)
     assert manifest["a.md"]["sha256"] == _sha(b"aaa")
     assert manifest["b.md"]["sha256"] == _sha(b"bbb")
+
+
+def test_regular_manifest_lock_still_writes_both_entries(tmp_path):
+    """Two sequential saves through a regular lock file both land.
+
+    Pins that the lock round-trip does not lose a manifest entry. It is
+    sequential on purpose, so it says nothing about mutual exclusion - the
+    cross-process property is pinned by
+    ``test_multiprocess_regular_manifest_lock_serialises_writers`` below
+    (previously this test was named ``..._still_serialises_writers``, which
+    overclaimed).
+    """
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+
+    (corpus / _MANIFEST_LOCK).touch()
+    assert not os.path.islink(corpus / _MANIFEST_LOCK)
+
+    first = save_upload(config, "uploads", "a.md", b"aaa", do_index=False)
+    second = save_upload(config, "uploads", "b.md", b"bbb", do_index=False)
+
+    assert first.get("saved") is True
+    assert second.get("saved") is True
+    manifest = _manifest(corpus)
+    assert manifest["a.md"]["sha256"] == _sha(b"aaa")
+    assert manifest["b.md"]["sha256"] == _sha(b"bbb")
+
+
+# --- guaipeca#143 fix round: in-corpus symlink followed, outside refused ----
+
+
+def _hold_manifest_lock_in_child(corpus_path, results, start):
+    """Child: enter ``_manifest_lock``, flag overlap, sleep, exit."""
+    import time as _time
+
+    from guaipeca.uploads import _manifest_lock
+
+    marker = os.path.join(corpus_path, "inside-manifest-lock")
+    start.wait()
+    with _manifest_lock(__import__("pathlib").Path(corpus_path)):
+        overlapped = os.path.exists(marker)
+        open(marker, "a").close()
+        try:
+            _time.sleep(0.25)
+        finally:
+            # A broken lock lets two children hold "the" lock, so the second
+            # one may already have removed the marker. That overlap is the
+            # failure this test exists to report, so the removal is
+            # best-effort rather than an error.
+            try:
+                os.remove(marker)
+            except FileNotFoundError:
+                pass
+    results.append("overlapped" if overlapped else "exclusive")
+
+
+def _contend_manifest_lock(corpus_path, workers=3):
+    import multiprocessing
+
+    ctx = multiprocessing.get_context("spawn")
+    results = ctx.Manager().list()
+    start = ctx.Event()
+    processes = [
+        ctx.Process(
+            target=_hold_manifest_lock_in_child,
+            args=(str(corpus_path), results, start),
+        )
+        for _ in range(workers)
+    ]
+    for process in processes:
+        process.start()
+    start.set()
+    for process in processes:
+        process.join(timeout=30)
+    assert all(not process.is_alive() for process in processes), "worker hung"
+    assert all(process.exitcode == 0 for process in processes), [
+        process.exitcode for process in processes
+    ]
+    return list(results)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "symlink"), reason="platform has no symlinks"
+)
+def test_multiprocess_regular_manifest_lock_serialises_writers(tmp_path):
+    """A regular manifest lock excludes writers in other processes.
+
+    Load-bearing for #143: the first cut of the fix made this degrade to the
+    in-process ``threading.Lock`` without any test noticing.
+    """
+    _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    corpus.mkdir(exist_ok=True)
+
+    verdicts = _contend_manifest_lock(corpus)
+
+    assert verdicts == ["exclusive"] * len(verdicts)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "symlink"), reason="platform has no symlinks"
+)
+def test_multiprocess_in_corpus_lock_symlink_serialises_writers(tmp_path):
+    """A lock symlink resolving inside the corpus still locks across processes.
+
+    This layout locked correctly before #143's ``no_follow``; the fix round
+    must keep it working (the ``O_NOFOLLOW`` refusal is retried on the target
+    only because the target is inside the corpus).
+    """
+    _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    corpus.mkdir(exist_ok=True)
+    (corpus / "locks").mkdir()
+    real = corpus / "locks" / "manifest.lock"
+    real.touch()
+    (corpus / _MANIFEST_LOCK).symlink_to(real)
+
+    verdicts = _contend_manifest_lock(corpus)
+
+    assert verdicts == ["exclusive"] * len(verdicts)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "symlink"), reason="platform has no symlinks"
+)
+def test_in_corpus_lock_symlink_is_followed_not_refused(tmp_path, caplog):
+    """An inside-corpus lock symlink is used, not bypassed with a warning."""
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    real = corpus / "real.lock"
+    real.touch()
+    (corpus / _MANIFEST_LOCK).symlink_to(real)
+
+    with caplog.at_level(logging.WARNING, logger="guaipeca.file_lock"):
+        result = save_upload(config, "uploads", "a.md", b"aaa", do_index=False)
+
+    assert result.get("saved") is True
+    assert _manifest(corpus)["a.md"]["sha256"] == _sha(b"aaa")
+    assert os.path.islink(corpus / _MANIFEST_LOCK)
+    assert not any(
+        "Could not open lock" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "symlink"), reason="platform has no symlinks"
+)
+@pytest.mark.parametrize("writer", ["save_upload", "delete_upload", "prune_orphans"])
+def test_outside_corpus_lock_symlink_is_refused_for_every_writer(
+    tmp_path, caplog, writer
+):
+    """No manifest writer may create a lock target outside the corpus.
+
+    The CHANGELOG says the fix covers all four writers; this exercises the
+    three that ``adopt_uploads`` is not (that one has its own test above).
+    Each writer runs with ``outside-created-by-lock`` planted as the lock's
+    symlink target, and the assertion is that the writer completes and the
+    outside file is never created.
+    """
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    outside = tmp_path / "outside-created-by-lock"
+
+    # Seed the manifest through a *regular* lock, so each writer has a real
+    # entry to act on, then swap in the symlink.
+    (corpus / _MANIFEST_LOCK).touch()
+    saved = save_upload(config, "uploads", "a.md", b"aaa", do_index=False)
+    assert saved.get("saved") is True
+    os.unlink(corpus / _MANIFEST_LOCK)
+    (corpus / _MANIFEST_LOCK).symlink_to(outside)
+
+    with caplog.at_level(logging.WARNING, logger="guaipeca.file_lock"):
+        if writer == "save_upload":
+            result = save_upload(config, "uploads", "b.md", b"bbb", do_index=False)
+            assert result.get("saved") is True
+            assert _manifest(corpus)["b.md"]["sha256"] == _sha(b"bbb")
+        elif writer == "delete_upload":
+            result = delete_upload(config, "uploads", "a.md", do_index=False)
+            assert result.get("deleted") is True
+            assert "a.md" not in _manifest(corpus)
+        else:
+            # A stale entry: the manifest records a.md but the file is gone.
+            os.unlink(corpus / "a.md")
+            result = prune_orphans(config, "uploads", apply=True)
+            assert result.get("removed") == ["a.md"]
+            assert _manifest(corpus) == {}
+
+    assert not outside.exists()
+    assert os.path.islink(corpus / _MANIFEST_LOCK)
+    assert any(
+        "Could not open lock" in record.getMessage()
+        for record in caplog.records
+    )

@@ -214,16 +214,37 @@ Notable changes to Guaipeca. Format loosely follows
   `_manifest_lock` opened `corpus/.guaipeca-manifest.lock` through
   `file_lock(..., raise_on_open_error=False)` without `no_follow`, so a symlink
   planted at that path was followed and the lock open created an empty file
-  outside the corpus. It now passes `no_follow=True` (`uploads.py:71`), so a
-  symlinked lock is refused and the write proceeds under the in-process lock
-  with a warning instead of creating the target. This covers all four manifest
-  writers — `save_upload`, `delete_upload`, `prune_orphans` (`uploads.py:675`,
-  which the issue did not list) and `adopt_uploads`. Regular lock files still
-  serialise writers unchanged; `file_lock`'s default and `file_lock.py` are not
-  touched. Deferred: `file_lock` has no `fstat`/`S_ISREG` check, so a FIFO or
-  device node at the lock path still opens successfully — that hardening
-  changes behaviour for the config editor's lock too and is tracked as a
-  follow-up.
+  outside the corpus. It now passes `no_follow=True` (`uploads.py:83`), so a
+  symlink planted at that path is not followed and the target outside the
+  corpus is never created. This covers all four manifest writers —
+  `save_upload` (`uploads.py:432`), `delete_upload` (`uploads.py:587`),
+  `prune_orphans` (`uploads.py:715`, which the issue did not list) and
+  `adopt_uploads` (`uploads.py:1020`) — and each has a test that plants an
+  escaping symlink and asserts the target stays absent. Regular lock files
+  still serialise writers unchanged; `file_lock`'s default and `file_lock.py`
+  are not touched. Deferred: `file_lock` has no `fstat`/`S_ISREG` check, so a
+  FIFO or device node at the lock path still opens successfully — that
+  hardening changes behaviour for the config editor's lock too and is tracked
+  as a follow-up.
+
+  **What changes for an existing setup, stated plainly.** `O_NOFOLLOW` refuses
+  *every* symlink at the lock path, not only an escaping one, so this bullet
+  has two sides:
+  - A lock symlink that resolves **inside** the corpus (a lock kept in a
+    `locks/` subdir, a relative link committed to a corpus repo) is still
+    **followed**, and still serialises writers across processes. That layout
+    locked correctly before this change and is preserved: the lock is retried
+    on the link target only when the target's `realpath` stays inside the
+    corpus. A test runs several processes against such a lock and fails if two
+    are ever inside it at once.
+  - A lock symlink that resolves **outside** the corpus is **refused** — that
+    is the fix. The write then proceeds under the in-process lock with a
+    warning. **That fallback serialises threads within one process only; it is
+    not a cross-process lock.** If the warning appears, replace the lock path
+    with a regular file.
+  - POSIX only: Windows has no `O_NOFOLLOW`, so `no_follow` is inert there and
+    a symlinked lock behaves as before (creating symlinks on Windows needs
+    `SeCreateSymbolicLinkPrivilege`, which narrows the exposure).
 - **A stale BM25 generation is no longer served against new chunks.** BM25
   rows are positions in the chunk list they were built from, but `_save_bm25`
   only wrote when a retriever existed (never deleted) and `_load_bm25` loaded

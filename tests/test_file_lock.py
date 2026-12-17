@@ -8,6 +8,13 @@ primitive behaviour the manifest relies on: ``no_follow=True`` refuses a
 symlink (the warning/in-process fallback runs instead, and no target is
 created), while a regular lock file still serialises writers as before.
 
+The serialisation tests spawn real processes. A thread-based test cannot see
+the bug these pin: ``_PROCESS_FILE_LOCK`` is a ``threading.Lock``, so two
+threads of one process serialise even when flock never happens. Only separate
+processes catch a lock that silently stopped being cross-process, so the
+multiprocess test below fails when ``no_follow`` refuses a lock that should be
+held.
+
 Platforms without ``os.symlink`` skip the module, matching
 ``tests/test_index_scan_symlinks.py``.
 """
@@ -15,8 +22,10 @@ Platforms without ``os.symlink`` skip the module, matching
 from __future__ import annotations
 
 import logging
+import multiprocessing
 import os
 import threading
+import time
 
 import pytest
 
@@ -25,6 +34,134 @@ from guaipeca.file_lock import file_lock
 pytestmark = pytest.mark.skipif(
     not hasattr(os, "symlink"), reason="platform has no symlinks"
 )
+
+# Long enough for a second process to enter while the first sleeps inside the
+# critical section; short enough to keep the suite quick.
+CRITICAL_SECTION_SECONDS = 0.25
+
+
+def _contend(file_lock_path, no_follow, results, start):
+    """Hold the lock for a while and record any overlap with another process.
+
+    ``results`` is a list; a worker appends one verdict. The sentinel is a
+    shared marker file the holder creates and removes while it holds the lock:
+    if it already exists on entry, another process is inside the section.
+    """
+    from guaipeca.file_lock import file_lock as _file_lock
+
+    marker = os.path.join(os.path.dirname(file_lock_path), "inside-lock")
+    start.wait()
+    with _file_lock(
+        file_lock_path, raise_on_open_error=False, no_follow=no_follow
+    ):
+        already_inside = os.path.exists(marker)
+        open(marker, "a").close()
+        try:
+            time.sleep(CRITICAL_SECTION_SECONDS)
+        finally:
+            # A lock that stopped working lets a second process in, so the
+            # marker may already be gone. Recording the overlap is the point;
+            # the removal is best-effort.
+            try:
+                os.remove(marker)
+            except FileNotFoundError:
+                pass
+    results.append("overlapped" if already_inside else "exclusive")
+
+
+def _run_contending_processes(lock_path, *, no_follow, workers=3):
+    """Run ``workers`` processes that all contend once; return their verdicts.
+
+    ``spawn``, not ``fork``: the test host's fork can inherit a locked
+    threading.Lock state from pytest, which would hide (or fake) an overlap.
+    """
+    ctx = multiprocessing.get_context("spawn")
+    results = ctx.Manager().list()
+    start = ctx.Event()
+    processes = [
+        ctx.Process(
+            target=_contend,
+            args=(str(lock_path), no_follow, results, start),
+        )
+        for _ in range(workers)
+    ]
+    for process in processes:
+        process.start()
+    start.set()
+    for process in processes:
+        process.join(timeout=30)
+    assert all(not process.is_alive() for process in processes), "worker hung"
+    assert all(process.exitcode == 0 for process in processes), [
+        process.exitcode for process in processes
+    ]
+    return list(results)
+
+
+def test_multiprocess_regular_lock_serialises_writers(tmp_path):
+    """A regular lock file excludes writers in *other processes*.
+
+    This is the load-bearing test: it fails if the lock degrades to
+    ``_PROCESS_FILE_LOCK``, where each process holds its own independent
+    lock.
+    """
+    lock_path = tmp_path / ".guaipeca-manifest.lock"
+
+    verdicts = _run_contending_processes(lock_path, no_follow=True)
+
+    assert verdicts == ["exclusive"] * len(verdicts)
+
+
+def test_multiprocess_locked_symlink_serialises_writers(tmp_path):
+    """Following an in-corpus symlink still excludes other processes."""
+    real = tmp_path / "real.lock"
+    real.touch()
+    lock_path = tmp_path / ".guaipeca-manifest.lock"
+    lock_path.symlink_to(real)
+
+    verdicts = _run_contending_processes(lock_path, no_follow=False)
+
+    assert verdicts == ["exclusive"] * len(verdicts)
+
+
+def test_thread_regular_lock_serialises_writers(tmp_path):
+    """Two threads started *before* either joins cannot be inside at once.
+
+    Both threads are started first, so the in-section assertion is live; the
+    previous version joined the first thread before starting the second and
+    passed with no lock at all.
+    """
+    lock_path = tmp_path / ".guaipeca-manifest.lock"
+    order: list[str] = []
+    inside = threading.Event()
+    second_tried = threading.Event()
+
+    def first():
+        with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
+            order.append("first-enter")
+            inside.set()
+            # Give the second thread time to reach its own acquire.
+            second_tried.wait(timeout=5)
+            order.append("first-exit")
+
+    def second():
+        inside.wait(timeout=5)
+        with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
+            order.append("second-enter")
+            second_tried.set()
+
+    t1 = threading.Thread(target=first)
+    t2 = threading.Thread(target=second)
+    t1.start()
+    t2.start()
+    second_tried.wait(timeout=5)
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    assert not t1.is_alive()
+    assert not t2.is_alive()
+    assert order == ["first-enter", "first-exit", "second-enter"]
+    assert lock_path.exists()
+    assert not os.path.islink(lock_path)
 
 
 def test_no_follow_does_not_create_a_symlink_target(tmp_path, caplog):
@@ -44,35 +181,3 @@ def test_no_follow_does_not_create_a_symlink_target(tmp_path, caplog):
         "Could not open lock" in record.getMessage()
         for record in caplog.records
     )
-
-
-def test_regular_lock_serialises_writers(tmp_path):
-    lock_path = tmp_path / ".guaipeca-manifest.lock"
-    order: list[str] = []
-
-    def first():
-        with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
-            order.append("first-enter")
-            assert not second_entered.is_set()
-            second_entered.wait(timeout=0.2)
-            order.append("first-exit")
-
-    second_entered = threading.Event()
-
-    def second():
-        with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
-            second_entered.set()
-            order.append("second-enter")
-
-    t1 = threading.Thread(target=first)
-    t2 = threading.Thread(target=second)
-    t1.start()
-    t1.join(timeout=5)
-    t2.start()
-    t2.join(timeout=5)
-
-    assert not t1.is_alive()
-    assert not t2.is_alive()
-    assert order == ["first-enter", "first-exit", "second-enter"]
-    assert lock_path.exists()
-    assert not os.path.islink(lock_path)

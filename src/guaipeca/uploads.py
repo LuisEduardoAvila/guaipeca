@@ -65,13 +65,59 @@ def _manifest_lock(corpus_path: Path):
     BLOCKING: an upload waits the fraction of a second the other upload needs.
     An unopenable lock file is a warning that proceeds in-process only - a
     corrupt lock must not block an upload - so ``raise_on_open_error`` is
-    False here (the config editor asks for the opposite). ``no_follow`` is
-    True so a symlink planted at the lock path is refused rather than
-    followed and created outside the corpus.
+    False here (the config editor asks for the opposite).
+
+    ``no_follow`` is True so a symlink planted at the lock path is not
+    followed to whatever it points at. ``O_NOFOLLOW`` refuses *every* symlink
+    at the final component, so a symlink that resolves inside this corpus (a
+    lock kept in a ``locks/`` subdir, a relative link committed to a corpus
+    repo) would lose its cross-process lock. That layout locked correctly
+    before #143, so it is preserved: when the refused open is a symlink whose
+    ``realpath`` stays inside ``realpath(corpus_path)``, the lock is retried
+    on the link target, once. A symlink resolving outside the corpus is not
+    followed - it degrades to the same warned in-process fallback as any
+    other unopenable lock, which is single-process only.
     """
     lock_path = corpus_path / MANIFEST_LOCK_FILENAME
-    with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
+    lock = file_lock(lock_path, raise_on_open_error=True, no_follow=True)
+    try:
+        # Enter before leaving the try: only the *open* may fail here. A body
+        # exception must not be mistaken for a refused symlink.
+        lock.__enter__()
+    except OSError:
+        # Nothing was acquired, so the context manager has nothing to unwind.
+        if not _lock_symlink_resolves_inside(lock_path, corpus_path):
+            with file_lock(lock_path, raise_on_open_error=False, no_follow=True):
+                yield
+            return
+        # In-corpus lock symlink: follow it. The containment check above is
+        # what makes following safe, so no_follow is dropped for this retry
+        # only.
+        with file_lock(lock_path, raise_on_open_error=False, no_follow=False):
+            yield
+        return
+    try:
         yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _lock_symlink_resolves_inside(lock_path: Path, corpus_path: Path) -> bool:
+    """True iff the lock path is a symlink resolving inside the corpus.
+
+    Used only to decide whether a ``no_follow`` refusal may be retried on the
+    link target. Anything that cannot be resolved - a plain open failure, a
+    dangling link, a loop - returns False, so the caller keeps the historical
+    warned in-process fallback.
+    """
+    try:
+        if not lock_path.is_symlink():
+            return False
+        real_lock = Path(os.path.realpath(lock_path))
+        real_corpus = Path(os.path.realpath(corpus_path))
+        return real_lock.is_relative_to(real_corpus) and real_lock != real_corpus
+    except OSError:
+        return False
 
 
 def _is_reserved_name(filename: str) -> bool:
