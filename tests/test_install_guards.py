@@ -7,7 +7,10 @@ loader falls back to the bundled sample, whose corpus paths are placeholders
 
 These tests pin the three states that must stay distinguishable:
 
-1. the unedited sample is detected by CONTENT and ``index`` refuses with 2;
+1. the unedited sample is detected by CONTENT (or, without a reference copy,
+   by its placeholder corpus paths) and ``index`` refuses with 2 — including
+   when the file is named with ``--config``, as the container's ENTRYPOINT
+   does (#183);
 2. a corpus path that does not exist is refused with 1, naming every bad path;
 3. a corpus that exists but matches no file warns, and still exits 0;
 4. an incremental re-index with nothing changed stays silent and exits 0.
@@ -157,12 +160,14 @@ def _copy_sample(tmp_path: Path) -> Path:
 
 
 def _simulate_fallback(monkeypatch, tmp_path: Path, copy: Path) -> None:
-    """Make ``_find_config`` land on *copy* exactly as the fallback would.
+    """Make ``_find_config`` land on *copy* as the default path would.
 
-    The guard deliberately ignores an explicit ``--config`` pointing at the
-    sample: passing that flag is a deliberate choice, while issue #30 is about
-    falling through to it by accident. So the tests have to reproduce the
-    accident — no ``--config`` — rather than hand the path in.
+    These cases model the issue #30 accident: ``cp config/guaipeca.yaml
+    ~/.guaipeca/guaipeca.yaml`` and no edit. Since #183 an explicit ``--config``
+    at the sample is refused the same way (see
+    ``test_explicit_config_at_the_sample_is_refused``); this helper still
+    simulates the no-flag fallback because that is the case the warning text is
+    asserted against.
     """
     monkeypatch.setattr("guaipeca.cli._find_config", lambda explicit=None: str(copy))
 
@@ -173,8 +178,13 @@ def _simulate_fallback(monkeypatch, tmp_path: Path, copy: Path) -> None:
 def test_bundled_sample_is_located():
     """The comparison target exists where the guard expects it.
 
-    If this fails, every other test here exercises the ``return False``
-    fallback branch and proves nothing about the placeholder case.
+    Keeps the *byte comparison* meaningful: it is the first check in
+    ``_is_unedited_sample`` and the only exact one, so a checkout must keep
+    shipping ``config/guaipeca.yaml``. Since #183 this failing no longer means
+    the placeholder case is untested — the marker fallback in
+    ``_placeholder_corpus_paths`` covers installed layouts, and
+    ``tests/test_installed_sample_guard.py`` exercises it — but this test is the
+    one that pins the byte path itself.
     """
     assert SAMPLE_CONFIG.is_file(), f"bundled sample missing: {SAMPLE_CONFIG}"
 
@@ -242,19 +252,23 @@ def test_sample_config_read_command_warns_only(tmp_path, monkeypatch, capsys):
     assert "sample config" in capsys.readouterr().err
 
 
-def test_explicit_config_at_the_sample_is_not_refused(tmp_path, monkeypatch, capsys):
-    """Passing the sample with --config is deliberate, and must not be blocked.
+def test_explicit_config_at_the_sample_is_refused(tmp_path, monkeypatch, capsys):
+    """Passing the sample with --config is refused too: exit 2, same message.
 
-    The guard is about the *accidental* fallback. A user who names a path has
-    made a decision; refusing them would be the tool overriding a stated intent,
-    and would also make the sample unusable for the one legitimate purpose it
-    has — inspecting what a config looks like.
+    This test used to assert the opposite (exit 1, no sample message) on the
+    premise that naming a path is a deliberate act, and refusing it would be the
+    tool overriding a stated intent. That premise no longer holds (#183): the
+    container's own ENTRYPOINT names the path — ``--config
+    /data/config/guaipeca.yaml`` in the Dockerfile — so the path is named by the
+    image, not by a person, and there is no user intent to protect. The guard
+    cannot tell an image-named path from a human-named one, so the rule is now
+    uniform: an unedited sample is refused however it was reached. What differs
+    is only the advice — an explicit file gets "edit it" rather than "copy it"
+    (copying is wrong inside /data/config, where this file already is).
 
-    It still fails, but for the *honest* reason: the sample's corpus paths do not
-    exist, so the missing-path guard catches it with exit 1 rather than the
-    sample guard's exit 2. The distinction matters — exit 2 says "this file is a
-    placeholder", exit 1 says "these folders are wrong", and only the second is
-    true when the user named the file themselves.
+    The distinction the old docstring drew still matters elsewhere: exit 2 says
+    "this file is a placeholder" and is checked before the missing-path guard,
+    which would otherwise report the same file as "these folders are wrong."
     """
     copy = _copy_sample(tmp_path)
     _fail_services(monkeypatch)
@@ -262,10 +276,15 @@ def test_explicit_config_at_the_sample_is_not_refused(tmp_path, monkeypatch, cap
     with pytest.raises(SystemExit) as exc:
         cmd_index(_args(config=str(copy)))
 
-    assert exc.value.code == 1, "explicit --config must not trigger the sample guard"
-    out = capsys.readouterr()
-    assert "sample config" not in out.err
-    assert "path does not exist" in out.err
+    assert exc.value.code == 2, "an explicit --config at the sample is refused"
+    err = capsys.readouterr().err
+    assert "unmodified sample config" in err
+    assert "/path/to/your/docs" in err
+    assert str(copy) in err
+    assert "guaipeca config validate" in err
+    # Copy advice belongs to the fallback case only; here the file already is
+    # where the user said it should be.
+    assert "Copy it to" not in err
 
 
 # ---- 3. Missing corpus paths ---------------------------------------------
