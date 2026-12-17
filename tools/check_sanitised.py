@@ -72,6 +72,12 @@ _ALLOWED_HOME_NAMES = {
     "user",
     "username",
     "name",
+    # Container-internal account created by Dockerfile.usertest and passed as
+    # HOME to the executable user-test scripts. It is never a real person's
+    # login, so it cannot leak an identity. Allowlisted rather than rewritten
+    # because the literal path has to match the image, or the tests stop
+    # exercising the documented ~/.guaipeca layout.
+    "tester",
 }
 # Tailscale template forms, verbatim (compared lower-cased).
 _ALLOWED_TSNET = {
