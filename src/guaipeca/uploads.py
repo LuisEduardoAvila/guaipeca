@@ -103,12 +103,30 @@ def _manifest_lock(corpus_path: Path):
 
 
 def _lock_symlink_resolves_inside(lock_path: Path, corpus_path: Path) -> bool:
-    """True iff the lock path is a symlink resolving inside the corpus.
+    """True iff the lock path is a symlink whose ``realpath`` lands inside the corpus.
 
     Used only to decide whether a ``no_follow`` refusal may be retried on the
-    link target. Anything that cannot be resolved - a plain open failure, a
-    dangling link, a loop - returns False, so the caller keeps the historical
-    warned in-process fallback.
+    link target. This is a containment test on the resolved path, not a
+    statement that the target exists or is a regular file:
+
+    - a non-symlink lock path, or a failed ``realpath``/``lstat``, returns
+      False, so the caller keeps the historical warned in-process fallback;
+    - a **dangling** link whose ``realpath`` still stays under the corpus
+      returns True: ``realpath`` resolves the parent directories and does not
+      require the final component to exist. The retry open then *creates* that
+      target inside the corpus - an empty lock file, which is what a lock is
+      meant to be, as the pre-#143 open also did;
+    - a symlink **loop** inside the corpus returns True as well, because
+      ``realpath`` resolves the loop to a path (``realpath`` does not raise for
+      loops); the retry then fails to open and the caller falls back in-process
+      with a warning;
+    - a link to the corpus root itself is excluded (``!= real_corpus``), and a
+      link resolving outside the corpus returns False, so it is never followed.
+
+    The check is best-effort: it decides by ``realpath`` at one instant and the
+    retry opens later, so a local writer able to swap the link in between could
+    still escape. Corpora are assumed not to be writable by untrusted local
+    users; closing that window needs an fd-relative open and is a follow-up.
     """
     try:
         if not lock_path.is_symlink():

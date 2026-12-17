@@ -679,24 +679,53 @@ def test_regular_manifest_lock_still_writes_both_entries(tmp_path):
 # --- guaipeca#143 fix round: in-corpus symlink followed, outside refused ----
 
 
-def _hold_manifest_lock_in_child(corpus_path, results, start):
-    """Child: enter ``_manifest_lock``, flag overlap, sleep, exit."""
+def _inside_markers(corpus_path):
+    """Paths of the per-pid ``inside-<pid>`` markers in ``corpus_path``."""
+    return [
+        os.path.join(corpus_path, name)
+        for name in os.listdir(corpus_path)
+        if name.startswith("inside-")
+    ]
+
+
+def _hold_manifest_lock_in_child(corpus_path, results, start, offsets, index):
+    """Child: enter ``_manifest_lock``, flag overlap, sleep, exit.
+
+    Each child writes its own ``inside-<pid>`` marker and removes only that
+    one. A shared marker deleted by whichever child releases first would let
+    a later starter see an empty corpus and report ``exclusive`` even while
+    another child is inside - i.e. the verdict would depend on scheduling.
+    Per-pid markers make the verdict a property of the lock alone.
+
+    The stagger is anchored on the main process's start stamp (shared through
+    the manager list) rather than on the child's own arrival, because under
+    ``spawn`` the children reach ``start.wait()`` at very different times: a
+    child-local sleep would be absorbed by that startup skew and the starts
+    would stay simultaneous. With a shared anchor the children enter the
+    critical section in a controlled, repeating order.
+    """
     import time as _time
 
     from guaipeca.uploads import _manifest_lock
 
-    marker = os.path.join(corpus_path, "inside-manifest-lock")
+    marker = os.path.join(corpus_path, f"inside-{os.getpid()}")
     start.wait()
+    anchor, offset = offsets[index]
+    remaining = anchor + offset - _time.time()
+    while remaining > 0:
+        _time.sleep(min(remaining, 0.05))
+        remaining = anchor + offset - _time.time()
     with _manifest_lock(__import__("pathlib").Path(corpus_path)):
-        overlapped = os.path.exists(marker)
         open(marker, "a").close()
+        # Any other child's marker means two children are inside at once. Our
+        # own marker is excluded because only this child can create it.
+        others = [path for path in _inside_markers(corpus_path) if path != marker]
+        overlapped = bool(others)
         try:
             _time.sleep(0.25)
         finally:
-            # A broken lock lets two children hold "the" lock, so the second
-            # one may already have removed the marker. That overlap is the
-            # failure this test exists to report, so the removal is
-            # best-effort rather than an error.
+            # Only this child ever removes this marker, so a stale marker
+            # cannot be blamed on another child.
             try:
                 os.remove(marker)
             except FileNotFoundError:
@@ -704,18 +733,33 @@ def _hold_manifest_lock_in_child(corpus_path, results, start):
     results.append("overlapped" if overlapped else "exclusive")
 
 
-def _contend_manifest_lock(corpus_path, workers=3):
-    import multiprocessing
+def _contend_manifest_lock(corpus_path, workers=3, delays=None):
+    """Run ``workers`` children through ``_manifest_lock`` once each.
 
+    ``delays`` are per-child entry offsets from one shared anchor timestamp
+    (the moment the main process releases the start event), not from each
+    child's own arrival. They exist so a test can show the verdict does not
+    depend on scheduling: with a lock that excludes nothing, staggered entry
+    must still be caught.
+    """
+    import multiprocessing
+    import time
+
+    offsets = list(delays or []) + [0.0] * (workers - len(delays or []))
     ctx = multiprocessing.get_context("spawn")
     results = ctx.Manager().list()
     start = ctx.Event()
+    # ``spawn`` children do not share module globals, so the anchor timestamp
+    # travels with each child's args. It is written by the parent just before
+    # ``start.set()``; children only read it after their ``start.wait()``.
+    anchor = time.time() + 1.0
+    schedule = [(anchor, offset) for offset in offsets]
     processes = [
         ctx.Process(
             target=_hold_manifest_lock_in_child,
-            args=(str(corpus_path), results, start),
+            args=(str(corpus_path), results, start, schedule, index),
         )
-        for _ in range(workers)
+        for index in range(workers)
     ]
     for process in processes:
         process.start()
@@ -732,19 +776,34 @@ def _contend_manifest_lock(corpus_path, workers=3):
 @pytest.mark.skipif(
     not hasattr(os, "symlink"), reason="platform has no symlinks"
 )
-def test_multiprocess_regular_manifest_lock_serialises_writers(tmp_path):
+@pytest.mark.parametrize(
+    "staggered",
+    [
+        pytest.param(False, id="simultaneous-start"),
+        pytest.param(True, id="staggered-start"),
+    ],
+)
+def test_multiprocess_regular_manifest_lock_serialises_writers(tmp_path, staggered):
     """A regular manifest lock excludes writers in other processes.
 
     Load-bearing for #143: the first cut of the fix made this degrade to the
     in-process ``threading.Lock`` without any test noticing.
+
+    The staggered case exists because the verdict must not depend on
+    scheduling. Children started 0.35 s apart still overlap the 0.25 s
+    critical section, so a lock that excludes nothing must be reported as
+    such. (With one shared sentinel marker deleted by whichever child
+    released first, this case reported three ``exclusive`` verdicts for a
+    lock that serialised nothing.)
     """
     _config(tmp_path)
     corpus = tmp_path / "corpus"
     corpus.mkdir(exist_ok=True)
 
-    verdicts = _contend_manifest_lock(corpus)
+    delays = [0.0, 0.35, 0.70] if staggered else None
+    verdicts = _contend_manifest_lock(corpus, delays=delays)
 
-    assert verdicts == ["exclusive"] * len(verdicts)
+    assert verdicts == ["exclusive"] * len(verdicts), verdicts
 
 
 @pytest.mark.skipif(

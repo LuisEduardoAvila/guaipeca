@@ -236,7 +236,12 @@ Notable changes to Guaipeca. Format loosely follows
     locked correctly before this change and is preserved: the lock is retried
     on the link target only when the target's `realpath` stays inside the
     corpus. A test runs several processes against such a lock and fails if two
-    are ever inside it at once.
+    are ever inside it at once. That containment check is **best-effort and
+    not race-free**: it resolves the target's `realpath` and then opens it in
+    a separate step, so a local writer able to swap the link in between (one
+    with write access to the corpus directory) could still be followed
+    outside. Hardening that window (an fd-relative open) is a follow-up;
+    corpora are not expected to be shared with untrusted local writers.
   - A lock symlink that resolves **outside** the corpus is **refused** — that
     is the fix. The write then proceeds under the in-process lock with a
     warning. **That fallback serialises threads within one process only; it is

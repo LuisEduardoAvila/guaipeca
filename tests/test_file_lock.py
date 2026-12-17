@@ -40,28 +40,40 @@ pytestmark = pytest.mark.skipif(
 CRITICAL_SECTION_SECONDS = 0.25
 
 
+def _inside_markers(directory):
+    """Paths of the per-pid ``inside-<pid>`` markers in ``directory``."""
+    return [
+        os.path.join(directory, name)
+        for name in os.listdir(directory)
+        if name.startswith("inside-")
+    ]
+
+
 def _contend(file_lock_path, no_follow, results, start):
     """Hold the lock for a while and record any overlap with another process.
 
-    ``results`` is a list; a worker appends one verdict. The sentinel is a
-    shared marker file the holder creates and removes while it holds the lock:
-    if it already exists on entry, another process is inside the section.
+    ``results`` is a list; a worker appends one verdict. Each worker writes
+    its own ``inside-<pid>`` marker on entry and sees an overlap when any
+    *other* pid's marker is present. A single shared marker would be removed
+    by whichever worker releases first, so a later starter could see none and
+    report ``exclusive`` while another worker is inside: the verdict would
+    then depend on scheduling rather than on the lock.
     """
     from guaipeca.file_lock import file_lock as _file_lock
 
-    marker = os.path.join(os.path.dirname(file_lock_path), "inside-lock")
+    directory = os.path.dirname(file_lock_path)
+    marker = os.path.join(directory, f"inside-{os.getpid()}")
     start.wait()
     with _file_lock(
         file_lock_path, raise_on_open_error=False, no_follow=no_follow
     ):
-        already_inside = os.path.exists(marker)
         open(marker, "a").close()
+        others = [path for path in _inside_markers(directory) if path != marker]
+        already_inside = bool(others)
         try:
             time.sleep(CRITICAL_SECTION_SECONDS)
         finally:
-            # A lock that stopped working lets a second process in, so the
-            # marker may already be gone. Recording the overlap is the point;
-            # the removal is best-effort.
+            # Only this worker ever removes this marker.
             try:
                 os.remove(marker)
             except FileNotFoundError:
