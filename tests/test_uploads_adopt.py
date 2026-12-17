@@ -688,7 +688,7 @@ def _inside_markers(corpus_path):
     ]
 
 
-def _hold_manifest_lock_in_child(corpus_path, results, start, offsets, index):
+def _hold_manifest_lock_in_child(corpus_path, results, start):
     """Child: enter ``_manifest_lock``, flag overlap, sleep, exit.
 
     Each child writes its own ``inside-<pid>`` marker and removes only that
@@ -696,13 +696,6 @@ def _hold_manifest_lock_in_child(corpus_path, results, start, offsets, index):
     a later starter see an empty corpus and report ``exclusive`` even while
     another child is inside - i.e. the verdict would depend on scheduling.
     Per-pid markers make the verdict a property of the lock alone.
-
-    The stagger is anchored on the main process's start stamp (shared through
-    the manager list) rather than on the child's own arrival, because under
-    ``spawn`` the children reach ``start.wait()`` at very different times: a
-    child-local sleep would be absorbed by that startup skew and the starts
-    would stay simultaneous. With a shared anchor the children enter the
-    critical section in a controlled, repeating order.
     """
     import time as _time
 
@@ -710,11 +703,6 @@ def _hold_manifest_lock_in_child(corpus_path, results, start, offsets, index):
 
     marker = os.path.join(corpus_path, f"inside-{os.getpid()}")
     start.wait()
-    anchor, offset = offsets[index]
-    remaining = anchor + offset - _time.time()
-    while remaining > 0:
-        _time.sleep(min(remaining, 0.05))
-        remaining = anchor + offset - _time.time()
     with _manifest_lock(__import__("pathlib").Path(corpus_path)):
         open(marker, "a").close()
         # Any other child's marker means two children are inside at once. Our
@@ -733,33 +721,28 @@ def _hold_manifest_lock_in_child(corpus_path, results, start, offsets, index):
     results.append("overlapped" if overlapped else "exclusive")
 
 
-def _contend_manifest_lock(corpus_path, workers=3, delays=None):
+def _contend_manifest_lock(corpus_path, workers=3):
     """Run ``workers`` children through ``_manifest_lock`` once each.
 
-    ``delays`` are per-child entry offsets from one shared anchor timestamp
-    (the moment the main process releases the start event), not from each
-    child's own arrival. They exist so a test can show the verdict does not
-    depend on scheduling: with a lock that excludes nothing, staggered entry
-    must still be caught.
+    Every child blocks on one shared event, so they contend: the event is the
+    only synchronisation and it releases all of them together. Do not add
+    per-child entry delays - offsetting the entries would make the children
+    take the critical section one after another, which is exactly the state a
+    mutual-exclusion assertion must forbid. A staggered variant of this test
+    passed against a lock neutered to a bare ``yield``, so it was removed
+    rather than tuned.
     """
     import multiprocessing
-    import time
 
-    offsets = list(delays or []) + [0.0] * (workers - len(delays or []))
     ctx = multiprocessing.get_context("spawn")
     results = ctx.Manager().list()
     start = ctx.Event()
-    # ``spawn`` children do not share module globals, so the anchor timestamp
-    # travels with each child's args. It is written by the parent just before
-    # ``start.set()``; children only read it after their ``start.wait()``.
-    anchor = time.time() + 1.0
-    schedule = [(anchor, offset) for offset in offsets]
     processes = [
         ctx.Process(
             target=_hold_manifest_lock_in_child,
-            args=(str(corpus_path), results, start, schedule, index),
+            args=(str(corpus_path), results, start),
         )
-        for index in range(workers)
+        for _ in range(workers)
     ]
     for process in processes:
         process.start()
@@ -776,32 +759,19 @@ def _contend_manifest_lock(corpus_path, workers=3, delays=None):
 @pytest.mark.skipif(
     not hasattr(os, "symlink"), reason="platform has no symlinks"
 )
-@pytest.mark.parametrize(
-    "staggered",
-    [
-        pytest.param(False, id="simultaneous-start"),
-        pytest.param(True, id="staggered-start"),
-    ],
-)
-def test_multiprocess_regular_manifest_lock_serialises_writers(tmp_path, staggered):
+def test_multiprocess_regular_manifest_lock_serialises_writers(tmp_path):
     """A regular manifest lock excludes writers in other processes.
 
     Load-bearing for #143: the first cut of the fix made this degrade to the
-    in-process ``threading.Lock`` without any test noticing.
-
-    The staggered case exists because the verdict must not depend on
-    scheduling. Children started 0.35 s apart still overlap the 0.25 s
-    critical section, so a lock that excludes nothing must be reported as
-    such. (With one shared sentinel marker deleted by whichever child
-    released first, this case reported three ``exclusive`` verdicts for a
-    lock that serialised nothing.)
+    in-process ``threading.Lock`` without any test noticing. Children start
+    together on one shared event; a lock neutered to a bare ``yield`` is
+    reported as ``overlapped`` (verified RED before this test was kept).
     """
     _config(tmp_path)
     corpus = tmp_path / "corpus"
     corpus.mkdir(exist_ok=True)
 
-    delays = [0.0, 0.35, 0.70] if staggered else None
-    verdicts = _contend_manifest_lock(corpus, delays=delays)
+    verdicts = _contend_manifest_lock(corpus)
 
     assert verdicts == ["exclusive"] * len(verdicts), verdicts
 
