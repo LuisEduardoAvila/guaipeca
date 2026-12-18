@@ -215,3 +215,37 @@ def test_a_search_is_not_blocked_by_a_held_build_lock(small_indexed_corpus):
 
     assert "error" not in result, result
     assert elapsed < 2.0, f"a search waited {elapsed:.2f}s on the build lock"
+
+
+def test_a_build_locked_by_another_process_is_refused(tmp_path):
+    """Deterministic half of the race: the parent holds the lock, the CLI fails.
+
+    The racing test above can, on a fast host, let the second process start
+    after the first finished — both then publish, legitimately. This one pins
+    the exclusion itself: while another *process's* lock is held, a real CLI
+    build exits 1 with the backwards-compatible wording and publishes nothing.
+    """
+    config_path = _write_cli_config(tmp_path)
+
+    holder = CorpusIndex(
+        corpus=CorpusConfig(
+            name="alpha", path=str(tmp_path / "docs"), extensions=[".md"]
+        ),
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        embedding_service=StubEmbedder(),
+    )
+    assert holder._acquire_lock() is True
+    try:
+        run = subprocess.run(
+            [sys.executable, "-m", "guaipeca", "--config", str(config_path),
+             "index", "alpha"],
+            env=_env(), capture_output=True, text=True, timeout=600, check=False,
+        )
+    finally:
+        holder._release_lock()
+
+    assert run.returncode == 1, (run.returncode, run.stdout[-800:], run.stderr[-800:])
+    assert "indexing in progress for corpus alpha" in run.stderr
+    corpus_dir = tmp_path / "data" / "corpora" / "alpha"
+    assert layout.read_pointer(corpus_dir) is None, "a refused build published a generation"
