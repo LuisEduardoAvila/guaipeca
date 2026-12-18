@@ -328,6 +328,12 @@ def _print_index_stats(stats: dict) -> None:
     print(f"  Chunks created: {stats['chunks_created']}")
     print(f"  Files skipped: {stats['files_skipped']}")
     print(f"  Duration: {stats['duration_ms']}ms")
+    # AC6: say which generation was published, and what it replaced. Runs that
+    # predate the generation layout (or a stub) simply omit the keys.
+    if "generation" in stats:
+        published = stats.get("generation") or "none"
+        previous = stats.get("previous_generation") or "none"
+        print(f"  Published generation: {published} (previous: {previous})")
     if stats["errors"]:
         print(f"  Errors: {len(stats['errors'])}")
         for err in stats["errors"]:
@@ -419,8 +425,16 @@ def _warn_if_nothing_matched(stats: dict) -> None:
     files_skipped > 0 is an incremental re-index with nothing changed: a
     success, and deliberately silent. Only 0 indexed AND 0 skipped means the
     extension filter matched nothing - the folder exists but the files in it
-    are not ones this corpus is configured to read. Exit stays 0: nothing is
-    broken, but the user must not be told a corpus is indexed when it is empty.
+    are not ones this corpus is configured to read.
+
+    **The exit code now depends on what was already published** (guaipeca#193,
+    H2). A never-built corpus keeps exit 0: nothing is broken, but the user must
+    not be told a corpus is indexed when it is empty. A corpus whose live
+    generation holds chunks is a different case: the empty scan means the path
+    is wrong or unmounted, and publishing would destroy a good index, so the
+    builder refuses before the pointer moves and ``cmd_index`` exits 1 on the
+    error result. Deliberately empty corpora and ``--force`` over a genuinely
+    emptied folder still publish, and still exit 0.
 
     Errors take precedence. A run where every file failed to convert also
     reports 0 indexed and 0 skipped, and calling that "0 files matched" blames

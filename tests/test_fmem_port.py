@@ -89,7 +89,16 @@ class TestFAISSBackup:
             )
 
     def test_recovery_from_both_corrupted(self, isolated_indexed_corpus):
-        """If both .fai and .fai.bak are corrupted, start fresh with empty index."""
+        """With no valid FAISS anywhere, start fresh with an empty index.
+
+        Since guaipeca#193 the chain continues past ``.fai.bak`` into the
+        previous generation folder, so "both corrupted" is only the last-resort
+        case once that folder is unusable too. The previous-generation step has
+        its own tests in ``test_index_generation_recovery.py``; here it is
+        corrupted as well, which is what the name promises.
+        """
+        from guaipeca import layout
+
         searcher = isolated_indexed_corpus
         corpus_idx = searcher.corpora["test-docs"]
 
@@ -100,6 +109,17 @@ class TestFAISSBackup:
         with open(backup_path, "wb") as f:
             f.write(b"CORRUPTED_BACKUP")
 
+        # ...and every artefact of the previous generation, so no recovery is
+        # possible at all.
+        live = corpus_idx.generation_dir
+        for gen_dir in layout.list_generations(corpus_idx.index_dir):
+            if live is not None and gen_dir.name == live.name:
+                continue
+            for name in ("faiss_index.fai", "faiss_index.fai.bak"):
+                path = gen_dir / name
+                if path.exists():
+                    path.write_bytes(b"CORRUPTED_PREVIOUS")
+
         # Reset loaded state and reload
         with corpus_idx._rwlock.write_lock():
             corpus_idx._loaded = False
@@ -109,7 +129,7 @@ class TestFAISSBackup:
             # Should have a fresh empty index
             assert corpus_idx._faiss_index is not None
             assert corpus_idx._faiss_index.ntotal == 0, (
-                "Expected empty index when both primary and backup are corrupted"
+                "Expected empty index when no FAISS artefact is readable"
             )
 
     def test_fresh_index_when_no_files_exist(self, temp_data_dir):

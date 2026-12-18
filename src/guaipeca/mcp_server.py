@@ -482,6 +482,14 @@ TOOLS = [
 # handler has to keep the promise the schema makes.
 _MAX_CORPORA = 20
 
+# Tools whose answer comes from the on-disk index, and which therefore adopt a
+# newly published generation before serving (guaipeca#193, AC3). Writes
+# (upload/delete) and the uploads-* manifest tools are excluded: they are not
+# index reads, and the manifest does not live in a generation.
+_FRESHNESS_TOOLS = frozenset(
+    {"search", "get_chunk", "get_document", "list_documents", "get_toc", "status"}
+)
+
 
 # Path-like runs in an exception message: 3+ segments, or 2 segments ending
 # in a file extension. A two-segment token like "/mcp" is left alone. Note
@@ -738,6 +746,25 @@ class GuaipecaMCPServer:
             tools.append(tool)
         return tools
 
+    def _refuse_in_process_index(self, tool: str) -> dict:
+        """The refusal envelope for an in-process reindex (guaipeca#193, Q1).
+
+        Indexing builds a whole generation under the corpus lock and publishes
+        it with the pointer; that is the CLI's job (R2). An MCP server that
+        built one would be a second builder inside a request handler, with no
+        way to report the outcome or to be interrupted safely. The tools
+        therefore refuse the *reindex* and point at the command that owns it.
+
+        The refusal is worded identically for ``index``, ``upload`` and
+        ``delete`` so a client can match on it once.
+        """
+        return {
+            "error": (
+                "Indexing is CLI-only; run 'guaipeca index <corpus>'. "
+                f"The {tool} tool no longer rebuilds the index."
+            )
+        }
+
     def _handle_tool_call(self, params: dict) -> dict:
         """Handle a tools/call request."""
         tool_name = params.get("name")
@@ -751,6 +778,18 @@ class GuaipecaMCPServer:
             rejection = self._reject_unknown_arguments(tool_name, arguments)
             if rejection is not None:
                 return rejection
+
+            # Adopt a published generation before serving, using the same
+            # signature check the browser UI polls (AC3). Cheap when nothing
+            # moved; inside the corpora's own read locks, so it cannot race an
+            # in-process writer.
+            if tool_name in _FRESHNESS_TOOLS:
+                refresh = getattr(self.searcher, "refresh_if_changed", None)
+                if refresh is not None:
+                    try:
+                        refresh()
+                    except Exception as e:  # pragma: no cover - never fail a request
+                        logger.warning("index refresh check failed: %s", e)
 
             if tool_name == "search":
                 query = arguments.get("query", "")
@@ -841,12 +880,11 @@ class GuaipecaMCPServer:
                 return self._result_to_mcp(result)
 
             elif tool_name == "index":
-                corpus = arguments.get("corpus", "all")
-                force = arguments.get("force", False)
-                result = self.searcher.index_corpus(corpus_name=corpus, force=force)
-                if result.get("error"):
-                    return self._error_result(_client_error_message(result["error"]))
-                return self._result_to_mcp(_sanitise_index_errors(result))
+                # Always refuse: the reindex is the CLI's act (Q1). The payload
+                # carries an ``error`` key (so a client that parses the JSON
+                # sees it) and ``isError`` (so the protocol marks the call
+                # failed).
+                return self._refusal_result(self._refuse_in_process_index("index"))
 
             elif tool_name == "status":
                 return self._result_to_mcp(self.searcher.status)
@@ -859,9 +897,15 @@ class GuaipecaMCPServer:
                 filename = arguments.get("filename", "")
                 content_b64 = arguments.get("content", "")
                 do_index = arguments.get("index", self.config.upload.auto_index)
-                result = self._handle_upload(corpus, filename, content_b64, do_index)
+                # The file operation runs; only the reindex is refused (Q1).
+                result = self._handle_upload(corpus, filename, content_b64, False)
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
+                if do_index:
+                    result["indexed"] = False
+                    result["index_refused"] = self._refuse_in_process_index(
+                        "upload"
+                    )["error"]
                 return self._result_to_mcp(_sanitise_write_result(result))
 
             elif tool_name == "get_toc":
@@ -876,7 +920,13 @@ class GuaipecaMCPServer:
                 corpus = arguments.get("corpus", "")
                 filename = arguments.get("filename", "")
                 do_index = arguments.get("index", self.config.upload.auto_index)
-                result = self._handle_delete(corpus, filename, do_index)
+                # The file operation runs; only the reindex is refused (Q1).
+                result = self._handle_delete(corpus, filename, False)
+                if do_index and not result.get("error"):
+                    result["indexed"] = False
+                    result["index_refused"] = self._refuse_in_process_index(
+                        "delete"
+                    )["error"]
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(_sanitise_write_result(result))
@@ -945,6 +995,18 @@ class GuaipecaMCPServer:
                 {"type": "text", "text": message},
             ],
         }
+
+    @classmethod
+    def _refusal_result(cls, payload: dict) -> dict:
+        """An error payload that is also a JSON ``{"error": ...}`` document.
+
+        A refusal has to look like an error to the protocol (``isError``) and
+        like a result to a client that parses the body (``error`` key), so both
+        are set rather than choosing one and leaving the other caller guessing.
+        """
+        result = cls._result_to_mcp(payload)
+        result["isError"] = True
+        return result
 
     @staticmethod
     def _reject_unknown_arguments(tool_name: str, arguments: dict) -> dict | None:

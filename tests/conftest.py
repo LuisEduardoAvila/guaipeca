@@ -142,14 +142,44 @@ def indexed_corpus(searcher):
     return searcher
 
 
+def _published_index_dir(corpus_idx) -> Path:
+    """The directory holding *corpus_idx*'s index artefacts.
+
+    One place tests learn where a corpus keeps its index (guaipeca#193): the
+    live generation folder named by ``current.json``. Tests that assert on the
+    files themselves use this instead of spelling ``corpora/<name>/...`` out,
+    so the flat-layout assumption cannot creep back in.
+    """
+    from guaipeca import layout
+
+    corpus_dir = Path(corpus_idx.index_dir)
+    live = layout.live_generation_dir(corpus_dir)
+    return live if live is not None else corpus_dir / corpus_idx.corpus.name
+
+
+def make_generation(corpus_dir, name: str = "gen-test-0001") -> Path:
+    """Create an empty publisher-shaped generation and point the corpus at it.
+
+    For tests that hand-write artefacts before a ``CorpusIndex`` exists: the
+    folder has to be named by the pointer, exactly as a real build leaves it,
+    or the reader correctly reports "no live generation".
+    """
+    from guaipeca import layout
+
+    gen_dir = Path(corpus_dir) / name
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    layout.write_pointer(Path(corpus_dir), name)
+    return gen_dir
+
+
 def _index_built(index_dir: Path) -> bool:
     """True when a completed forced rebuild is already on disk.
 
     Both the primary and its one-generation backup must exist and be non-empty:
-    ``_save`` only writes the backup when a primary was already there
-    (``src/guaipeca/index.py:687``), so a backup is the marker of a *second*
-    successful build — which is exactly the state ``force_reindexed_corpus``
-    promises. A zero-byte primary means a build was interrupted.
+    ``_save`` only writes the backup when a previous generation's primary was
+    already there, so a backup is the marker of a *second* successful build —
+    which is exactly the state ``force_reindexed_corpus`` promises. A zero-byte
+    primary means a build was interrupted.
     """
     primary = index_dir / "faiss_index.fai"
     backup = index_dir / "faiss_index.fai.bak"
@@ -184,7 +214,7 @@ def force_reindexed_corpus(indexed_corpus):
     that runs after.
     """
     corpus_idx = indexed_corpus.corpora["test-docs"]
-    if not _index_built(corpus_idx.index_dir):
+    if not _index_built(_published_index_dir(corpus_idx)):
         stats = indexed_corpus.index_corpus(corpus_name="test-docs", force=True)
         # ``index()`` returns {"error": ...} instead of raising when the lock is
         # held by another process (src/guaipeca/index.py:916-931). Ignoring that
@@ -254,8 +284,14 @@ def isolated_indexed_corpus(force_reindexed_corpus, temp_data_dir):
     shutil.copytree(src_idx, dst_idx)
 
     # The copy must carry a real backup, or the recovery tests below assert
-    # against an empty index and pass without testing anything.
-    backup = dst_idx / "faiss_index.fai.bak"
+    # against an empty index and pass without testing anything. The backup lives
+    # inside the live generation, which the copy carried along with its pointer.
+    from guaipeca import layout
+
+    live = layout.live_generation_dir(dst_idx)
+    if live is None:
+        pytest.fail(f"no live generation under {dst_idx}; cannot copy the index")
+    backup = live / "faiss_index.fai.bak"
     if not backup.exists() or backup.stat().st_size == 0:
         pytest.fail(
             f"no usable .fai.bak at {backup}; cannot exercise backup recovery"

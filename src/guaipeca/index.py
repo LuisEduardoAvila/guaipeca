@@ -4,9 +4,12 @@ Each corpus gets its own FAISS index + BM25 index + metadata JSON.
 Supports incremental indexing (file hash check) and persistence.
 
 Production safety features:
+- A corpus's index lives in a generation folder (``gen-<id>``) named by an
+  atomic ``current.json`` pointer, so publishing is one ``os.replace`` and a
+  reader never assembles a set from two builds (guaipeca#193)
 - Atomic JSON writes (temp + rename) to prevent corruption on crash
 - Atomic FAISS writes (temp + rename) to prevent corruption on crash
-- Metadata written BEFORE FAISS index (crash-safe ordering)
+- Metadata written LAST inside the staging folder (crash-safe ordering)
 - Thread-safe access via read-write pattern (concurrent readers, exclusive writer)
 - File locking (fcntl.flock) to prevent concurrent indexing of the same corpus
 - Stable chunk IDs (SHA256-based) with lookup map for retrieval across rebuilds
@@ -30,6 +33,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
+from . import layout
 from .chunking import Chunk, chunk_file
 from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
 from .converter import Converter
@@ -37,6 +41,11 @@ from .embedding import EmbeddingService
 from .hashing import sha256_file
 
 logger = logging.getLogger(__name__)
+
+# How many times a reader re-tries a load whose generation changed underneath
+# it before giving up. Defined here, in the core, and imported by the UI, so
+# the two paths cannot drift to different patience (guaipeca#193).
+_STABLE_ATTEMPTS = 3
 
 # Sidecar file, written inside the persisted BM25 directory, recording which
 # ordered chunk texts that generation was built from (issue #139).
@@ -60,6 +69,49 @@ def _bm25_signature(texts: list[str]) -> str:
         digest.update(text.encode("utf-8", errors="surrogatepass"))
         digest.update(b"\x00")
     return digest.hexdigest()
+
+
+def _generation_paths(gen_dir: Path) -> dict[str, Path]:
+    """Every artefact path inside one generation folder.
+
+    One place that knows the artefact names, used by the builder (writing into
+    a staging folder) and by the reader (loading a folder the pointer named).
+    """
+    return {
+        "metadata": gen_dir / "metadata.json",
+        "faiss": gen_dir / "faiss_index.fai",
+        "faiss_backup": gen_dir / "faiss_index.fai.bak",
+        "hashes": gen_dir / "file_hashes.json",
+        "bm25": gen_dir / "bm25_index",
+    }
+
+
+def _signature_for(gen_dir: Path) -> tuple:
+    """The six ``(mtime_ns, size, ino)`` triples of one generation folder.
+
+    The same six entries, in the same order, that
+    :meth:`CorpusIndex.index_signature` reports for the live generation — so a
+    reader can fingerprint the folder it is about to load, and the UI keeps
+    detecting an external reindex.
+    """
+    paths = _generation_paths(gen_dir)
+    ordered = (
+        paths["metadata"],
+        paths["faiss"],
+        paths["faiss_backup"],
+        paths["hashes"],
+        paths["bm25"],
+        paths["bm25"] / BM25_SIGNATURE_FILE,
+    )
+    signature = []
+    for path in ordered:
+        try:
+            st = path.stat()
+        except OSError:
+            signature.append(None)
+        else:
+            signature.append((st.st_mtime_ns, st.st_size, st.st_ino))
+    return tuple(signature)
 
 
 def _scores_are_cosine(index) -> bool:
@@ -189,16 +241,22 @@ class CorpusIndex:
                 f"Invalid corpus name {corpus.name!r}: {problem}"
             )
 
-        # Paths
+        # Paths. ``index_dir`` is the corpus directory and keeps the lock;
+        # the artefacts live in whichever generation folder ``current.json``
+        # names (see ``guaipeca.layout``).
         self.index_dir = Path(indexing.data_dir) / "corpora" / corpus.name
         self.index_dir.mkdir(parents=True, exist_ok=True)
-        self.faiss_path = self.index_dir / "faiss_index.fai"
-        self.metadata_path = self.index_dir / "metadata.json"
-        self.hashes_path = self.index_dir / "file_hashes.json"
         self.lock_path = self.index_dir / "corpus.lock"
 
-        # BM25 paths
-        self.bm25_path = self.index_dir / "bm25_index"  # directory for bm25s save
+        # Staging folder of the build in progress, if any. While it is set the
+        # artefact paths below resolve into it, so ``_save()`` writes the new
+        # generation without ever touching a folder a reader can name.
+        self._staging_dir: Path | None = None
+
+        # The generation the in-memory state was loaded from, and its
+        # signature at that moment. ``refresh_if_changed`` compares against it.
+        self._loaded_generation: Path | None = None
+        self._committed_signature: tuple | None = None
 
         # State
         self._faiss_index = None
@@ -230,6 +288,52 @@ class CorpusIndex:
         self._lock_kind: str | None = None
         self._lock_fd = None
         self._lock_failure: str | None = None
+        # True between a successful ``_acquire_lock`` and ``_release_lock``.
+        # The pruner's second condition (Q4): only the lock holder may delete a
+        # folder, because a folder it did not create might belong to a live
+        # builder.
+        self._lock_held = False
+
+    # ---- artefact locations -------------------------------------------
+
+    @property
+    def generation_dir(self) -> Path | None:
+        """The live generation folder, or ``None`` when nothing is published."""
+        return layout.live_generation_dir(self.index_dir)
+
+    @property
+    def _artefact_dir(self) -> Path:
+        """Where the artefact paths below currently point.
+
+        The build's staging folder while a build is in progress, otherwise the
+        live generation, otherwise ``corpora/<name>/<name>`` — a target a
+        first index has and the publisher immediately overrides. There is no
+        flat fallback: a leftover flat artefact from an old install must not
+        be read as if it were current (Q5).
+        """
+        if self._staging_dir is not None:
+            return self._staging_dir
+        gen_dir = self.generation_dir
+        if gen_dir is not None:
+            return gen_dir
+        return self.index_dir / self.corpus.name
+
+    @property
+    def faiss_path(self) -> Path:
+        return self._artefact_dir / "faiss_index.fai"
+
+    @property
+    def metadata_path(self) -> Path:
+        return self._artefact_dir / "metadata.json"
+
+    @property
+    def hashes_path(self) -> Path:
+        return self._artefact_dir / "file_hashes.json"
+
+    @property
+    def bm25_path(self) -> Path:
+        """Directory ``bm25s`` saves the sparse generation into."""
+        return self._artefact_dir / "bm25_index"
 
     @staticmethod
     def _fsync_dir(path: Path) -> None:
@@ -468,7 +572,7 @@ class CorpusIndex:
             self._bm25_retriever = None
             self._bm25_corpus_texts = []
 
-    def _remove_bm25_dir(self) -> None:
+    def _remove_bm25_dir(self, bm25_dir: Path | None = None) -> None:
         """Remove the persisted BM25 generation, tolerating its absence.
 
         Handles both the directory ``bm25s`` writes today and a legacy single
@@ -476,17 +580,18 @@ class CorpusIndex:
         raised, because the save path must not fail the whole index for a
         best-effort sparse index.
         """
+        target = self.bm25_path if bm25_dir is None else bm25_dir
         try:
-            if self.bm25_path.is_dir():
-                shutil.rmtree(self.bm25_path)
-            elif self.bm25_path.exists():
-                self.bm25_path.unlink()
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
         except OSError as e:
             logger.warning(
                 f"Failed to remove BM25 index for '{self.corpus.name}': {e}"
             )
 
-    def _read_bm25_signature(self) -> str:
+    def _read_bm25_signature(self, bm25_dir: Path | None = None) -> str:
         """Return the signature stored with the on-disk generation, or "".
 
         Fail-closed: a missing sidecar (OSError) or a corrupt one (malformed
@@ -495,8 +600,9 @@ class CorpusIndex:
         the caller discards the generation instead of propagating the error
         through ``_load()``.
         """
+        target = self.bm25_path if bm25_dir is None else bm25_dir
         try:
-            with open(self.bm25_path / BM25_SIGNATURE_FILE, "r", encoding="utf-8") as f:
+            with open(target / BM25_SIGNATURE_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError):
             return ""
@@ -505,17 +611,20 @@ class CorpusIndex:
         return str(data.get("signature", ""))
 
     def _save_bm25(self) -> None:
-        """Make the on-disk BM25 generation match the in-memory retriever.
+        """Write the in-memory sparse generation into the build's folder.
 
         The retriever's existence is the single source of truth on this path: a
         rebuild that failed or produced nothing leaves no retriever, so the
         previous generation is *removed* rather than left for a later load to
         pair with the new chunks (issue #139).
 
-        A real generation is written into a sibling temp dir and swapped in, so
-        a crash can never publish a half-written or mixed directory. The
-        signature sidecar goes inside the temp dir, before the swap, so an
-        index is never visible without the signature that validates it.
+        A real generation is written into a temp dir inside the target folder
+        and renamed into place, so a crash can never publish a half-written
+        directory. The signature sidecar goes inside the temp dir, before the
+        swap, so an index is never visible without the signature that validates
+        it. Since guaipeca#193 the target is the *staging* folder during a
+        build, so the remove-then-rename window is inside a folder no reader
+        can name.
         """
         if self._bm25_retriever is None:
             self._remove_bm25_dir()
@@ -523,11 +632,13 @@ class CorpusIndex:
 
         texts = list(self._bm25_corpus_texts)
         tmp_dir: Path | None = None
+        target = self.bm25_path
         try:
             # Same parent as the live dir: the publish rename must not cross a
             # filesystem boundary and degrade into a copy.
+            target.parent.mkdir(parents=True, exist_ok=True)
             tmp_dir = Path(
-                tempfile.mkdtemp(dir=str(self.index_dir), prefix=".bm25_index.")
+                tempfile.mkdtemp(dir=str(target.parent), prefix=".bm25_index.")
             )
             self._bm25_retriever.save(str(tmp_dir), corpus=texts)
             self._atomic_write_json(
@@ -544,17 +655,17 @@ class CorpusIndex:
         # existing dir fails), so the old generation goes first. This index is
         # cheap to rebuild and the failure directions are not symmetric: a
         # missing dir fails closed, a stale one is the bug this fixes.
-        self._remove_bm25_dir()
+        self._remove_bm25_dir(target)
         try:
-            os.replace(str(tmp_dir), str(self.bm25_path))
-            self._fsync_dir(self.bm25_path)
+            os.replace(str(tmp_dir), str(target))
+            self._fsync_dir(target)
         except OSError as e:
             logger.error(
                 f"Failed to publish BM25 index for '{self.corpus.name}': {e}"
             )
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def _load_bm25(self) -> None:
+    def _load_bm25(self, bm25_dir: Path | None = None) -> None:
         """Load the BM25 generation only if it matches the current chunks.
 
         Fails closed. A signature mismatch, a missing sidecar (a pre-fix dir),
@@ -573,11 +684,12 @@ class CorpusIndex:
             return
 
         self._bm25_retriever = None
-        if not self.bm25_path.exists():
+        bm25_dir = self.bm25_path if bm25_dir is None else bm25_dir
+        if not bm25_dir.exists():
             return
 
         expected = _bm25_signature([c.text for c in self._chunks])
-        if self._read_bm25_signature() != expected:
+        if self._read_bm25_signature(bm25_dir) != expected:
             logger.warning(
                 "BM25 index for '%s' was built from different chunk texts "
                 "(stale generation); discarding it until the next reindex",
@@ -587,7 +699,7 @@ class CorpusIndex:
 
         try:
             self._bm25_retriever = bm25s.BM25.load(
-                str(self.bm25_path),
+                str(bm25_dir),
             )
             logger.debug(f"Loaded BM25 index for '{self.corpus.name}'")
         except Exception as e:
@@ -711,21 +823,42 @@ class CorpusIndex:
 
     # ---- End BM25 methods ----
 
-    def _load_faiss_with_recovery(self):
-        """Load FAISS index with validation and backup recovery.
+    def _load_faiss_with_recovery(self, gen_dir: Path | None = None):
+        """Load FAISS for one generation, with an ordered recovery chain.
 
-        Tries the primary .fai file first. If it's missing or corrupted,
-        falls back to the .fai.bak backup. If both fail, starts fresh.
-        Logs warnings on all fallback paths.
+        Four steps, each tried only when the previous one failed, and each
+        logged:
+
+        1. the generation's primary ``faiss_index.fai``;
+        2. its ``faiss_index.fai.bak`` (inside the same generation folder, so
+           the two describe the same build — ``.bak`` is kept as-is);
+        3. the **previous** (non-live) generation folder's primary, then its
+           ``.bak``. That folder is a complete, mutually consistent earlier
+           build, retained for one publish, so it is the right thing to fall
+           back to when the live pair is unreadable;
+        4. a fresh empty index.
+
+        Step 3 never rewrites the pointer: a reader that "repaired" the corpus
+        by pointing at the previous generation would let a transient read error
+        roll the corpus back one publish. Readers read; only the builder
+        publishes.
+
+        ``gen_dir`` defaults to the live generation (the loader passes the
+        folder it resolved, so this also works for a folder the pointer does
+        not name, such as a test's copy).
         """
         import faiss
 
-        backup_path = self.faiss_path.with_suffix(".fai.bak")
+        if gen_dir is None:
+            gen_dir = self.generation_dir
+        paths = _generation_paths(gen_dir) if gen_dir is not None else None
+        primary = paths["faiss"] if paths else self.faiss_path
+        backup_path = primary.with_suffix(".fai.bak")
 
         # Try primary index
-        if self.faiss_path.exists():
+        if primary.exists():
             try:
-                index = faiss.read_index(str(self.faiss_path))
+                index = faiss.read_index(str(primary))
                 return index
             except Exception as e:
                 logger.warning(
@@ -745,15 +878,54 @@ class CorpusIndex:
             except Exception as e:
                 logger.warning(
                     f"FAISS backup also corrupted for '{self.corpus.name}': {e}, "
-                    f"starting fresh"
+                    f"trying the previous generation"
                 )
 
+        # Try the previous (non-live) generation folder: a complete earlier
+        # build, retained for exactly this kind of recovery.
+        previous = self._previous_generation_dir(gen_dir)
+        if previous is not None:
+            for candidate in (
+                previous / "faiss_index.fai",
+                previous / "faiss_index.fai.bak",
+            ):
+                if not candidate.exists():
+                    continue
+                try:
+                    index = faiss.read_index(str(candidate))
+                except Exception as e:
+                    logger.warning(
+                        f"Previous generation index {candidate} unusable for "
+                        f"'{self.corpus.name}': {e}"
+                    )
+                    continue
+                logger.warning(
+                    "Recovered FAISS index for '%s' from the previous "
+                    "generation %s (%d vectors); the pointer is left alone",
+                    self.corpus.name, previous.name, index.ntotal,
+                )
+                return index
+
         # Fresh index
-        if self.faiss_path.exists() or backup_path.exists():
+        if primary.exists() or backup_path.exists() or previous is not None:
             logger.warning(
                 f"No valid FAISS index found for '{self.corpus.name}', starting fresh"
             )
         return faiss.IndexFlatIP(self.embedder.dimensions)
+
+    def _previous_generation_dir(self, gen_dir: Path | None) -> Path | None:
+        """The newest generation folder that is not *gen_dir*, or ``None``.
+
+        A corpus keeps at most two generations (the live one and the one it
+        replaced), so this is the folder the last publish superseded. Used only
+        by FAISS recovery; nothing is written to or deleted from it.
+        """
+        live_name = gen_dir.name if gen_dir is not None else None
+        for candidate in layout.list_generations(self.index_dir):
+            if candidate.name == live_name:
+                continue
+            return candidate
+        return None
 
     def _check_dense_metric(self, *, require_floor: bool = False) -> None:
         """Validate the dense index metric, proportionally to what is at stake.
@@ -795,12 +967,19 @@ class CorpusIndex:
             )
 
     def _load(self):
-        """Load existing index and metadata from disk.
+        """Load the live generation into memory.
 
         Idempotent and thread-safe: a fast unlocked check avoids lock contention
         on the common (already-loaded) path, while ``_load_lock`` ensures only
         one thread actually populates the shared state. Other threads block on
         the lock and then observe ``self._loaded`` as True.
+
+        The load commits a generation only as a whole. The pointer is resolved
+        first, the six artefact signatures of *that folder* are read, the five
+        artefacts are loaded, and the signatures are read again: a difference
+        means the folder changed under us, so the result is thrown away and the
+        whole sequence retried (``_STABLE_ATTEMPTS``). A reader therefore
+        cannot commit a set assembled from two builds.
         """
         if self._loaded:
             return
@@ -815,15 +994,103 @@ class CorpusIndex:
             self._loaded = True
 
     def _load_unlocked(self) -> None:
-        """Populate index state from disk. Caller must hold ``_load_lock``."""
+        """Populate index state from the live generation. Caller holds ``_load_lock``."""
+        last_error: Exception | None = None
+
+        for attempt in range(1, _STABLE_ATTEMPTS + 1):
+            gen_dir = self.generation_dir
+            if gen_dir is None:
+                # No live generation: a corpus that was never built (or whose
+                # pointer is unreadable). Empty state, not an error.
+                self._reset_state()
+                self._loaded_generation = None
+                self._committed_signature = None
+                return
+
+            sig_before = _signature_for(gen_dir)
+            try:
+                self._load_generation(gen_dir)
+            except GeneratorExit:
+                raise
+            except Exception as e:  # pragma: no cover - defensive
+                last_error = e
+                logger.warning(
+                    "Failed to load generation %s for '%s' (attempt %d/%d): %s",
+                    gen_dir.name, self.corpus.name, attempt,
+                    _STABLE_ATTEMPTS, e,
+                )
+                continue
+
+            if _signature_for(gen_dir) == sig_before and self.generation_dir == gen_dir:
+                self._loaded_generation = gen_dir
+                self._committed_signature = sig_before
+                return
+
+            logger.warning(
+                "Generation %s for '%s' changed while loading "
+                "(attempt %d/%d); retrying",
+                gen_dir.name, self.corpus.name, attempt, _STABLE_ATTEMPTS,
+            )
+
+        # Every attempt saw the folder move. Keep serving the previous
+        # consistent snapshot if there is one; otherwise refuse rather than
+        # serve a mixture.
+        previous = self._loaded_generation
+        if previous is not None and previous.is_dir():
+            logger.warning(
+                "Index for '%s' did not stabilise; serving the previous %s",
+                self.corpus.name, previous.name,
+            )
+            try:
+                self._load_generation(previous)
+                self._committed_signature = _signature_for(previous)
+                return
+            except Exception as e:  # pragma: no cover - defensive
+                last_error = e
+
+        raise layout.GenerationUnstable(
+            f"index for corpus '{self.corpus.name}' is being rebuilt; "
+            "no consistent generation is available yet"
+        ) from last_error
+
+    def _reset_state(self) -> None:
+        """Forget everything loaded, e.g. when the corpus has no generation.
+
+        A corpus with no live generation is not a broken corpus: it is one that
+        has never been built. It still needs a usable empty dense index so a
+        first build can ``add()`` to it, which is why the fresh index is created
+        here rather than left as ``None``.
+        """
+        self._chunks = []
+        self._file_hashes = {}
+        self._faiss_index = self._load_faiss_with_recovery(None)
+        self._bm25_retriever = None
+        self._bm25_corpus_texts = []
+        self._rebuild_stable_id_map()
+        self._rebuild_toc_metadata()
+
+    def _load_generation(self, gen_dir: Path) -> None:
+        """Load exactly one generation folder's five artefacts into memory.
+
+        Shared by the reader (which passes the folder the pointer named) and by
+        tests that load a non-live generation directly to prove it is
+        complete. Nothing here reads the pointer, so it works on any folder.
+        """
+        paths = _generation_paths(gen_dir)
+
+        # Start from empty state: a reload must not carry chunks over from the
+        # generation it is replacing.
+        self._chunks = []
+        self._file_hashes = {}
+
         # Load file hashes
-        if self.hashes_path.exists():
-            with open(self.hashes_path, "r") as f:
+        if paths["hashes"].exists():
+            with open(paths["hashes"], "r") as f:
                 self._file_hashes = json.load(f)
 
         # Load metadata (chunks with text for get_chunk retrieval)
-        if self.metadata_path.exists():
-            with open(self.metadata_path, "r") as f:
+        if paths["metadata"].exists():
+            with open(paths["metadata"], "r") as f:
                 meta = json.load(f)
                 self._chunks = [
                     Chunk(
@@ -845,48 +1112,116 @@ class CorpusIndex:
         # untouched and never read.
         self._rebuild_toc_metadata()
 
-        # Load FAISS index (with backup recovery)
-        self._faiss_index = self._load_faiss_with_recovery()
+        # Load FAISS index (with backup recovery, then the previous generation)
+        self._faiss_index = self._load_faiss_with_recovery(gen_dir)
         self._check_dense_metric()
 
         # Rebuild stable ID lookup map
         self._rebuild_stable_id_map()
 
         # Load BM25 index
-        self._load_bm25()
+        self._load_bm25(paths["bm25"])
+
+    def refresh_if_changed(self) -> bool:
+        """Reload the index if the live generation moved since the last commit.
+
+        This is AC3's adoption path for a long-running process: the same
+        ``index_signature()`` fingerprint the browser UI already polls, applied
+        to a server that would otherwise serve its first load forever. Called
+        inside the caller's read lock, so the reload sees no in-process writer.
+
+        Returns True when state was reloaded, False when nothing moved. A load
+        that cannot stabilise keeps the previous snapshot and returns False
+        rather than raising: a request must not fail because a rebuild is in
+        progress.
+        """
+        gen_dir = self.generation_dir
+        current = _signature_for(gen_dir) if gen_dir is not None else None
+        if (
+            gen_dir is not None
+            and gen_dir == self._loaded_generation
+            and current == self._committed_signature
+        ):
+            return False
+
+        with self._load_lock:
+            gen_dir = self.generation_dir
+            current = _signature_for(gen_dir) if gen_dir is not None else None
+            if (
+                (gen_dir is None and self._loaded_generation is None)
+                or (
+                    gen_dir is not None
+                    and gen_dir == self._loaded_generation
+                    and current == self._committed_signature
+                )
+            ):
+                return False
+            try:
+                self._load_unlocked()
+            except layout.GenerationUnstable as e:
+                logger.warning("%s; keeping the previous snapshot", e)
+                return False
+            self._loaded = True
+            return True
 
     def _save(self):
-        """Persist index and metadata to disk with atomic writes.
+        """Write the in-memory state as a new generation in the staging folder.
 
-        Write order (crash-safe):
-        1. Metadata JSON (atomic) — if this succeeds but FAISS write fails,
-           old FAISS index still matches old metadata (safe, indices align)
-        2. FAISS index (atomic) — temp + rename
-        3. File hashes (atomic)
-        4. BM25 index — best-effort save (not critical for crash safety)
+        The single writer of a build's artefacts (``F5``), and it writes only
+        into ``self._staging_dir`` — never into a folder the pointer names, so
+        no reader can observe a partially written generation.
+
+        Write order inside the staging folder (crash-safe, and metadata last):
+
+        1. FAISS index (atomic temp + rename), then the previous live
+           generation's primary copied to ``faiss_index.fai.bak`` — only once
+           the new primary is on disk, and only when the previous folder has
+           one.
+        2. File hashes (atomic).
+        3. BM25 generation (its remove-then-rename window is inside our own
+           staging folder, invisible to readers).
+        4. Metadata JSON (atomic) **last**: metadata is the table of contents
+           every consumer starts from, so its presence marks a complete
+           folder. The ordering is belt-and-braces — the folder is unreachable
+           until the pointer names it — but it keeps a stray staging folder
+           from ever looking indexable.
         """
-        # 1. Write metadata FIRST (atomic)
-        self._atomic_write_json(self.metadata_path, [c.to_dict() for c in self._chunks])
+        staging = self._staging_dir
+        if staging is None:
+            raise RuntimeError(
+                "_save() writes a staging generation; _staging_dir is unset"
+            )
 
-        # 1b. Backup existing FAISS index before overwriting
-        if self.faiss_path.exists():
-            backup_path = self.faiss_path.with_suffix(".fai.bak")
-            try:
-                import shutil
-                shutil.copy2(str(self.faiss_path), str(backup_path))
-            except Exception as e:
-                logger.warning(
-                    f"Failed to backup FAISS index for '{self.corpus.name}': {e}"
-                )
+        faiss_path = staging / "faiss_index.fai"
+        backup_path = staging / "faiss_index.fai.bak"
 
-        # 2. Write FAISS index (atomic: temp + rename)
-        self._atomic_write_faiss(self._faiss_index, self.faiss_path)
+        # 1. Write FAISS index (atomic: temp + rename)
+        self._atomic_write_faiss(self._faiss_index, faiss_path)
 
-        # 3. Write file hashes (atomic)
-        self._atomic_write_json(self.hashes_path, self._file_hashes)
+        # 1b. Carry the previous generation's primary forward as this
+        # generation's .bak, so the pair always describes two consecutive
+        # builds rather than one artefact from an older layout.
+        previous = self.generation_dir
+        if previous is not None:
+            previous_primary = previous / "faiss_index.fai"
+            if previous_primary.exists():
+                try:
+                    shutil.copy2(str(previous_primary), str(backup_path))
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to backup FAISS index for '{self.corpus.name}': {e}"
+                    )
 
-        # 4. Write BM25 index (best-effort)
+        # 2. Write file hashes (atomic)
+        self._atomic_write_json(staging / "file_hashes.json", self._file_hashes)
+
+        # 3. Write BM25 index (best-effort)
         self._save_bm25()
+
+        # 4. Write metadata LAST (atomic)
+        self._atomic_write_json(
+            staging / "metadata.json", [c.to_dict() for c in self._chunks]
+        )
 
     def _acquire_lock(self) -> bool:
         """
@@ -1109,7 +1444,10 @@ class CorpusIndex:
         Returns:
             Stats dict: files_indexed, chunks_created, files_skipped, errors, duration_ms
         """
-        # Acquire file lock to prevent concurrent indexing of the same corpus
+        # Acquire file lock to prevent concurrent indexing of the same corpus.
+        # Taken BEFORE a generation name exists: two builders would otherwise
+        # be free to pick the same name on a coarse clock, and an abandoned
+        # folder could collide with a live one (guaipeca#193, Q4).
         if not self._acquire_lock():
             # Distinguish contention from an unusable lock file. The contention
             # message is kept verbatim: scripts and users already match on it.
@@ -1127,10 +1465,12 @@ class CorpusIndex:
                 ),
             }
 
+        self._lock_held = True
         try:
             with self._rwlock.write_lock():
                 return self._do_index(force)
         finally:
+            self._lock_held = False
             self._release_lock()
 
     def _do_index(self, force: bool) -> dict:
@@ -1139,6 +1479,36 @@ class CorpusIndex:
         self._load()
 
         files = self._scan_files()
+
+        # Empty-scan guard (guaipeca#193, H2). A scan that returns no files is
+        # only benign when there is nothing to lose. Over a live generation
+        # that has chunks it means the corpus path is wrong, unmounted or
+        # extension-mismatched, and publishing would silently replace a good
+        # index with an empty one. Refuse instead, before _save() and before
+        # the pointer moves, so the previous generation keeps serving.
+        # Deliberately-empty corpora (live chunks == 0) and --force over a
+        # genuinely emptied folder still publish.
+        if not files and len(self._chunks) > 0 and not force:
+            live = self.generation_dir
+            logger.error(
+                "Refusing to publish an empty index for '%s': 0 files scanned "
+                "while the live generation has %d chunks (override with --force)",
+                self.corpus.name, len(self._chunks),
+            )
+            return {
+                "corpus": self.corpus.name,
+                "error": (
+                    "refusing to publish: 0 files scanned in "
+                    f"{self.corpus.path} while the live index for "
+                    f"'{self.corpus.name}' holds {len(self._chunks)} chunks. "
+                    "Re-run with --force to publish an empty index deliberately."
+                ),
+                "refused_reason": "empty_scan",
+                "generation": None,
+                "published": False,
+                "previous_generation": live.name if live is not None else None,
+            }
+
         files_indexed = 0
         chunks_created = 0
         files_skipped = 0
@@ -1279,8 +1649,14 @@ class CorpusIndex:
         # Build BM25 index from all current chunks (full rebuild — cheap)
         self._build_bm25_index(self._chunks)
 
-        # Save
-        self._save()
+        # Save: assemble a complete new generation in a staging folder and
+        # publish it with one pointer replace.
+        previous_generation = self.generation_dir
+        generation = self._build_and_publish(
+            previous=(
+                previous_generation.name if previous_generation is not None else None
+            )
+        )
 
         duration_ms = int((time.time() - start) * 1000)
         stats = {
@@ -1290,9 +1666,122 @@ class CorpusIndex:
             "files_skipped": files_skipped,
             "errors": errors,
             "duration_ms": duration_ms,
+            "generation": generation,
+            "published": True,
+            "previous_generation": (
+                previous_generation.name if previous_generation is not None else None
+            ),
+            "refused_reason": None,
         }
+        # The in-memory state now describes the generation we just published.
+        self._loaded_generation = self.generation_dir
+        if self._loaded_generation is not None:
+            self._committed_signature = _signature_for(self._loaded_generation)
         logger.info(f"Indexed {self.corpus.name}: {stats}")
         return stats
+
+    def _build_and_publish(self, previous: str | None = None) -> str:
+        """Write the in-memory state as a new generation and publish it.
+
+        Every artefact is assembled in a fresh staging folder that no reader
+        can name, fsynced, and then made reachable by exactly one
+        ``os.replace`` of the pointer. Returns the published generation name.
+
+        ``previous`` is the generation being replaced; it is retained so the
+        corpus always has one step of history for ``.fai.bak`` and for the
+        reader's recovery fallback.
+
+        On any failure the staging folder is removed and the exception
+        propagates: the previous generation is still live and complete.
+        """
+        generation = layout.gen_dir_name()
+        staging = self.index_dir / f"{layout.STAGING_PREFIX}{generation}"
+        final = self.index_dir / generation
+        staging.mkdir(parents=True, exist_ok=False)
+
+        try:
+            self._staging_dir = staging
+            try:
+                self._save()
+            finally:
+                self._staging_dir = None
+
+            # The staging directory entry itself must be durable before the
+            # pointer can name it, or a power loss could leave a pointer to a
+            # folder whose files were never flushed.
+            layout.fsync_dir(staging)
+
+            # Give the complete folder its final name. The target is a name no
+            # pointer names yet and no builder can hold (the lock was taken
+            # before the name was chosen), so this rename cannot overwrite a
+            # live generation.
+            os.replace(str(staging), str(final))
+            layout.fsync_dir(self.index_dir)
+
+            layout.write_pointer(self.index_dir, generation)
+        except BaseException:
+            self._staging_dir = None
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+        self._prune(keep=generation, retain=previous)
+        return generation
+
+    def _prune(self, *, keep: str, retain: str | None = None) -> None:
+        """Delete superseded generations and abandoned staging folders.
+
+        Two conditions, both required (Q4): the caller holds the corpus lock,
+        and the folder is not the pointer's target. Without the lock a builder
+        could delete the staging folder of a live builder; without the pointer
+        check it could delete the generation it just published.
+
+        The previous generation is retained deliberately: one step of history
+        is what the FAISS recovery fallback and ``.fai.bak`` need.
+        """
+        if not self._lock_held:
+            logger.debug(
+                "Not pruning '%s': the corpus lock is not held", self.corpus.name
+            )
+            return
+
+        live = layout.read_pointer(self.index_dir)
+        if live is None:
+            return
+
+        retained = {live, keep}
+        if retain is not None:
+            retained.add(retain)
+        for gen_dir in layout.list_generations(self.index_dir):
+            if gen_dir.name in retained:
+                continue
+            try:
+                shutil.rmtree(gen_dir)
+                logger.info(
+                    "Removed superseded generation %s of '%s'",
+                    gen_dir.name, self.corpus.name,
+                )
+            except OSError as e:
+                logger.warning(
+                    "Could not remove superseded generation %s: %s",
+                    gen_dir.name, e,
+                )
+
+        # A staging folder here belongs to a builder that died: under the lock,
+        # no live builder can own one.
+        for staging in self.index_dir.glob(f"{layout.STAGING_PREFIX}*"):
+            if not staging.is_dir():
+                continue
+            try:
+                shutil.rmtree(staging)
+                logger.info(
+                    "Removed abandoned staging folder %s of '%s'",
+                    staging.name, self.corpus.name,
+                )
+            except OSError as e:
+                logger.warning(
+                    "Could not remove abandoned staging folder %s: %s",
+                    staging.name, e,
+                )
 
     def search(self, query_vector: np.ndarray, top_k: int = 5) -> list[dict]:
         """
@@ -1671,7 +2160,7 @@ class CorpusIndex:
             return 0
 
     def index_signature(self) -> tuple:
-        """Read-only fingerprint of this corpus's index files on disk.
+        """Read-only fingerprint of this corpus's live index files on disk.
 
         Returns one ``(mtime_ns, size, ino)`` triple per file, or ``None`` for a
         missing one, in a fixed order: metadata, FAISS primary and its backup,
@@ -1680,21 +2169,14 @@ class CorpusIndex:
         noticed without touching the load/save path, inode is included so an
         atomic replace that keeps mtime and size is still visible, and the
         directory entry catches a BM25 snapshot swapped in as a whole.
+
+        Since guaipeca#193 the six paths resolve into the *live generation*
+        folder, re-derived from the pointer on every call. A publish therefore
+        changes this tuple because the three triples now point at a different
+        folder, so a single signature keeps detecting a flip without a seventh
+        entry.
         """
-        paths = (
-            self.metadata_path,
-            self.faiss_path,
-            self.faiss_path.with_suffix(".fai.bak"),
-            self.hashes_path,
-            self.bm25_path,
-            self.bm25_path / BM25_SIGNATURE_FILE,
-        )
-        signature = []
-        for path in paths:
-            try:
-                st = path.stat()
-            except OSError:
-                signature.append(None)
-            else:
-                signature.append((st.st_mtime_ns, st.st_size, st.st_ino))
-        return tuple(signature)
+        gen_dir = self.generation_dir
+        if gen_dir is None:
+            return (None,) * 6
+        return _signature_for(gen_dir)

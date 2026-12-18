@@ -208,6 +208,19 @@ class Searcher:
                 "error": "No indexed content found. Run 'guaipeca index' first.",
             }
 
+        if use_hybrid:
+            # Hybrid must not degrade silently (AC5). A corpus whose BM25
+            # generation is missing — a killed publish, a bm25s-less install —
+            # used to fuse dense hits with nothing and return them as if the
+            # hybrid had run. Refusing here makes the loss visible and matches
+            # the BM25-only path's envelope byte for byte.
+            missing_error = self._missing_bm25_error(search_corpora)
+            if missing_error is not None:
+                return {
+                    "results": [], "total": 0, "query": query,
+                    "error": missing_error,
+                }
+
         # If section_filter is specified, use section-restricted search
         if section_filter:
             return self._search_with_section_filter(
@@ -396,38 +409,9 @@ class Searcher:
                     "error": f"corpus not found: {name}",
                 }
 
-        # Fail closed before searching: a requested corpus with no BM25 index
-        # is missing scope, not an empty match set. Searching the rest and
-        # returning its hits would make "corpus b never ran" indistinguishable
-        # from "corpus b had no matches".
-        no_bm25_error = (
-            "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
-        )
-        if not search_corpora:
-            # corpora=None with no configured corpora: keep the old envelope.
-            return {
-                "results": [], "total": 0, "query": query, "error": no_bm25_error,
-            }
-
-        missing_bm25: list[str] = []
-        for name in search_corpora:
-            corpus_idx = self.corpora[name]
-            with corpus_idx._rwlock.read_lock():
-                corpus_idx._load()
-                if not corpus_idx.has_bm25_index:
-                    missing_bm25.append(name)
-
-        if missing_bm25:
-            if len(missing_bm25) == len(search_corpora):
-                error = no_bm25_error
-            else:
-                names = ", ".join(f"'{name}'" for name in missing_bm25)
-                noun = "corpus" if len(missing_bm25) == 1 else "corpora"
-                error = (
-                    f"No BM25 index for {noun} {names}. "
-                    "Re-run 'guaipeca index' with bm25s installed."
-                )
-            return {"results": [], "total": 0, "query": query, "error": error}
+        missing_error = self._missing_bm25_error(search_corpora)
+        if missing_error is not None:
+            return {"results": [], "total": 0, "query": query, "error": missing_error}
 
         all_results = []
         for name in search_corpora:
@@ -444,6 +428,46 @@ class Searcher:
             "mode": "bm25",
             "hybrid": False,
         }
+
+    def _missing_bm25_error(self, corpora: list[str]) -> str | None:
+        """The refusal string for a hybrid/BM25 request over unindexed corpora.
+
+        One function owns this envelope so the BM25-only path, the hybrid path
+        and the section-filtered hybrid path cannot word it differently
+        (guaipeca#193, AC5): a caller that asks for BM25 gets the same refusal
+        whichever entry point it used.
+
+        Fail closed: a requested corpus with no BM25 index is missing scope,
+        not an empty match set. Searching the rest and returning its hits would
+        make "corpus b never ran" indistinguishable from "corpus b had no
+        matches" — and after a killed publish it would silently drop BM25 from
+        the fusion.
+        """
+        no_bm25_error = (
+            "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
+        )
+        if not corpora:
+            # corpora=None with no configured corpora: keep the old envelope.
+            return no_bm25_error
+
+        missing_bm25: list[str] = []
+        for name in corpora:
+            corpus_idx = self.corpora[name]
+            with corpus_idx._rwlock.read_lock():
+                corpus_idx._load()
+                if not corpus_idx.has_bm25_index:
+                    missing_bm25.append(name)
+
+        if not missing_bm25:
+            return None
+        if len(missing_bm25) == len(corpora):
+            return no_bm25_error
+        names = ", ".join(f"'{name}'" for name in missing_bm25)
+        noun = "corpus" if len(missing_bm25) == 1 else "corpora"
+        return (
+            f"No BM25 index for {noun} {names}. "
+            "Re-run 'guaipeca index' with bm25s installed."
+        )
 
     def _resolve_max_distance(self, corpus_name: str, requested: float | None) -> float | None:
         """Effective relevance floor for one corpus.
@@ -805,6 +829,19 @@ class Searcher:
         # O(chunks) work on a value that never changes.
         filter_lower = section_filter.lower()
 
+        if hybrid:
+            # Same refusal as every other BM25-dependent path (AC5).
+            missing_error = self._missing_bm25_error(corpora)
+            if missing_error is not None:
+                return {
+                    "results": [],
+                    "total": 0,
+                    "query": query,
+                    "hybrid": hybrid,
+                    "section_filter": section_filter,
+                    "error": missing_error,
+                }
+
         all_results = []
         section_found = False
         filtered_by_distance = 0
@@ -1035,6 +1072,23 @@ class Searcher:
             if corpus_name not in self.corpora:
                 return {"error": f"corpus not found: {corpus_name}"}
             return self.corpora[corpus_name].index(force=force)
+
+    def refresh_if_changed(self) -> bool:
+        """Reload every corpus whose live generation moved since it loaded.
+
+        The long-running-process entry point (guaipeca#193, AC3): the MCP server
+        calls it once per request, under each corpus's existing read lock, so a
+        ``guaipeca index`` run becomes visible without a restart. Reuses
+        ``CorpusIndex.refresh_if_changed`` — there is no second detector.
+
+        Returns True when at least one corpus was reloaded.
+        """
+        changed = False
+        for corpus_idx in self.corpora.values():
+            with corpus_idx._rwlock.read_lock():
+                if corpus_idx.refresh_if_changed():
+                    changed = True
+        return changed
 
     @property
     def status(self) -> dict:

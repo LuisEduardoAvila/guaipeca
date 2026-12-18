@@ -14,12 +14,14 @@ import threading
 from pathlib import Path
 
 from ..config import GuaipecaConfig
+from ..index import _STABLE_ATTEMPTS
 
 logger = logging.getLogger(__name__)
 
-# A load that saw the signature change this many times is treated as "index
-# being rebuilt": try a few times, then keep the previous consistent snapshot.
-_STABLE_ATTEMPTS = 3
+# ``_STABLE_ATTEMPTS`` — how many times a load that saw the signature change is
+# retried before the previous consistent snapshot is kept — lives in the core
+# (``guaipeca.index``) and is imported above, so the UI and the MCP request path
+# cannot drift to different patience (guaipeca#193).
 
 
 class IndexUnavailable(Exception):

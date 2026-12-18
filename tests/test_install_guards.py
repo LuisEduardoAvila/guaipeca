@@ -12,7 +12,9 @@ These tests pin the three states that must stay distinguishable:
    when the file is named with ``--config``, as the container's ENTRYPOINT
    does (#183);
 2. a corpus path that does not exist is refused with 1, naming every bad path;
-3. a corpus that exists but matches no file warns, and still exits 0;
+3. a corpus that exists but matches no file warns and still exits 0 **when it
+   has no published generation**; over a live generation with chunks the same
+   scan is a refusal with exit 1 (guaipeca#193, H2);
 4. an incremental re-index with nothing changed stays silent and exits 0.
 
 No embedding model and no network: ``_create_services`` is monkeypatched, and
@@ -360,11 +362,13 @@ def test_missing_single_corpus_exits_1(tmp_path, monkeypatch, capsys):
 
 
 def test_empty_existing_corpus_warns_exit_0(tmp_path, monkeypatch, capsys):
-    """Existing folder, 0 matched: a warning, not a failure.
+    """Existing folder, 0 matched, nothing published yet: a warning, exit 0.
 
-    The index run is stubbed to the 0/0 stats a real run produces for a folder
-    whose files do not match the corpus extensions: nothing is broken, so the
-    exit stays 0, but the user must not be told the corpus is indexed.
+    Moved by guaipeca#193 (H2). The 0/0 stats are stubbed, as before, but the
+    case they model is now narrower: a corpus with **no live generation**. It
+    is still a warning and still exit 0 — nothing is broken, the folder simply
+    holds no indexable file — but a corpus that already has chunks refuses the
+    same scan with exit 1 (see ``test_populated_empty_scan_refuses_exit_1``).
     """
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -377,6 +381,75 @@ def test_empty_existing_corpus_warns_exit_0(tmp_path, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "0 files matched" in err
     assert "'docs'" in err
+
+
+def test_populated_empty_scan_refuses_exit_1(tmp_path, monkeypatch, capsys):
+    """H2: the same scan over a live generation is a refusal, not a warning.
+
+    The builder returns the error dict; ``cmd_index`` maps it to exit 1 through
+    the existing error branch and prints the message the builder wrote, which
+    names the file count, the live chunk count, the corpus path and the
+    override.
+    """
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    config_path = _write_config(tmp_path, [{"name": "docs", "path": str(docs)}])
+    refusal = {
+        "corpus": "docs",
+        "error": (
+            f"refusing to publish: 0 files scanned in {docs} while the live "
+            "index for 'docs' holds 12 chunks. Re-run with --force to publish "
+            "an empty index deliberately."
+        ),
+        "refused_reason": "empty_scan",
+        "generation": None,
+        "published": False,
+        "previous_generation": "gen-20260101t000000-1-aaaa",
+    }
+    _stub_searcher(monkeypatch, refusal)
+
+    with pytest.raises(SystemExit) as exc:
+        cmd_index(_args(config=str(config_path)))
+
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "0 files scanned" in err
+    assert "12 chunks" in err
+    assert str(docs) in err
+    assert "--force" in err
+
+
+def test_index_stats_prints_the_published_generation(capsys):
+    """AC6: a human run says which generation it published and what it replaced."""
+    stats = _stats("docs", 3, 0)
+    stats.update(
+        {"generation": "gen-20260101t000000-1-aaaa",
+         "published": True,
+         "previous_generation": "gen-20251231t000000-1-bbbb",
+         "refused_reason": None}
+    )
+
+    cli._print_index_stats(stats)
+
+    out = capsys.readouterr().out
+    assert (
+        "Published generation: gen-20260101t000000-1-aaaa "
+        "(previous: gen-20251231t000000-1-bbbb)" in out
+    )
+
+
+def test_index_stats_says_none_for_a_first_publish(capsys):
+    stats = _stats("docs", 1, 0)
+    stats.update(
+        {"generation": "gen-20260101t000000-1-aaaa",
+         "published": True,
+         "previous_generation": None,
+         "refused_reason": None}
+    )
+
+    cli._print_index_stats(stats)
+
+    assert "(previous: none)" in capsys.readouterr().out
 
 
 def test_incremental_no_change_exits_0(tmp_path, monkeypatch, capsys):

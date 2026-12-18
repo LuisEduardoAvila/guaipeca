@@ -53,6 +53,7 @@ class _StubCorpus:
         self._rwlock = _RWLock()
         self._faiss_index = SimpleNamespace(ntotal=10)
         self._bm25_retriever = None
+        self._bm25_corpus_texts: list[str] = []
         self.corpus = SimpleNamespace(weight=1.0)
         self._section_map: dict = {}
         self._stable_id_to_pos: dict = {}
@@ -326,6 +327,9 @@ def test_section_filter_is_lowered_once_not_per_chunk():
     chunks = [SimpleNamespace(heading_path=["Intro"]) for _ in range(n - 1)]
     chunks.append(SimpleNamespace(heading_path=["Chapter", "Final"]))
     stub = _StubCorpus()
+    # Hybrid refuses when BM25 is absent (guaipeca#193, AC5), so the stub has to
+    # carry one for the matcher below to run at all.
+    stub._bm25_retriever = object()
     stub._section_map = {"sec1": [f"docs:{i}" for i in range(n)]}
     stub._stable_id_to_pos = {f"docs:{i}": i for i in range(n)}
     stub._chunks = chunks

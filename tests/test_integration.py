@@ -213,12 +213,22 @@ class TestIndexing:
                 f"Vector count ({corpus_idx._faiss_index.ntotal}) != chunk count ({len(corpus_idx._chunks)})"
             )
 
-    def test_index_files_on_disk(self):
-        """Index files should exist on disk."""
-        index_dir = Path.home() / ".guaipeca" / "data-test" / "corpora" / "test-docs"
+    def test_index_files_on_disk(self, indexed_corpus):
+        """Index files should exist on disk, inside the live generation."""
+        from conftest import _published_index_dir
+
+        corpus_idx = indexed_corpus.corpora["test-docs"]
+        index_dir = _published_index_dir(corpus_idx)
         assert (index_dir / "faiss_index.fai").exists(), "FAISS index file missing"
         assert (index_dir / "metadata.json").exists(), "Metadata file missing"
         assert (index_dir / "file_hashes.json").exists(), "File hashes missing"
+        # The corpus directory carries the lock and the pointer, and no flat
+        # artefact: a stale flat file would be read silently otherwise (#193).
+        corpus_dir = Path(corpus_idx.index_dir)
+        assert (corpus_dir / "corpus.lock").exists()
+        assert (corpus_dir / "current.json").exists()
+        for flat in ("metadata.json", "faiss_index.fai", "file_hashes.json"):
+            assert not (corpus_dir / flat).exists(), f"stale flat artefact: {flat}"
 
 
 # ===========================================================================

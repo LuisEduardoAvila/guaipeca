@@ -599,6 +599,13 @@ class TestBackwardCompat:
         index_dir = data_dir / "corpora" / "test-bc"
         index_dir.mkdir(parents=True)
 
+        # Since guaipeca#193 the artefacts live in a generation folder named by
+        # the pointer, so an "old install" here means an old *metadata.json*
+        # inside a published generation — not a flat file.
+        from conftest import make_generation
+
+        gen_dir = make_generation(index_dir)
+
         # Create an old-style metadata.json (no heading_path, no section_id)
         old_metadata = [
             {
@@ -612,11 +619,11 @@ class TestBackwardCompat:
                 "metadata": {},
             }
         ]
-        with open(index_dir / "metadata.json", "w") as f:
+        with open(gen_dir / "metadata.json", "w") as f:
             json.dump(old_metadata, f)
 
         # Create empty file_hashes
-        with open(index_dir / "file_hashes.json", "w") as f:
+        with open(gen_dir / "file_hashes.json", "w") as f:
             json.dump({}, f)
 
         # Create a FAISS index with one vector
@@ -625,7 +632,7 @@ class TestBackwardCompat:
         vec = np.random.randn(1, 384).astype(np.float32)
         vec = vec / np.linalg.norm(vec)
         index.add(vec)
-        faiss.write_index(index, str(index_dir / "faiss_index.fai"))
+        faiss.write_index(index, str(gen_dir / "faiss_index.fai"))
 
         # Load with CorpusIndex
         config = GuaipecaConfig(
@@ -710,13 +717,16 @@ class TestBackwardCompat:
 
     def test_save_does_not_write_toc_metadata(self, tmp_path):
         """The ToC is derived state; it must not be persisted any more."""
-        idx = self._index_with_one_chunk(tmp_path)
-        idx._save()
+        from conftest import _published_index_dir
 
-        assert (idx.index_dir / "metadata.json").exists()
+        idx = self._index_with_one_chunk(tmp_path)
+        idx._build_and_publish()
+
+        assert (_published_index_dir(idx) / "metadata.json").exists()
         assert not (idx.index_dir / "toc_metadata.json").exists(), (
             "toc_metadata.json is derivable from chunks and must not be written"
         )
+        assert not (_published_index_dir(idx) / "toc_metadata.json").exists()
 
     def test_stale_toc_metadata_is_ignored_on_load(self, tmp_path):
         """An existing install has the old file; it must be ignored, not trusted.
@@ -726,7 +736,7 @@ class TestBackwardCompat:
         rebuild from chunks instead and leave the stale file untouched.
         """
         idx = self._index_with_one_chunk(tmp_path)
-        idx._save()
+        idx._build_and_publish()
 
         stale_path = idx.index_dir / "toc_metadata.json"
         stale_payload = json.dumps({
