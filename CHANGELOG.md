@@ -173,9 +173,14 @@ Notable changes to Guaipeca. Format loosely follows
   warning; `config set` refuses to write a refused value. A blank path and a
   `.`-equivalent path get different messages. This refuses the config for every
   command that reads or writes a corpus or the index, not only the upload
-  family; the `config get` / `config set` / `config validate` repair path still
-  loads the file (`config get` and `config set` exit 0, `config validate`
-  exits 1 and names the field). Named relative paths such as `corpus` and
+  family. The repair path depends on the field: `config get` and `config
+  validate` still load the file (the former exits 0, the latter exits 1 and
+  names the field), and `config set indexing.data_dir <dir>` repairs a blank
+  data directory. A blank or working-directory `corpora[].path` has no
+  `config set` repair - `corpora` is not an addressable section, and any
+  `config set` on a file with that value is refused because the whole file is
+  re-loaded with the current checks - so edit that path in the file directly.
+  Named relative paths such as `corpus` and
   `./tests/fixtures`, `~` paths, `..`, and absolute paths remain accepted -
   including an absolute path that happens to equal the working directory,
   which is the explicit way to mean the launch directory. `..` and symlinks

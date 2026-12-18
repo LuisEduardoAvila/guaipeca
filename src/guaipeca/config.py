@@ -384,8 +384,7 @@ def _blank_path_errors(path, key: str) -> list[str]:
         return [
             (
                 f"{key} is the process working directory, got: {path!r}. "
-                "That path resolves to the process working directory, so files "
-                "would be read or written wherever Guaipeca was started. "
+                "Files would be read or written wherever Guaipeca was started. "
                 "Set a named directory, or the absolute path if you really mean it."
             )
         ]
