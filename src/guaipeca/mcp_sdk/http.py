@@ -173,6 +173,15 @@ _HOST_ENTRY_SCHEMES = frozenset(
 )
 
 
+def _bare_ipv6_error(key: str, entry: str, stripped: str) -> ValueError:
+    """The one message for an unbracketed IPv6 literal, with the repair."""
+    return ValueError(
+        f"{key} entry {entry!r} is a bare IPv6 literal. Host headers "
+        f"carry IPv6 addresses in brackets; write "
+        f"'[{stripped}]' (or '[{stripped}]:port')."
+    )
+
+
 def _validate_allowed_hosts(
     allowed_hosts: list[str] | None, *, key: str = "server.allowed_hosts"
 ) -> list[str]:
@@ -188,9 +197,12 @@ def _validate_allowed_hosts(
     the exact header bytes.
 
     These further shapes, which could never equal a Host header value, are
-    refused by the same rule: a path, a known scheme written without ``//``,
-    an empty port, a port combined with the ``:*`` wildcard, and a
-    malformed bracketed IPv6 entry. An IPv6 entry is accepted only in brackets
+    refused by the same rule: a path; a known scheme word followed by a
+    non-numeric tail (``https:example.com``); an empty port; a port combined
+    with the ``:*`` wildcard; and a malformed bracketed IPv6 entry. A known
+    scheme word followed by digits is a legal ``host:port`` and stays accepted
+    (``https:8090``); what separates the two is the tail, not the absence of
+    ``//``. An IPv6 entry is accepted only in brackets
     (``[addr]``, ``[addr]:*``, ``[addr]:port``), because that is the form a
     Host header carries; a bare literal is refused rather than rewritten,
     so the enforced entry is always the text the config file contains. An
@@ -206,11 +218,11 @@ def _validate_allowed_hosts(
         The cleaned entries; an empty list when nothing is allowed.
 
     Raises:
-        ValueError: when an entry is not a string, or carries a scheme, a
-            path, an empty port, a ``*`` that is not a trailing ``:*``, a
-            port together with ``:*``, malformed brackets, or a bare IPv6
-            literal (the message shows the bracketed form), naming the key
-            and the entry.
+        ValueError: when an entry is not a string, or carries a scheme tail
+            that is not numeric, a path, an empty port, a ``*`` that is not a
+            trailing ``:*``, a port together with ``:*``, malformed brackets,
+            or a bare IPv6 literal (the message shows the bracketed form),
+            naming the key and the entry.
     """
     if not allowed_hosts:
         return []
@@ -318,10 +330,19 @@ def _validate_allowed_hosts(
             entries.append(stripped)
             continue
         if stripped.endswith(":"):
-            raise ValueError(
-                f"{key} entry {entry!r} ends with an empty port. Write the "
-                f"host alone, or host:port with a port number."
-            )
+            # '::' and 'fe80::' also end with ':', but they are bare IPv6
+            # literals, not empty-port typos. A successful address parse wins
+            # over the empty-port diagnosis so the repair names the bracketed
+            # form (D2). Anything else keeps the empty-port message
+            # ('host:', 'host:80:').
+            try:
+                ipaddress.IPv6Address(stripped)
+            except ValueError:
+                raise ValueError(
+                    f"{key} entry {entry!r} ends with an empty port. Write the "
+                    f"host alone, or host:port with a port number."
+                ) from None
+            raise _bare_ipv6_error(key, entry, stripped)
         if stripped.count(":") > 1:
             # No brackets (handled above) and more than one colon. Only an
             # actual IPv6 literal gets the bracketing hint; anything else is
@@ -335,11 +356,7 @@ def _validate_allowed_hosts(
                     f"brackets — an extra port, or an address missing its "
                     f"brackets."
                 ) from None
-            raise ValueError(
-                f"{key} entry {entry!r} is a bare IPv6 literal. Host headers "
-                f"carry IPv6 addresses in brackets; write "
-                f"'[{stripped}]' (or '[{stripped}]:port')."
-            )
+            raise _bare_ipv6_error(key, entry, stripped)
         entries.append(stripped)
     return entries
 

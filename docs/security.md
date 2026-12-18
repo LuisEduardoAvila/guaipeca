@@ -93,14 +93,16 @@ rule that matters before anything else: a non-loopback bind
   added on top of those and, on a wildcard bind, replaces the derived
   interface addresses (an empty list is treated as unset). Entries are
   exact and case-sensitive — the SDK compares the raw header bytes, so
-  only a trailing `:*` is a wildcard; any other `*`, or an entry carrying
-  a scheme, is rejected at startup with a message naming the entry. The
-  same check rejects a path, a known scheme written without `//` (such as
-  `https:host`), an empty port,
+  only a trailing `:*` is a wildcard; any other `*`, or a known scheme
+  word with a non-numeric tail, is rejected at startup with a message
+  naming the entry. The same check rejects a path, an empty port,
   a port combined with `:*` (`host:8090:*`), and an unbracketed IPv6
   literal; write an IPv6 entry in brackets (`[addr]` or `[addr]:port`),
-  which is the form a `Host` header carries. The derived set is a startup
-  snapshot: a new DHCP/VPN address needs a restart or an explicit entry.
+  which is the form a `Host` header carries. A known scheme word followed
+  by digits is a legal `host:port` and is accepted (`https:8090`), and an
+  unknown `word:word` such as `smtp:example.com` is accepted verbatim. The
+  derived set is a startup snapshot: a new DHCP/VPN address needs a restart
+  or an explicit entry.
 - **HTTP endpoints:**
   - `POST /mcp` — Streamable HTTP transport (MCP protocol version `2025-11-25`); JSON-RPC request in, JSON-RPC response inline. `initialize` issues an `Mcp-Session-Id` header used on subsequent requests. Modern clients should prefer this endpoint. A client may send `MCP-Protocol-Version` on subsequent requests; an absent header is treated as the `2025-03-26` baseline, an unknown value gets `400`.
   - `DELETE /mcp` — terminate a Streamable HTTP session (send the `Mcp-Session-Id` header)

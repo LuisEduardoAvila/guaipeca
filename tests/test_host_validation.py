@@ -710,6 +710,31 @@ def test_bare_ipv6_is_refused_with_bracketing_hint():
     assert "[2001:db8::1]" in message
 
 
+def test_ipv6_wildcard_is_a_bare_literal_not_an_empty_port():
+    """'::' is the IPv6 wildcard literal, not a host with an empty port (D2).
+
+    It ends with ':' exactly like 'host:', so the empty-port branch used to
+    catch it first and send the operator to the portless 'host' form. The
+    refusal stays; the repair must be the bracketed IPv6 one. 'host:' must
+    keep the empty-port diagnosis and never claim to be IPv6.
+    """
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["::"])
+    message = str(excinfo.value)
+    assert "bare IPv6 literal" in message
+    assert "[::]" in message
+
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["host:"])
+    message = str(excinfo.value)
+    assert "empty port" in message
+    assert "IPv6" not in message
+
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["::1"])
+    assert "bare IPv6 literal" in str(excinfo.value)
+
+
 def test_bracketed_ipv6_entries_are_accepted():
     """The bracketed form is what a Host header carries; it passes verbatim."""
     entries = ["[::1]", "[::1]:*", "[2001:db8::1]", "[2001:db8::1]:8090"]

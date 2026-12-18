@@ -253,17 +253,20 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
-- **`server.allowed_hosts` refuses the unmatchable entry shapes it used to
-  let through, and `build_app` names a non-string bind host (issue #135).** The startup
+- **`server.allowed_hosts` refuses the unmatchable entry shapes it can
+  diagnose, and `build_app` names a non-string bind host (issue #135).** The startup
   check caught a `://` scheme and a stray `*` only, so a path (`host/path`), a
-  scheme written without `//` (`https:example.com`), an empty port (`host:`),
+  known scheme word with a non-numeric tail (`https:example.com`), an empty
+  port (`host:`),
   a port combined with the `:*` wildcard (`host:8090:*`), malformed brackets
   and an unbracketed IPv6 literal all passed startup and then `421`'d every
   request. Each is now refused with a message naming the key, the entry and
   the repair; a bare IPv6 literal is refused with the bracketed form
   (`[2001:db8::1]`) rather than rewritten, so the enforced entry stays the
   text in the config file, and `host:8090:*` is refused because the wildcard
-  already stands for any port. `_is_wildcard_bind(None)` returns `False`
+  already stands for any port. A known scheme word followed by digits stays a
+  legal `host:port` and is accepted (`https:8090`), as is an unknown
+  `word:word` such as `smtp:example.com`. `_is_wildcard_bind(None)` returns `False`
   instead of raising `AttributeError`, and `build_app` refuses a non-string
   resolved bind host with `ValueError` naming `server.host` — the loader
   already rejected it, so this covers direct construction and
