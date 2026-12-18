@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import socket
 from contextlib import contextmanager
 
@@ -639,7 +640,10 @@ _UNMATCHABLE_ENTRIES = [
     "host:",
     "host:8090:*",
     "2001:db8::*",
+    "2001:db8:*",
     "2001:db8::1",
+    "fe80::1%eth0",
+    "[fe80::1%eth0]",
     "192.168.x.y*",
     "*:*",
     "[bad",
@@ -677,6 +681,7 @@ def test_refusal_names_the_reason():
         "host:": "empty port",
         "host:8090:*": "combines a port",
         "2001:db8::1": "bare IPv6 literal",
+        "fe80::1%eth0": "zone id",
         "192.168.x.y*": "contains '*'",
         "*:*": "not a valid '<host>:*' wildcard",
         "[::1]x": "malformed brackets",
@@ -748,9 +753,7 @@ def test_entries_accepted_before_the_validator_stay_accepted(entry):
     assert _validate_allowed_hosts([entry]) == [entry]
 
 
-@pytest.mark.parametrize(
-    "entry", ["[foo]", "[::1]", "[::1]:*", "[::1]:8090", "[2001:db8::1]"]
-)
+@pytest.mark.parametrize("entry", ["[foo]", "[::1]", "[::1]:*", "[::1]:8090", "[2001:db8::1]"])
 def test_bracket_entries_accepted_before_the_validator_stay_accepted(entry):
     """Regression: bracket validation must not newly refuse the bracket
     shapes main accepted (including a plain bracketed name)."""
@@ -808,6 +811,80 @@ def test_ipv6_wording_only_follows_a_parseable_address(entry):
     assert ("IPv6" in message) is parseable
 
 
+def _quoted_forms(message: str, entry: str) -> list[str]:
+    """Single-quoted tokens in a refusal message, minus the quoted entry.
+
+    Every token left over is something the message offers the operator, so it
+    must be a form the validator accepts (the G1 invariant).
+    """
+    return re.findall(r"'([^']*)'", message.replace(repr(entry), ""))
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["fe80::1%eth0", "::1%eth0", "[fe80::1%eth0]", "[::1%eth0]", "[fe80::1%eth0]:8090"],
+)
+def test_zone_scoped_entry_is_refused_in_both_spellings(entry):
+    """A zone id is not part of a Host header, bare or bracketed (#135, G1).
+
+    ``ip_address()`` accepts a ``%zone`` suffix, so the bare form used to be
+    diagnosed as a bare IPv6 literal whose repair — the bracketed entry — the
+    bracket branch then accepted. Startup passed and every request 421'd,
+    which is exactly the #135 failure mode. The rule now catches the suffix
+    before either IPv6 branch, and offers no bracketed repair to follow.
+    """
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    assert "zone id" in message
+    assert "Host header" in message
+    assert "bare IPv6 literal" not in message
+    # The only brackets in the message belong to the quoted entry: no
+    # '[fe80::1%eth0]' style repair is printed.
+    assert message.count("[") == entry.count("[")
+    assert message.count("]") == entry.count("]")
+
+
+def test_zone_scoped_entry_has_no_accepted_bracketed_form():
+    """The repair the old message printed is itself refused now: it could
+    never equal a Host header value, so accepting it was the defect."""
+    with pytest.raises(ValueError, match="zone id"):
+        _validate_allowed_hosts(["[fe80::1%eth0]"])
+    # A zone-less address in brackets is still the accepted form.
+    assert _validate_allowed_hosts(["[fe80::1]"]) == ["[fe80::1]"]
+
+
+def test_port_wildcard_repairs_are_accepted_and_carry_no_zone():
+    """G1 invariant on the 'host:port:*' message: both suggestions pass."""
+    entry = "host:8090:*"
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    repairs = [form for form in _quoted_forms(str(excinfo.value), entry) if form != ":*"]
+    assert repairs == ["host:8090", "host:*"]
+    for repair in repairs:
+        assert "%" not in repair
+        assert _validate_allowed_hosts([repair]) == [repair]
+
+
+@pytest.mark.parametrize("entry", ["2001:db8::*", "2001:db8:*", "::*", "::1:*", "fe80::*"])
+def test_ipv6_shaped_port_wildcard_prints_no_circular_repair(entry):
+    """An IPv6-shaped base has no 'host:port' split, so no rsplit repair.
+
+    '2001:db8::*' used to suggest '2001:db8:*', and '::*' suggested ':*';
+    both are refused, so the repair was circular. The message states the
+    contradiction and the bracketed IPv6 form instead of printing a dead
+    entry (G1 invariant: nothing printed here is an entry-shaped repair).
+    """
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    assert "combines a port" in message
+    assert "brackets" in message
+    assert [form for form in _quoted_forms(message, entry) if form != ":*"] == []
+    for dead in ("2001:db8:", "2001:db8", "::1"):
+        assert f"Write {dead!r}" not in message
+
+
 def test_non_string_entry_is_a_clean_error():
     """A non-string element names the key instead of raising AttributeError
     from `.strip()` — the same defect class as the null bind host (#135)."""
@@ -853,9 +930,7 @@ def test_build_app_refuses_null_host_from_unvalidated_yaml(tmp_path):
     loader's type gate, so build_app is the gate that must hold."""
     path = tmp_path / "null-host.yaml"
     path.write_text("server:\n  host: null\n  auth_token: tok\n")
-    config = GuaipecaConfig.from_yaml(
-        str(path), apply_env_token=False, validate_types=False
-    )
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
     assert config.server.host is None
     with pytest.raises(ValueError, match="server.host"):
         build_app(config, _Stub(config))
