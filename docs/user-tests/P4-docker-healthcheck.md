@@ -14,7 +14,7 @@ the index across a container restart.
   docker rm -f guaipeca 2>/dev/null; docker compose down -v 2>/dev/null
   ss -ltnp | grep :8090 || echo "8090 free"
   ```
-- ~800 MB free disk (image `~643MB before model download`, README.md:789) plus the model (~90 MB) and
+- ~800 MB free disk (image `~643MB before model download`, [Container Data Layout](../../README.md#container-data-layout)) plus the model (~90 MB) and
   your corpus.
 - Network access for `pip install` during build and the model download on first run.
 
@@ -38,7 +38,7 @@ printf '# HFM notes\n\nHFM metadata changes require a change ticket.\n' > data/c
 ls -R data | head -20
 ```
 
-Data layout matches README.md:88-100 and the container config's `corpora[0].path = /data/corpora/epm-docs`
+Data layout matches [Container Data Layout](../../README.md#container-data-layout) and the container config's `corpora[0].path = /data/corpora/epm-docs`
 (config/guaipeca.container.yaml).
 
 ### 3. Start with the required token in the environment
@@ -82,7 +82,7 @@ docker compose exec guaipeca guaipeca --config /data/config/guaipeca.yaml index;
 docker compose exec guaipeca ls -la /data/index
 ```
 
-README.md:106-108 uses exactly `docker compose exec guaipeca guaipeca --config /data/config/guaipeca.yaml index`.
+[Quick Start (Docker)](../../README.md#quick-start-docker) step 5 uses exactly `docker compose exec guaipeca guaipeca --config /data/config/guaipeca.yaml index`.
 
 ### 7. Prove the index is on the host volume
 
@@ -149,7 +149,7 @@ docker image rm guaipeca-p4:local 2>/dev/null || true
   model fetch are expected.
 - Host `5090`/other ports already mapped elsewhere — unrelated; only 8090 matters here.
 - `GUAIPECA_AUTH_TOKEN` not being echoed anywhere — it must **not** be printed; its absence from logs is
-  correct (docker-healthcheck.py, README.md:861-871).
+  correct (docker-healthcheck.py, [Configuration reference, Editing config values](../configuration.md#editing-config-values-with-guaipeca-config-set)).
 - `docker compose down` leaving the `data/` dir in place — named here as cleanup; the bind volume is a host
   dir, not a Docker volume, so `down -v` does not remove it. Remove `data/` manually at the end if you
   want a clean re-run.

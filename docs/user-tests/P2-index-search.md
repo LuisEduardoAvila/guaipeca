@@ -74,7 +74,7 @@ guaipeca index; echo "EXIT=$?"
 | 3 | `--json` prints **only** a JSON document (no `Query:` prose). Keys include `query`, `results`, `total`. `jq -e` exits `0`. |
 | 4 | Output begins with `Mode: hybrid (BM25 + FAISS)` (cli.py `cmd_search`, `result.get('hybrid')`), results ≥ 1, top hit is the HFM chunk. Exit `0`. |
 | 5 | Exactly one result block (or `Results: 1`); exit `0`. |
-| 6 | `Files indexed: 0`, `Files skipped: 3` (incremental hash match, README.md:31). Exit `0`. **No** `0 files matched` warning. |
+| 6 | `Files indexed: 0`, `Files skipped: 3` (incremental hash match, [Incremental indexing](../../README.md#features)). Exit `0`. **No** `0 files matched` warning. |
 
 ## Failure signals
 
@@ -82,7 +82,7 @@ guaipeca index; echo "EXIT=$?"
 - `Results: 0` on step 2 for a query whose answer is plainly in the corpus (and the corpus is not
   empty per step 1). Empty results in chunks mode with no `max_distance` configured is a retrieval bug.
 - `--json` output is not valid JSON, or is prefixed by human text (breaks `| jq`).
-- `--json` on an **error** writes anything to stdout instead of stderr (README.md:553-554 promises empty
+- `--json` on an **error** writes anything to stdout instead of stderr ([output contract](../CLI.md#commands) promises empty
   stdout + exit 1).
 - `--hybrid` prints `Mode: hybrid` but the top hit is clearly off-topic while a dense-only search
   (step 2) found the right chunk — that is silent ranking loss in RRF fusion.

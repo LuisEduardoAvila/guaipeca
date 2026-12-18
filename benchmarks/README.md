@@ -351,6 +351,41 @@ them until measured.
 See `benchmarks/limit/README.md` for pins, per-query evidence and the pending
 runs. No CI job downloads LIMIT, loads a model, or imports `mteb`.
 
+## Retrieval-quality benchmark (overview)
+
+`tools/eval_retrieval.py` measures recall@k, MRR@10, NDCG@10 and hit@1 against a
+golden query set. It supports `dense`, `bm25` and `hybrid` modes side-by-side,
+and can evaluate with `--model` to build an isolated model-scoped index.
+
+```bash
+python tools/eval_retrieval.py --queries tools/golden_queries.yaml
+python tools/eval_retrieval.py --queries tools/golden_queries.yaml --modes dense,bm25,hybrid
+python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2 --reindex
+```
+
+A reproducible fixture benchmark lives in `benchmarks/fixture/` (25 scored
+queries, five each of `exact_identifier`, `table`, `long_pdf`, `lexical`, and
+`semantic`). It reports pooled averages over queries and macro averages over
+kinds. See `benchmarks/README.md` for the full documentation, baseline
+results, the macro definition, the semantic-query guard, and the NDCG
+definition/caveat.
+
+The same harness measures an **answerable rate** (`--answerable`): whether an
+answerer can answer each question from the context the pipeline actually
+delivers, judged against reviewed gold answers. It is a pipeline metric, not a
+retriever metric. The recorded fixture rate is **0.917 dense, 0.917 bm25,
+0.958 hybrid** over the 24 unambiguous queries (0.920 / 0.880 / 0.960 counting
+the one ambiguous gold). The printed `Ans` column is that all-25 rate; the
+headline excludes the ambiguous gold. See the
+[answerable rate (pipeline)](#answerable-rate-pipeline) section above.
+
+## Summary as carried in the project README
+
+The block above is the text the project README carries for this benchmark, reproduced here so
+the answerable-rate figures and the NDCG caveat live with the harness that produces them. The
+README keeps a short version and links here; the sections above remain the authoritative
+detail.
+
 ## CI decision
 
 The fixture E2E test (`tests/test_eval_benchmark.py`) runs in CI with the

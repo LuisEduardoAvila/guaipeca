@@ -27,7 +27,8 @@ sleep 8          # embedding model load (~3s) + uvicorn bind
 ss -ltnp | grep :8090
 ```
 
-`--transport http` and `--port` are the flags from `p_serve` (cli.py `build_parser`), README.md:543.
+`--transport http` and `--port` are the flags from `p_serve` (cli.py `build_parser`), documented in
+[CLI.md](../CLI.md#commands).
 
 ### 2. Health check
 
@@ -123,7 +124,7 @@ kill "$PID"; wait "$PID" 2>/dev/null; echo "EXIT=$?"
 - `--transport http` binds but `POST /mcp` answers `404` or `405` on POST.
 
 **NOT a failure (false alarm):**
-- `GET /mcp` returning `405` — documented (README.md:929: "GET /mcp — returns 405").
+- `GET /mcp` returning `405` — documented (`GET /mcp` — returns `405 Method Not Allowed`, [HTTP endpoints](../security.md#operator-checklist)).
 - The loopback-no-token notice in the log — documented behaviour.
 - `npx` inspector being slow to start — it downloads packages on first run.
 - Step 1 needing more than 8 s on a Pi 5 — re-check `ss` rather than assuming failure.
@@ -150,4 +151,4 @@ rm -f /tmp/p3-serve.log /tmp/p3-health.json /tmp/p3-init.headers /tmp/p3-init.js
   builds it; the shape is asserted by reading the handler, not by a test that hits the network — a
   mismatch here is itself a finding.
 - The `search` tool's successful `content[0].text` is the JSON string of the search result (same as
-  `--json`), per `_emit`/`_print_json` parity (README.md:553-554).
+  `--json`), per `_emit`/`_print_json` parity ([output contract](../CLI.md#commands)).
