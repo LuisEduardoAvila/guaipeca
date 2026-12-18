@@ -8,6 +8,10 @@
 corpora:
   # Define your document corpora here
   # Source documents live in /data/corpora/<name>/
+  # `path` must name a directory. A blank value, whitespace, or any spelling of
+  # the current directory (`''`, `.`, `./`, `sub/..`) is a config error - it
+  # would read and write wherever Guaipeca was started. Use the absolute path
+  # if you really mean the launch directory.
 
   - name: epm-docs
     path: /data/corpora/epm-docs

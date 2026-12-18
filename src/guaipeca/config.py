@@ -328,6 +328,69 @@ def _auth_token_errors(token, key: str) -> list[str]:
     return errors
 
 
+def _is_cwd_path(path) -> bool:
+    """True when ``path`` lexically denotes the process working directory.
+
+    ``Path("")`` is ``Path(".")``, and ``normpath`` folds every spelling of
+    the current directory - ``''``, ``'   '``, ``'.'``, ``'./'``, ``'./.'``,
+    ``'sub/..'``, ``' . '`` - to ``'.'``. This is the predicate every channel
+    that treats such a value as a refusal must share, so ``type_errors()`` and
+    ``validate()`` cannot disagree (a ``'sub/..'`` whose ``sub`` is absent is
+    not a directory, so a duplicated, narrower check would print an error and
+    a contradicting "does not exist" warning for the same field).
+
+    Lexical only - no ``resolve()`` and no ``Path.cwd()`` - so config
+    validity never depends on the directory the command was started in. An
+    absolute path is a deliberate choice even when it happens to equal the
+    CWD, and ``'..'`` names the parent, not the launch directory, so both stay
+    accepted (recorded decisions for #144).
+    """
+    return isinstance(path, str) and os.path.normpath(path.strip()) == os.curdir
+
+
+def _blank_path_errors(path, key: str) -> list[str]:
+    """Refuse a configured directory that is blank or is the working directory.
+
+    Same shape and intent as :func:`_auth_token_errors`: a blank value is a
+    typo, not a request. ``Path("")`` is the process working directory, so a
+    blank ``corpus.path`` makes every reader and writer - ``save_upload``,
+    ``delete_upload``, ``manifest_status``, ``prune_orphans``,
+    ``adopt_uploads``, ``CorpusIndex._scan_files`` and the MCP file-download
+    handler - address wherever Guaipeca was started, with upload and delete
+    authority over it. ``'.'``, ``'./'``, ``'./.'`` and ``'sub/..'`` are the
+    same value and get their own message, because "empty" and "points at the
+    launch directory" are different mistakes to fix. A whitespace-only value
+    is refused as empty (and because ``mkdir`` would create a directory
+    literally named that).
+
+    This guards everything loaded through ``GuaipecaConfig.from_yaml``; the
+    ``config get``/``config set`` repair path loads with
+    ``validate_types=False`` and is unaffected. A hand-built
+    ``GuaipecaConfig`` skips this check, exactly as it skips every other
+    ``type_errors`` check.
+    """
+    if not isinstance(path, str):
+        return []
+    if not path.strip():
+        return [
+            (
+                f"{key} is empty (or whitespace only), got: {path!r}. "
+                "An empty path resolves to the process working directory, so files "
+                "would be read or written wherever Guaipeca was started. "
+                "Set an explicit directory."
+            )
+        ]
+    if _is_cwd_path(path):
+        return [
+            (
+                f"{key} is the process working directory, got: {path!r}. "
+                "Files would be read or written wherever Guaipeca was started. "
+                "Set a named directory, or the absolute path if you really mean it."
+            )
+        ]
+    return []
+
+
 def _build(cls, data: dict | None, *, section: str, **explicit):
     """Build a config dataclass from a YAML mapping.
 
@@ -524,6 +587,10 @@ class GuaipecaConfig:
                     errors.append(
                         f"corpora[{index}].name {problem}, got: {c.name!r}"
                     )
+            # Anchored to the index, not the name: the name itself may be
+            # invalid (or unhashable), and corpora[N].path is the field the
+            # operator has to edit.
+            errors.extend(_blank_path_errors(c.path, f"corpora[{index}].path"))
             # Corpus weights must be numeric and non-negative
             if isinstance(c.weight, bool) or not isinstance(c.weight, (int, float)):
                 errors.append(
@@ -578,6 +645,7 @@ class GuaipecaConfig:
                 )
 
         # Indexing config
+        errors.extend(_blank_path_errors(self.indexing.data_dir, "indexing.data_dir"))
         if not isinstance(self.indexing.max_file_size, int) or isinstance(self.indexing.max_file_size, bool) or self.indexing.max_file_size < 1:
             errors.append(f"indexing.max_file_size must be a positive integer, got: {self.indexing.max_file_size!r}")
 
@@ -754,6 +822,14 @@ class GuaipecaConfig:
                 if c.name in seen_names:
                     warnings.append(f"Duplicate corpus name: {c.name}")
                 seen_names.add(c.name)
+            # type_errors() refuses a blank path or one that is the working
+            # directory; the "does not exist" text would contradict it
+            # (os.path.isdir('') is False for the CWD, and 'sub/..' is not a
+            # directory when 'sub' is absent). Shared predicate, so the two
+            # channels cannot drift apart. Same rule as the max_body_size
+            # advisory below: a field with an error is not also warned about.
+            if _is_cwd_path(c.path):
+                continue
             if not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")
         # Advisory, not a refusal: a cap above 100 MB is memory pressure on a

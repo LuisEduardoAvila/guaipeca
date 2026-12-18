@@ -239,8 +239,10 @@ entry) print as `Error:` lines and exit 1; the guards run only for a
 transport that opens a socket — `transport: http` or `both`, or the value
 passed to `--transport`, resolved exactly as `serve --transport` resolves
 it. Warnings — a corpus path that does not exist, a
-duplicate corpus name — print as `Warning:` and still exit 0, and the bundled
-sample config is not refused. On success it prints `Config is valid: <path>`.
+duplicate corpus name — print as `Warning:` and still exit 0; a blank
+`corpora[].path` or `indexing.data_dir`, or one that spells the working
+directory, is an `Error:` instead. The bundled sample config is not refused.
+On success it prints `Config is valid: <path>`.
 
 A file that cannot be decoded (malformed YAML, a missing required corpora key,
 a non-mapping section) stops with one `Error: could not load config:` line:
