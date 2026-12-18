@@ -187,13 +187,16 @@ def _validate_allowed_hosts(
     and skipped (#79 precedent). There is no case-folding: the SDK compares
     the exact header bytes.
 
-    Every other shape that could never equal a Host header value is refused
-    by the same rule: a path, a scheme written without ``//``, an empty
-    port, a port combined with the ``:*`` wildcard, and an unbracketed IPv6
-    literal. An IPv6 entry is accepted only in brackets (``[addr]``,
-    ``[addr]:*``, ``[addr]:port``), because that is the form a Host header
-    carries; a bare literal is refused rather than rewritten, so the
-    enforced entry is always the text the config file contains.
+    These further shapes, which could never equal a Host header value, are
+    refused by the same rule: a path, a known scheme written without ``//``,
+    an empty port, a port combined with the ``:*`` wildcard, and a
+    malformed bracketed IPv6 entry. An IPv6 entry is accepted only in brackets
+    (``[addr]``, ``[addr]:*``, ``[addr]:port``), because that is the form a
+    Host header carries; a bare literal is refused rather than rewritten,
+    so the enforced entry is always the text the config file contains. An
+    entry is not parsed as a URL, so a shape outside this list — an unknown
+    ``word:word``, a non-numeric port, or a leading dot — is still accepted
+    verbatim and still never matches.
 
     *key* names the config field in messages; it defaults to
     ``server.allowed_hosts`` so existing callers and text are unchanged. The
@@ -237,15 +240,19 @@ def _validate_allowed_hosts(
             )
         # A scheme written without '//' ('https:host'). The closed set is
         # deliberate: a "first token then colon" heuristic would misroute
-        # 'host:' and 'host:8090:*' into this message.
+        # 'host:' and 'host:8090:*' into this message. A digit remainder is
+        # a host literally named like a scheme plus a port ('https:8090'),
+        # which a Host header can carry, so it stays accepted.
         scheme = stripped.split(":", 1)[0].lower()
         if ":" in stripped and scheme in _HOST_ENTRY_SCHEMES:
-            raise ValueError(
-                f"{key} entry {entry!r} carries a scheme "
-                f"({scheme!r}). Host entries are exact Host header values "
-                f"(host and port only, no scheme); the scheme would never "
-                f"match."
-            )
+            remainder = stripped.split(":", 1)[1]
+            if remainder != "*" and not remainder.isdigit():
+                raise ValueError(
+                    f"{key} entry {entry!r} carries a scheme "
+                    f"({scheme!r}). Host entries are exact Host header values "
+                    f"(host and port only, no scheme); the scheme would never "
+                    f"match."
+                )
         if "[" in stripped or "]" in stripped:
             close = stripped.find("]")
             rest = stripped[close + 1 :] if stripped.startswith("[") and close > 1 else None
@@ -263,6 +270,26 @@ def _validate_allowed_hosts(
                     f"{key} entry {entry!r} has malformed brackets. An IPv6 "
                     f"entry is written '[addr]', '[addr]:*' or '[addr]:port'."
                 )
+            if "*" in inner:
+                raise ValueError(
+                    f"{key} entry {entry!r} contains '*'. The matcher "
+                    f"understands only a trailing ':*' wildcard (any port); "
+                    f"list each host explicitly, with a port when it is not "
+                    f"the default."
+                )
+            # Only a host that looks like an attempted IPv6 literal is
+            # validated here. A plain bracketed name ('[foo]') was accepted
+            # before this change and stays accepted: refusing it would be a
+            # new rejection, not a restoration of the pre-PR rule.
+            if ":" in inner:
+                try:
+                    ipaddress.IPv6Address(inner)
+                except ValueError:
+                    raise ValueError(
+                        f"{key} entry {entry!r} brackets a host that is not "
+                        f"an IPv6 address. An IPv6 entry is written "
+                        f"'[addr]', '[addr]:*' or '[addr]:port'."
+                    ) from None
             entries.append(stripped)
             continue
         if "*" in stripped:
@@ -296,10 +323,18 @@ def _validate_allowed_hosts(
                 f"host alone, or host:port with a port number."
             )
         if stripped.count(":") > 1:
-            # No brackets (handled above) and more than one colon: an IPv6
-            # literal written without the brackets a Host header carries.
-            # Refused, not rewritten, so the config text stays the enforced
-            # text; the message shows the form that works.
+            # No brackets (handled above) and more than one colon. Only an
+            # actual IPv6 literal gets the bracketing hint; anything else is
+            # an extra port or a typo, and a bracketed "repair" for it would
+            # be a dead entry that could never match.
+            try:
+                ipaddress.ip_address(stripped)
+            except ValueError:
+                raise ValueError(
+                    f"{key} entry {entry!r} has more than one ':' outside "
+                    f"brackets — an extra port, or an address missing its "
+                    f"brackets."
+                ) from None
             raise ValueError(
                 f"{key} entry {entry!r} is a bare IPv6 literal. Host headers "
                 f"carry IPv6 addresses in brackets; write "
@@ -1206,9 +1241,18 @@ def build_app(
     # misreport None as an unauthenticated public bind) or _is_wildcard_bind.
     # The resolved value, so an explicit host= override is still honoured.
     if not isinstance(bind_host, str):
+        # Name the source that actually supplied the bad value: the caller's
+        # explicit host= argument, or the config field. The config is not at
+        # fault when the caller passed a non-string host=.
+        from_arg = host is not None and bind_host is host
+        if from_arg:
+            raise ValueError(
+                f"host= must be a string, got: {type(bind_host).__name__}. "
+                f"Pass a string host=, or omit it to use server.host."
+            )
         raise ValueError(
             f"server.host must be a string, got: {type(bind_host).__name__}. "
-            f"Set server.host in the config, or pass host= to build_app()."
+            f"Set server.host to a string in the config."
         )
 
     # Announce only if nobody has yet: cmd_serve checks before constructing the

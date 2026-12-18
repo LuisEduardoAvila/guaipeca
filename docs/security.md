@@ -95,7 +95,8 @@ rule that matters before anything else: a non-loopback bind
   exact and case-sensitive — the SDK compares the raw header bytes, so
   only a trailing `:*` is a wildcard; any other `*`, or an entry carrying
   a scheme, is rejected at startup with a message naming the entry. The
-  same check rejects a path, a scheme written without `//`, an empty port,
+  same check rejects a path, a known scheme written without `//` (such as
+  `https:host`), an empty port,
   a port combined with `:*` (`host:8090:*`), and an unbracketed IPv6
   literal; write an IPv6 entry in brackets (`[addr]` or `[addr]:port`),
   which is the form a `Host` header carries. The derived set is a startup

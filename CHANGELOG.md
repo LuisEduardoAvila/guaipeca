@@ -253,8 +253,8 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
-- **`server.allowed_hosts` refuses every entry a `Host` header cannot carry,
-  and `build_app` names a non-string bind host (issue #135).** The startup
+- **`server.allowed_hosts` refuses the unmatchable entry shapes it used to
+  let through, and `build_app` names a non-string bind host (issue #135).** The startup
   check caught a `://` scheme and a stray `*` only, so a path (`host/path`), a
   scheme written without `//` (`https:example.com`), an empty port (`host:`),
   a port combined with the `:*` wildcard (`host:8090:*`), malformed brackets

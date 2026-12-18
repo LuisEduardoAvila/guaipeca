@@ -25,6 +25,7 @@ enumeration returns.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import socket
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ import pytest
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from starlette.testclient import TestClient
 
+import guaipeca.mcp_sdk.http as http_module
 from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
@@ -714,6 +716,73 @@ def test_bracketed_ipv6_entries_are_accepted():
     assert _validate_allowed_hosts(entries) == entries
 
 
+@pytest.mark.parametrize("entry", ["https:8090", "ws:80", "ssl:443", "myapp:8080"])
+def test_entries_accepted_before_the_validator_stay_accepted(entry):
+    """Regression: a host literally named like a scheme plus a port was
+    accepted on main; the scheme rule must not turn it into a startup exit."""
+    assert _validate_allowed_hosts([entry]) == [entry]
+
+
+@pytest.mark.parametrize(
+    "entry", ["[foo]", "[::1]", "[::1]:*", "[::1]:8090", "[2001:db8::1]"]
+)
+def test_bracket_entries_accepted_before_the_validator_stay_accepted(entry):
+    """Regression: bracket validation must not newly refuse the bracket
+    shapes main accepted (including a plain bracketed name)."""
+    assert _validate_allowed_hosts([entry]) == [entry]
+
+
+@pytest.mark.parametrize("entry", ["*", "192.168.x.y*", "*:*"])
+def test_wildcard_refusals_stay_refused(entry):
+    """The wildcard rule is unchanged: only a trailing ':*' is a wildcard."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    assert entry in str(excinfo.value)
+
+
+@pytest.mark.parametrize("entry", ["[::*]", "[*]"])
+def test_bracketed_wildcards_are_refused_again(entry):
+    """Main refused these; the bracket branch had stopped checking inner."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    assert entry in message
+    assert "contains '*'" in message
+
+
+def test_extra_port_refusal_has_no_ipv6_claim_and_no_dead_repair():
+    """'host:8090:8091' is not IPv6, so it gets no IPv6 wording and no
+    bracketed 'repair' that would be accepted and could never match."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["host:8090:8091"])
+    message = str(excinfo.value)
+    assert "IPv6" not in message
+    assert "[host:8090:8091]" not in message
+    assert "more than one ':'" in message
+
+
+def test_bracketed_repair_of_an_extra_port_is_refused():
+    """The repair F1 used to print is now refused by the inner check."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["[host:8090:8091]"])
+    assert "brackets a host that is not an IPv6 address" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("entry", ["host:8090:8091", "2001:db8::1"])
+def test_ipv6_wording_only_follows_a_parseable_address(entry):
+    """'IPv6' appears in the colon-count diagnosis only when ip_address()
+    succeeds; a dead repair is never printed."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    parseable = True
+    try:
+        ipaddress.ip_address(entry)
+    except ValueError:
+        parseable = False
+    assert ("IPv6" in message) is parseable
+
+
 def test_non_string_entry_is_a_clean_error():
     """A non-string element names the key instead of raising AttributeError
     from `.strip()` — the same defect class as the null bind host (#135)."""
@@ -777,11 +846,35 @@ def test_from_yaml_still_refuses_null_host(tmp_path):
         GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
 
 
-def test_build_app_accepts_explicit_host_override_for_null_server_host():
+def test_build_app_accepts_explicit_host_override_for_null_server_host(monkeypatch):
     """The guard applies to the resolved bind host, so the documented host=
     override still builds a config whose server.host is null."""
     config = _null_host_config(None)
+    seen = {}
+    real = http_module._security_settings
+
+    def spy(bind_host, *args, **kwargs):
+        seen["bind_host"] = bind_host
+        return real(bind_host, *args, **kwargs)
+
+    monkeypatch.setattr(http_module, "_security_settings", spy)
     assert build_app(config, _Stub(config), host="127.0.0.1") is not None
+    assert seen["bind_host"] == "127.0.0.1", (
+        "build_app ignored the explicit host= override and derived the "
+        "allowlist from the config's null host"
+    )
+
+
+def test_build_app_names_the_host_argument_as_the_bad_value():
+    """When the config's host is fine and host= is not, blame host=, not
+    server.host: the operator must know which source to fix."""
+    config = _null_host_config("127.0.0.1")
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config), host=127)
+    message = str(excinfo.value)
+    assert "host= must be a string" in message
+    assert "int" in message
+    assert "server.host must be a string" not in message
 
 
 @pytest.mark.parametrize("host", [0, 100])
