@@ -57,6 +57,10 @@ def decode_detail(exc: BaseException) -> str:
                 f"invalid YAML at line {mark.line + 1}, column {mark.column + 1}"
             )
         return "invalid YAML"
+    if isinstance(exc, RecursionError):
+        # Past the parser's recursion budget: same refusal the editor gives
+        # ("too deeply nested to edit"), in the ``invalid YAML`` family.
+        return "invalid YAML: document is too deeply nested"
     if isinstance(exc, (TypeError, AttributeError)):
         # Never str(exc): it quotes the offending value, which may be a token
         # the caller is repairing. The class name is all the operator needs.
@@ -73,7 +77,14 @@ def decode_config(path: str) -> GuaipecaConfig:
     """
     try:
         return GuaipecaConfig.from_yaml(path, validate_types=False)
-    except (ValueError, KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
+    except (
+        ValueError,
+        KeyError,
+        yaml.YAMLError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+    ) as exc:
         raise ConfigDecodeError(decode_detail(exc)) from None
 
 
