@@ -95,8 +95,11 @@ rule that matters before anything else: a non-loopback bind
   exact and case-sensitive — the SDK compares the raw header bytes, so
   only a trailing `:*` is a wildcard; any other `*`, or an entry carrying
   a scheme, is rejected at startup with a message naming the entry. The
-  derived set is a startup snapshot: a new DHCP/VPN address needs a restart
-  or an explicit entry.
+  same check rejects a path, a scheme written without `//`, an empty port,
+  a port combined with `:*` (`host:8090:*`), and an unbracketed IPv6
+  literal; write an IPv6 entry in brackets (`[addr]` or `[addr]:port`),
+  which is the form a `Host` header carries. The derived set is a startup
+  snapshot: a new DHCP/VPN address needs a restart or an explicit entry.
 - **HTTP endpoints:**
   - `POST /mcp` — Streamable HTTP transport (MCP protocol version `2025-11-25`); JSON-RPC request in, JSON-RPC response inline. `initialize` issues an `Mcp-Session-Id` header used on subsequent requests. Modern clients should prefer this endpoint. A client may send `MCP-Protocol-Version` on subsequent requests; an absent header is treated as the `2025-03-26` baseline, an unknown value gets `400`.
   - `DELETE /mcp` — terminate a Streamable HTTP session (send the `Mcp-Session-Id` header)

@@ -253,6 +253,24 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **`server.allowed_hosts` refuses every entry a `Host` header cannot carry,
+  and `build_app` names a non-string bind host (issue #135).** The startup
+  check caught a `://` scheme and a stray `*` only, so a path (`host/path`), a
+  scheme written without `//` (`https:example.com`), an empty port (`host:`),
+  a port combined with the `:*` wildcard (`host:8090:*`), malformed brackets
+  and an unbracketed IPv6 literal all passed startup and then `421`'d every
+  request. Each is now refused with a message naming the key, the entry and
+  the repair; a bare IPv6 literal is refused with the bracketed form
+  (`[2001:db8::1]`) rather than rewritten, so the enforced entry stays the
+  text in the config file, and `host:8090:*` is refused because the wildcard
+  already stands for any port. `_is_wildcard_bind(None)` returns `False`
+  instead of raising `AttributeError`, and `build_app` refuses a non-string
+  resolved bind host with `ValueError` naming `server.host` — the loader
+  already rejected it, so this covers direct construction and
+  `from_yaml(validate_types=False)`, which previously built silently with the
+  wrong allowlist (a null host was also misreported as an unauthenticated
+  public bind). The browser UI's `ui.allowed_hosts` gets the same refusals
+  under its own key.
 - **Malformed config no longer prints a traceback (issue #186).** A config
   file that fails to parse used to crash thirteen subcommands (`index`,
   `search`, `status`, `upload`, `delete`, `uploads-status`, `uploads-prune`,
