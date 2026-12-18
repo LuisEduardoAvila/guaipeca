@@ -33,7 +33,7 @@ import pytest
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from starlette.testclient import TestClient
 
-from guaipeca.config import ServerConfig
+from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
     _allowed_host_patterns,
@@ -727,3 +727,75 @@ def test_is_wildcard_bind_is_total():
     """A non-string host is not a wildcard; the predicate never raises."""
     for host in (None, "", 0, []):
         assert _is_wildcard_bind(host) is False
+
+
+# ---------------------------------------------------------------------------
+# #135: build_app refuses a null/non-string server.host, before any helper
+# ---------------------------------------------------------------------------
+
+
+def _null_host_config(host=None):
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.host = host
+    config.server.auth_token = TOKEN
+    config.corpora = []
+    config.get_corpus = lambda name: None
+    return config
+
+
+def test_build_app_refuses_null_server_host():
+    """Direct construction: the guard raises ValueError, not AttributeError."""
+    config = _null_host_config(None)
+    with pytest.raises(ValueError, match="server.host") as excinfo:
+        build_app(config, _Stub(config))
+    message = str(excinfo.value)
+    assert "NoneType" in message
+    assert "AttributeError" not in message
+
+
+def test_build_app_refuses_null_host_from_unvalidated_yaml(tmp_path):
+    """The path the issue names: from_yaml(validate_types=False) skips the
+    loader's type gate, so build_app is the gate that must hold."""
+    path = tmp_path / "null-host.yaml"
+    path.write_text("server:\n  host: null\n  auth_token: tok\n")
+    config = GuaipecaConfig.from_yaml(
+        str(path), apply_env_token=False, validate_types=False
+    )
+    assert config.server.host is None
+    with pytest.raises(ValueError, match="server.host"):
+        build_app(config, _Stub(config))
+
+
+def test_from_yaml_still_refuses_null_host(tmp_path):
+    """The loader control: the production path fails here, before build_app.
+    This test exists so the build_app guard is never mistaken for the only
+    gate."""
+    path = tmp_path / "null-host.yaml"
+    path.write_text("server:\n  host: null\n  auth_token: tok\n")
+    with pytest.raises(ValueError, match="server.host"):
+        GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+
+
+def test_build_app_accepts_explicit_host_override_for_null_server_host():
+    """The guard applies to the resolved bind host, so the documented host=
+    override still builds a config whose server.host is null."""
+    config = _null_host_config(None)
+    assert build_app(config, _Stub(config), host="127.0.0.1") is not None
+
+
+@pytest.mark.parametrize("host", [0, 100])
+def test_build_app_rejects_non_str_server_host(host):
+    """A falsey int is not coalesced to the default: 0 reaches the guard."""
+    config = _null_host_config(host)
+    with pytest.raises(ValueError, match="server.host") as excinfo:
+        build_app(config, _Stub(config))
+    assert "int" in str(excinfo.value)
+
+
+def test_null_host_is_not_reported_as_public_bind():
+    """The misreport config.py describes: None must not read as a public bind."""
+    config = _null_host_config(None)
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config))
+    assert "unauthenticated public bind" not in str(excinfo.value)
