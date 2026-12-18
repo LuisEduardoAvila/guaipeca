@@ -619,3 +619,111 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
         "the server was constructed: the validation ran too late to save the model load"
     )
     assert not called["run"], "the server must not start with a bad allowed_hosts"
+
+
+# ---------------------------------------------------------------------------
+# #135: every entry that could never match is refused, with its own reason
+# ---------------------------------------------------------------------------
+
+
+# One entry per refusal class. AC-1 names the first five; the rest are the
+# same rules' other shapes, refused by the same predicate.
+_UNMATCHABLE_ENTRIES = [
+    "https:example.com",
+    "https:example.com:8090",
+    "http://guaipeca.example.com",
+    "host/path",
+    "example.com/x",
+    "host:",
+    "host:8090:*",
+    "2001:db8::*",
+    "2001:db8::1",
+    "192.168.x.y*",
+    "*:*",
+    "[bad",
+    "[::1]x",
+]
+
+
+@pytest.mark.parametrize("entry", _UNMATCHABLE_ENTRIES)
+def test_unmatchable_entry_shapes_refused(entry):
+    """An entry no Host header can carry is refused, naming key and entry."""
+    with pytest.raises(ValueError, match="server.allowed_hosts entry") as excinfo:
+        _validate_allowed_hosts([entry])
+    assert entry in str(excinfo.value), "the message does not name the entry"
+
+
+@pytest.mark.parametrize(
+    "entry", ["https:example.com", "host/path", "host:", "host:8090:*", "2001:db8::1"]
+)
+def test_unmatchable_entry_shapes_refused_for_ui_key(entry):
+    """The UI's allowlist gets the same refusals, under its own key name."""
+    with pytest.raises(ValueError, match="ui.allowed_hosts entry") as excinfo:
+        _validate_allowed_hosts([entry], key="ui.allowed_hosts")
+    message = str(excinfo.value)
+    assert "server.allowed_hosts entry" not in message
+    assert entry in message
+
+
+def test_refusal_names_the_reason():
+    """Each refusal class gets its own message; a reordering that still raises
+    but sends an entry to the wrong message is a failed criterion, because the
+    message is the operator's only diagnosis."""
+    cases = {
+        "https:example.com": "carries a scheme",
+        "host/path": "carries a path",
+        "host:": "empty port",
+        "host:8090:*": "combines a port",
+        "2001:db8::1": "bare IPv6 literal",
+        "192.168.x.y*": "contains '*'",
+        "*:*": "not a valid '<host>:*' wildcard",
+        "[::1]x": "malformed brackets",
+    }
+    for entry, reason in cases.items():
+        with pytest.raises(ValueError) as excinfo:
+            _validate_allowed_hosts([entry])
+        assert reason in str(excinfo.value), (entry, str(excinfo.value))
+    # A scheme entry must not be diagnosed as IPv6, and vice versa.
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["https:example.com"])
+    assert "IPv6" not in str(excinfo.value)
+
+
+def test_host8090_star_message_names_the_two_spellings():
+    """'host:8090:*' is contradictory: name both legal spellings as the fix."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["host:8090:*"])
+    message = str(excinfo.value)
+    assert "host:8090" in message
+    assert "host:*" in message
+
+
+def test_bare_ipv6_is_refused_with_bracketing_hint():
+    """Refused, not auto-bracketed; the message shows the form that works."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["2001:db8::1"])
+    message = str(excinfo.value)
+    assert "server.allowed_hosts entry" in message
+    assert "2001:db8::1" in message
+    assert "[2001:db8::1]" in message
+
+
+def test_bracketed_ipv6_entries_are_accepted():
+    """The bracketed form is what a Host header carries; it passes verbatim."""
+    entries = ["[::1]", "[::1]:*", "[2001:db8::1]", "[2001:db8::1]:8090"]
+    assert _validate_allowed_hosts(entries) == entries
+
+
+def test_non_string_entry_is_a_clean_error():
+    """A non-string element names the key instead of raising AttributeError
+    from `.strip()` — the same defect class as the null bind host (#135)."""
+    for entry, type_name in ((None, "NoneType"), (8090, "int")):
+        with pytest.raises(ValueError, match="server.allowed_hosts entry") as excinfo:
+            _validate_allowed_hosts([entry])
+        assert type_name in str(excinfo.value)
+
+
+def test_is_wildcard_bind_is_total():
+    """A non-string host is not a wildcard; the predicate never raises."""
+    for host in (None, "", 0, []):
+        assert _is_wildcard_bind(host) is False
