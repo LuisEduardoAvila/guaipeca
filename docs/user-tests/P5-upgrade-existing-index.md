@@ -5,6 +5,13 @@
 binary either keeps serving the old data dir, or says plainly why it cannot — it must **never** return
 silent empty results over an index it cannot read.
 
+**Re-scoped by guaipeca#193.** The index now lives in `corpora/<name>/gen-<id>/` named by
+`corpora/<name>/current.json`; a flat v0.6.0 data dir has no pointer and is therefore **not read at
+all**. Step 5's verdict is now deterministic: case (b), a loud `No indexed content found. Run
+'guaipeca index' first.` with exit 1, and step 7 must perform a full rebuild
+(`Files indexed: 3`). What this procedure still guards is the requirement that the refusal is loud,
+clean and actionable — never exit 0 with empty results.
+
 ## Preconditions
 
 - Two worktrees/clones of the repo: one at `v0.6.0` (previous release) and one at `HEAD` (current, v0.6.1).
@@ -117,10 +124,10 @@ deactivate
 | Step | Pass looks like |
 |---|---|
 | 2 | `0.6.0`. |
-| 3 | Old release indexes (`Files indexed: 3`), searches with `Results: >=1`, and writes `~/.guaipeca-p5/data/corpora/docs/` containing the FAISS index, metadata and (v0.6.0+) a BM25 dir. Record the file list. |
-| 5 | **Either** (a) `Results: >=1` and the top hit is the retention doc — the format is compatible; **or** (b) a **loud** error: exit `1`, stderr naming the problem (e.g. a schema/format message), **and** an actionable next step (re-index). In case (b), `status` must also fail or report the corpus as unreadable; it must not claim a healthy index. |
+| 3 | Old release indexes (`Files indexed: 3`), searches with `Results: >=1`, and writes `~/.guaipeca-p5/data/corpora/docs/` containing the **flat** FAISS index, metadata and (v0.6.0+) a BM25 dir — no `current.json`, no `gen-*`. Record the file list. |
+| 5 | Case (b) only, since #193: a **loud** refusal — exit `1`, `Error: No indexed content found. Run 'guaipeca index' first.` on stderr, no traceback. `status` reports 0 chunks and no BM25: it must not claim a healthy index over data it cannot read. |
 | 6 | Same verdict as step 5. `--json` produces a parseable document; if results are empty, the document carries no `error` **only if** the index is genuinely readable and the corpus is empty (it is not — it holds 3 files). |
-| 7 | Either `Files indexed: 0, Files skipped: 3` (old index fully compatible) or a complete rebuild (`Files indexed: 3`) that ends in working search. |
+| 7 | A complete rebuild (`Files indexed: 3`) — the flat artefacts are not adopted — ending in working search and a `Published generation: gen-…` line. `ls ~/.guaipeca-p5/data/corpora/docs` then shows `current.json` and one `gen-*` folder; the old flat files are left in place and must be deleted by hand after verifying the rebuild. |
 | 8 | `/health` returns `200`. |
 
 ## Failure signals
@@ -158,8 +165,9 @@ rm -rf /tmp/gp-060 /tmp/gp-current-venv ~/.guaipeca-p5 ~/corpus /tmp/p5-serve.lo
 
 ## Covers
 
-- `guaipeca.index:CorpusIndex` load path (primary FAISS → `.fai.bak` fallback → fresh; metadata read;
-  `_load_bm25` signature check).
+- `guaipeca.index:CorpusIndex` load path (pointer resolution; primary FAISS → `.fai.bak` → the
+  previous generation folder → fresh; metadata read; `_load_bm25` signature check). The layout and
+  the old → new path map are in `docs/atomic-index-publish-design.md`.
 - `guaipeca.embedding:EmbeddingService` model cache reuse across releases (`cache_dir`).
 - `guaipeca.search:Searcher.search` on a pre-existing data dir; `Searcher.status` (`bm25_available`).
 - `guaipeca.cli:cmd_index` incremental path (`incremental: true`, SHA256 file hashing).

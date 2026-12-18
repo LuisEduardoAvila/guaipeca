@@ -297,8 +297,11 @@ The model name above is also the config key `embedding.model`, in the
 
 Guaipeca exposes thirteen MCP tools — `search`, `get_chunk`, `get_document`,
 `list_documents`, `index`, `status`, `list_folders`, `upload`, `get_toc`, `delete` and the
-three `uploads_*` manifest tools. Each mirrors a `guaipeca` CLI subcommand, so an integrator
-who has the CLI never needs a shell to reach the same index.
+three `uploads_*` manifest tools. Each mirrors a `guaipeca` CLI subcommand, with one deliberate
+exception: **`index` refuses**. Indexing is CLI-only — run `guaipeca index <corpus>` — because a
+build publishes a whole generation folder under the corpus lock; the tool reports that instead of
+rebuilding. `upload`/`delete` still perform their file operation and report
+`indexed: false, index_refused: …` when asked to reindex.
 
 Arguments, return shapes, `search` modes, the upload/delete manifest rules and the
 ToC-aware features are the reference in [`docs/MCP-TOOLS.md`](docs/MCP-TOOLS.md). The command

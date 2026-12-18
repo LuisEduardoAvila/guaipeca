@@ -173,7 +173,11 @@ An in-process LRU cache prevents redundant embedding computations on repeated co
 
 ## Indexing
 
-Location: `index.py`
+Location: `index.py`, `layout.py`
+
+The on-disk layout — one pointer (`current.json`) and one index generation folder
+(`gen-<id>/`) per corpus, the exact old → new path map, the recovery chain and the platform scope
+are designed in [`atomic-index-publish-design.md`](atomic-index-publish-design.md).
 
 ### Incremental indexing
 
@@ -193,11 +197,19 @@ This ensures a crash during write doesn't corrupt files — the old version rema
 
 ### FAISS backup before writes
 
-Before overwriting `faiss_index.fai`, the existing file is copied to `faiss_index.fai.bak` (see Data Integrity section above). This provides a one-generation backup for corruption recovery.
+`.bak` lives **inside the generation folder**, beside the primary it mirrors: when a new
+generation is assembled, the previous live generation's `faiss_index.fai` is copied to the new
+folder's `faiss_index.fai.bak` — only after the new primary was written, and only when the previous
+folder has a primary. The first generation of a corpus therefore has no `.bak`. Retiring `.bak`
+altogether is a follow-up (see the design page).
 
 ### Load-time validation and fallback
 
-On load (`_load_faiss_with_recovery()`), the primary `.fai` file is read first. If it's missing or corrupted (FAISS throws), the `.fai.bak` backup is tried. If both fail, a fresh empty index is created. All fallback paths log warnings.
+On load (`_load_faiss_with_recovery(gen_dir)`), the chain is: the generation's primary `.fai`, its
+`.fai.bak` (same folder, same build), then the **previous (non-live) generation folder's** primary
+and its `.bak`, and only then a fresh empty index. The previous folder is a complete earlier build
+retained for one publish, so it is the right fallback when the live pair is unreadable; a reader
+that used it does **not** rewrite the pointer. All fallback paths log warnings.
 
 ### Cache clearing on force reindex
 
@@ -205,17 +217,38 @@ When `force=True` is passed to `index()`, the embedding cache is cleared via `em
 
 ### Crash-safe write ordering
 
-When saving after indexing (`_save()` method, line 265):
+A build no longer writes in place. `_do_index()` assembles a complete generation in a staging
+folder (`.tmp-gen-<id>/`) that no pointer names, then `_build_and_publish()` publishes it with one
+`os.replace` of `corpora/<name>/current.json`. Inside the staging folder the order is:
 
-1. **Metadata first** — If the process crashes after metadata is written but before FAISS, the old FAISS index still matches old metadata (indices align).
-2. **FAISS second** — Once FAISS is written, it matches the new metadata.
-3. **File hashes last** — Hashes are the least critical; if lost, files are simply re-indexed on next run.
+1. **FAISS first**, then the previous generation's primary copied to this generation's
+   `.fai.bak`.
+2. **File hashes.**
+3. **BM25** — built into the staging folder, so its remove-then-rename window is inside a folder
+   no reader can reach.
+4. **Metadata last** — metadata is the table of contents every consumer starts from, so its
+   presence marks a complete folder.
+
+The old in-place order (metadata before FAISS, then hashes, then a BM25 directory swap) is what
+left the two reachable mixed states this removes: metadata ahead of FAISS, and new artefacts over
+the previous BM25 generation. Neither is reachable now, because publication is a single rename of
+the pointer and the staging folder is unreachable until then. Details and the path map:
+[`atomic-index-publish-design.md`](atomic-index-publish-design.md).
 
 ### File locking
 
-Location: `index.py` `_acquire_lock()` / `_release_lock()` (lines 163–188).
+Location: `index.py` `_acquire_lock()` / `_release_lock()`.
 
-Uses `fcntl.flock(LOCK_EX | LOCK_NB)` on a per-corpus lock file (`corpus.lock`). This prevents concurrent indexing of the same corpus by different processes. The lock is non-blocking — if another process holds it, indexing returns an error immediately rather than waiting.
+Uses `fcntl.flock(LOCK_EX | LOCK_NB)` on a per-corpus lock file (`corpus.lock`). This prevents
+concurrent indexing of the same corpus by different processes. The lock is non-blocking — if
+another process holds it, indexing returns an error immediately rather than waiting.
+
+`corpus.lock` stays at the corpus root and does not move into a generation: the lock must outlive
+the generation it protects, or two builders would lock two different folders and interleave. It is
+taken **before** the generation name is chosen, so a name can never collide and an abandoned
+folder is always known to belong to a dead builder. The kernel releases `flock` when the holder
+dies — including `SIGKILL` (measured; see the design page) — so a crashed build cannot wedge the
+corpus.
 
 ### Stale chunk cleanup
 
