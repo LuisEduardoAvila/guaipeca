@@ -165,6 +165,14 @@ def _allowed_origin_patterns(allowed_origins: list[str] | None) -> list[str]:
     return patterns
 
 
+# URL schemes an entry might carry by mistake. Closed on purpose: a heuristic
+# ("the first token before ':' looks like a scheme") would misroute 'host:' and
+# 'host:8090:*' into the scheme message.
+_HOST_ENTRY_SCHEMES = frozenset(
+    {"http", "https", "ws", "wss", "ftp", "ftps", "unix", "tls", "ssl"}
+)
+
+
 def _validate_allowed_hosts(
     allowed_hosts: list[str] | None, *, key: str = "server.allowed_hosts"
 ) -> list[str]:
@@ -179,6 +187,14 @@ def _validate_allowed_hosts(
     and skipped (#79 precedent). There is no case-folding: the SDK compares
     the exact header bytes.
 
+    Every other shape that could never equal a Host header value is refused
+    by the same rule: a path, a scheme written without ``//``, an empty
+    port, a port combined with the ``:*`` wildcard, and an unbracketed IPv6
+    literal. An IPv6 entry is accepted only in brackets (``[addr]``,
+    ``[addr]:*``, ``[addr]:port``), because that is the form a Host header
+    carries; a bare literal is refused rather than rewritten, so the
+    enforced entry is always the text the config file contains.
+
     *key* names the config field in messages; it defaults to
     ``server.allowed_hosts`` so existing callers and text are unchanged. The
     browser UI passes ``ui.allowed_hosts``.
@@ -187,13 +203,22 @@ def _validate_allowed_hosts(
         The cleaned entries; an empty list when nothing is allowed.
 
     Raises:
-        ValueError: when an entry carries a scheme or a ``*`` that is not a
-            trailing ``:*``, naming the key and the entry.
+        ValueError: when an entry is not a string, or carries a scheme, a
+            path, an empty port, a ``*`` that is not a trailing ``:*``, a
+            port together with ``:*``, malformed brackets, or a bare IPv6
+            literal (the message shows the bracketed form), naming the key
+            and the entry.
     """
     if not allowed_hosts:
         return []
     entries: list[str] = []
     for entry in allowed_hosts:
+        if not isinstance(entry, str):
+            raise ValueError(
+                f"{key} entry {entry!r} is not a string (got "
+                f"{type(entry).__name__}). Entries are Host header values: "
+                f"a host name or IP address with an optional port."
+            )
         stripped = entry.strip()
         if not stripped:
             logger.warning(f"ignoring empty {key} entry {entry!r}")
@@ -204,7 +229,50 @@ def _validate_allowed_hosts(
                 f"entries are exact Host header values (host and port only, "
                 f"no scheme); the scheme would never match."
             )
-        if stripped.endswith(":*"):
+        if "/" in stripped:
+            raise ValueError(
+                f"{key} entry {entry!r} carries a path. Host entries are "
+                f"exact Host header values (host and port only); the request "
+                f"path never appears in the Host header."
+            )
+        # A scheme written without '//' ('https:host'). The closed set is
+        # deliberate: a "first token then colon" heuristic would misroute
+        # 'host:' and 'host:8090:*' into this message.
+        scheme = stripped.split(":", 1)[0].lower()
+        if ":" in stripped and scheme in _HOST_ENTRY_SCHEMES:
+            raise ValueError(
+                f"{key} entry {entry!r} carries a scheme "
+                f"({scheme!r}). Host entries are exact Host header values "
+                f"(host and port only, no scheme); the scheme would never "
+                f"match."
+            )
+        if "[" in stripped or "]" in stripped:
+            close = stripped.find("]")
+            rest = stripped[close + 1 :] if stripped.startswith("[") and close > 1 else None
+            inner = stripped[1:close] if close > 0 else ""
+            valid_rest = rest == "" or rest == ":*" or (
+                rest is not None and rest.startswith(":") and rest[1:].isdigit()
+            )
+            if (
+                rest is None
+                or "[" in inner
+                or "]" in rest
+                or not valid_rest
+            ):
+                raise ValueError(
+                    f"{key} entry {entry!r} has malformed brackets. An IPv6 "
+                    f"entry is written '[addr]', '[addr]:*' or '[addr]:port'."
+                )
+            entries.append(stripped)
+            continue
+        if "*" in stripped:
+            if not stripped.endswith(":*"):
+                raise ValueError(
+                    f"{key} entry {entry!r} contains '*'. The "
+                    f"matcher understands only a trailing ':*' wildcard (any "
+                    f"port); list each host explicitly, with a port when it is "
+                    f"not the default."
+                )
             base = stripped[:-2]
             if not base or "*" in base:
                 raise ValueError(
@@ -212,12 +280,30 @@ def _validate_allowed_hosts(
                     f"'<host>:*' wildcard: the part before ':*' must be a "
                     f"plain host."
                 )
-        elif "*" in stripped:
+            if ":" in base:
+                host_part = base.rsplit(":", 1)[0]
+                raise ValueError(
+                    f"{key} entry {entry!r} combines a port with the ':*' "
+                    f"wildcard, which is contradictory: the wildcard already "
+                    f"stands for any port. Write {base!r} for that exact port, "
+                    f"or {host_part + ':*'!r} for any port."
+                )
+            entries.append(stripped)
+            continue
+        if stripped.endswith(":"):
             raise ValueError(
-                f"{key} entry {entry!r} contains '*'. The "
-                f"matcher understands only a trailing ':*' wildcard (any "
-                f"port); list each host explicitly, with a port when it is "
-                f"not the default."
+                f"{key} entry {entry!r} ends with an empty port. Write the "
+                f"host alone, or host:port with a port number."
+            )
+        if stripped.count(":") > 1:
+            # No brackets (handled above) and more than one colon: an IPv6
+            # literal written without the brackets a Host header carries.
+            # Refused, not rewritten, so the config text stays the enforced
+            # text; the message shows the form that works.
+            raise ValueError(
+                f"{key} entry {entry!r} is a bare IPv6 literal. Host headers "
+                f"carry IPv6 addresses in brackets; write "
+                f"'[{stripped}]' (or '[{stripped}]:port')."
             )
         entries.append(stripped)
     return entries
@@ -230,7 +316,13 @@ def _is_wildcard_bind(host: str) -> bool:
     ``0.0.0.0`` and ``::`` and False for ``::1``, which the old
     ``startswith("::")`` prefix test wrongly treated as a wildcard (issue
     #59). A hostname is not a wildcard: it binds whatever it resolves to.
+
+    A total predicate: a non-string host is not a wildcard and returns
+    ``False`` rather than raising. The type error belongs to the caller that
+    read the value from config (``build_app``), not to this predicate.
     """
+    if not isinstance(host, str):
+        return False
     try:
         return ipaddress.ip_address(host.strip()).is_unspecified
     except ValueError:
