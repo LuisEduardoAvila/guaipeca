@@ -149,7 +149,7 @@ docker image rm guaipeca-p4:local 2>/dev/null || true
   model fetch are expected.
 - Host `5090`/other ports already mapped elsewhere — unrelated; only 8090 matters here.
 - `GUAIPECA_AUTH_TOKEN` not being echoed anywhere — it must **not** be printed; its absence from logs is
-  correct (docker-healthcheck.py, [HTTP endpoints](../security.md#operator-checklist)).
+  correct (docker-healthcheck.py, [Configuration reference, Editing config values](../configuration.md#editing-config-values-with-guaipeca-config-set)).
 - `docker compose down` leaving the `data/` dir in place — named here as cleanup; the bind volume is a host
   dir, not a Docker volume, so `down -v` does not remove it. Remove `data/` manually at the end if you
   want a clean re-run.

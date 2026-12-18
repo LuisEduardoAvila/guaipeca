@@ -159,7 +159,7 @@ between the scores are what to read:
 {
   "results": [
     {
-      "chunk_id": "docs:f9160d17c2c4c4d7",
+      "chunk_id": "docs:a1b2c3d4e5f67890",
       "summary": "Data Audit Trail",
       "location": "/home/you/projects/my-notes/hfm-notes.md#Data Audit Trail",
       "source_path": "/home/you/projects/my-notes/hfm-notes.md",
@@ -173,11 +173,11 @@ between the scores are what to read:
         "HFM Operations Notes",
         "Data Audit Trail"
       ],
-      "section_id": "a1b2c3d4e5f67890",
+      "section_id": "9f8e7d6c5b4a3928",
       "rrf_score": 0.6229508196721312
     },
     {
-      "chunk_id": "docs:abd222288b8e949b",
+      "chunk_id": "docs:0f1e2d3c4b5a6978",
       "summary": "Consolidation Workflow",
       "location": "/home/you/projects/my-notes/hfm-notes.md#Consolidation Workflow",
       "source_path": "/home/you/projects/my-notes/hfm-notes.md",
@@ -191,7 +191,7 @@ between the scores are what to read:
         "HFM Operations Notes",
         "Consolidation Workflow"
       ],
-      "section_id": "0f1e2d3c4b5a6978",
+      "section_id": "8a7b6c5d4e3f2a19",
       "rrf_score": 0.24522415371487297
     }
   ],

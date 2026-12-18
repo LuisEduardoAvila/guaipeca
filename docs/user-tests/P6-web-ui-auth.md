@@ -41,7 +41,7 @@ sleep 5
 ss -ltnp | grep :8091
 ```
 
-`GUAIPECA_UI_AUTH_TOKEN` overrides `ui.auth_token` (config.py, `env_ui_token`; [Browser UI](../browser-ui.md)).
+`GUAIPECA_UI_AUTH_TOKEN` overrides `ui.auth_token` (config.py, `env_ui_token`; [Security operations, Browser UI](../security.md#security-operations)).
 
 ### 3. Anonymous access is redirected to /login
 

@@ -18,7 +18,7 @@ authentication.
   branch). Expected from `config get`: `(set, value hidden)` **too** — verified in `config_cli.get_value`
   (src/guaipeca/config_cli.py:232-235): both `server.auth_token` and `ui.auth_token` are always masked,
   whether set or null (`null` only when unset). If `config get` prints the token in clear, that is a
-  defect ([Security operations, authentication](../security.md#operator-checklist) / CHANGELOG 0.6.1 §"config get/set").
+  defect ([Configuration reference, Reading effective values](../configuration.md#reading-effective-values-with-guaipeca-config-get) / CHANGELOG 0.6.1 §"config get/set").
 - Ports 8092 (token server) and 8093 (public-bind attempt) free.
 - Unset any stray `GUAIPECA_AUTH_TOKEN` in the shell: `unset GUAIPECA_AUTH_TOKEN`.
 
