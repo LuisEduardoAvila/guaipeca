@@ -575,23 +575,7 @@ _CONFIG_VALIDATE_HINT = (
 
 def cmd_serve(args):
     """Start MCP server."""
-    try:
-        config = _load_config(args.config)
-    except ValueError as exc:
-        # A type violation: the message is validate's own Error: line.
-        print(f"Error: {exc}", file=sys.stderr)
-        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
-        sys.exit(1)
-    except (KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
-        # A structurally broken file raises something other than ValueError.
-        # Without this it printed a traceback; config_cli.decode_detail renders
-        # the same value-free one-liner `config validate` shows.
-        print(
-            f"Error: could not load config: {config_cli.decode_detail(exc)}",
-            file=sys.stderr,
-        )
-        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
-        sys.exit(1)
+    config = _load_config(args.config)
 
     # CLI overrides config
     transport = args.transport or config.server.transport
@@ -636,19 +620,7 @@ def cmd_serve(args):
 
 def cmd_ui(args):
     """Start the read-only browser UI."""
-    try:
-        config = _load_config(args.config)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
-        sys.exit(1)
-    except (KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
-        print(
-            f"Error: could not load config: {config_cli.decode_detail(exc)}",
-            file=sys.stderr,
-        )
-        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
-        sys.exit(1)
+    config = _load_config(args.config)
 
     port = args.port if args.port is not None else config.ui.port
     host = config.ui.host
