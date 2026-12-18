@@ -122,7 +122,6 @@ def test_valid_config_never_reports_a_config_error(argv, tmp_path):
 
     r = _run_cli("--config", str(cfg), *_argv(argv, work))
 
-    combined = r.stdout + r.stderr
     assert "could not load config" not in r.stderr, (argv, r.stderr)
     assert "invalid YAML" not in r.stderr, (argv, r.stderr)
     assert "Empty config file" not in r.stderr, (argv, r.stderr)

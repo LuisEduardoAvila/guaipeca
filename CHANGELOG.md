@@ -253,6 +253,19 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Malformed config no longer prints a traceback (issue #186).** A config
+  file that fails to parse used to crash thirteen subcommands (`index`,
+  `search`, `status`, `upload`, `delete`, `uploads-status`, `uploads-prune`,
+  `uploads-adopt`, `get-chunk`, `get-document`, `list-documents`,
+  `list-folders`, `get-toc`) and the `--check-model` flag with a Python
+  traceback. They now print the same two lines `serve` and `ui` already
+  printed — `Error: could not load config: <detail>` and the
+  `guaipeca config validate` hint — from one guard in `_load_config`. A type
+  violation keeps its own `Error: <message>` form. The parser message quotes
+  the offending source line, which may contain a token, so only the line and
+  column are reported. The exit code is still 1; nothing about what a
+  successful command does has changed. `serve`, `ui`, `config validate` and
+  `config get` were already correct and are unchanged.
 - **The unmodified-sample guard now fires on a `pip` install and in the
   container, not only in a source checkout (issue #183).** A first-time user who
   follows the README's copy-the-sample step and leaves the placeholder corpus
