@@ -47,3 +47,4 @@ nonexistent corpus path exits 1 — both with plain-text stderr. `guaipeca searc
 the MCP `search` tool: `--return-mode`, `--max-chars`, `--section-mode`, and
 `--section-filter` (in addition to `--top-k`, `--corpora`, and `--hybrid`). A
 parity test (`tests/test_cli_mcp_parity.py`) fails if the two surfaces drift
+apart.
