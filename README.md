@@ -174,7 +174,16 @@ search:
 |-------|-----------|
 | `stdio` | MCP over stdin/stdout. For local clients that launch Guaipeca as a subprocess. |
 | `http` | MCP over Streamable HTTP (`POST /mcp`) plus the non-MCP endpoints (`/health`, `/tools`, `/download/...`, `DELETE /documents`). For a daemon serving the network. |
-| `both` (default) | stdio when launched as a subprocess, HTTP when launched as a daemon. This is **not** two simultaneous listeners — the MCP SDK runs one server per transport, so `both` picks one based on how the process was started. |
+| `both` (default) | **Two listeners at once**: stdio on a daemon thread **and** Streamable HTTP bound at `server.host:server.port`. The process never inspects how it was started. For a client that launches Guaipeca as a subprocess, use `stdio` (see the note below). |
+
+Two listeners means the HTTP side opens a port. A subprocess-launched MCP client gets a
+working stdio pipe **and** a Guaipeca process holding the HTTP port open. That is fine for
+a single client, but a second client, or a Guaipeca daemon already running, collides on the
+port — uvicorn retries the next free port (up to four times) and then fails to start.
+
+**For a subprocess-launched client, set `server.transport: stdio` explicitly.** That serves
+MCP over stdin/stdout only and binds no port. This is the configuration the
+[Quick Start](#quick-start) MCP example uses.
 
 `sse` is not a valid value. The legacy SSE transport is served by `transport: http`
 alongside Streamable HTTP — it is not selectable on its own, because there is
