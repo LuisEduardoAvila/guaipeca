@@ -208,7 +208,23 @@ def _find_config(explicit: str | None = None) -> str:
 def _load_config(explicit: str | None = None) -> GuaipecaConfig:
     """Load config and print warnings."""
     path = _find_config(explicit)
-    config = GuaipecaConfig.from_yaml(path)
+    try:
+        config = GuaipecaConfig.from_yaml(path)
+    except ValueError as exc:
+        # A type violation: the message is validate's own Error: line.
+        print(f"Error: {exc}", file=sys.stderr)
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
+    except (KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
+        # A structurally broken file raises something other than ValueError.
+        # Without this every caller printed a traceback; config_cli.decode_detail
+        # renders the same value-free one-liner `config validate` shows.
+        print(
+            f"Error: could not load config: {config_cli.decode_detail(exc)}",
+            file=sys.stderr,
+        )
+        print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
+        sys.exit(1)
     # The verdict travels on the config object because cmd_index needs to
     # escalate this warning to a refusal, and main() never sees the resolved
     # path. from_yaml() cannot know it: only the caller knows which file won.
