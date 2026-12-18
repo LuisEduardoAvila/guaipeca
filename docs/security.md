@@ -93,8 +93,14 @@ rule that matters before anything else: a non-loopback bind
   added on top of those and, on a wildcard bind, replaces the derived
   interface addresses (an empty list is treated as unset). Entries are
   exact and case-sensitive — the SDK compares the raw header bytes, so
-  only a trailing `:*` is a wildcard; any other `*`, or an entry carrying
-  a scheme, is rejected at startup with a message naming the entry. The
+  only a trailing `:*` is a wildcard; any other `*`, or a known scheme
+  word with a non-numeric tail, is rejected at startup with a message
+  naming the entry. The same check rejects a path, an empty port,
+  a port combined with `:*` (`host:8090:*`), and an unbracketed IPv6
+  literal; write an IPv6 entry in brackets (`[addr]` or `[addr]:port`),
+  which is the form a `Host` header carries. A known scheme word followed
+  by digits is a legal `host:port` and is accepted (`https:8090`), and an
+  unknown `word:word` such as `smtp:example.com` is accepted verbatim. The
   derived set is a startup snapshot: a new DHCP/VPN address needs a restart
   or an explicit entry.
 - **HTTP endpoints:**

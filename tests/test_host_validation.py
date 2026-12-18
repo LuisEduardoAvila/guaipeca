@@ -25,7 +25,9 @@ enumeration returns.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import re
 import socket
 from contextlib import contextmanager
 
@@ -33,7 +35,8 @@ import pytest
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from starlette.testclient import TestClient
 
-from guaipeca.config import ServerConfig
+import guaipeca.mcp_sdk.http as http_module
+from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
     _allowed_host_patterns,
@@ -619,3 +622,373 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
         "the server was constructed: the validation ran too late to save the model load"
     )
     assert not called["run"], "the server must not start with a bad allowed_hosts"
+
+
+# ---------------------------------------------------------------------------
+# #135: every entry that could never match is refused, with its own reason
+# ---------------------------------------------------------------------------
+
+
+# One entry per refusal class. AC-1 names the first five; the rest are the
+# same rules' other shapes, refused by the same predicate.
+_UNMATCHABLE_ENTRIES = [
+    "https:example.com",
+    "https:example.com:8090",
+    "http://guaipeca.example.com",
+    "host/path",
+    "example.com/x",
+    "host:",
+    "host:8090:*",
+    "2001:db8::*",
+    "2001:db8:*",
+    "2001:db8::1",
+    "fe80::1%eth0",
+    "[fe80::1%eth0]",
+    "192.168.x.y*",
+    "*:*",
+    "[bad",
+    "[::1]x",
+]
+
+
+@pytest.mark.parametrize("entry", _UNMATCHABLE_ENTRIES)
+def test_unmatchable_entry_shapes_refused(entry):
+    """An entry no Host header can carry is refused, naming key and entry."""
+    with pytest.raises(ValueError, match="server.allowed_hosts entry") as excinfo:
+        _validate_allowed_hosts([entry])
+    assert entry in str(excinfo.value), "the message does not name the entry"
+
+
+@pytest.mark.parametrize(
+    "entry", ["https:example.com", "host/path", "host:", "host:8090:*", "2001:db8::1"]
+)
+def test_unmatchable_entry_shapes_refused_for_ui_key(entry):
+    """The UI's allowlist gets the same refusals, under its own key name."""
+    with pytest.raises(ValueError, match="ui.allowed_hosts entry") as excinfo:
+        _validate_allowed_hosts([entry], key="ui.allowed_hosts")
+    message = str(excinfo.value)
+    assert "server.allowed_hosts entry" not in message
+    assert entry in message
+
+
+def test_refusal_names_the_reason():
+    """Each refusal class gets its own message; a reordering that still raises
+    but sends an entry to the wrong message is a failed criterion, because the
+    message is the operator's only diagnosis."""
+    cases = {
+        "https:example.com": "carries a scheme",
+        "host/path": "carries a path",
+        "host:": "empty port",
+        "host:8090:*": "combines a port",
+        "2001:db8::1": "bare IPv6 literal",
+        "fe80::1%eth0": "zone id",
+        "192.168.x.y*": "contains '*'",
+        "*:*": "not a valid '<host>:*' wildcard",
+        "[::1]x": "malformed brackets",
+    }
+    for entry, reason in cases.items():
+        with pytest.raises(ValueError) as excinfo:
+            _validate_allowed_hosts([entry])
+        assert reason in str(excinfo.value), (entry, str(excinfo.value))
+    # A scheme entry must not be diagnosed as IPv6, and vice versa.
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["https:example.com"])
+    assert "IPv6" not in str(excinfo.value)
+
+
+def test_host8090_star_message_names_the_two_spellings():
+    """'host:8090:*' is contradictory: name both legal spellings as the fix."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["host:8090:*"])
+    message = str(excinfo.value)
+    assert "host:8090" in message
+    assert "host:*" in message
+
+
+def test_bare_ipv6_is_refused_with_bracketing_hint():
+    """Refused, not auto-bracketed; the message shows the form that works."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["2001:db8::1"])
+    message = str(excinfo.value)
+    assert "server.allowed_hosts entry" in message
+    assert "2001:db8::1" in message
+    assert "[2001:db8::1]" in message
+
+
+def test_ipv6_wildcard_is_a_bare_literal_not_an_empty_port():
+    """'::' is the IPv6 wildcard literal, not a host with an empty port (D2).
+
+    It ends with ':' exactly like 'host:', so the empty-port branch used to
+    catch it first and send the operator to the portless 'host' form. The
+    refusal stays; the repair must be the bracketed IPv6 one. 'host:' must
+    keep the empty-port diagnosis and never claim to be IPv6.
+    """
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["::"])
+    message = str(excinfo.value)
+    assert "bare IPv6 literal" in message
+    assert "[::]" in message
+
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["host:"])
+    message = str(excinfo.value)
+    assert "empty port" in message
+    assert "IPv6" not in message
+
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["::1"])
+    assert "bare IPv6 literal" in str(excinfo.value)
+
+
+def test_bracketed_ipv6_entries_are_accepted():
+    """The bracketed form is what a Host header carries; it passes verbatim."""
+    entries = ["[::1]", "[::1]:*", "[2001:db8::1]", "[2001:db8::1]:8090"]
+    assert _validate_allowed_hosts(entries) == entries
+
+
+@pytest.mark.parametrize("entry", ["https:8090", "ws:80", "ssl:443", "myapp:8080"])
+def test_entries_accepted_before_the_validator_stay_accepted(entry):
+    """Regression: a host literally named like a scheme plus a port was
+    accepted on main; the scheme rule must not turn it into a startup exit."""
+    assert _validate_allowed_hosts([entry]) == [entry]
+
+
+@pytest.mark.parametrize("entry", ["[foo]", "[::1]", "[::1]:*", "[::1]:8090", "[2001:db8::1]"])
+def test_bracket_entries_accepted_before_the_validator_stay_accepted(entry):
+    """Regression: bracket validation must not newly refuse the bracket
+    shapes main accepted (including a plain bracketed name)."""
+    assert _validate_allowed_hosts([entry]) == [entry]
+
+
+@pytest.mark.parametrize("entry", ["*", "192.168.x.y*", "*:*"])
+def test_wildcard_refusals_stay_refused(entry):
+    """The wildcard rule is unchanged: only a trailing ':*' is a wildcard."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    assert entry in str(excinfo.value)
+
+
+@pytest.mark.parametrize("entry", ["[::*]", "[*]"])
+def test_bracketed_wildcards_are_refused_again(entry):
+    """Main refused these; the bracket branch had stopped checking inner."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    assert entry in message
+    assert "contains '*'" in message
+
+
+def test_extra_port_refusal_has_no_ipv6_claim_and_no_dead_repair():
+    """'host:8090:8091' is not IPv6, so it gets no IPv6 wording and no
+    bracketed 'repair' that would be accepted and could never match."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["host:8090:8091"])
+    message = str(excinfo.value)
+    assert "IPv6" not in message
+    assert "[host:8090:8091]" not in message
+    assert "more than one ':'" in message
+
+
+def test_bracketed_repair_of_an_extra_port_is_refused():
+    """The repair F1 used to print is now refused by the inner check."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts(["[host:8090:8091]"])
+    assert "brackets a host that is not an IPv6 address" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("entry", ["host:8090:8091", "2001:db8::1"])
+def test_ipv6_wording_only_follows_a_parseable_address(entry):
+    """'IPv6' appears in the colon-count diagnosis only when ip_address()
+    succeeds; a dead repair is never printed."""
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    parseable = True
+    try:
+        ipaddress.ip_address(entry)
+    except ValueError:
+        parseable = False
+    assert ("IPv6" in message) is parseable
+
+
+def _quoted_forms(message: str, entry: str) -> list[str]:
+    """Single-quoted tokens in a refusal message, minus the quoted entry.
+
+    Every token left over is something the message offers the operator, so it
+    must be a form the validator accepts (the G1 invariant).
+    """
+    return re.findall(r"'([^']*)'", message.replace(repr(entry), ""))
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["fe80::1%eth0", "::1%eth0", "[fe80::1%eth0]", "[::1%eth0]", "[fe80::1%eth0]:8090"],
+)
+def test_zone_scoped_entry_is_refused_in_both_spellings(entry):
+    """A zone id is not part of a Host header, bare or bracketed (#135, G1).
+
+    ``ip_address()`` accepts a ``%zone`` suffix, so the bare form used to be
+    diagnosed as a bare IPv6 literal whose repair — the bracketed entry — the
+    bracket branch then accepted. Startup passed and every request 421'd,
+    which is exactly the #135 failure mode. The rule now catches the suffix
+    before either IPv6 branch, and offers no bracketed repair to follow.
+    """
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    assert "zone id" in message
+    assert "Host header" in message
+    assert "bare IPv6 literal" not in message
+    # The only brackets in the message belong to the quoted entry: no
+    # '[fe80::1%eth0]' style repair is printed.
+    assert message.count("[") == entry.count("[")
+    assert message.count("]") == entry.count("]")
+
+
+def test_zone_scoped_entry_has_no_accepted_bracketed_form():
+    """The repair the old message printed is itself refused now: it could
+    never equal a Host header value, so accepting it was the defect."""
+    with pytest.raises(ValueError, match="zone id"):
+        _validate_allowed_hosts(["[fe80::1%eth0]"])
+    # A zone-less address in brackets is still the accepted form.
+    assert _validate_allowed_hosts(["[fe80::1]"]) == ["[fe80::1]"]
+
+
+def test_port_wildcard_repairs_are_accepted_and_carry_no_zone():
+    """G1 invariant on the 'host:port:*' message: both suggestions pass."""
+    entry = "host:8090:*"
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    repairs = [form for form in _quoted_forms(str(excinfo.value), entry) if form != ":*"]
+    assert repairs == ["host:8090", "host:*"]
+    for repair in repairs:
+        assert "%" not in repair
+        assert _validate_allowed_hosts([repair]) == [repair]
+
+
+@pytest.mark.parametrize("entry", ["2001:db8::*", "2001:db8:*", "::*", "::1:*", "fe80::*"])
+def test_ipv6_shaped_port_wildcard_prints_no_circular_repair(entry):
+    """An IPv6-shaped base has no 'host:port' split, so no rsplit repair.
+
+    '2001:db8::*' used to suggest '2001:db8:*', and '::*' suggested ':*';
+    both are refused, so the repair was circular. The message states the
+    contradiction and the bracketed IPv6 form instead of printing a dead
+    entry (G1 invariant: nothing printed here is an entry-shaped repair).
+    """
+    with pytest.raises(ValueError) as excinfo:
+        _validate_allowed_hosts([entry])
+    message = str(excinfo.value)
+    assert "combines a port" in message
+    assert "brackets" in message
+    assert [form for form in _quoted_forms(message, entry) if form != ":*"] == []
+    for dead in ("2001:db8:", "2001:db8", "::1"):
+        assert f"Write {dead!r}" not in message
+
+
+def test_non_string_entry_is_a_clean_error():
+    """A non-string element names the key instead of raising AttributeError
+    from `.strip()` — the same defect class as the null bind host (#135)."""
+    for entry, type_name in ((None, "NoneType"), (8090, "int")):
+        with pytest.raises(ValueError, match="server.allowed_hosts entry") as excinfo:
+            _validate_allowed_hosts([entry])
+        assert type_name in str(excinfo.value)
+
+
+def test_is_wildcard_bind_is_total():
+    """A non-string host is not a wildcard; the predicate never raises."""
+    for host in (None, "", 0, []):
+        assert _is_wildcard_bind(host) is False
+
+
+# ---------------------------------------------------------------------------
+# #135: build_app refuses a null/non-string server.host, before any helper
+# ---------------------------------------------------------------------------
+
+
+def _null_host_config(host=None):
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.host = host
+    config.server.auth_token = TOKEN
+    config.corpora = []
+    config.get_corpus = lambda name: None
+    return config
+
+
+def test_build_app_refuses_null_server_host():
+    """Direct construction: the guard raises ValueError, not AttributeError."""
+    config = _null_host_config(None)
+    with pytest.raises(ValueError, match="server.host") as excinfo:
+        build_app(config, _Stub(config))
+    message = str(excinfo.value)
+    assert "NoneType" in message
+    assert "AttributeError" not in message
+
+
+def test_build_app_refuses_null_host_from_unvalidated_yaml(tmp_path):
+    """The path the issue names: from_yaml(validate_types=False) skips the
+    loader's type gate, so build_app is the gate that must hold."""
+    path = tmp_path / "null-host.yaml"
+    path.write_text("server:\n  host: null\n  auth_token: tok\n")
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
+    assert config.server.host is None
+    with pytest.raises(ValueError, match="server.host"):
+        build_app(config, _Stub(config))
+
+
+def test_from_yaml_still_refuses_null_host(tmp_path):
+    """The loader control: the production path fails here, before build_app.
+    This test exists so the build_app guard is never mistaken for the only
+    gate."""
+    path = tmp_path / "null-host.yaml"
+    path.write_text("server:\n  host: null\n  auth_token: tok\n")
+    with pytest.raises(ValueError, match="server.host"):
+        GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+
+
+def test_build_app_accepts_explicit_host_override_for_null_server_host(monkeypatch):
+    """The guard applies to the resolved bind host, so the documented host=
+    override still builds a config whose server.host is null."""
+    config = _null_host_config(None)
+    seen = {}
+    real = http_module._security_settings
+
+    def spy(bind_host, *args, **kwargs):
+        seen["bind_host"] = bind_host
+        return real(bind_host, *args, **kwargs)
+
+    monkeypatch.setattr(http_module, "_security_settings", spy)
+    assert build_app(config, _Stub(config), host="127.0.0.1") is not None
+    assert seen["bind_host"] == "127.0.0.1", (
+        "build_app ignored the explicit host= override and derived the "
+        "allowlist from the config's null host"
+    )
+
+
+def test_build_app_names_the_host_argument_as_the_bad_value():
+    """When the config's host is fine and host= is not, blame host=, not
+    server.host: the operator must know which source to fix."""
+    config = _null_host_config("127.0.0.1")
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config), host=127)
+    message = str(excinfo.value)
+    assert "host= must be a string" in message
+    assert "int" in message
+    assert "server.host must be a string" not in message
+
+
+@pytest.mark.parametrize("host", [0, 100])
+def test_build_app_rejects_non_str_server_host(host):
+    """A falsey int is not coalesced to the default: 0 reaches the guard."""
+    config = _null_host_config(host)
+    with pytest.raises(ValueError, match="server.host") as excinfo:
+        build_app(config, _Stub(config))
+    assert "int" in str(excinfo.value)
+
+
+def test_null_host_is_not_reported_as_public_bind():
+    """The misreport config.py describes: None must not read as a public bind."""
+    config = _null_host_config(None)
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config))
+    assert "unauthenticated public bind" not in str(excinfo.value)
