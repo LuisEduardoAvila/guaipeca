@@ -127,6 +127,14 @@ def test_valid_config_never_reports_a_config_error(argv, tmp_path):
     assert "Empty config file" not in r.stderr, (argv, r.stderr)
     assert "config file not found" not in r.stderr, (argv, r.stderr)
 
+    # A positive signal, so this cannot pass on a guard that substituted a
+    # default config instead of reading the file: a defaults mutant prints an
+    # empty Corpora section, the real code prints the configured corpus.
+    # `status` only; the other entry points either fail for their own reasons
+    # or print nothing observable here.
+    if argv == ("status",):
+        assert "[docs]" in r.stdout, r.stdout
+
 
 def test_index_on_a_valid_config_is_not_the_sample_refusal(tmp_path):
     """`index` exits 2 only for the unmodified sample; a valid file must not.

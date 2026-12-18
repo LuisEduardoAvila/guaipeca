@@ -265,7 +265,10 @@ Notable changes to Guaipeca. Format loosely follows
   the offending source line, which may contain a token, so only the line and
   column are reported. The exit code is still 1; nothing about what a
   successful command does has changed. `serve`, `ui`, `config validate` and
-  `config get` were already correct and are unchanged.
+  `config get` already reported these errors; they change only in that a
+  document nested deeply enough to exhaust the parser's recursion limit now
+  reports `invalid YAML: document is too deeply nested` instead of raising
+  `RecursionError`.
 - **The unmodified-sample guard now fires on a `pip` install and in the
   container, not only in a source checkout (issue #183).** A first-time user who
   follows the README's copy-the-sample step and leaves the placeholder corpus

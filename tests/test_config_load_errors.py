@@ -195,3 +195,59 @@ def test_type_violation_keeps_its_own_error_line(command, tmp_path):
     assert "could not load config" not in r.stderr
     assert "Traceback" not in r.stderr
     assert r.returncode == 1
+
+
+# ---------------------------------------------------------------------------
+# A document nested past the parser's recursion limit is a refusal, not a crash
+# ---------------------------------------------------------------------------
+
+# Far above the effective threshold (measured ~485-490 in this CLI) on purpose:
+# the limit tracks the interpreter default and the caller's stack depth, so a
+# fixture sitting near the boundary would flip for reasons unrelated to the fix.
+DEEP_BODY = (
+    "corpora:\n  - name: docs\n    path: /tmp\n    junk: "
+    + "[" * 5000
+    + "]" * 5000
+    + "\n"
+)
+
+# The two families of the four paths, as they behave today and must keep
+# behaving: `status` and `--check-model` print the message plus the hint;
+# `config validate` and `config get` print the message alone (validate *is* the
+# hint). A uniform line count across all four would be wrong — that is the trap.
+DEEP_CASES = [
+    pytest.param(("status",), 2, id="status"),
+    pytest.param(("--check-model",), 2, id="check-model"),
+    pytest.param(("config", "validate"), 1, id="config-validate"),
+    pytest.param(("config", "get", "server.port"), 1, id="config-get"),
+]
+
+
+@pytest.mark.parametrize("argv, expected_lines", DEEP_CASES)
+def test_deeply_nested_config_is_an_error_not_a_traceback(argv, expected_lines, tmp_path):
+    """A 5000-level document exhausts PyYAML's recursion budget (#186, M4).
+
+    This is a second exception class on the same code paths: a RecursionError
+    from ``safe_load`` is not a ``yaml.YAMLError``, so it escaped the guards in
+    both ``cli._load_config`` and ``config_cli.decode_config`` and printed a
+    ~3,000-line traceback on all four of these commands. The refusal reuses the
+    ``invalid YAML`` family and the existing "too deeply nested" wording; it is
+    value-free, so nothing from the file can be echoed.
+    """
+    cfg = _write(tmp_path, DEEP_BODY)
+
+    r = _run_cli("--config", str(cfg), *argv)
+
+    # The bug, first: this is a traceback test, not an exit-code test.
+    assert "Traceback" not in r.stderr, r.stderr[:2000]
+    assert "Traceback" not in r.stdout, r.stdout
+    assert "RecursionError" not in r.stderr, r.stderr[:2000]
+
+    lines = r.stderr.splitlines()
+    assert len(lines) == expected_lines, r.stderr
+    assert lines[0] == (
+        "Error: could not load config: invalid YAML: document is too deeply nested"
+    ), r.stderr
+    if expected_lines == 2:
+        assert lines[1] == HINT, r.stderr
+    assert r.returncode == 1, r.stderr

@@ -211,11 +211,13 @@ def _load_config(explicit: str | None = None) -> GuaipecaConfig:
     try:
         config = GuaipecaConfig.from_yaml(path)
     except ValueError as exc:
-        # A type violation: the message is validate's own Error: line.
+        # A ValueError from the loader: a type violation, an empty file, or a
+        # file that cannot be read/decoded. The message is validate's own
+        # Error: line.
         print(f"Error: {exc}", file=sys.stderr)
         print(_CONFIG_VALIDATE_HINT, file=sys.stderr)
         sys.exit(1)
-    except (KeyError, yaml.YAMLError, TypeError, AttributeError) as exc:
+    except (KeyError, yaml.YAMLError, TypeError, AttributeError, RecursionError) as exc:
         # A structurally broken file raises something other than ValueError.
         # Without this every caller printed a traceback; config_cli.decode_detail
         # renders the same value-free one-liner `config validate` shows.
