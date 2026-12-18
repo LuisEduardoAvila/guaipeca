@@ -376,8 +376,8 @@ delivers, judged against reviewed gold answers. It is a pipeline metric, not a
 retriever metric. The recorded fixture rate is **0.917 dense, 0.917 bm25,
 0.958 hybrid** over the 24 unambiguous queries (0.920 / 0.880 / 0.960 counting
 the one ambiguous gold). The printed `Ans` column is that all-25 rate; the
-headline excludes the ambiguous gold. See
-[`benchmarks/README.md`](README.md#answerable-rate-pipeline).
+headline excludes the ambiguous gold. See the
+[answerable rate (pipeline)](#answerable-rate-pipeline) section above.
 
 ## Summary as carried in the project README
 

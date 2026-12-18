@@ -6,7 +6,7 @@ default model and a short recommendation stay in the [README](../README.md#confi
 
 ## Models in this page
 
-Guaipeca uses [FastEmbed](https://github.com/qdrant/fastembed) (ONNX Runtime) for local embeddings — no torch, no GPU, no API keys. Models are downloaded automatically on first use and cached locally.
+Models are downloaded automatically on first use and cached locally.
 
 **Content preprocessing** is enabled by default (`embedding.preprocess: true`): before embedding, each chunk is preprocessed to its heading + first 500 characters, giving the model better semantic signal. The full text is still stored in metadata for retrieval. Disable with `preprocess: false` if you want raw chunk text sent to the embedder.
 

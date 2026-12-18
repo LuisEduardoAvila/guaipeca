@@ -1,13 +1,13 @@
 # Running as a systemd service
 
-For an always-on deployment on any Linux host, run Guaipeca under systemd. There is one unit
-for the MCP server (`guaipeca`) and an optional second one for the read-only UI
-(`guaipeca-ui`). Both are installed from tracked templates: the real unit files are gitignored
-and absent from a fresh clone.
+For an always-on deployment on any Linux host — a Pi 5, a VM, a laptop, a server — run Guaipeca under
+systemd. There is one unit for the MCP server (`guaipeca`) and an optional second one for the
+read-only UI (`guaipeca-ui`). Both are installed from tracked templates: the real unit files are
+gitignored and absent from a fresh clone.
 
 ## The MCP server unit
 
-For always-on deployment on any Linux system (Pi 5, VM, laptop, server), install Guaipeca as a systemd service.
+Install Guaipeca as a systemd service.
 
 ### 1. Create the service file
 
@@ -42,7 +42,7 @@ edited the unit or copied it in by hand.
 ```bash
 systemctl status guaipeca
 curl http://127.0.0.1:8090/health
-# → {"status": "ok", "server": "guaipeca", "version": "0.5.0"}
+# → {"status": "ok", "server": "guaipeca", "version": "0.6.1"}
 ```
 
 ### 4. Check logs

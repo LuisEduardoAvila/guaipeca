@@ -29,7 +29,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 ```
 
-`source .venv/bin/activate` is the README line (README.md:51). `.` is the POSIX-equivalent form; use
+`source .venv/bin/activate` is the README line ([Quick Start](../../README.md#quick-start)). `.` is the POSIX-equivalent form; use
 `source` if you are in bash and prefer it verbatim.
 
 ### 2. Install
@@ -38,8 +38,8 @@ python3 -m venv .venv
 pip install -e ".[all]"
 ```
 
-`.[all]` is the README install line (README.md:52). `pip install` without a venv fails on Debian 12+ /
-Ubuntu 23.04+ with `externally-managed-environment` (README.md:82-83) — that failure is expected there and
+`.[all]` is the README install line ([Quick Start](../../README.md#quick-start)). `pip install` without a venv fails on Debian 12+ /
+Ubuntu 23.04+ with `externally-managed-environment` (same section, the PEP 668 note) — that failure is expected there and
 is **not** a Guaipeca defect; it is why the venv step exists.
 
 ### 3. Version check
@@ -77,7 +77,7 @@ sed -i 's|path: /path/to/your/docs|path: '"$HOME"'/corpus|' ~/.guaipeca/guaipeca
 grep -A1 'name: docs' ~/.guaipeca/guaipeca.yaml
 ```
 
-The `sed` edits only the single `path:` line. The README documents the edit as manual (README.md:58-73);
+The `sed` edits only the single `path:` line. The README documents the edit as manual ([Quick Start](../../README.md#quick-start), the `# change this` / `# to this` block);
 if you prefer, edit the file by hand instead — the observable checks below are the same.
 
 ### 7. Model download, then index
@@ -119,7 +119,7 @@ ls -la ~/.guaipeca/data
 
 **NOT a failure (false alarm):**
 - `externally-managed-environment` on a bare `pip install` outside a venv on Debian 12+/Ubuntu 23.04+ —
-  documented at README.md:82-83.
+  documented at [Quick Start](../../README.md#quick-start) (PEP 668 note).
 - `Warning: ...` lines on stderr with exit `0` — warnings are expected output on the sample-config path.
 - Slow first `--check-model` / first `index` (model download ~90 MB) — give it several minutes on a Pi.
 - `Warning: corpus 'docs': 0 files matched` is **not** expected here because you seeded `.md` files;

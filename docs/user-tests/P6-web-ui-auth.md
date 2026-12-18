@@ -41,7 +41,7 @@ sleep 5
 ss -ltnp | grep :8091
 ```
 
-`GUAIPECA_UI_AUTH_TOKEN` overrides `ui.auth_token` (config.py, `env_ui_token`; README.md:682-684).
+`GUAIPECA_UI_AUTH_TOKEN` overrides `ui.auth_token` (config.py, `env_ui_token`; [Browser UI](../browser-ui.md)).
 
 ### 3. Anonymous access is redirected to /login
 
@@ -129,20 +129,20 @@ unset P6TOKEN
 - Wrong token (step 4) returns `200`, or `303` to `/`, or sets a session cookie.
 - Correct token (step 5) returns anything other than `303` + `Set-Cookie`, e.g. `401` (a correct token
   rejected) or `500`.
-- The cookie is missing `HttpOnly` or `SameSite=Strict` (README.md:591-592 promises both).
+- The cookie is missing `HttpOnly` or `SameSite=Strict` ([Browser UI](../browser-ui.md) promises both).
 - Step 8: after `POST /logout`, the **same** cookie still returns `200` — sessions not revoked on logout
   (SessionStore.revoke broken).
 - Any page renders a `server.auth_token` / `ui.auth_token` value, or a raw absolute path such as
-  `/home/<user>/...` (documents are addressed by `sha256(path)[:32]`, README.md:588-589).
+  `/home/<user>/...` (documents are addressed by an opaque `sha256(path)[:32]` id, [Browser UI](../browser-ui.md)).
 - Step 2 with `GUAIPECA_UI_AUTH_TOKEN` set but the UI serving `200` on `GET /` without auth — the env
   override did not reach the middleware.
-- Response missing the `default-src 'none'` CSP or `no-store` (README.md:602-603) — check
+- Response missing the `default-src 'none'` CSP or `no-store` ([Browser UI](../browser-ui.md)) — check
   `curl -sS -D - http://127.0.0.1:8091/ | grep -i -E 'content-security-policy|cache-control'`.
 
 **NOT a failure (false alarm):**
 - `POST /login` without an `Origin` header returning `400`/`403` — the origin check is intentional; all
   POSTs above send `Origin: http://127.0.0.1:8091` (same-origin). The cross-origin case is P7's concern
-  for the MCP server; for the UI it is checked by the same-origin rule (README.md:896-899).
+  for the MCP server; for the UI it is checked by the same-origin rule ([Browser UI](../browser-ui.md)).
 - `303` instead of `302` on redirects — that is what the handlers return on purpose.
 - `GET /login` while already authenticated showing the login page again — check `login_page`; it only
   redirects when **no token** is configured, not when already logged in. Not a defect.

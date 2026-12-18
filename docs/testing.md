@@ -6,8 +6,6 @@ user-test procedures that need a container. The README carries the
 
 ## The two suites
 
-Two suites, deliberately different in kind.
-
 **Unit and integration tests — `tests/`, run by CI.**
 
 ```bash

@@ -146,8 +146,10 @@ The handshake reports the version and the protocol era the server speaks:
 {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Guaipeca serves MCP over Streamable HTTP at POST /mcp. Prefer it: one endpoint, both protocol eras (2025-11-25 handshake and 2026-07-28 stateless), no persistent connection to hold open. The legacy SSE transport (GET /sse + POST /messages) is still served for clients that cannot use /mcp, but it is deprecated upstream and will be removed in a future release.","protocolVersion":"2025-11-25","serverInfo":{"name":"guaipeca","version":"0.6.1"}}}
 ```
 
-A `search` call, and the payload it returns (the tool's `text` content, pretty-printed; scores and
-ids depend on your corpus):
+A `search` call, and the payload it returns (the tool's `text` content, pretty-printed). The paths and
+ids below are illustrative: `chunk_id` and `section_id` are derived from your corpus, so yours will
+differ (`a1b2c3d4e5f67890`-style values here are placeholders). The field names and the relationship
+between the scores are what to read:
 
 ```json
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"audit trail","top_k":2,"corpora":["docs"]}}}
@@ -159,8 +161,8 @@ ids depend on your corpus):
     {
       "chunk_id": "docs:f9160d17c2c4c4d7",
       "summary": "Data Audit Trail",
-      "location": "/tmp/gs168demo/docs/hfm-notes.md#Data Audit Trail",
-      "source_path": "/tmp/gs168demo/docs/hfm-notes.md",
+      "location": "/home/you/projects/my-notes/hfm-notes.md#Data Audit Trail",
+      "source_path": "/home/you/projects/my-notes/hfm-notes.md",
       "filename": "hfm-notes.md",
       "corpus": "docs",
       "topic": "My documents",
@@ -171,14 +173,14 @@ ids depend on your corpus):
         "HFM Operations Notes",
         "Data Audit Trail"
       ],
-      "section_id": "4b5ba09669703d2e",
+      "section_id": "a1b2c3d4e5f67890",
       "rrf_score": 0.6229508196721312
     },
     {
       "chunk_id": "docs:abd222288b8e949b",
       "summary": "Consolidation Workflow",
-      "location": "/tmp/gs168demo/docs/hfm-notes.md#Consolidation Workflow",
-      "source_path": "/tmp/gs168demo/docs/hfm-notes.md",
+      "location": "/home/you/projects/my-notes/hfm-notes.md#Consolidation Workflow",
+      "source_path": "/home/you/projects/my-notes/hfm-notes.md",
       "filename": "hfm-notes.md",
       "corpus": "docs",
       "topic": "My documents",
@@ -189,7 +191,7 @@ ids depend on your corpus):
         "HFM Operations Notes",
         "Consolidation Workflow"
       ],
-      "section_id": "69c907a552cb3239",
+      "section_id": "0f1e2d3c4b5a6978",
       "rrf_score": 0.24522415371487297
     }
   ],
@@ -265,16 +267,16 @@ rest.
 
 **Transport.** `server.transport` is `both` by default, which opens a stdio pipe *and* an HTTP
 port on `server.host:server.port`. For a client that launches Guaipeca as a subprocess — the MCP
-example in [Quick Start](#quick-start) — set `server.transport: stdio`; a daemon serving the
-network wants `http`. The three values, the port-collision behaviour between them, and the
-legacy SSE transport are in [`docs/configuration.md#transports`](docs/configuration.md#transports).
+example in [Connecting an MCP client](#connecting-an-mcp-client) — set `server.transport: stdio`;
+a daemon serving the network wants `http`. The three values, the port-collision behaviour between
+them, and the legacy SSE transport are in
+[`docs/configuration.md#transports`](docs/configuration.md#transports).
 
 **Editing the file.** `guaipeca config set`, `guaipeca config validate` and `guaipeca config get`
 edit, check and read the config without touching its formatting — a token never appears in their
 output. Usage and refusals: [`docs/configuration.md`](docs/configuration.md).
 
-Guaipeca embeds with [FastEmbed](https://github.com/qdrant/fastembed) (ONNX Runtime) on CPU — no
-torch, no GPU, no API keys. Models download automatically on first use and are cached locally.
+Guaipeca embeds locally with FastEmbed (ONNX Runtime) on CPU — no torch, no GPU, no API keys.
 The default is `all-MiniLM-L6-v2` (384-dim, 90MB), which is what the sample config and the
 benchmarks use.
 

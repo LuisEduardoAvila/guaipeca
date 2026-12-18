@@ -18,11 +18,12 @@ transport selection, and the three `guaipeca config` subcommands.
 Two listeners means the HTTP side opens a port. A subprocess-launched MCP client gets a
 working stdio pipe **and** a Guaipeca process holding the HTTP port open. That is fine for
 a single client, but a second client, or a Guaipeca daemon already running, collides on the
-port — uvicorn retries the next free port (up to four times) and then fails to start.
+port — uvicorn tries the requested port and the next four (five attempts in all) and then
+fails to start.
 
 **For a subprocess-launched client, set `server.transport: stdio` explicitly.** That serves
 MCP over stdin/stdout only and binds no port. This is the configuration the
-[Quick Start](../README.md#quick-start) MCP example uses.
+[Connecting an MCP client](../README.md#connecting-an-mcp-client) example uses.
 
 `sse` is not a valid value. The legacy SSE transport is served by `transport: http`
 alongside Streamable HTTP — it is not selectable on its own, because there is
