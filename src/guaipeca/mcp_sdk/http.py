@@ -1186,7 +1186,10 @@ def build_app(
 
     Raises:
         ValueError: when ``host`` binds beyond loopback and no ``auth_token``
-            is configured. See :func:`_check_bind_exposure`.
+            is configured. See :func:`_check_bind_exposure`. Also when the
+            resolved bind host is not a string, naming ``server.host``: a
+            config that bypassed the loader (``from_yaml(validate_types=False)``
+            or direct construction) must not reach the helpers as ``None``.
     """
     server_config = _server_config(config)
     auth_token = getattr(server_config, "auth_token", None)
@@ -1197,6 +1200,16 @@ def build_app(
     # list (issue #59).
     allowed_hosts = _validate_allowed_hosts(getattr(server_config, "allowed_hosts", None))
     bind_host = host or getattr(server_config, "host", "127.0.0.1")
+    # The loader rejects a non-string server.host (config.type_errors()), but a
+    # direct caller or from_yaml(validate_types=False) bypasses it. Refuse here,
+    # before the value reaches _check_bind_exposure_and_announce (which would
+    # misreport None as an unauthenticated public bind) or _is_wildcard_bind.
+    # The resolved value, so an explicit host= override is still honoured.
+    if not isinstance(bind_host, str):
+        raise ValueError(
+            f"server.host must be a string, got: {type(bind_host).__name__}. "
+            f"Set server.host in the config, or pass host= to build_app()."
+        )
 
     # Announce only if nobody has yet: cmd_serve checks before constructing the
     # server, so in the normal serve path the warning has already been emitted

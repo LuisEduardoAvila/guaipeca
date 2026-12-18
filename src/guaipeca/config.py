@@ -701,7 +701,9 @@ class GuaipecaConfig:
             errors.append(f"server.port must be an integer 1-65535, got: {self.server.port!r}")
         # host was previously unchecked: an int crashed the bind guard with
         # AttributeError, and null was misreported as an unauthenticated public
-        # bind. Both are one clean type error now.
+        # bind. The loader rejects both here; build_app() rejects a non-string
+        # host again, because a direct caller or from_yaml(validate_types=False)
+        # never passes through this method (issue #135).
         if not isinstance(self.server.host, str):
             errors.append(f"server.host must be a string, got: {type(self.server.host).__name__}")
         errors.extend(_auth_token_errors(self.server.auth_token, "server.auth_token"))
