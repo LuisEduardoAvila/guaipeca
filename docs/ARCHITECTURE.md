@@ -299,12 +299,12 @@ Thirteen tools are exposed:
 | `get_chunk` | Retrieve full chunk text by chunk_id |
 | `get_document` | Retrieve a document's full converted text by corpus and source_path |
 | `list_documents` | List indexed documents in a corpus (or all corpora) |
-| `index` | Trigger indexing for a corpus or all corpora |
+| `index` | Refuses: indexing is CLI-only — run `guaipeca index <corpus>` (guaipeca#193) |
 | `status` | Get corpus statistics (chunk counts, indexed files) |
 | `list_folders` | List corpora that accept file uploads |
-| `upload` | Upload a base64-encoded file to a corpus |
+| `upload` | Upload a base64-encoded file to a corpus (the reindex is refused: `indexed: false`, `index_refused`; run the CLI) |
 | `get_toc` | Get the table of contents for a corpus or a specific document |
-| `delete` | Delete a file from an upload-enabled corpus (triggers incremental reindex) |
+| `delete` | Delete a file from an upload-enabled corpus (the reindex is refused: `indexed: false`, `index_refused`; run the CLI) |
 | `uploads_status` | Show the upload manifest's tracked, drifted, orphan and missing files |
 | `uploads_prune` | Remove stale manifest entries (dry run by default) |
 | `uploads_adopt` | Adopt pre-existing corpus files into the manifest (dry run by default) |

@@ -5,11 +5,11 @@ Exposes thirteen tools via Model Context Protocol:
 - get_chunk: retrieve full chunk text by chunk_id
 - get_document: retrieve full document text by corpus and source_path
 - list_documents: list all indexed documents in a corpus
-- index: trigger indexing for a corpus or all
+- index: refuses; indexing is CLI-only (guaipeca index <corpus>)
 - status: get corpus statistics
 - list_folders: list corpora that accept file uploads
-- upload: upload a file to a corpus for conversion and indexing
-- delete: delete a file from an upload-enabled corpus
+- upload: upload a file to a corpus; the reindex is refused (run the CLI)
+- delete: delete a file from an upload-enabled corpus; the reindex is refused
 - get_toc: get table of contents for a corpus or document
 - uploads_status: show the upload-manifest state of a corpus
 - uploads_prune: remove stale upload-manifest entries (dry run by default)

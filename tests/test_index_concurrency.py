@@ -327,3 +327,67 @@ class TestReloadIsInvisibleToConcurrentReaders:
         assert all(o[0] == chunks_before for o in observations), (
             f"chunk counts seen: {sorted({o[0] for o in observations})}"
         )
+
+    def test_reload_lock_keeps_a_snapshot_whole(self, tmp_path):
+        """``_snapshot_state`` and the reload's swap serialise on ``_reload_lock``.
+
+        The test above cannot fail when ``_reload_lock`` is neutralised because
+        ``_apply_loaded_state`` assigns every field in one GIL slice, so two
+        reads never land mid-swap in CPython. This test puts the pause *inside*
+        the swap: it replaces ``_apply_loaded_state`` with the same assignments
+        split around a barrier (chunks first, then the rest only after the
+        reader has tried). If the lock is real, the reader calling
+        ``_snapshot_state`` blocks until the swap finishes and sees the new
+        FAISS index; if ``_reload_lock`` is neutralised, the reader enters while
+        the swap is paused and pairs the new chunks with the old FAISS index.
+        """
+        import faiss
+
+        idx, _ = _make_index(tmp_path, name="f10-lock")
+        _seed(idx, n=5)
+        old_chunks = list(idx._chunks)
+        new_faiss = faiss.IndexFlatIP(DIM)
+        new_faiss.add(np.ones((1, DIM), dtype=np.float32))
+
+        paused = threading.Event()
+        release = threading.Event()
+
+        def split_swap(chunks, file_hashes, faiss_index, bm25_retriever):
+            # The same assignments as _apply_loaded_state, split around a pause.
+            idx._chunks = chunks
+            paused.set()
+            release.wait(5)
+            idx._faiss_index = faiss_index
+            idx._bm25_retriever = bm25_retriever
+
+        idx._apply_loaded_state = split_swap
+        result = {}
+
+        def reloader():
+            with idx._reload_lock:
+                idx._apply_loaded_state(
+                    old_chunks,
+                    dict(idx._file_hashes),
+                    new_faiss,
+                    idx._bm25_retriever,
+                )
+
+        def reader():
+            assert paused.wait(5), "reload never reached the swap"
+            time.sleep(0.1)  # let the reloader block on the lock (or run on)
+            result["snapshot"] = idx._snapshot_state()
+            release.set()
+
+        t_reload = threading.Thread(target=reloader)
+        t_read = threading.Thread(target=reader)
+        t_reload.start()
+        t_read.start()
+        t_reload.join(10)
+        t_read.join(10)
+        assert not t_reload.is_alive() and not t_read.is_alive()
+
+        _chunks, faiss_seen, _bm25 = result["snapshot"]
+        assert faiss_seen is new_faiss, (
+            "_snapshot_state returned the previous generation's FAISS while a "
+            "swap was paused inside _reload_lock; the lock is not serialising"
+        )

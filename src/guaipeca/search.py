@@ -1086,20 +1086,21 @@ class Searcher:
         without a restart. Reuses ``CorpusIndex.refresh_if_changed`` — there is
         no second detector.
 
-        The corpus read lock is not taken here: a reload must swap its state
-        under the *write* lock (F10), and a read lock held around it would
-        deadlock that upgrade. Readers already hold the read lock around each
-        individual read, and the reload waits for them there.
+        The corpus read lock is not taken here: the reload swaps its state under
+        ``CorpusIndex._reload_lock`` (not the write lock, F10) and then releases
+        it; readers that pair several fields take ``_snapshot_state`` under the
+        same lock. Readers already hold the read lock around each individual
+        read, and serialisation of reloads is ``CorpusIndex._load_lock``.
 
         Returns True when at least one corpus was reloaded.
         """
         changed = False
         for corpus_idx in self.corpora.values():
             # Deliberately *not* wrapped in the corpus read lock: the reload's
-            # swap needs the write lock (F10), and a read lock held here would
-            # make that upgrade deadlock against our own readers. The reload is
-            # serialised by the corpus's ``_load_lock`` and publishes its new
-            # state under the write lock, so readers never see a half rebuild.
+            # swap takes ``_reload_lock`` (not the write lock, F10), reads
+            # under it take ``_snapshot_state``, and the reload is serialised
+            # by the corpus's ``_load_lock``. A read lock held here would be
+            # held across the whole reload and would not add anything.
             if corpus_idx.refresh_if_changed():
                 changed = True
         return changed

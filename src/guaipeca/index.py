@@ -1208,10 +1208,12 @@ class CorpusIndex:
         ``index_signature()`` fingerprint the browser UI already polls, applied
         to a server that would otherwise serve its first load forever.
 
-        The caller must **not** hold this corpus's read lock: ``_load_generation``
-        publishes the new state under the write lock (F10), so a read lock held
-        around this call would deadlock. ``_load_lock`` serialises reloads and
-        the write lock keeps every concurrent reader out of the swap.
+        The caller must **not** hold this corpus's read lock: the reload does not
+        take the write lock (a reader that triggered it already holds the read
+        lock, so upgrading would deadlock). Instead ``_load_generation`` swaps
+        the state under ``_reload_lock`` and readers that pair several fields
+        take the same lock via ``_snapshot_state`` (F10). ``_load_lock``
+        serialises reloads.
 
         Returns True when state was reloaded, False when nothing moved. A load
         that cannot stabilise keeps the previous snapshot and returns False
