@@ -140,10 +140,10 @@ Cursor, VS Code; each names the file slightly differently):
 }
 ```
 
-The handshake reports the version and the protocol era the server speaks:
+The handshake reports the version and the protocol era the server speaks (the version value is a placeholder for the release you are running):
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Guaipeca serves MCP over Streamable HTTP at POST /mcp. Prefer it: one endpoint, both protocol eras (2025-11-25 handshake and 2026-07-28 stateless), no persistent connection to hold open. The legacy SSE transport (GET /sse + POST /messages) is still served for clients that cannot use /mcp, but it is deprecated upstream and will be removed in a future release.","protocolVersion":"2025-11-25","serverInfo":{"name":"guaipeca","version":"0.6.1"}}}
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Guaipeca serves MCP over Streamable HTTP at POST /mcp. Prefer it: one endpoint, both protocol eras (2025-11-25 handshake and 2026-07-28 stateless), no persistent connection to hold open. The legacy SSE transport (GET /sse + POST /messages) is still served for clients that cannot use /mcp, but it is deprecated upstream and will be removed in a future release.","protocolVersion":"2025-11-25","serverInfo":{"name":"guaipeca","version":"<version>"}}}
 ```
 
 A `search` call, and the payload it returns (the tool's `text` content, pretty-printed). The paths and

@@ -114,8 +114,8 @@ kill "$PID"; wait "$PID" 2>/dev/null; echo "EXIT=$?"
 - `GET /health` returns anything other than `200` with `{"status":"ok",...}` on a loopback bind with no
   token. A `403`/`421` here means the no-Origin / Host middleware rejects plain localhost `curl`.
 - `/health` returns `200` but with a version that differs from `guaipeca --version` (they are meant to be
-  the same string, CHANGELOG.md:575-576). (Stale docs elsewhere quote `0.1.0` in example output, e.g.
-  docs/container-deployment.md:65 — that is example text, not the running version.)
+  the same string, CHANGELOG.md:575-576). (Docs examples quote the version as `<version>` — that is
+  example text, not the running version.)
 - `POST /mcp` `initialize` returns `200` but **no** `Mcp-Session-Id` header.
 - The `tools/call` for `search` returns a JSON-RPC `error` object, or `content[0].text` is a sanitised
   error (`no absolute paths` clause, README.md Error messages) — the tool itself failed server-side.
