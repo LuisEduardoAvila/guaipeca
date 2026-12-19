@@ -26,8 +26,10 @@ mkdir -p "$UT_DATA" "$HOME"
 
 Commands and citations were checked against `e9d1a9f00916d437eb6894b73bae420baa5c3b44` (branch
 `user-test/atomic-publish-acceptance`; its only change over `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`
-is this procedure and its index row — product code is identical to `e7cfdbc`). Later commits on
-this branch are docs-only too, so the product tree and every citation below still hold.
+is this procedure and its index row — product code is identical to `e7cfdbc`). The branch tip
+adds `tests/user/p10_atomic_publish.sh` (commit `9998d20e80609264933936c28df2e56e8dde704c`,
+verified: 42 passed, 0 failed, log `tests/user/logs/p10_20261219T211802Z.log`) and docs-only status
+updates, so the product tree and every citation below still hold.
 
 ## Preconditions
 
@@ -39,12 +41,13 @@ this branch are docs-only too, so the product tree and every citation below stil
    git -C /path/to/guaipeca diff --stat e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92..HEAD
    ```
    Expected: branch `user-test/atomic-publish-acceptance`; `HEAD` is the branch tip (the
-   tree under audit was `e9d1a9f00916d437eb6894b73bae420baa5c3b44`, and a later docs-only commit
-   on this branch is equally valid); the diff lists only
-   `docs/user-tests/P10-atomic-publish-during-refresh.md` and `docs/user-tests/README.md` and
-   nothing under `src/`, `tests/`, `config/`, `Dockerfile*` or `pyproject.toml` — product code
-   identical to `e7cfdbc`. Compare the diff, not a literal HEAD hash: the procedure's
-   `file:line` citations are against that product tree.
+   tree under audit was `e9d1a9f00916d437eb6894b73bae420baa5c3b44`, and the branch tip
+   `9998d20e80609264933936c28df2e56e8dde704c` adds the executable form and docs-only updates;
+   further commits on this branch are equally valid); the diff lists only
+   `docs/user-tests/P10-atomic-publish-during-refresh.md`, `docs/user-tests/README.md` and
+   `tests/user/p10_atomic_publish.sh` and nothing under `src/`, `config/`, `Dockerfile*` or
+   `pyproject.toml` — product code identical to `e7cfdbc`. Compare the diff, not a literal HEAD
+   hash: the procedure's `file:line` citations are against that product tree.
 2. **Harness and Docker reachable.** The runner re-executes under `newgrp docker` when the socket
    is not reachable; on this host plain `docker` is not:
    ```bash
@@ -944,12 +947,14 @@ not hang and no process outlives the assertion. The procedure must leave `$UT_CA
 
 ## Assumptions
 
-- **Executable form not yet in the tree.** At `e9d1a9f` there is no `tests/user/p10_*.sh`; this
-  contract defines the form as `tests/user/p10_atomic_publish.sh` run by
-  `tests/user/run.sh P10 --rebuild`. The index row therefore stays `spec only` and names the
-  planned script; the harness phase creates the script and flips the row to `script`. What would
-  confirm: `test -f tests/user/p10_atomic_publish.sh` and `bash tests/user/run.sh P10` exiting 0
-  on a clean pass.
+- **Executable form.** `tests/user/p10_atomic_publish.sh` exists at the branch tip
+  (`9998d20e80609264933936c28df2e56e8dde704c`) and runs as `tests/user/run.sh P10 --rebuild`; the
+  index row Status is `script`. It was verified on 2026-12-19: `tests/user/run.sh P10 --rebuild`
+  exited 0 with `== p10_atomic_publish.sh: 42 passed, 0 failed`, log
+  `tests/user/logs/p10_20261219T211802Z.log` (the log is not committed). At `e9d1a9f` the script
+  did not exist and the row read `spec only`; that is the historical state this section used to
+  describe. What would confirm a re-run: `test -f tests/user/p10_atomic_publish.sh` and
+  `tests/user/run.sh P10 --rebuild` exiting 0 on a clean pass.
 - **Commit and install.** The tree under audit was at
   `e9d1a9f00916d437eb6894b73bae420baa5c3b44`; product code equals
   `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92` (`git diff --stat e7cfdbc..HEAD` is the two
@@ -1004,8 +1009,9 @@ not hang and no process outlives the assertion. The procedure must leave `$UT_CA
 ## Verification of cited commands, flags, ports, paths and endpoints
 
 Checked at `e9d1a9f00916d437eb6894b73bae420baa5c3b44` in the worktree
-`/tmp/wt-user-test-atomic-publish-acceptance` (product code identical to `e7cfdbc`; any later
-commit on this branch is docs-only).
+`/tmp/wt-user-test-atomic-publish-acceptance` (product code identical to `e7cfdbc`; the branch
+tip `9998d20` adds `tests/user/p10_atomic_publish.sh` and docs-only updates on top of that
+product tree).
 
 | Claim in this procedure | Source (`file:line`) | Verdict |
 |---|---|---|
