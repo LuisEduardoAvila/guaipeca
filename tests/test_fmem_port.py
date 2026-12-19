@@ -89,13 +89,15 @@ class TestFAISSBackup:
             )
 
     def test_recovery_from_both_corrupted(self, isolated_indexed_corpus):
-        """With no valid FAISS anywhere, start fresh with an empty index.
+        """With no valid FAISS anywhere, refuse rather than serve 0 vectors / N chunks.
 
         Since guaipeca#193 the chain continues past ``.fai.bak`` into the
         previous generation folder, so "both corrupted" is only the last-resort
         case once that folder is unusable too. The previous-generation step has
         its own tests in ``test_index_generation_recovery.py``; here it is
-        corrupted as well, which is what the name promises.
+        corrupted as well, which is what the name promises. The fresh empty
+        index the chain falls back to no longer loads over the generation's
+        chunks: the I1 invariant refuses the mismatch and raises.
         """
         from guaipeca import layout
 
@@ -124,13 +126,10 @@ class TestFAISSBackup:
         with corpus_idx._rwlock.write_lock():
             corpus_idx._loaded = False
             corpus_idx._faiss_index = None
-            corpus_idx._load()
+            with pytest.raises(layout.GenerationUnstable):
+                corpus_idx._load()
 
-            # Should have a fresh empty index
-            assert corpus_idx._faiss_index is not None
-            assert corpus_idx._faiss_index.ntotal == 0, (
-                "Expected empty index when no FAISS artefact is readable"
-            )
+            assert corpus_idx._chunks == []
 
     def test_fresh_index_when_no_files_exist(self, temp_data_dir):
         """When neither .fai nor .fai.bak exist, should create fresh index."""

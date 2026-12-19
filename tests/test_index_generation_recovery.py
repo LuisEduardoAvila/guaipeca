@@ -122,7 +122,13 @@ def test_recovery_uses_the_previous_generations_bak(tmp_path):
     assert reader._faiss_index.ntotal != 0
 
 
-def test_recovery_starts_fresh_when_nothing_is_readable(tmp_path):
+def test_recovery_refuses_a_fresh_empty_index_over_existing_chunks(tmp_path):
+    """All FAISS copies unreadable does not commit 0 vectors over N chunks.
+
+    The recovery chain's last step is a fresh empty index; paired with the
+    generation's N chunks that is the I1 mismatch (empty IndexFlatIP counts
+    as 0), so the load refuses and no previous snapshot exists to fall back to.
+    """
     _, previous, live = build_two_generations(tmp_path)
     for gen in (live, previous):
         for name in ("faiss_index.fai", "faiss_index.fai.bak"):
@@ -131,9 +137,10 @@ def test_recovery_starts_fresh_when_nothing_is_readable(tmp_path):
                 path.write_bytes(b"NOT A FAISS INDEX")
 
     reader = fresh_reader(tmp_path)
-    reader._load()
-    assert reader._faiss_index is not None
-    assert reader._faiss_index.ntotal == 0
+    with pytest.raises(layout.GenerationUnstable):
+        reader._load()
+    assert reader._chunks == []
+    assert not reader._loaded
 
 
 def test_recovery_never_rewrites_the_pointer(tmp_path):
@@ -150,6 +157,78 @@ def test_recovery_never_rewrites_the_pointer(tmp_path):
 
     assert pointer.read_bytes() == before
     assert layout.read_pointer(live.parent) == live.name
+
+
+# ---------------------------------------------------------------------------
+# I1: FAISS ntotal must equal the chunk count at load time
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_mismatched_faiss_and_chunks_refuses_the_generation(tmp_path, damage):
+    """A generation with N vectors and no readable metadata is not committed.
+
+    Missing metadata reads as 0 chunks while the FAISS file still holds N
+    vectors. Before the invariant this loaded as an empty corpus that
+    reported success; it is now refused and falls into the existing
+    retry -> previous-snapshot -> GenerationUnstable chain.
+    """
+    writer = make_corpus(tmp_path)
+    writer.index(force=True)
+    live = writer.generation_dir
+    assert live is not None
+
+    import faiss
+
+    ntotal = faiss.read_index(str(live / "faiss_index.fai")).ntotal
+    assert ntotal > 0
+
+    metadata = live / "metadata.json"
+    if damage == "missing":
+        metadata.unlink()
+    else:
+        metadata.write_text("{ not json", encoding="utf-8")
+
+    reader = fresh_reader(tmp_path)
+    with pytest.raises(layout.GenerationUnstable):
+        reader._load()
+
+    # No previous snapshot exists, so the refusal must not have committed the
+    # 0-chunks / N-vectors state.
+    assert reader._chunks == []
+    assert not reader._loaded
+
+
+def test_mismatched_generation_falls_back_to_previous_snapshot(tmp_path):
+    """With a loaded snapshot, a damaged live generation falls back to it."""
+    writer = make_corpus(tmp_path)
+    writer.index(force=True)
+    gen1 = writer.generation_dir
+    assert gen1 is not None
+    ids1 = {c["id"] for c in json.loads((gen1 / "metadata.json").read_text())}
+    assert ids1
+
+    reader = fresh_reader(tmp_path)
+    reader._load()
+    assert {c.id for c in reader._chunks} == ids1
+
+    # Publish a second, different generation, then damage its metadata.
+    docs = tmp_path / "docs"
+    (docs / "b.md").write_text("# B\n\nbeta second generation text\n", encoding="utf-8")
+    writer.index(force=True)
+    gen2 = writer.generation_dir
+    assert gen2 != gen1
+    ids2 = {c["id"] for c in json.loads((gen2 / "metadata.json").read_text())}
+    assert ids2 != ids1
+    (gen2 / "metadata.json").unlink()
+
+    reader._committed_signature = ("stale",)
+    assert reader.refresh_if_changed() is True
+
+    assert {c.id for c in reader._chunks} == ids1, (
+        "the damaged generation was committed instead of the previous snapshot"
+    )
+    assert reader._faiss_index.ntotal == len(ids1)
 
 
 # ---------------------------------------------------------------------------

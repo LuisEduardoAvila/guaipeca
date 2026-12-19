@@ -765,12 +765,15 @@ class CorpusIndex:
             "section_id": chunk.section_id,
         }
 
-    def search_bm25(self, query: str, top_k: int = 5) -> list[dict]:
+    def search_bm25(self, query: str, top_k: int = 5, *, snapshot=None) -> list[dict]:
         """BM25 keyword search on this corpus.
 
         Args:
             query: Search query text.
             top_k: Number of results to return.
+            snapshot: Optional ``(chunks, faiss, bm25)`` trio pinned by a
+                multi-corpus request so the sparse half uses the same
+                generation as its dense half (Q3).
 
         Returns:
             List of result dicts with chunk data and score (same format as search()).
@@ -783,9 +786,13 @@ class CorpusIndex:
         # Acquire read lock, load if needed, snapshot state. The retriever is
         # keyed to the chunk texts it was built from, so both come from one
         # snapshot (F10).
-        with self._rwlock.read_lock():
-            self._load()
-            chunks_snapshot, _faiss, retriever = self._snapshot_state()
+        if snapshot is None:
+            with self._rwlock.read_lock():
+                self._load()
+                chunks_snapshot, _faiss, retriever = self._snapshot_state()
+                chunks_snapshot = list(chunks_snapshot)
+        else:
+            chunks_snapshot, _faiss, retriever = snapshot
             chunks_snapshot = list(chunks_snapshot)
 
         if retriever is None or not chunks_snapshot:
@@ -1154,6 +1161,19 @@ class CorpusIndex:
 
         # Load BM25 index, which validates against the chunks it will pair with.
         bm25_retriever = self._load_bm25(paths["bm25"], chunks)
+
+        # I1: a generation is committed whole or not at all. Chunks and FAISS
+        # vectors are one pair; a folder whose metadata was damaged (or whose
+        # recovery crossed generations) can hold N vectors over 0 chunks.
+        # Refusing here falls into _load_unlocked's retry -> previous snapshot
+        # -> GenerationUnstable chain instead of committing an empty corpus
+        # that reports success.
+        if faiss_index is not None and faiss_index.ntotal != len(chunks):
+            raise RuntimeError(
+                f"generation {gen_dir.name} for corpus '{self.corpus.name}' "
+                f"has {faiss_index.ntotal} vectors but {len(chunks)} chunks; "
+                "refusing inconsistent generation"
+            )
 
         # Publish the new state in one step under the reload lock. Readers that
         # need several fields to agree take the same lock (see
@@ -1940,13 +1960,16 @@ class CorpusIndex:
                     staging.name, e,
                 )
 
-    def search(self, query_vector: np.ndarray, top_k: int = 5) -> list[dict]:
+    def search(self, query_vector: np.ndarray, top_k: int = 5, *, snapshot=None) -> list[dict]:
         """
         Search this corpus index (dense/FAISS).
 
         Args:
             query_vector: Pre-embedded query vector (normalized).
             top_k: Number of results to return.
+            snapshot: Optional ``(chunks, faiss, bm25)`` trio pinned by a
+                multi-corpus request so dense and BM25 halves come from one
+                generation (Q3).
 
         Returns:
             List of result dicts with chunk data and score.
@@ -1957,11 +1980,14 @@ class CorpusIndex:
         # run while we search. Searching the native index outside the lock would
         # be a data race on the shared native object (undefined behavior).
         with self._rwlock.read_lock():
-            self._load()
-            # Take both fields together: a reload swaps them under
-            # ``_reload_lock`` (F10), and pairing a new FAISS with old chunks
-            # would mislabel every hit.
-            chunks_snapshot, faiss_index, _bm25 = self._snapshot_state()
+            if snapshot is None:
+                self._load()
+                # Take both fields together: a reload swaps them under
+                # ``_reload_lock`` (F10), and pairing a new FAISS with old
+                # chunks would mislabel every hit.
+                chunks_snapshot, faiss_index, _bm25 = self._snapshot_state()
+            else:
+                chunks_snapshot, faiss_index, _bm25 = snapshot
             chunks_snapshot = list(chunks_snapshot)  # shallow copy for consistent reads
 
             if faiss_index is None or faiss_index.ntotal == 0:
@@ -1969,7 +1995,7 @@ class CorpusIndex:
 
             # Warn-only here: CorpusIndex.search does not know whether the
             # caller applies a floor. Searcher raises when one is requested.
-            self._check_dense_metric()
+            self._check_dense_metric(faiss_index)
 
             # Over-fetch to compensate for stale results that will be filtered out
             fetch_k = min(top_k * 3, faiss_index.ntotal)
@@ -2044,6 +2070,7 @@ class CorpusIndex:
         top_k: int = 5,
         *,
         require_floor: bool = False,
+        snapshot=None,
     ) -> list[dict]:
         """
         Search within a specific section using brute-force cosine similarity.
@@ -2056,16 +2083,25 @@ class CorpusIndex:
         Returns:
             List of result dicts with chunk data and score.
         """
-        with self._rwlock.read_lock():
-            self._load()
-            faiss_index = self._faiss_index
-            chunks_snapshot = list(self._chunks)
-            section_to_positions = dict(self._section_to_positions)
+        if snapshot is None:
+            with self._rwlock.read_lock():
+                self._load()
+                faiss_index = self._faiss_index
+                chunks_snapshot = list(self._chunks)
+                section_to_positions = dict(self._section_to_positions)
+        else:
+            chunks_snapshot, faiss_index, _bm25 = snapshot
+            chunks_snapshot = list(chunks_snapshot)
+            section_to_positions = {}
+            for pos, chunk in enumerate(chunks_snapshot):
+                sid = chunk.section_id
+                if sid:
+                    section_to_positions.setdefault(sid, []).append(pos)
 
         if faiss_index is None or faiss_index.ntotal == 0:
             return []
 
-        self._check_dense_metric(require_floor=require_floor)
+        self._check_dense_metric(faiss_index, require_floor=require_floor)
 
         # Deferred to first use (#32).
         import numpy as np

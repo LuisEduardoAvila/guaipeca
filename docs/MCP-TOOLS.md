@@ -1,7 +1,8 @@
 # MCP tool reference
 
-Guaipeca exposes thirteen MCP tools. Each mirrors a `guaipeca` CLI subcommand; the
-command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness that scores
+Guaipeca exposes thirteen MCP tools. Each mirrors a `guaipeca` CLI subcommand, with one
+deliberate exception: `index` refuses (indexing is CLI-only — run `guaipeca index <corpus>`);
+the command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness that scores
 `search` lives in [`../benchmarks/README.md`](../benchmarks/README.md); the README carries its
 [summary](../README.md#retrieval-quality-benchmark).
 
@@ -117,6 +118,8 @@ upload(corpus="epm-docs", filename="report.pdf", content="<base64>", index=true)
 The file operation always runs; `index=true` no longer reindexes. The result carries
 `"indexed": false` and `"index_refused": "Indexing is CLI-only; run 'guaipeca index <corpus>'."`,
 and no generation is published. With `index=false` the result is unchanged (no refusal key).
+An MCP upload/delete is a file operation only; until `guaipeca index` runs, the corpus keeps
+serving its previous generation and the new file is not searchable.
 
 ### get_toc
 Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of all documents with their top-level headings. Non-structured documents return a `structured: false` flag.
@@ -133,6 +136,8 @@ delete(corpus="epm-docs", filename="report.pdf", index=true)
 
 The deletion always runs; `index=true` no longer reindexes (same `indexed: false` /
 `index_refused` envelope as `upload`). With `index=false` the result is unchanged.
+An MCP upload/delete is a file operation only; until `guaipeca index` runs, the corpus keeps
+serving its previous generation and the new file is not searchable.
 
 ### uploads_status
 Show the upload-manifest state of a corpus: tracked files, drifted files (edited outside the API), orphan files on disk that were never uploaded through the server, and manifest entries with no file left. Read-only.

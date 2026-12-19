@@ -31,8 +31,10 @@ guaipeca serve [--transport both] [--port 8090]  # Start MCP server
 guaipeca ui [--port 8091]              # Start the read-only browser UI
 ```
 
-The CLI mirrors the MCP tools one-for-one (except `serve`, `config`, and `ui`,
-which are CLI-only). The read/upload/delete commands (`get-chunk`, `get-document`,
+The CLI mirrors the MCP tools one-for-one, with one deliberate exception: `index`
+refuses on the MCP side (indexing is CLI-only — run `guaipeca index <corpus>`);
+`serve`, `config`, and `ui` are CLI-only. The read/upload/delete commands
+(`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
 commands — `search`, `status`, `index`, `uploads-status`, `uploads-prune`, and

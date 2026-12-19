@@ -710,6 +710,11 @@ class TestBackwardCompat:
         import faiss
         if idx._faiss_index is None:
             idx._faiss_index = faiss.IndexFlatIP(idx.embedder.dimensions)
+        # The generation must pair one chunk with one vector (I1); an empty
+        # FAISS over one chunk is refused at load time.
+        idx._faiss_index.add(
+            np.ones((1, idx.embedder.dimensions), dtype=np.float32)
+        )
         idx._rebuild_stable_id_map()
         idx._rebuild_toc_metadata()
         idx._loaded = True

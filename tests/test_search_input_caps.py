@@ -70,16 +70,19 @@ class _StubCorpus:
     def has_bm25_index(self) -> bool:
         return self._bm25_retriever is not None
 
-    def search(self, query_vector, top_k=None):
+    def search(self, query_vector, top_k=None, *, snapshot=None):
         self.search_calls += 1
         return []
 
-    def search_section(self, query_vector, section_filter, top_k=None, require_floor=None):
+    def search_section(
+        self, query_vector, section_filter, top_k=None, require_floor=None,
+        snapshot=None,
+    ):
         self.search_section_calls += 1
         self.last_section_filter = section_filter
         return []
 
-    def search_bm25(self, query, top_k=None):
+    def search_bm25(self, query, top_k=None, *, snapshot=None):
         self.search_bm25_calls += 1
         return []
 
@@ -328,8 +331,16 @@ def test_section_filter_is_lowered_once_not_per_chunk():
             return super().lower()
 
     n = 20
-    chunks = [SimpleNamespace(heading_path=["Intro"]) for _ in range(n - 1)]
-    chunks.append(SimpleNamespace(heading_path=["Chapter", "Final"]))
+    chunks = [
+        SimpleNamespace(id=f"docs:{i}", section_id="sec1", heading_path=["Intro"])
+        for i in range(n - 1)
+    ]
+    chunks.append(
+        SimpleNamespace(
+            id=f"docs:{n - 1}", section_id="sec1",
+            heading_path=["Chapter", "Final"],
+        )
+    )
     stub = _StubCorpus()
     # Hybrid refuses when BM25 is absent (guaipeca#193, AC5), so the stub has to
     # carry one for the matcher below to run at all.

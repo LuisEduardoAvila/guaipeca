@@ -258,6 +258,9 @@ Doc surfaces this makes false, all corrected in this change:
 - `docs/ARCHITECTURE.md` (tools table) — `index` "Trigger indexing for a corpus or all corpora"
   and `delete` "(triggers incremental reindex)".
 
+An MCP upload/delete is a file operation only; until `guaipeca index` runs, the corpus keeps
+serving its previous generation and the new file is not searchable.
+
 ## What this change does not do
 
 - **Retire `.bak`** — kept as-is; a follow-up.

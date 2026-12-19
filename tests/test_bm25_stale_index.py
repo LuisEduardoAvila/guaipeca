@@ -169,6 +169,9 @@ def test_empty_rebuild_removes_dir_and_reload_has_no_index(tmp_path):
     assert idx.bm25_path.is_dir()
 
     idx._chunks = []
+    import faiss
+
+    idx._faiss_index = faiss.IndexFlatIP(DIMS)
     idx._build_bm25_index([])
     _publish(idx)
     assert not idx.bm25_path.exists(), (
