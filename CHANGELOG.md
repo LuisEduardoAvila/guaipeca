@@ -5,6 +5,54 @@ Notable changes to Guaipeca. Format loosely follows
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-19
+
+### Migration note
+
+If your container is published on a non-loopback address (e.g. a tailnet
+address port-mapped on the host) or sits behind a reverse proxy, clients
+arriving through that address now get `421` until it is listed in
+`server.allowed_hosts` in the config file — the container's own interface
+enumeration cannot see the published address from inside.
+
+Two chunking migrations:
+
+- **`chunking.overlap` may not exceed `chunking.max_size // 2`.** A config with
+  a near-maximum overlap (e.g. `max_size: 1000, overlap: 999`) is refused at
+  load; lower the overlap before upgrading. The shipped samples use
+  200/2000 and are unaffected.
+- **Existing indexes keep their old chunks.** The overlap fix changes chunk
+  boundaries, but an incremental `index` skips unchanged files, so run
+  `guaipeca index --force` once after upgrading to re-chunk the corpus.
+
+ToC metadata migration:
+
+- **`toc_metadata.json` is now ignored.** Existing installs keep the file; it
+  is never read or written again, and it can be deleted safely. The ToC is
+  rebuilt from `metadata.json` on every load, so no re-index is needed — a
+  corpus indexed before this change serves the same ToC without touching its
+  files.
+
+### Release decisions
+
+`0.7.0` is a minor release: it ships new behaviour together with documented
+config-level migrations — `chunking.overlap` greater than `max_size // 2` is
+refused at load, and `server.allowed_hosts` returns `421` for non-loopback
+clients until listed — while the shipped samples (200/2000) are unaffected.
+
+- `#148` — **out**: open pre-existing bug, not part of this release's
+  Unreleased work; tracked separately and not closed here.
+- `#141` — **out**: open pre-existing bug, not part of this release's
+  Unreleased work; tracked separately and not closed here.
+- `#137` — **out**: open pre-existing bug, not part of this release's
+  Unreleased work; tracked separately and not closed here.
+- `#136` — **out**: open pre-existing bug, not part of this release's
+  Unreleased work; tracked separately and not closed here.
+- `#134` — **out**: open pre-existing bug, not part of this release's
+  Unreleased work; tracked separately and not closed here.
+- `#133` — **out**: open pre-existing bug, not part of this release's
+  Unreleased work; tracked separately and not closed here.
+
 ### Added
 
 - **Read-only browser UI (`guaipeca ui`, issue #87).** A separate Starlette
@@ -519,32 +567,6 @@ Notable changes to Guaipeca. Format loosely follows
   The title may be the same size or up to 6 pt smaller (the Oracle FCCS
   30 pt/24 pt chapter layout); a larger or much smaller heading, a second bare
   label, or a heading on the next page is not merged.
-
-### Migration note
-
-If your container is published on a non-loopback address (e.g. a tailnet
-address port-mapped on the host) or sits behind a reverse proxy, clients
-arriving through that address now get `421` until it is listed in
-`server.allowed_hosts` in the config file — the container's own interface
-enumeration cannot see the published address from inside.
-
-Two chunking migrations:
-
-- **`chunking.overlap` may not exceed `chunking.max_size // 2`.** A config with
-  a near-maximum overlap (e.g. `max_size: 1000, overlap: 999`) is refused at
-  load; lower the overlap before upgrading. The shipped samples use
-  200/2000 and are unaffected.
-- **Existing indexes keep their old chunks.** The overlap fix changes chunk
-  boundaries, but an incremental `index` skips unchanged files, so run
-  `guaipeca index --force` once after upgrading to re-chunk the corpus.
-
-ToC metadata migration:
-
-- **`toc_metadata.json` is now ignored.** Existing installs keep the file; it
-  is never read or written again, and it can be deleted safely. The ToC is
-  rebuilt from `metadata.json` on every load, so no re-index is needed — a
-  corpus indexed before this change serves the same ToC without touching its
-  files.
 
 ## [0.6.1] — 2026-11-23
 
