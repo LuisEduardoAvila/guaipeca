@@ -150,3 +150,111 @@ def test_json_output_carries_the_generation_keys(tmp_path):
     assert stats["generation"].startswith("gen-")
     assert stats["previous_generation"] is None
     assert stats["refused_reason"] is None
+
+
+def test_files_with_zero_chunks_refuse_over_a_populated_index(tmp_path):
+    """F7: files scanned, zero chunks produced — the other way to empty a corpus.
+
+    Truncating every file to zero bytes leaves the scan non-empty, so the
+    original "0 files scanned" guard never fired: the build published an empty
+    generation over a live one and exited 0. It must refuse instead, naming the
+    file and chunk counts, the path and ``--force``, and leave the pointer
+    alone.
+    """
+    from guaipeca import layout
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nalpha content\n", encoding="utf-8")
+    (docs / "b.md").write_text("# B\n\nbeta content\n", encoding="utf-8")
+    config_path = _config(tmp_path, docs)
+
+    first = _run(config_path)
+    assert first.returncode == 0, first.stderr
+
+    corpus_dir = _corpus_dir(tmp_path)
+    pointer_before = (corpus_dir / "current.json").read_bytes()
+    live_before = layout.read_pointer(corpus_dir)
+
+    # The files are still there; their content now yields nothing.
+    for name in ("a.md", "b.md"):
+        (docs / name).write_text("", encoding="utf-8")
+
+    second = _run(config_path)
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    message = second.stderr
+    assert "0 chunks produced from 2 file(s)" in message
+    assert "chunks" in message
+    assert str(docs) in message
+    assert "--force" in message
+
+    assert (corpus_dir / "current.json").read_bytes() == pointer_before
+    assert layout.read_pointer(corpus_dir) == live_before
+
+
+def test_whitespace_only_files_refuse_over_a_populated_index(tmp_path):
+    """A file that exists but chunks to nothing is the same loss as an empty one."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nalpha content\n", encoding="utf-8")
+    config_path = _config(tmp_path, docs)
+    assert _run(config_path).returncode == 0
+
+    corpus_dir = _corpus_dir(tmp_path)
+    pointer_before = (corpus_dir / "current.json").read_bytes()
+    (docs / "a.md").write_text("\n\n   \n\n", encoding="utf-8")
+
+    result = _run(config_path)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "0 chunks produced from 1 file(s)" in result.stderr
+    assert (corpus_dir / "current.json").read_bytes() == pointer_before
+
+
+def test_zero_chunks_over_an_empty_corpus_still_publishes(tmp_path):
+    """A never-populated corpus with empty files has nothing to lose."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("", encoding="utf-8")
+    config_path = _config(tmp_path, docs)
+
+    result = _run(config_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "Published generation: gen-" in result.stdout
+
+
+def test_force_publishes_zero_chunks_over_a_populated_index(tmp_path):
+    """``--force`` is the documented override for the zero-chunk guard too."""
+    from guaipeca import layout
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nalpha content\n", encoding="utf-8")
+    config_path = _config(tmp_path, docs)
+    assert _run(config_path).returncode == 0
+
+    (docs / "a.md").write_text("", encoding="utf-8")
+    result = _run(config_path, "--force")
+
+    assert result.returncode == 0, result.stderr
+    live = layout.live_generation_dir(_corpus_dir(tmp_path))
+    assert live is not None
+    assert json.loads((live / "metadata.json").read_text()) == []
+
+
+def test_incremental_build_over_unchanged_files_still_exits_0(tmp_path):
+    """The guard must not fire on the ordinary no-op rebuild."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nalpha content\n", encoding="utf-8")
+    config_path = _config(tmp_path, docs)
+    assert _run(config_path).returncode == 0
+
+    second = _run(config_path)
+
+    assert second.returncode == 0, second.stderr
+    assert "--force" not in second.stderr
+    # The build still runs and publishes; only the *empty* publish is refused.
+    assert "Published generation: gen-" in second.stdout

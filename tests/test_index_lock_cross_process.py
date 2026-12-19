@@ -172,8 +172,13 @@ def test_flock_is_released_when_the_holder_is_sigkilled(tmp_path):
     f.close()
 
 
-def test_corpus_index_lock_is_released_on_death(tmp_path):
-    """The same primitive the builder uses, through its own acquire path."""
+def test_corpus_index_lock_refuses_a_second_builder_and_releases(tmp_path):
+    """A held ``CorpusIndex`` lock refuses a second builder, then lets it in.
+
+    F12: this test is about *refusal and release*, which is what it does. The
+    "released on death" claim is pinned separately, through the same acquire
+    path, in ``test_corpus_index_lock_is_released_when_the_holder_is_sigkilled``.
+    """
     idx = make_corpus(tmp_path)
     assert idx._acquire_lock() is True
     try:
@@ -187,6 +192,75 @@ def test_corpus_index_lock_is_released_on_death(tmp_path):
     result = other.index(force=True)
     assert "error" not in result, result
     assert layout.read_pointer(other.index_dir) is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="death-release not probed on Windows")
+def test_corpus_index_lock_is_released_when_the_holder_is_sigkilled(tmp_path):
+    """T6.3 through the builder's own acquire path, not raw ``fcntl``.
+
+    A child process imports ``CorpusIndex``, takes the corpus lock with the
+    same ``_acquire_lock`` a real build uses, and is then killed with
+    ``SIGKILL`` (no cleanup runs). The parent must be able to acquire the lock
+    with ``CorpusIndex._acquire_lock`` and publish — the kernel released the
+    flock because the holder died.
+    """
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nalpha content\n", encoding="utf-8")
+    data_dir = tmp_path / "data"
+
+    child = textwrap.dedent(
+        f"""
+        import numpy as np, sys, time
+        from guaipeca.config import ChunkingConfig, CorpusConfig, IndexingConfig
+        from guaipeca.index import CorpusIndex
+
+        class E:
+            dimensions = 8
+            model_name = "stub"
+            preprocess = False
+            def embed(self, texts):
+                return np.zeros((len(texts), 8), dtype=np.float32)
+            def embed_query(self, text):
+                return np.zeros(8, dtype=np.float32)
+            def clear_cache(self):
+                pass
+
+        idx = CorpusIndex(
+            corpus=CorpusConfig(name="alpha", path={str(docs)!r}, extensions=[".md"]),
+            chunking=ChunkingConfig(),
+            indexing=IndexingConfig(data_dir={str(data_dir)!r}),
+            embedding_service=E(),
+        )
+        assert idx._acquire_lock() is True, idx._lock_failure
+        print("held", flush=True)
+        time.sleep(60)
+        """
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", child], stdout=subprocess.PIPE, text=True, env=_env()
+    )
+    try:
+        assert process.stdout.readline().strip() == "held"
+
+        # While the child lives, the builder's own acquire path is refused.
+        contender = make_corpus(tmp_path)
+        assert contender._acquire_lock() is False
+        assert contender._lock_failure == "held by another process", contender._lock_failure
+    finally:
+        os.kill(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+        process.stdout.close()
+
+    # The holder died; the kernel released the flock. A real build can proceed.
+    after = make_corpus(tmp_path)
+    assert after._acquire_lock() is True, after._lock_failure
+    try:
+        result = after.index(force=True)
+    finally:
+        after._release_lock()
+    assert "error" not in result, result
+    assert layout.read_pointer(after.index_dir) is not None
 
 
 # ---------------------------------------------------------------------------
