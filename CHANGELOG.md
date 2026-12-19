@@ -253,6 +253,17 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **A corrupt or missing FAISS primary is refused, not substituted from the backup
+  or a previous generation (issue #200).** The loader accepts only the live
+  generation's own `faiss_index.fai`; `.fai.bak` (a copy of the previous
+  generation's primary) and the previous generation folder are other builds,
+  and FAISS carries no generation identity, so a count match could pair live
+  text with another build's vectors. On an unreadable primary the generation is
+  now refused and enters the existing chain: retry → whole previous snapshot →
+  `GenerationUnstable`; `refresh_if_changed()` keeps the previous in-memory
+  snapshot, and the next `guaipeca index` rebuilds from source and publishes a
+  valid generation. `.fai.bak` is still written (not read on load); retiring
+  the write is a follow-up.
 - **`server.allowed_hosts` refuses the unmatchable entry shapes it can
   diagnose, and `build_app` names a non-string bind host (issue #135).** The startup
   check caught a `://` scheme and a stray `*` only, so a path (`host/path`), a
