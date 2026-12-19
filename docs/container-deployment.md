@@ -62,7 +62,7 @@ docker compose ps
 
 # Check health endpoint
 curl http://localhost:8090/health
-# Expected: {"status": "ok", "server": "guaipeca", "version": "0.1.0"}
+# Expected: {"status": "ok", "server": "guaipeca", "version": "<version>"}   (the image's version; see `guaipeca --version`)
 
 # Check tools endpoint
 curl http://localhost:8090/tools
@@ -303,7 +303,7 @@ use when it is not one of those.
 The container includes a built-in health check hitting `GET /health`:
 
 ```json
-{"status": "ok", "server": "guaipeca", "version": "0.1.0"}
+{"status": "ok", "server": "guaipeca", "version": "<version>"}
 ```
 
 Check health manually:

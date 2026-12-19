@@ -42,7 +42,7 @@ edited the unit or copied it in by hand.
 ```bash
 systemctl status guaipeca
 curl http://127.0.0.1:8090/health
-# → {"status": "ok", "server": "guaipeca", "version": "0.6.1"}
+# → {"status": "ok", "server": "guaipeca", "version": "<version>"}   (the release you are running; see `guaipeca --version`)
 ```
 
 ### 4. Check logs
