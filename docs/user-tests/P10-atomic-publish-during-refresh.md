@@ -6,50 +6,97 @@ and `status` — as exactly one complete generation, the previous index or the n
 while a `guaipeca index` of the same corpus runs concurrently; after the publish it serves the new
 corpus without a restart.
 
-Run every command in one bash shell: later steps reuse `/tmp/p10-*` files and `$RPID`. Commands and
-citations were checked against commit `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`.
+**Executable form.** `tests/user/p10_atomic_publish.sh`, run as `tests/user/run.sh P10 --rebuild`.
+The script sources `tests/user/_lib.sh` (`ut_require_clean_workspace`, `ut_seed_cache`,
+`pass`/`fail`/`assert_*`/`finish`), declares `# ut-network: none` on line 2, and runs in a fresh
+container built from `Dockerfile.usertest`: `HOME=/home/tester`, `UT_DATA=/ut/data`,
+`UT_CACHE=/cache` (seeded per run from `/opt/model-cache`), `guaipeca` on PATH, no `ss`/`lsof`
+(use `/proc/net/tcp{,6}` as `p9_ui_bind_refusal.sh` does), no egress. The existing
+`guaipeca:usertest` image may predate the tree under test (0.6.1 vs 0.7.0), so the operator MUST
+pass `--rebuild`; `tests/user/run.sh` then builds from `Dockerfile.usertest` and the worktree root.
+
+Run every command in one bash shell: later steps reuse `$UT_DATA/p10-*` files and `$RPID`. On a
+host (outside the harness) set the same variables once:
+
+```bash
+export UT_DATA="${UT_DATA:-/tmp/p10-ut}"
+export UT_CACHE="${UT_CACHE:-$HOME/.guaipeca/models}"
+mkdir -p "$UT_DATA" "$HOME"
+```
+
+Commands and citations were checked against `8614cfcc2c7929ccea40fa9a7e602c147a8843ec` (branch
+`user-test/atomic-publish-acceptance`; its only change over `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`
+is this procedure and its index row — product code is identical to `e7cfdbc`).
 
 ## Preconditions
 
-1. **Tree under test.** The checkout you installed from is at the pinned commit. Substitute your
+1. **Tree under test.** The checkout used for the image is at the pinned commit. Substitute your
    checkout path for `/path/to/guaipeca`:
    ```bash
    git -C /path/to/guaipeca rev-parse HEAD
    ```
-   Expected: `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`.
-2. **Working install.** `guaipeca --version` exits 0 and prints the bare version (cli.py:1113;
-   version string `0.7.0` at pyproject.toml:7 and `src/guaipeca/__init__.py:3`):
+   Expected: `8614cfcc2c7929ccea40fa9a7e602c147a8843ec`. The procedure's `file:line` citations are
+   against this tree (`git diff e7cfdbc..8614cfc --stat` shows only the two `docs/user-tests/`
+   files).
+2. **Harness and Docker reachable.** The runner re-executes under `newgrp docker` when the socket
+   is not reachable; on this host plain `docker` is not:
    ```bash
-   guaipeca --version; echo "EXIT=$?"
+   test -f tests/user/p10_atomic_publish.sh && echo "P10 executable form present"
+   test -f tests/user/run.sh && test -f tests/user/_lib.sh && echo "harness present"
+   (docker info >/dev/null 2>&1 && echo "docker ok") || (sg docker -c 'docker info >/dev/null' \
+     && echo "docker ok via sg docker")
    ```
-   Expected: `0.7.0` and `EXIT=0`.
-3. **Clean state, nothing left over.** This procedure uses only its own paths; the shared
-   `~/.guaipeca/guaipeca.yaml` is not read or written.
+   Expected: `P10 executable form present`, `harness present`, `docker ok` (direct or via `sg`).
+   The image must be rebuilt from the tree under test: `tests/user/run.sh P10 --rebuild` (the
+   stale `guaipeca:usertest` reports `0.6.1`; see Assumptions).
+3. **Container starts clean.** `run.sh` guarantees a fresh container and a disposable
+   `$HOME=/home/tester`; the script also asserts it. Nothing from a previous run exists:
    ```bash
-   test ! -e ~/p10-corpus && test ! -e ~/p10-data && test ! -e ~/.guaipeca/p10.yaml \
+   test ! -e "$HOME/p10-corpus" && test ! -e "$HOME/p10-data" && test ! -e "$HOME/.guaipeca/p10.yaml" \
      && echo "clean slate: ok"
-   ss -ltnp 2>/dev/null | grep ':8094 ' || echo "port 8094 free"
    ```
-   Expected: `clean slate: ok` and `port 8094 free`. If either fails, remove the named paths or
-   stop the listener before continuing.
-4. **No bearer token in the environment.** A stray `GUAIPECA_AUTH_TOKEN` makes `/health` and `/mcp`
-   401 (config.py:492; P7 covers the token path).
+   Expected: `clean slate: ok`. `ut_require_clean_workspace` recreates an empty
+   `$HOME/.guaipeca` (the shared `~/.guaipeca/guaipeca.yaml` is not read or written by this
+   procedure; the script writes only `p10.yaml`).
+4. **Port 8094 is free.** The runtime image has no `ss`/`lsof` (`tests/user/p9_ui_bind_refusal.sh:59`);
+   check `/proc/net/tcp{,6}` the same way:
+   ```bash
+   python3 - <<'PY'
+import socket, sys
+port = 8094
+for fam, path in ((socket.AF_INET, "/proc/net/tcp"), (socket.AF_INET6, "/proc/net/tcp6")):
+    try:
+        lines = open(path).read().splitlines()[1:]
+    except OSError:
+        continue
+    for line in lines:
+        f = line.split()
+        if len(f) >= 4 and f[3] == "0A" and int(f[1].rsplit(":", 1)[1], 16) == port:
+            sys.exit(0)
+sys.exit(1)
+PY
+   echo "EXIT=$? (1 = port 8094 free, 0 = in use)"
+   ```
+   Expected: `EXIT=1 (1 = port 8094 free, 0 = in use)`. If `0`, stop the listener before continuing.
+5. **No bearer token in the environment.** A stray `GUAIPECA_AUTH_TOKEN` makes `/health` and `/mcp`
+   401 (config.py:491-492; P7 covers the token path). The container does not set it; the script
+   still asserts it:
    ```bash
    unset GUAIPECA_AUTH_TOKEN
    env | grep '^GUAIPECA_AUTH_TOKEN=' || echo "no auth token in env"
    ```
    Expected: `no auth token in env`.
-5. **Dedicated paths and a place for the model.** The config, corpus and data paths this procedure
-   creates are `~/.guaipeca/p10.yaml`, `~/p10-corpus` and `~/p10-data`; the shared config is not
-   used. The model `all-MiniLM-L6-v2` is cached under `~/.guaipeca/models` (config/guaipeca.yaml:58;
-   config.py:143-153) or network is available for one download in step 2. Check the cache:
+6. **Model cache seeded (no network needed).** The container runs with `--network none`; the model
+   `all-MiniLM-L6-v2` must come from the seeded `$UT_CACHE` (default cache at config/guaipeca.yaml:58;
+   `_lib.sh` `ut_seed_cache` copies it from `/opt/model-cache`; `EMBEDDING_CACHE_DIR=$UT_CACHE`).
+   The script calls `ut_seed_cache` before the first `guaipeca` command. Check:
    ```bash
-   ls -A ~/.guaipeca/models 2>/dev/null | head
-   ls -A ~/.guaipeca/models 2>/dev/null | grep -q . \
-     && echo "model cache present" || echo "no model cache yet - network needed for step 2"
+   ls -A "$UT_CACHE" | head
+   ls -A "$UT_CACHE" | grep -q . && echo "model cache present" || echo "no model cache yet"
    ```
-   Expected: the model directory contents (if any) and `model cache present`, or
-   `no model cache yet - network needed for step 2`.
+   Expected: the cache entries (including `models--Qdrant--all-MiniLM-L6-v2-onnx`) and
+   `model cache present`. If empty, the image build or `UT_CACHE` wiring is wrong — this is a
+   harness defect, not a product failure.
 
 ## Steps
 
@@ -57,17 +104,18 @@ citations were checked against commit `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`
 
 This temporary client talks to `POST /mcp` (the SDK's Streamable HTTP route, configured at
 mcp_sdk/http.py:1402; `_ROUTE_METHODS` records POST at mcp_sdk/http.py:738) with an `initialize`
-handshake (`protocolVersion` `2025-11-25`, `Mcp-Session-Id` — tests/test_mcp_sdk_http.py:118-142),
-then calls the `search` and `status` tools (mcp_server.py:806-868 and :901-902). It checks each
-response in isolation: a search must carry either exactly the old markers or exactly the new ones,
-never both; a status must report chunk/vector/file counts of one complete generation with BM25
-present (index.py:2316-2327; search.py:1148-1167). It also reads the pointer
-`~/p10-data/corpora/p10/current.json` (layout.py:70, 82-84) on every iteration and rejects any
+handshake (`protocolVersion` `2025-11-25`, `Mcp-Session-Id` — tests/test_mcp_sdk_http.py:40,
+118-142; tests/user/p3_serve_mcp.sh:114-124), then calls the `search` and `status` tools
+(mcp_server.py:117-154, 287-298, 806-868, 901-902). It checks each response in isolation: a
+search must carry either exactly the old markers or exactly the new ones, never both; a status
+must report chunk/vector/file counts of one complete generation with BM25 present
+(index.py:2317-2327; search.py:1149-1167). It also reads the pointer
+`$HOME/p10-data/corpora/p10/current.json` (layout.py:70, 82-84) on every iteration and rejects any
 unreadable pointer, unsupported version, invalid generation name, or missing generation folder
 (layout.py:103-151).
 
 ```bash
-cat > /tmp/p10-reader.py <<'PY'
+cat > "$UT_DATA/p10-reader.py" <<'PY'
 #!/usr/bin/env python3
 """P10 reader: probe the MCP read surface and the index pointer until stopped."""
 import argparse
@@ -446,30 +494,31 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 PY
-python3 /tmp/p10-reader.py --help > /dev/null && echo "reader ready"
+python3 "$UT_DATA/p10-reader.py" --help > /dev/null && echo "reader ready"
 ```
 
 Expected: `reader ready`, exit 0.
 
 ### 2. Create the config and the old-only corpus, validate it, check the model
 
-One corpus `p10` at `~/p10-corpus`, data at `~/p10-data` (`indexing.data_dir`,
-config/guaipeca.yaml:71-72; config.py:166-176), loopback server on 8094
-(`server.host`/`server.port`, config/guaipeca.yaml:83-86), model cache at `~/.guaipeca/models`
-(config/guaipeca.yaml:58). The corpus holds two small `.md` files whose headings carry the markers
-the reader looks for; each file is one chunk (chunking.py:35-51).
+One corpus `p10` at `$HOME/p10-corpus`, data at `$HOME/p10-data` (`indexing.data_dir`,
+config/guaipeca.yaml:72; config.py:166-176), loopback server on 8094 (`server.host`/`server.port`,
+config/guaipeca.yaml:85-86), model cache at `$UT_CACHE` (config/guaipeca.yaml:58; config.py:143-153).
+The corpus holds two small `.md` files whose headings carry the markers the reader looks for;
+each file is one chunk (chunking.py:35-51, 111-118; verified: `chunk_text` on the four seed strings
+yields 1 chunk each).
 
 `--config` is the global flag at cli.py:1109; the config is validated by `cmd_config_validate`
-(cli.py:1333-1341, 1033-1074) and the model is checked/downloaded by `--check-model`
-(cli.py:1115-1119, 1361-1363, 899-928). The first model download needs network once if the cache is
-empty; a cached model needs none.
+(cli.py:1333-1341, 1033-1074) and the model is checked by `--check-model` (cli.py:1115-1119,
+1361-1363, 899-928). With `ut_seed_cache` run and `cache_dir: $UT_CACHE`, `--check-model` prints
+the cached line and does not download (no network).
 
 ```bash
-mkdir -p ~/.guaipeca ~/p10-corpus
-cat > ~/.guaipeca/p10.yaml <<'YAML'
+mkdir -p "$HOME/.guaipeca" "$HOME/p10-corpus"
+cat > "$HOME/.guaipeca/p10.yaml" <<YAML
 corpora:
   - name: p10
-    path: ~/p10-corpus
+    path: $HOME/p10-corpus
     topic: "P10 atomic publish"
     weight: 1.0
     extensions: [.md]
@@ -477,34 +526,33 @@ corpora:
 embedding:
   model: all-MiniLM-L6-v2
   dimensions: 384
-  cache_dir: ~/.guaipeca/models
+  cache_dir: $UT_CACHE
 
 indexing:
-  data_dir: ~/p10-data
+  data_dir: $HOME/p10-data
 
 server:
   transport: http
   host: 127.0.0.1
   port: 8094
 YAML
-cat > ~/p10-corpus/alpha.md <<'MD'
+cat > "$HOME/p10-corpus/alpha.md" <<'MD'
 # P10MARK-ALPHA-OLD
 P10MARK alpha old body.
 MD
-cat > ~/p10-corpus/gamma.md <<'MD'
+cat > "$HOME/p10-corpus/gamma.md" <<'MD'
 # P10MARK-GAMMA-SHARED
 P10MARK gamma body.
 MD
-ls ~/p10-corpus
-grep -R -E 'P10MARK-ALPHA-NEW|P10MARK-BETA-NEW' ~/p10-corpus || echo "old-only corpus confirmed"
-guaipeca --config ~/.guaipeca/p10.yaml config validate; echo "EXIT=$?"
-guaipeca --config ~/.guaipeca/p10.yaml --check-model; echo "EXIT=$?"
+ls "$HOME/p10-corpus"
+grep -R -E 'P10MARK-ALPHA-NEW|P10MARK-BETA-NEW' "$HOME/p10-corpus" || echo "old-only corpus confirmed"
+guaipeca --config "$HOME/.guaipeca/p10.yaml" config validate; echo "EXIT=$?"
+guaipeca --config "$HOME/.guaipeca/p10.yaml" --check-model; echo "EXIT=$?"
 ```
 
 Expected: `alpha.md` and `gamma.md`; `old-only corpus confirmed`;
-`Config is valid: /home/<you>/.guaipeca/p10.yaml` and `EXIT=0`; then either
-`✓ Model 'all-MiniLM-L6-v2' is cached at /home/<you>/.guaipeca/models` or the download lines, with
-`EXIT=0`.
+`Config is valid: /home/tester/.guaipeca/p10.yaml` and `EXIT=0`; then
+`✓ Model 'all-MiniLM-L6-v2' is cached at /cache` and `EXIT=0`.
 
 ### 3. Publish the initial (old) generation
 
@@ -513,7 +561,7 @@ Expected: `alpha.md` and `gamma.md`; `old-only corpus confirmed`;
 343-419).
 
 ```bash
-guaipeca --config ~/.guaipeca/p10.yaml index p10; echo "EXIT=$?"
+guaipeca --config "$HOME/.guaipeca/p10.yaml" index p10; echo "EXIT=$?"
 python3 - <<'PY'
 import json, pathlib
 corpus = pathlib.Path.home() / "p10-data/corpora/p10"
@@ -524,41 +572,57 @@ print("pointer ok")
 PY
 ```
 
-Expected: `Files indexed: 2`, `Chunks created: 2`, `Published generation: gen-... (previous: none)`,
-`EXIT=0`; then a pointer object with `"version": 1` and a `gen-...` generation whose folder exists,
-followed by `pointer ok`.
+Expected: `[p10]`, `Files indexed: 2`, `Chunks created: 2`, `Files skipped: 0`,
+`Published generation: gen-... (previous: none)`, `EXIT=0`; then a pointer object with
+`"version": 1` and a `gen-...` generation whose folder exists, followed by `pointer ok`.
 
 ### 4. Start the long-running server
 
 `serve --transport http --port 8094` uses the flags at cli.py:1182-1185 and `cmd_serve`
-(cli.py:592-634); `--port` overrides `server.port` (cli.py:598). `GET /health` is the custom route
-at mcp_sdk/http.py:1380 whose handler returns status/server/version (mcp_sdk/http.py:1076-1080).
+(cli.py:592-634); `--port` overrides `server.port` (cli.py:598) and `host` comes from config
+(cli.py:599). `GET /health` is the custom route at mcp_sdk/http.py:1380 whose handler returns
+status/server/version (mcp_sdk/http.py:1076-1080). Loopback without a token is accepted
+(cli.py:613-615; mcp_sdk/http.py:1076-1082) — the script still passes no token, as a user with a
+loopback config would.
 
 ```bash
-guaipeca --config ~/.guaipeca/p10.yaml serve --transport http --port 8094 \
-  > /tmp/p10-serve.log 2>&1 &
-echo $! > /tmp/p10-serve.pid
+guaipeca --config "$HOME/.guaipeca/p10.yaml" serve --transport http --port 8094 \
+  > "$UT_DATA/p10-serve.log" 2>&1 &
+echo $! > "$UT_DATA/p10-serve.pid"
 sleep 8
-ss -ltnp 2>/dev/null | grep ':8094 ' || echo "8094 NOT LISTENING"
-curl -sS -o /tmp/p10-health.json -w 'health HTTP %{http_code}\n' http://127.0.0.1:8094/health
-cat /tmp/p10-health.json; echo
+python3 - <<'PY'
+import socket, sys
+port = 8094
+for fam, path in ((socket.AF_INET, "/proc/net/tcp"), (socket.AF_INET6, "/proc/net/tcp6")):
+    try:
+        lines = open(path).read().splitlines()[1:]
+    except OSError:
+        continue
+    for line in lines:
+        f = line.split()
+        if len(f) >= 4 and f[3] == "0A" and int(f[1].rsplit(":", 1)[1], 16) == port:
+            print("8094 LISTENING"); sys.exit(0)
+print("8094 NOT LISTENING"); sys.exit(1)
+PY
+curl -sS -o "$UT_DATA/p10-health.json" -w 'health HTTP %{http_code}\n' http://127.0.0.1:8094/health
+cat "$UT_DATA/p10-health.json"; echo
 ```
 
-Expected: a `LISTEN` line for `127.0.0.1:8094`; `health HTTP 200`; body
+Expected: `8094 LISTENING`; `health HTTP 200`; body
 `{"status":"ok","server":"guaipeca","version":"0.7.0"}`.
 
 ### 5. Baseline read: the server must serve the old generation
 
 `search` is invoked with `query`, `top_k`, `corpora` and `hybrid` (MCP tool schema
 mcp_server.py:117-154; handler mcp_server.py:806-868); its payload is the JSON of the search
-envelope (`results`, `total`, `hybrid`, `return_mode` — search.py:377-384). The reported counts
+envelope (`results`, `total`, `hybrid`, `return_mode` — search.py:373-384). The reported counts
 checked here are the `status` tool's per-corpus `total_chunks`, `total_vectors`, `files_tracked`
-and `bm25_available` (mcp_server.py:287-298, 901-902; search.py:1148-1167; index.py:2316-2327).
+and `bm25_available` (mcp_server.py:287-298, 901-902; search.py:1149-1167; index.py:2317-2327).
 
 ```bash
-python3 /tmp/p10-reader.py \
+python3 "$UT_DATA/p10-reader.py" \
   --url http://127.0.0.1:8094/mcp \
-  --pointer ~/p10-data/corpora/p10/current.json \
+  --pointer "$HOME/p10-data/corpora/p10/current.json" \
   --once --expect old; echo "EXIT=$?"
 ```
 
@@ -583,40 +647,40 @@ Two of the three files now carry the new markers; `gamma.md` is unchanged and ke
 marker. The server has not seen this yet.
 
 ```bash
-cat > ~/p10-corpus/alpha.md <<'MD'
+cat > "$HOME/p10-corpus/alpha.md" <<'MD'
 # P10MARK-ALPHA-NEW
 P10MARK alpha new body.
 MD
-cat > ~/p10-corpus/beta.md <<'MD'
+cat > "$HOME/p10-corpus/beta.md" <<'MD'
 # P10MARK-BETA-NEW
 P10MARK beta new body.
 MD
-ls ~/p10-corpus
-grep -R -E 'P10MARK-ALPHA-OLD' ~/p10-corpus || echo "old marker removed from files"
+ls "$HOME/p10-corpus"
+grep -R -E 'P10MARK-ALPHA-OLD' "$HOME/p10-corpus" || echo "old marker removed from files"
 ```
 
 Expected: `alpha.md`, `beta.md`, `gamma.md`; `old marker removed from files`.
 
 ### 7. Start the reader loop and wait until it is serving the old generation
 
-The reader runs until `/tmp/p10.stop` exists and logs one JSON line per search+status pair to
-`/tmp/p10-reader.jsonl`. The loop is continuous (no sleep) so its requests overlap the index
+The reader runs until `$UT_DATA/p10.stop` exists and logs one JSON line per search+status pair to
+`$UT_DATA/p10-reader.jsonl`. The loop is continuous (no sleep) so its requests overlap the index
 command in step 8.
 
 ```bash
-rm -f /tmp/p10-reader.jsonl /tmp/p10-reader.out /tmp/p10.stop /tmp/p10-window
-python3 /tmp/p10-reader.py \
+rm -f "$UT_DATA/p10-reader.jsonl" "$UT_DATA/p10-reader.out" "$UT_DATA/p10.stop" "$UT_DATA/p10-window"
+python3 "$UT_DATA/p10-reader.py" \
   --url http://127.0.0.1:8094/mcp \
-  --pointer ~/p10-data/corpora/p10/current.json \
-  --log /tmp/p10-reader.jsonl \
-  --stop /tmp/p10.stop \
-  --window /tmp/p10-window > /tmp/p10-reader.out 2>&1 &
+  --pointer "$HOME/p10-data/corpora/p10/current.json" \
+  --log "$UT_DATA/p10-reader.jsonl" \
+  --stop "$UT_DATA/p10.stop" \
+  --window "$UT_DATA/p10-window" > "$UT_DATA/p10-reader.out" 2>&1 &
 RPID=$!
 for i in $(seq 1 60); do
-  grep -q 'P10MARK-ALPHA-OLD' /tmp/p10-reader.jsonl 2>/dev/null && break
+  grep -q 'P10MARK-ALPHA-OLD' "$UT_DATA/p10-reader.jsonl" 2>/dev/null && break
   sleep 0.25
 done
-grep -q 'P10MARK-ALPHA-OLD' /tmp/p10-reader.jsonl \
+grep -q 'P10MARK-ALPHA-OLD' "$UT_DATA/p10-reader.jsonl" \
   && echo "reader is serving OLD" || echo "NO OLD RESPONSE - stop"
 ```
 
@@ -627,16 +691,16 @@ not a verdict (see Failure signals).
 
 The timestamp window brackets the whole CLI run; the reader records each search request's
 `search_t0`/`search_t1` for the overlap count. The CLI reports the new generation and the one it
-replaced (cli.py:333-336; index.py:1810-1831).
+replaced (cli.py:324-336; index.py:1808-1828).
 
 ```bash
-date +%s.%N > /tmp/p10-window
-guaipeca --config ~/.guaipeca/p10.yaml index p10 > /tmp/p10-index.log 2>&1 &
+date +%s.%N > "$UT_DATA/p10-window"
+guaipeca --config "$HOME/.guaipeca/p10.yaml" index p10 > "$UT_DATA/p10-index.log" 2>&1 &
 IPID=$!
 wait "$IPID"; INDEX_EXIT=$?
-date +%s.%N >> /tmp/p10-window
+date +%s.%N >> "$UT_DATA/p10-window"
 echo "INDEX_EXIT=$INDEX_EXIT"
-cat /tmp/p10-index.log
+cat "$UT_DATA/p10-index.log"
 ```
 
 Expected: `INDEX_EXIT=0`; `Files indexed: 2`, `Chunks created: 2`, `Files skipped: 1`;
@@ -650,15 +714,15 @@ search.py:1121-1146; `CorpusIndex.refresh_if_changed` at index.py:1170-1216).
 
 ```bash
 for i in $(seq 1 240); do
-  grep -Eq 'P10MARK-ALPHA-NEW|P10MARK-BETA-NEW' /tmp/p10-reader.jsonl 2>/dev/null && break
+  grep -Eq 'P10MARK-ALPHA-NEW|P10MARK-BETA-NEW' "$UT_DATA/p10-reader.jsonl" 2>/dev/null && break
   sleep 0.25
 done
-grep -Eq 'P10MARK-ALPHA-NEW|P10MARK-BETA-NEW' /tmp/p10-reader.jsonl \
+grep -Eq 'P10MARK-ALPHA-NEW|P10MARK-BETA-NEW' "$UT_DATA/p10-reader.jsonl" \
   && echo "reader saw NEW" || echo "NO NEW RESPONSE - stop"
-touch /tmp/p10.stop
+touch "$UT_DATA/p10.stop"
 wait "$RPID"; READER_EXIT=$?
 echo "READER_EXIT=$READER_EXIT"
-cat /tmp/p10-reader.out
+cat "$UT_DATA/p10-reader.out"
 ```
 
 Expected: `reader saw NEW`; `READER_EXIT=0`; then the summary JSON. Its keys are exactly these and
@@ -686,15 +750,15 @@ Shape:
 
 ### 10. Control read after the publish on the same server process
 
-This is a new MCP session against the same long-running server (`/tmp/p10-serve.pid` was not
+This is a new MCP session against the same long-running server (`$UT_DATA/p10-serve.pid` was not
 killed or restarted); it must now be wholly new.
 
 ```bash
-python3 /tmp/p10-reader.py \
+python3 "$UT_DATA/p10-reader.py" \
   --url http://127.0.0.1:8094/mcp \
-  --pointer ~/p10-data/corpora/p10/current.json \
+  --pointer "$HOME/p10-data/corpora/p10/current.json" \
   --once --expect new; echo "EXIT=$?"
-kill -0 "$(cat /tmp/p10-serve.pid)" && echo "server PID unchanged and alive"
+kill -0 "$(cat "$UT_DATA/p10-serve.pid")" && echo "server PID unchanged and alive"
 ```
 
 Expected: exit 0 and:
@@ -734,15 +798,18 @@ Expected: `pointer:` names the new `gen-...`; its folder exists; `generations:` 
 
 ## Expected observable
 
+Each row is one assertion group the script records through `_lib.sh` (`pass`/`fail`); the script
+exits non-zero if any `fail` was recorded (`finish`).
+
 | Step | Pass looks like |
 |---|---|
-| 1 | `python3 /tmp/p10-reader.py --help` prints nothing (stdout goes to `/dev/null`) and exits 0; `reader ready` is printed. |
-| 2 | `ls` shows `alpha.md`, `gamma.md`; `old-only corpus confirmed`; `Config is valid: /home/<you>/.guaipeca/p10.yaml` with `EXIT=0`; model check ends with `EXIT=0` (cached line or download lines). |
+| 1 | `python3 "$UT_DATA/p10-reader.py" --help` exits 0 (stdout to `/dev/null`); `reader ready` is printed. |
+| 2 | `ls` shows `alpha.md`, `gamma.md`; `old-only corpus confirmed`; `Config is valid: /home/tester/.guaipeca/p10.yaml` with `EXIT=0`; `✓ Model 'all-MiniLM-L6-v2' is cached at /cache` with `EXIT=0`. |
 | 3 | Exit `0`; stdout contains `[p10]`, `Files indexed: 2`, `Chunks created: 2`, `Files skipped: 0`, `Published generation: gen-... (previous: none)`; the `current.json` object has `"version": 1`, a `gen-...` `"generation"`, and that folder is a directory; `pointer ok` printed. |
-| 4 | `ss` line shows `LISTEN` on `127.0.0.1:8094`; `health HTTP 200`; body exactly `{"status":"ok","server":"guaipeca","version":"0.7.0"}`. |
+| 4 | `8094 LISTENING`; `health HTTP 200`; body exactly `{"status":"ok","server":"guaipeca","version":"0.7.0"}`. |
 | 5 | Exit `0`; JSON has `search_class: "old"`, `search_hybrid: true`, `search_total: 2`, `search_markers: ["P10MARK-ALPHA-OLD", "P10MARK-GAMMA-SHARED"]`, `status_class: "old"`, `status_counts` `{bm25_available: true, files_tracked: 2, total_chunks: 2, total_vectors: 2}`, `pointer_ok: true`, `violations: []`. |
 | 6 | `ls` shows `alpha.md`, `beta.md`, `gamma.md`; `old marker removed from files` printed. |
-| 7 | `reader is serving OLD`; `/tmp/p10-reader.jsonl` has at least one line. |
+| 7 | `reader is serving OLD`; `$UT_DATA/p10-reader.jsonl` has at least one line. |
 | 8 | `INDEX_EXIT=0`; log contains `Files indexed: 2`, `Chunks created: 2`, `Files skipped: 1`, and `Published generation: gen-... (previous: gen-...)` with two different `gen-...` names. |
 | 9 | `reader saw NEW`; `READER_EXIT=0`; the summary JSON has `overlapping_search_requests >= 1`, `search_old >= 1`, `search_new >= 1`, `status_old >= 1`, `status_new >= 1`, `pointer_violations == 0`, `search_errors == 0`, `status_errors == 0`, `violations == []`. |
 | 10 | Exit `0`; `search_class: "new"`, `search_hybrid: true`, `search_total: 3`, `search_markers: ["P10MARK-ALPHA-NEW", "P10MARK-BETA-NEW", "P10MARK-GAMMA-SHARED"]`, `status_class: "new"`, `status_counts` `{bm25_available: true, files_tracked: 3, total_chunks: 3, total_vectors: 3}`, `pointer_ok: true`, `violations: []`; `server PID unchanged and alive`. |
@@ -775,7 +842,8 @@ Expected: `pointer:` names the new `gen-...`; its folder exists; `generations:` 
 - **`guaipeca index` fails**: `INDEX_EXIT != 0` or a traceback; or the log reports a published
   generation but the old generation remains the pointer target afterward.
 - **A staging or retention anomaly**: `.tmp-gen-*` left behind, the pointer target missing, or
-  more than the expected two `gen-*` folders after a clean run (index.py:1890-1928).
+  more than the expected two `gen-*` folders after a clean run (index.py:1843-1888,
+  1890-1928).
 - **A reader summary with any entry in `violations`** other than the setup miss below; each entry
   names its own defect.
 
@@ -788,43 +856,51 @@ Expected: `pointer:` names the new `gen-...`; its folder exists; `generations:` 
 - **Two `gen-*` folders after the run.** One step of previous generation is retained on purpose
   (retain at index.py:1887; `_prune` at index.py:1890-1928); only an extra beyond those two or a
   `.tmp-gen-*` folder is a problem.
-- **A loopback-no-token notice in `/tmp/p10-serve.log`.** The config sets `server.host: 127.0.0.1`
-  and no `auth_token`; a one-time notice is expected (mcp_sdk/http.py; see P3).
+- **A loopback-no-token notice in `$UT_DATA/p10-serve.log`.** The config sets
+  `server.host: 127.0.0.1` and no `auth_token`; a one-time notice is expected (mcp_sdk/http.py;
+  see P3).
 - **A slow first index or health check** because the embedding model loads per CLI process; the
-  step-4 sleep and step-7/9 polling windows allow for it. `--check-model` downloading is not a
-  failure.
+  step-4 sleep and step-7/9 polling windows allow for it. A model load from the seeded
+  `$UT_CACHE` is expected; a download attempt under `--network none` is not.
 - **`overlapping_search_requests: 0` with an empty `violations` list** is a setup miss: the
   reader and the index window did not overlap. Re-run; this is not a PASS and not a product
   defect. Likewise `NO OLD RESPONSE - stop` after step 7 means the run did not reach the starting
-  state; fix the setup and re-run.
+  state; fix the setup and re-run. Record this as an inconclusive run (or fail the harness setup
+  assertion), never as PASS.
 - **`MCP-Protocol-Version: 2025-11-25`** is sent explicitly; on the legacy handshake the server
   treats an absent header as the baseline, and an unknown value as `400` (docs/security.md:107).
   A `400` on the handshake means the client is talking to a different protocol surface, not the
   atomicity path.
+- **`ut_seed_cache` output / `/cache` contents.** Seeding the model cache is harness setup; its
+  messages are not product output and not a failure.
 
 ## Teardown / cleanup
 
+The script installs a `trap` on `EXIT` that stops the server and the reader; the same commands
+run by hand:
+
 ```bash
-kill "$(cat /tmp/p10-serve.pid)" 2>/dev/null; wait "$(cat /tmp/p10-serve.pid)" 2>/dev/null
+kill "$(cat "$UT_DATA/p10-serve.pid")" 2>/dev/null; wait "$(cat "$UT_DATA/p10-serve.pid")" 2>/dev/null
 pkill -f 'p10-reader.py' 2>/dev/null
 pkill -f 'guaipeca .*--config .*p10.yaml.* serve' 2>/dev/null
-rm -f /tmp/p10-serve.log /tmp/p10-serve.pid /tmp/p10-health.json \
-      /tmp/p10-reader.py /tmp/p10-reader.jsonl /tmp/p10-reader.out \
-      /tmp/p10.stop /tmp/p10-window /tmp/p10-index.log
-rm -rf ~/p10-corpus ~/p10-data ~/.guaipeca/p10.yaml
+rm -f "$UT_DATA/p10-serve.log" "$UT_DATA/p10-serve.pid" "$UT_DATA/p10-health.json" \
+      "$UT_DATA/p10-reader.py" "$UT_DATA/p10-reader.jsonl" "$UT_DATA/p10-reader.out" \
+      "$UT_DATA/p10.stop" "$UT_DATA/p10-window" "$UT_DATA/p10-index.log"
+rm -rf "$HOME/p10-corpus" "$HOME/p10-data" "$HOME/.guaipeca/p10.yaml"
 unset GUAIPECA_AUTH_TOKEN
 ```
 
-This procedure never touches the shared `~/.guaipeca/guaipeca.yaml` or the model cache. In a
-disposable container the `rm` of `~/p10-corpus`, `~/p10-data` and `~/.guaipeca/p10.yaml` is moot
-when the container is discarded, but the server and the `/tmp/p10-*` files still need to be
-stopped/removed.
+This procedure never touches the shared `~/.guaipeca/guaipeca.yaml` or the model cache. In the
+harness container (`run.sh` uses `--rm` and removes its `UT_ROOT` afterward) the `rm` of
+`$HOME/p10-corpus`, `$HOME/p10-data` and the `$UT_DATA/p10-*` files is moot when the container is
+discarded, but the server and the reader must still be killed before `finish` so the script does
+not hang and no process outlives the assertion. The procedure must leave `$UT_CACHE` unchanged.
 
 ## Covers
 
 - **Publish by one rename**: `CorpusIndex.index` (index.py:1489) -> `_do_index` (stats and
-  generation, index.py:1810-1831) -> `_build_and_publish` (index.py:1843-1888): staging folder
-  index.py:1857-1860, final folder rename index.py:1878, pointer write index.py:1881,
+  generation, index.py:1808-1828) -> `_build_and_publish` (index.py:1843-1888): staging folder
+  index.py:1858, final folder rename index.py:1878, pointer write index.py:1881,
   `layout.write_pointer` (layout.py:154-191, `os.replace` at :184), prune at index.py:1887 and
   `_prune` index.py:1890-1928.
 - **Pointer resolution per request**: `layout.read_pointer` (layout.py:103-151),
@@ -841,22 +917,35 @@ stopped/removed.
 - **One snapshot per search request**: `Searcher.search` pins each corpus's
   `(chunks, faiss, bm25)` trio and uses it for dense, BM25 and RRF (search.py:188-201, 253-281),
   refusing a missing BM25 half (search.py:219-232, 455-501).
-- **Reported counts**: `CorpusIndex.stats` (index.py:2316-2327) through `Searcher.status`
-  (search.py:1148-1167) and the MCP `status` tool (mcp_server.py:287-298, 901-902); the search
-  envelope's `total` (search.py:377-384).
+- **Reported counts**: `CorpusIndex.stats` (index.py:2317-2327) through `Searcher.status`
+  (search.py:1149-1167) and the MCP `status` tool (mcp_server.py:287-298, 901-902); the search
+  envelope's `total` (search.py:373-384).
 - **HTTP surface**: `GET /health` (mcp_sdk/http.py:1380, handler :1076-1080) and the SDK
   Streamable HTTP `POST /mcp` (mcp_sdk/http.py:1402; method table :738); CLI publishing/reporting
   (cli.py:324-336, 343-419).
+- **Chunking and summaries**: `Chunk.summary` (chunking.py:35-51) and `chunk_text`
+  (chunking.py:111-118).
 - Scenario anchors: `docs/atomic-index-publish-design.md:24-57` (mechanism), `:148-173` (loader
   primary-only/refusal), `:221-230` (freshness per read request).
 
 ## Assumptions
 
-- **Commit and install.** The checkout is at `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92` and the
-  `guaipeca` on PATH is built from it; `guaipeca --version` prints `0.7.0`. The version string
-  alone does not identify a commit (pyproject.toml:7), so the `git rev-parse HEAD` check in
-  Preconditions is the authority. A different commit makes the file:line citations and the test
-  result non-comparable.
+- **Executable form not yet in the tree.** At `8614cfc` there is no `tests/user/p10_*.sh`; this
+  contract defines the form as `tests/user/p10_atomic_publish.sh` run by
+  `tests/user/run.sh P10 --rebuild`. The index row therefore stays `spec only` and names the
+  planned script; the harness phase creates the script and flips the row to `script`. What would
+  confirm: `test -f tests/user/p10_atomic_publish.sh` and `bash tests/user/run.sh P10` exiting 0
+  on a clean pass.
+- **Commit and install.** The worktree is at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec`; product
+  code equals `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92` (`git diff --stat e7cfdbc..8614cfc` is
+  the two `docs/user-tests/` files only), so the citations remain valid. `guaipeca --version`
+  prints `0.7.0` (pyproject.toml:7; src/guaipeca/__init__.py:3). A different tree makes the
+  `file:line` citations and the result non-comparable.
+- **Image rebuild required.** The existing `guaipeca:usertest` image was built 2026-12-17 and
+  reports `0.6.1`; `tests/user/run.sh` reuses an existing image unless `--rebuild` is passed
+  (`run.sh` build step). Without `--rebuild` the run tests the wrong code — a wrong-code-under-test
+  failure, not a product result. What would confirm: build log shows `pip install ... guaipeca`
+  from the worktree and in-container `guaipeca --version` prints `0.7.0`.
 - **`POST /mcp` is the SDK route, not a custom handler.** `build_app`'s custom routes are
   `/health`, `/tools`, `/mcp/`, `/download/...` and `DELETE /documents`
   (mcp_sdk/http.py:1379-1392); `/mcp` itself comes from `streamable_http_path` set at
@@ -865,14 +954,14 @@ stopped/removed.
   property.
 - **Handshake shape.** The initialize/tools-call exchange used by the probe mirrors
   tests/test_mcp_sdk_http.py:118-186 and tests/user/p3_serve_mcp.sh:114-173: `initialize` with
-  `protocolVersion` `2025-11-25` returns `Mcp-Session-Id`; `tools/call` sends
-  `Mcp-Session-Id` and `MCP-Protocol-Version: 2025-11-25` (docs/security.md:107). The probe also
-  accepts an SSE-framed response in case `json_response` is not inline.
+  `protocolVersion` `2025-11-25` returns `Mcp-Session-Id`; `tools/call` sends `Mcp-Session-Id`
+  and `MCP-Protocol-Version: 2025-11-25` (docs/security.md:107). The probe also accepts an
+  SSE-framed response in case `json_response` is not inline.
 - **Marker counts.** The seed files produce exactly one chunk each, so the old generation has 2
-  chunks and the new generation 3; this was checked with `chunk_text` on the four seed strings at
-  this commit (one chunk each; summary falls back to the first two text lines because a `#`-only
-  title yields an empty chunk heading, chunking.py:35-51). Changing chunking settings or the
-  seed files changes the expected counts and marker sets.
+  chunks and the new generation 3; verified with `chunk_text` on the four seed strings at this
+  commit (one chunk each, `chunking.py:111-118`; summary contains the marker,
+  chunking.py:35-51). Changing chunking settings or the seed files changes the expected counts
+  and marker sets.
 - **`search` result completeness.** With 2-3 chunks and `top_k: 10`, dense retrieval returns every
   chunk (`fetch_k = min(top_k * 3, ntotal)`, index.py:1984-1994), and the `P10MARK` token matches
   every heading in BM25; the fused response therefore carries the whole generation's marker set.
@@ -882,54 +971,63 @@ stopped/removed.
   (docs/atomic-index-publish-design.md:29; layout.py:70, 82-84), not an internal symbol. If the
   layout moves, the on-disk check (step 11 and the probe's pointer check) needs a matching docs
   update; the reader-observable PASS in steps 5/9/10 does not depend on the file path.
-- **Spec only.** This procedure has no executable form under `tests/user/` at this commit; the
-  reader script is a temporary client the user copies to `/tmp`. It is marked **spec only** in
-  the index. A run with `overlapping_search_requests: 0` does not demonstrate the concurrent
-  property and must be repeated, not recorded as PASS.
+- **Model cache path in the container.** The procedure sets `embedding.cache_dir: $UT_CACHE`
+  (`/cache`) and the harness seeds it from `/opt/model-cache` (`ut_seed_cache`,
+  Dockerfile.usertest `EMBEDDING_CACHE_DIR=/cache`). A host run without the seeded cache may
+  download once; the `--check-model` expectation is then the download lines, not the cached
+  line.
+- **No network.** `# ut-network: none`; the only network traffic is the container's own loopback
+  (`127.0.0.1:8094`). Any download attempt is a harness setup failure, not a product defect.
 - **Known defects expected.** The case set names none for this scenario, and every command,
-  flag, path and endpoint cited above was checked against the pinned tree with a `confirmed`
+  flag, path, port and endpoint cited above was checked against the tree with a `confirmed`
   verdict (table below). A non-empty `violations` list is therefore a new defect report, not a
   known seed.
 
 ## Verification of cited commands, flags, ports, paths and endpoints
 
+Checked at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec` in the worktree
+`/tmp/wt-user-test-atomic-publish-acceptance` (product code identical to `e7cfdbc`).
+
 | Claim in this procedure | Source (`file:line`) | Verdict |
 |---|---|---|
 | Global `--config` option and explicit config path | `src/guaipeca/cli.py:1109`, `:190-197` | confirmed |
 | `guaipeca --version` exits 0 and prints bare `0.7.0` | `src/guaipeca/cli.py:1113`; `src/guaipeca/__init__.py:3`; `pyproject.toml:7` | confirmed |
-| `guaipeca config validate` prints `Config is valid: <path>` and exits 0 on a valid config | `src/guaipeca/cli.py:1333-1341`, `:1033-1074` | confirmed |
-| `guaipeca --check-model` (top-level flag) loads config and checks/downloads the model | `src/guaipeca/cli.py:1115-1119`, `:1361-1363`, `:899-928` | confirmed |
+| `guaipeca config validate` prints `Config is valid: <path>` and exits 0 on a valid config | `src/guaipeca/cli.py:1333-1341`, `:1033-1074` (print at `:1074`) | confirmed |
+| `guaipeca --check-model` (top-level flag) loads config and checks/downloads the model | `src/guaipeca/cli.py:1115-1119`, `:1361-1363`, `:899-928` (cached line at `:918`) | confirmed |
 | `guaipeca index [corpus]` subcommand and its stats/generation output | `src/guaipeca/cli.py:1124-1130`, `:343-419`, `:324-336` | confirmed |
 | `guaipeca serve --transport http --port 8094` flags and override of `server.port` | `src/guaipeca/cli.py:1182-1185`, `:592-634` (port at `:598`, host at `:599`) | confirmed |
-| Port `8094` on loopback `127.0.0.1` is a valid config; `server.host` example is loopback | `config/guaipeca.yaml:83-86`; `src/guaipeca/cli.py:599`; `src/guaipeca/cli.py:598` | confirmed (the port number is harness-chosen) |
+| Port `8094` on loopback `127.0.0.1` is a valid config; `server.host` example is loopback | `config/guaipeca.yaml:84-86`; `src/guaipeca/cli.py:599`, `:598` | confirmed (the port number is harness-chosen) |
 | Corpus path `~/p10-corpus` via `corpora[].path` (tilde expanded) | `config/guaipeca.yaml:17-18`; `src/guaipeca/config.py:116-130` | confirmed |
-| Data dir `~/p10-data` via `indexing.data_dir` (tilde expanded) | `config/guaipeca.yaml:71-72`; `src/guaipeca/config.py:166-176` | confirmed |
-| Model cache `~/.guaipeca/models` | `config/guaipeca.yaml:58`; `src/guaipeca/config.py:143-153` | confirmed |
+| Data dir `~/p10-data` via `indexing.data_dir` (tilde expanded) | `config/guaipeca.yaml:72`; `src/guaipeca/config.py:166-176` | confirmed |
+| Model cache `~/.guaipeca/models` default; `cache_dir` override to `$UT_CACHE` | `config/guaipeca.yaml:58`; `src/guaipeca/config.py:143-153` | confirmed |
 | `~/.guaipeca/p10.yaml` is accepted as an explicit config path (harness-chosen) | `src/guaipeca/cli.py:190-197` | confirmed |
 | Corpus directory is `<data_dir>/corpora/<corpus>`; pointer file is `current.json` | `src/guaipeca/index.py:248-250`; `src/guaipeca/layout.py:70`, `:82-84` | confirmed |
 | Pointer JSON has `version`, `generation`, `published_at_unix`, `published_at_iso` | `src/guaipeca/layout.py:171-176` | confirmed |
 | Pointer is validated fail-closed (missing/unreadable/version/name/folder) | `src/guaipeca/layout.py:103-151` | confirmed |
-| Generation folders are named `gen-...`; staging folders are `.tmp-gen-...` | `src/guaipeca/layout.py:62-63`, `:87-100`, `:68`; `src/guaipeca/index.py:1857-1860` | confirmed |
+| Generation folders are named `gen-...`; staging folders are `.tmp-gen-...` | `src/guaipeca/layout.py:62-63`, `:87-100`, `:68`; `src/guaipeca/index.py:1858` | confirmed |
 | `GET /health` is a custom route; handler returns status/server/version | `src/guaipeca/mcp_sdk/http.py:735`, `:1380`, `:1076-1080` | confirmed |
 | `POST /mcp` is the SDK Streamable HTTP route at `streamable_http_path`, not a custom route; `_ROUTE_METHODS` records POST | `src/guaipeca/mcp_sdk/http.py:738`, `:1402-1405`, `:1379-1392` | confirmed |
 | MCP `initialize` with `protocolVersion` `2025-11-25` returns `Mcp-Session-Id` | `tests/test_mcp_sdk_http.py:40`, `:118-142`; `tests/user/p3_serve_mcp.sh:114-124`; `docs/security.md:107` | confirmed |
 | `Mcp-Session-Id` and `MCP-Protocol-Version: 2025-11-25` headers are accepted on subsequent POSTs | `tests/user/p3_serve_mcp.sh:133`, `:160`; `docs/security.md:107`; `tests/test_mcp_sdk_http.py:140-141` | confirmed |
 | `Accept: application/json, text/event-stream` request header | `tests/test_mcp_sdk_http.py:122`; `tests/user/p3_serve_mcp.sh:117` | confirmed |
-| `tools/call` tool `search` with `query`, `top_k`, `corpora`, `hybrid`; tool result is JSON in `content[0].text` | `src/guaipeca/mcp_server.py:117-154`, `:806-868`, `:990-999`; `src/guaipeca/search.py:377-384` | confirmed |
-| `tools/call` tool `status`; fields `total_chunks`, `total_vectors`, `files_tracked`, `bm25_available` | `src/guaipeca/mcp_server.py:287-298`, `:901-902`; `src/guaipeca/search.py:1148-1167`; `src/guaipeca/index.py:2316-2327` | confirmed |
-| Search envelope carries `results`, `total`, `hybrid`, `return_mode`; `total == len(final)` | `src/guaipeca/search.py:377-384` | confirmed |
-| `No indexed content found. Run 'guaipeca index' first.` is the error when total indexed is zero | `src/guaipeca/search.py:211-217` | confirmed |
-| Missing BM25 half is refused (`No BM25 index found...` / `No BM25 index for ...`) | `src/guaipeca/search.py:219-232`, `:435-437`, `:455-501` | confirmed |
+| `tools/call` tool `search` with `query`, `top_k`, `corpora`, `hybrid`; tool result is JSON in `content[0].text` | `src/guaipeca/mcp_server.py:117-154`, `:806-868`, `:990-999`; `src/guaipeca/search.py:373-384` | confirmed |
+| `tools/call` tool `status`; fields `total_chunks`, `total_vectors`, `files_tracked`, `bm25_available` | `src/guaipeca/mcp_server.py:287-298`, `:901-902`; `src/guaipeca/search.py:1149-1167`; `src/guaipeca/index.py:2317-2327` | confirmed |
+| Search envelope carries `results`, `total`, `hybrid`, `return_mode`; `total == len(final)` | `src/guaipeca/search.py:373-384` | confirmed |
+| `No indexed content found. Run 'guaipeca index' first.` is the error when total indexed is zero | `src/guaipeca/search.py:211-217` (message at `:216`) | confirmed |
+| Missing BM25 half is refused (`No BM25 index found...` / `No BM25 index for ...`) | `src/guaipeca/search.py:219-232`, `:436-437`, `:455-501` (`_missing_bm25_error`) | confirmed |
 | Per-request freshness: `_FRESHNESS_TOOLS` includes `search` and `status`; `refresh_if_changed` is called before serving | `src/guaipeca/mcp_server.py:501-503`, `:798-804`; `src/guaipeca/search.py:1121-1146`; `src/guaipeca/index.py:1170-1216` | confirmed |
 | A search request pins one corpus snapshot for dense+BM25+fusion | `src/guaipeca/search.py:188-201`, `:253-281` | confirmed |
-| Publish is one pointer rename; staging folder assembled then renamed; pointer written after | `src/guaipeca/index.py:1843-1888` (`:1857-1860`, `:1878`, `:1881`); `src/guaipeca/layout.py:154-191` (`os.replace` at `:184`) | confirmed |
-| Load retry (`_STABLE_ATTEMPTS`), previous-snapshot fallback, `GenerationUnstable`, single swap | `src/guaipeca/index.py:48`, `:978-1036`, `:1061-1131`, `:1133-1145` | confirmed |
+| Publish is one pointer rename; staging folder assembled then renamed; pointer written after | `src/guaipeca/index.py:1843-1888` (`:1858`, `:1878`, `:1881`); `src/guaipeca/layout.py:154-191` (`os.replace` at `:184`) | confirmed |
+| Load retry (`_STABLE_ATTEMPTS`), previous-snapshot fallback, `GenerationUnstable`, single swap | `src/guaipeca/index.py:48`, `:978-1036`, `:1061-1131`, `:1133-1145`, `:1147-1168` | confirmed |
 | Previous generation retained; staging leftovers removed by prune | `src/guaipeca/index.py:1887`, `:1890-1928` | confirmed |
 | `/health` body version equals the package version | `src/guaipeca/mcp_sdk/http.py:1080`; `src/guaipeca/__init__.py:3` | confirmed |
-| Health route without a token on loopback answers 200 | `src/guaipeca/mcp_sdk/http.py:1076-1082`, `:1397-1399`; `src/guaipeca/cli.py:613-615` | confirmed |
-| Seed chunking: one chunk per small `.md`; summary falls back to first text lines when heading is empty | `src/guaipeca/chunking.py:35-51` | confirmed (checked with `chunk_text` on the four seed strings at this commit) |
+| Health route without a token on loopback answers 200 | `src/guaipeca/mcp_sdk/http.py:1076-1082`, `:1398-1399`; `src/guaipeca/cli.py:613-615` | confirmed |
+| Seed chunking: one chunk per small `.md`; summary carries the heading text | `src/guaipeca/chunking.py:35-51`, `:111-118` | confirmed (checked with `chunk_text` on the four seed strings at this commit) |
 | Scenario anchors: mechanism, loader refusal chain, per-request freshness | `docs/atomic-index-publish-design.md:24-57`, `:148-173`, `:221-230` | confirmed |
-| Temporary `/tmp/p10-*` files and the reader script are procedure-created harness paths, removed in Teardown | not product paths; this procedure | confirmed (harness, not a product claim) |
+| Harness shape: `ut_*` helpers, `$UT_DATA`, `$UT_CACHE`, `$HOME`, `# ut-network: none`, fresh container, no `ss` | `tests/user/run.sh:1-191`, `tests/user/_lib.sh:1-70`, `tests/user/p9_ui_bind_refusal.sh:59`; `tests/user/p3_serve_mcp.sh:2`; `tests/user/p8_upload_e2e.sh:2` | confirmed |
+| Temporary `$UT_DATA/p10-*` files and the reader script are procedure-created harness paths, removed in Teardown | not product paths; this procedure | confirmed (harness, not a product claim) |
 
-No `wrong` or `not found` items. Known defect expected to surface: none named for this scenario at
-`e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`.
+No `wrong` or `not found` items. Line-number corrections made during this audit: `config/guaipeca.yaml`
+server block is `:84-86` (not `:83-86`); `CorpusIndex.stats` is `:2317-2327` (not `:2316-2327`);
+`_do_index` stats is `:1808-1828`; `mcp_server.py` result conversion is `:990-999`. Known defect
+expected to surface: none named for this scenario at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec`.
