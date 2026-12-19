@@ -624,8 +624,9 @@ curl -sS -o "$UT_DATA/p10-health.json" -w 'health HTTP %{http_code}\n' http://12
 cat "$UT_DATA/p10-health.json"; echo
 ```
 
-Expected: `8094 LISTENING`; `health HTTP 200`; body
-`{"status":"ok","server":"guaipeca","version":"0.7.0"}`.
+Expected: `8094 LISTENING`; `health HTTP 200`; body has `"status":"ok"`,
+`"server":"guaipeca"`, and `"version"` equal to the installed CLI version
+(`guaipeca --version`).
 
 ### 5. Baseline read: the server must serve the old generation
 
@@ -823,7 +824,7 @@ exits non-zero if any `fail` was recorded (`finish`).
 | 1 | `python3 "$UT_DATA/p10-reader.py" --help` exits 0 (stdout to `/dev/null`); `reader ready` is printed. |
 | 2 | `ls` shows `alpha.md`, `gamma.md`; `old-only corpus confirmed`; `Config is valid: /home/tester/.guaipeca/p10.yaml` with `EXIT=0`; `✓ Model 'all-MiniLM-L6-v2' is cached at /cache` with `EXIT=0`. |
 | 3 | Exit `0`; stdout contains `[p10]`, `Files indexed: 2`, `Chunks created: 2`, `Files skipped: 0`, `Published generation: gen-... (previous: none)`; the `current.json` object has `"version": 1`, a `gen-...` `"generation"`, and that folder is a directory; `pointer ok` printed. |
-| 4 | `8094 LISTENING`; `health HTTP 200`; body exactly `{"status":"ok","server":"guaipeca","version":"0.7.0"}`. |
+| 4 | `8094 LISTENING`; `health HTTP 200`; body has `"status":"ok"`, `"server":"guaipeca"`, and `"version"` equal to the installed CLI version (`guaipeca --version`). |
 | 5 | Exit `0`; JSON has `search_class: "old"`, `search_hybrid: true`, `search_total: 2`, `search_markers: ["P10MARK-ALPHA-OLD", "P10MARK-GAMMA-SHARED"]`, `status_class: "old"`, `status_counts` `{bm25_available: true, files_tracked: 2, total_chunks: 2, total_vectors: 2}`, `pointer_ok: true`, `violations: []`. |
 | 6 | `ls` shows `alpha.md`, `beta.md`, `gamma.md`; `old marker removed from files` printed. |
 | 7 | `reader is serving OLD`; `$UT_DATA/p10-reader.jsonl` has at least one line. |

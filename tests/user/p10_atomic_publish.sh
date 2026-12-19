@@ -426,6 +426,7 @@ def loop(args):
         log.close()
 
     overlaps = 0
+    status_overlaps = 0
     if window_path.exists():
         lines = [line.strip() for line in window_path.read_text().splitlines() if line.strip()]
         if len(lines) >= 2:
@@ -440,6 +441,12 @@ def loop(args):
                             and row["search_t0"] <= w1
                         ):
                             overlaps += 1
+                        if (
+                            row.get("status_t0") is not None
+                            and row["status_t1"] >= w0
+                            and row["status_t0"] <= w1
+                        ):
+                            status_overlaps += 1
             except Exception as exc:
                 violations.append({"kind": "window", "detail": repr(exc)})
         else:
@@ -449,6 +456,7 @@ def loop(args):
 
     summary = {
         "overlapping_search_requests": overlaps,
+        "overlapping_status_requests": status_overlaps,
         "pointer_violations": counts["pointer_violations"],
         "search_errors": counts["search_error"],
         "search_new": counts["search_new"],
@@ -466,6 +474,7 @@ def loop(args):
         and counts["status_new"] >= 1
         and not violations
         and overlaps >= 1
+        and status_overlaps >= 1
     )
     return 0 if ok else 1
 
@@ -600,14 +609,23 @@ done
 echo "health HTTP $CODE"
 assert_eq "$CODE" "200" "health HTTP 200"
 cat "$UT_DATA/p10-health.json" 2>/dev/null; echo
-python3 - "$UT_DATA/p10-health.json" <<'PY'
+INSTALLED_VERSION=$(guaipeca --version 2>/dev/null)
+VERSION_EXIT=$?
+assert_eq "$VERSION_EXIT" "0" "guaipeca --version exits 0"
+INSTALLED_VERSION=$(printf '%s' "$INSTALLED_VERSION" | tr -d '[:space:]')
+python3 - "$UT_DATA/p10-health.json" "$INSTALLED_VERSION" <<'PY'
 import json, sys
 body = json.load(open(sys.argv[1]))
-expected = {"status": "ok", "server": "guaipeca", "version": "0.7.0"}
+installed = sys.argv[2]
+print(
+    "health body status=%s server=%s version=%s (installed %s)"
+    % (body.get("status"), body.get("server"), body.get("version"), installed)
+)
+expected = {"status": "ok", "server": "guaipeca", "version": installed}
 assert body == expected, body
-print("health body exact")
+print("health body matches installed CLI version")
 PY
-assert_eq "$?" "0" "health body is status=ok server=guaipeca version=0.7.0"
+assert_eq "$?" "0" "health body is status=ok server=guaipeca version=$INSTALLED_VERSION (installed CLI version)"
 
 echo
 echo "== 5. baseline read: old generation =="
@@ -736,7 +754,7 @@ python3 - "$UT_DATA/p10-reader.out" <<'PY'
 import json, pathlib, sys
 d = json.loads(pathlib.Path(sys.argv[1]).read_text())
 expected_keys = {
-    "overlapping_search_requests", "pointer_violations",
+    "overlapping_search_requests", "overlapping_status_requests", "pointer_violations",
     "search_errors", "search_new", "search_old",
     "status_errors", "status_new", "status_old", "violations",
 }
@@ -746,6 +764,9 @@ for key in expected_keys - {"violations"}:
 assert isinstance(d["violations"], list), d["violations"]
 assert d["overlapping_search_requests"] >= 1, (
     "overlapping_search_requests is 0: setup miss (reader and index did not overlap), not PASS"
+)
+assert d["overlapping_status_requests"] >= 1, (
+    "overlapping_status_requests is 0: setup miss (reader status calls and index did not overlap), not PASS"
 )
 assert d["search_old"] >= 1, d
 assert d["search_new"] >= 1, d
