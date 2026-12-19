@@ -322,18 +322,19 @@ def _index_stats_with_error() -> dict:
 
 @pytest.mark.parametrize("aggregated", [False, True])
 def test_index_errors_are_sanitised(server, aggregated):
-    """N2: index.py embeds the absolute path and raw exception text in each
-    per-file error; the MCP index branch returned that dict verbatim.
+    """N2, kept at the sanitiser level: the index tool no longer returns stats.
 
-    The test also pins that sanitising does not mutate the searcher's dict: an
-    in-process caller may reuse it, and the CLI is allowed to show full paths.
+    Since guaipeca#193 (Q1) the tool refuses the reindex instead of running it,
+    so the per-file error dict can no longer reach the client through this
+    branch. The sanitiser still has to strip the absolute path and the raw
+    message from both shapes it used to receive — upload/delete results may
+    still nest index statistics — and it must not mutate the caller's dict.
     """
+    from guaipeca.mcp_server import _sanitise_index_errors
+
     stats = _index_stats_with_error()
     original = {"corpora": [stats]} if aggregated else stats
-    server.searcher.index_corpus = lambda **kwargs: original
-
-    result = server._handle_tool_call({"name": "index", "arguments": {}})
-    text = result["content"][0]["text"]
+    text = json.dumps(_sanitise_index_errors(original))
 
     assert "a.md" in text
     assert "/tmp/private" not in text
@@ -342,11 +343,24 @@ def test_index_errors_are_sanitised(server, aggregated):
     assert stats["errors"][0]["file"] == "/tmp/private/corpus/a.md"
     assert "cannot read" in stats["errors"][0]["error"]
 
+    # And the tool itself refuses without asking the searcher to build anything.
+    calls = []
+    server.searcher.index_corpus = lambda **kwargs: calls.append(kwargs)
+    result = server._handle_tool_call({"name": "index", "arguments": {}})
+    assert result.get("isError") is True
+    assert calls == []
+
 
 def test_upload_sanitises_nested_index_errors_and_drops_absolute_path(server):
-    """J5: upload embeds the index result; it must get the index tool's treatment."""
+    """J5: upload embeds the index result; it must get the index tool's treatment.
+
+    Since guaipeca#193 (Q1) the tool still performs the file operation but does
+    not reindex, so the nested result is a refusal — never the index statistics
+    that carried absolute paths.
+    """
     stats = _index_stats_with_error()
-    server.searcher.index_corpus = lambda **kwargs: stats
+    calls = []
+    server.searcher.index_corpus = lambda **kwargs: calls.append(kwargs) or stats
 
     result = _call(
         server,
@@ -365,11 +379,13 @@ def test_upload_sanitises_nested_index_errors_and_drops_absolute_path(server):
     assert str(server.config.corpora[0].path) not in text
     assert "/tmp/private" not in text
     assert "cannot read" not in text
-    assert "a.md" in text
+    assert payload["indexed"] is False
+    assert "guaipeca index" in payload["index_refused"]
+    assert calls == [], "the upload tool must not start a build"
 
 
 def test_delete_sanitises_nested_index_errors_and_drops_absolute_path(server):
-    """J5: delete returns the same nested index result and path as upload."""
+    """J5: delete returns the same refusal-instead-of-reindex result as upload."""
     _call(
         server,
         "upload",
@@ -379,7 +395,8 @@ def test_delete_sanitises_nested_index_errors_and_drops_absolute_path(server):
         index=False,
     )
     stats = _index_stats_with_error()
-    server.searcher.index_corpus = lambda **kwargs: stats
+    calls = []
+    server.searcher.index_corpus = lambda **kwargs: calls.append(kwargs) or stats
 
     result = _call(server, "delete", corpus="docs", filename="new.md", index=True)
     text = result["content"][0]["text"]
@@ -390,7 +407,9 @@ def test_delete_sanitises_nested_index_errors_and_drops_absolute_path(server):
     assert str(server.config.corpora[0].path) not in text
     assert "/tmp/private" not in text
     assert "cannot read" not in text
-    assert "a.md" in text
+    assert payload["indexed"] is False
+    assert "guaipeca index" in payload["index_refused"]
+    assert calls == [], "the delete tool must not start a build"
 
 
 # --------------------------------------------------------------------------
@@ -409,6 +428,12 @@ _MANIFEST_ERROR = (
 
 
 def test_single_corpus_lock_error_is_sanitised(server):
+    """The index tool refuses before any build, so a lock error cannot surface.
+
+    The tool used to run the build in-process and return its lock failure; now
+    it refuses first. The leak guard is kept: nothing from a lock error, path
+    included, may appear in the refusal.
+    """
     server.searcher.index_corpus = lambda **kwargs: {"corpus": "docs", "error": _LOCK_ERROR}
 
     result = _call(server, "index", corpus="docs")
@@ -416,10 +441,12 @@ def test_single_corpus_lock_error_is_sanitised(server):
 
     assert "/srv/private" not in text, text
     assert "docs.lock" not in text, text
-    assert "[path]" in text, text
+    assert "Permission denied" not in text, text
+    assert "guaipeca index" in text, text
 
 
 def test_aggregated_lock_error_is_sanitised(server):
+    """Same as above for the aggregated shape (``corpus="all"``)."""
     server.searcher.index_corpus = lambda **kwargs: {
         "corpora": [{"corpus": "docs", "error": _LOCK_ERROR}]
     }
@@ -429,7 +456,8 @@ def test_aggregated_lock_error_is_sanitised(server):
 
     assert "/srv/private" not in text, text
     assert "docs.lock" not in text, text
-    assert "[path]" in text, text
+    assert "Permission denied" not in text, text
+    assert "guaipeca index" in text, text
 
 
 @pytest.mark.parametrize("tool", ["uploads_prune", "uploads_adopt"])

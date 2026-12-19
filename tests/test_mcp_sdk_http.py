@@ -58,6 +58,7 @@ class StubMCPServer:
         )
         self.config = config
         self.deleted: list[tuple[str, str]] = []
+        self.delete_calls: list[tuple[str, str, bool]] = []
 
     def _tools_with_corpus_enum(self) -> list[dict]:
         return [dict(tool) for tool in TOOLS]
@@ -75,8 +76,18 @@ class StubMCPServer:
         return {"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]}
 
     def _handle_delete(self, corpus_name: str, filename: str, do_index: bool) -> dict:
+        self.delete_calls.append((corpus_name, filename, do_index))
         self.deleted.append((corpus_name, filename))
         return {"corpus": corpus_name, "filename": filename, "deleted": True, "indexed": False}
+
+    def _refuse_in_process_index(self, tool: str) -> dict:
+        # The real refusal envelope (mcp_server._refuse_in_process_index).
+        return {
+            "error": (
+                "Indexing is CLI-only; run 'guaipeca index <corpus>'. "
+                f"The {tool} tool no longer rebuilds the index."
+            )
+        }
 
 
 # ---- Harness ----------------------------------------------------------------
@@ -1020,3 +1031,32 @@ async def test_hmac_verifier_fails_closed_on_surrogate_token():
     """
     verifier = _HmacTokenVerifier("test-secret-token")
     assert await verifier.verify_token("tok\udcc3") is None
+
+
+def test_delete_documents_refuses_the_reindex_and_builds_no_generation(tmp_path):
+    """F6: ``DELETE /documents`` must not build an index in-process (Q1/R2).
+
+    The route used to pass ``do_index=True`` to ``_handle_delete`` and therefore
+    ran ``index_corpus`` from the request handler. It must pass ``False`` and
+    report the same ``index_refused`` information the ``delete`` MCP tool does.
+    """
+    corpus_dir = tmp_path / "docs"
+    corpus_dir.mkdir()
+    (corpus_dir / "a.md").write_text("# A\n\nalpha\n", encoding="utf-8")
+    stub = StubMCPServer(corpus_dir=str(corpus_dir))
+
+    generations_before = sorted(p.name for p in corpus_dir.glob("gen-*"))
+    with _make_client(stub)[0] as test_client:
+        response = test_client.delete("/documents?corpus=docs&filename=a.md")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] is True
+    assert body["indexed"] is False
+    assert "CLI-only" in body["index_refused"]
+    assert "delete tool no longer rebuilds" in body["index_refused"]
+
+    # The route asked for no reindex, and nothing was published.
+    assert stub.delete_calls == [("docs", "a.md", False)], stub.delete_calls
+    assert sorted(p.name for p in corpus_dir.glob("gen-*")) == generations_before
+    assert not (corpus_dir / "current.json").exists()

@@ -106,35 +106,45 @@ Location: `embedding.py`
 
 ## Data Integrity
 
-Location: `index.py` `_save()` (lines 267–296), `_load_faiss_with_recovery()` (lines 253–278).
+Location: `index.py` `_save()` (the artefact writer), `_build_and_publish()` (the
+publisher), `_load_faiss_with_recovery()`.
+
+There is no in-place write any more. `_save()` writes every artefact into the
+build's staging folder and `_build_and_publish()` makes the folder live with a
+single `os.replace` of `corpora/<name>/current.json`. The authoritative
+description of the write order, the crash safety and the load chain is the
+`## Indexing` section below (`### Crash-safe write ordering` and
+`### Load-time validation and fallback`); this section only states the
+invariants.
 
 ### FAISS backup + corruption recovery
 
-Every time the FAISS index is saved, the existing `.fai` file is copied to `.fai.bak` **before** the new index is written. This creates a one-generation backup that can be recovered if the primary file is corrupted.
+When a generation is written, the previous live generation's `faiss_index.fai`
+is copied to this generation's `faiss_index.fai.bak`, so a corpus keeps one
+step of history for exactly this kind of recovery. The copy happens inside the
+staging folder, after the new primary is on disk.
 
-**Write sequence** (`_save()`):
-1. Metadata JSON written (atomic: temp + rename)
-2. Existing `faiss_index.fai` → copied to `faiss_index.fai.bak` (via `shutil.copy2`)
-3. New FAISS index written atomically (temp + rename)
-4. File hashes written (atomic)
-5. BM25 index saved (best-effort)
+**Load-time fallback chain** (`_load_faiss_with_recovery(gen_dir)`):
+1. the named generation's `faiss_index.fai` — if valid, use it
+2. its `faiss_index.fai.bak` — same folder, same build; log a warning
+3. the **previous (non-live) generation folder's** primary, then its `.bak` —
+   a complete earlier build, retained for one publish; log a warning
+4. a fresh empty `IndexFlatIP` — log a warning, start from scratch
 
-If the process crashes during step 3, the `.fai.bak` from step 2 still holds the previous valid index.
+Step 3 is only taken when a live generation is actually named: a corpus with a
+missing or unreadable pointer starts from an empty index rather than adopting
+an orphan `gen-*` folder (guaipeca#193, F1). No step rewrites the pointer —
+readers read, only the builder publishes. Every fallback logs a warning so
+corruption is visible.
 
-**Load-time fallback chain** (`_load_faiss_with_recovery()`):
-1. Try reading `faiss_index.fai` — if valid, use it
-2. If missing or corrupted, try `faiss_index.fai.bak` — log warning, recover
-3. If both fail, create a fresh empty `IndexFlatIP` — log warning, start from scratch
+### Crash safety
 
-All fallback paths log warnings so operators can detect corruption events. The recovery is fully automatic — no config or manual intervention needed.
-
-### Crash-safe write ordering
-
-The write order in `_save()` is designed so that a crash at any point leaves the system in a consistent state:
-
-1. **Metadata first** — If the process crashes after metadata is written but before FAISS, the old FAISS index still matches old metadata (indices align).
-2. **FAISS second** — Once FAISS is written, it matches the new metadata. The backup from step 2 holds the previous generation.
-3. **File hashes last** — Hashes are the least critical; if lost, files are simply re-indexed on next run.
+Because publication is a single rename of `current.json` and the staging folder
+is unreachable until then, a crash at any point leaves either the old
+generation or the new one live, never a mixture. Metadata is written **last**
+inside the generation, so a folder whose metadata exists is complete; the old
+"metadata before FAISS, and the old indices still align" ordering is gone, and
+was never sufficient — it is one of the mixed states this design removes.
 
 ## Embedding Pipeline
 
@@ -173,7 +183,11 @@ An in-process LRU cache prevents redundant embedding computations on repeated co
 
 ## Indexing
 
-Location: `index.py`
+Location: `index.py`, `layout.py`
+
+The on-disk layout — one pointer (`current.json`) and one index generation folder
+(`gen-<id>/`) per corpus, the exact old → new path map, the recovery chain and the platform scope
+are designed in [`atomic-index-publish-design.md`](atomic-index-publish-design.md).
 
 ### Incremental indexing
 
@@ -193,11 +207,19 @@ This ensures a crash during write doesn't corrupt files — the old version rema
 
 ### FAISS backup before writes
 
-Before overwriting `faiss_index.fai`, the existing file is copied to `faiss_index.fai.bak` (see Data Integrity section above). This provides a one-generation backup for corruption recovery.
+`.bak` lives **inside the generation folder**, beside the primary it mirrors: when a new
+generation is assembled, the previous live generation's `faiss_index.fai` is copied to the new
+folder's `faiss_index.fai.bak` — only after the new primary was written, and only when the previous
+folder has a primary. The first generation of a corpus therefore has no `.bak`. Retiring `.bak`
+altogether is a follow-up (see the design page).
 
 ### Load-time validation and fallback
 
-On load (`_load_faiss_with_recovery()`), the primary `.fai` file is read first. If it's missing or corrupted (FAISS throws), the `.fai.bak` backup is tried. If both fail, a fresh empty index is created. All fallback paths log warnings.
+On load (`_load_faiss_with_recovery(gen_dir)`), the chain is: the generation's primary `.fai`, its
+`.fai.bak` (same folder, same build), then the **previous (non-live) generation folder's** primary
+and its `.bak`, and only then a fresh empty index. The previous folder is a complete earlier build
+retained for one publish, so it is the right fallback when the live pair is unreadable; a reader
+that used it does **not** rewrite the pointer. All fallback paths log warnings.
 
 ### Cache clearing on force reindex
 
@@ -205,17 +227,38 @@ When `force=True` is passed to `index()`, the embedding cache is cleared via `em
 
 ### Crash-safe write ordering
 
-When saving after indexing (`_save()` method, line 265):
+A build no longer writes in place. `_do_index()` assembles a complete generation in a staging
+folder (`.tmp-gen-<id>/`) that no pointer names, then `_build_and_publish()` publishes it with one
+`os.replace` of `corpora/<name>/current.json`. Inside the staging folder the order is:
 
-1. **Metadata first** — If the process crashes after metadata is written but before FAISS, the old FAISS index still matches old metadata (indices align).
-2. **FAISS second** — Once FAISS is written, it matches the new metadata.
-3. **File hashes last** — Hashes are the least critical; if lost, files are simply re-indexed on next run.
+1. **FAISS first**, then the previous generation's primary copied to this generation's
+   `.fai.bak`.
+2. **File hashes.**
+3. **BM25** — built into the staging folder, so its remove-then-rename window is inside a folder
+   no reader can reach.
+4. **Metadata last** — metadata is the table of contents every consumer starts from, so its
+   presence marks a complete folder.
+
+The old in-place order (metadata before FAISS, then hashes, then a BM25 directory swap) is what
+left the two reachable mixed states this removes: metadata ahead of FAISS, and new artefacts over
+the previous BM25 generation. Neither is reachable now, because publication is a single rename of
+the pointer and the staging folder is unreachable until then. Details and the path map:
+[`atomic-index-publish-design.md`](atomic-index-publish-design.md).
 
 ### File locking
 
-Location: `index.py` `_acquire_lock()` / `_release_lock()` (lines 163–188).
+Location: `index.py` `_acquire_lock()` / `_release_lock()`.
 
-Uses `fcntl.flock(LOCK_EX | LOCK_NB)` on a per-corpus lock file (`corpus.lock`). This prevents concurrent indexing of the same corpus by different processes. The lock is non-blocking — if another process holds it, indexing returns an error immediately rather than waiting.
+Uses `fcntl.flock(LOCK_EX | LOCK_NB)` on a per-corpus lock file (`corpus.lock`). This prevents
+concurrent indexing of the same corpus by different processes. The lock is non-blocking — if
+another process holds it, indexing returns an error immediately rather than waiting.
+
+`corpus.lock` stays at the corpus root and does not move into a generation: the lock must outlive
+the generation it protects, or two builders would lock two different folders and interleave. It is
+taken **before** the generation name is chosen, so a name can never collide and an abandoned
+folder is always known to belong to a dead builder. The kernel releases `flock` when the holder
+dies — including `SIGKILL` (measured; see the design page) — so a crashed build cannot wedge the
+corpus.
 
 ### Stale chunk cleanup
 
@@ -226,7 +269,9 @@ When a file is deleted from a corpus, or its content changes, its old chunks bec
 
 ### Delete and reindex
 
-The `delete` MCP tool and `DELETE /documents` HTTP endpoint remove files from upload-enabled corpora (those listed in `upload.allow`). After deletion, an incremental reindex is triggered by default (same as upload). The incremental reindex detects the removed file via `_scan_files()` → `deleted = set(self._file_hashes.keys()) - current_files`, removes its hash, and relies on the stale chunk cleanup above (index-time rebuild + search-time filtering). A `force=True` reindex is not needed for correctness — users can request one separately via the `index` tool if desired.
+The `delete` MCP tool and `DELETE /documents` HTTP endpoint remove files from upload-enabled corpora (those listed in `upload.allow`). Both **refuse the reindex** (guaipeca#193, Q1/R2): indexing is CLI-only, so the result reports `indexed: false` with an `index_refused` message and the caller runs `guaipeca index <corpus>` afterwards. The `index` argument is kept for compatibility but has no effect.
+
+Once the CLI reindex runs, it detects the removed file via `_scan_files()` → `deleted = set(self._file_hashes.keys()) - current_files`, removes its hash, and relies on the stale chunk cleanup above (index-time rebuild + search-time filtering). Until then, search-time filtering means the removed file's chunks are never returned even though they are still in the served generation. A `force=True` reindex is not needed for correctness.
 
 ## Concurrency Model
 
@@ -254,12 +299,12 @@ Thirteen tools are exposed:
 | `get_chunk` | Retrieve full chunk text by chunk_id |
 | `get_document` | Retrieve a document's full converted text by corpus and source_path |
 | `list_documents` | List indexed documents in a corpus (or all corpora) |
-| `index` | Trigger indexing for a corpus or all corpora |
+| `index` | Refuses: indexing is CLI-only — run `guaipeca index <corpus>` (guaipeca#193) |
 | `status` | Get corpus statistics (chunk counts, indexed files) |
 | `list_folders` | List corpora that accept file uploads |
-| `upload` | Upload a base64-encoded file to a corpus |
+| `upload` | Upload a base64-encoded file to a corpus (the reindex is refused: `indexed: false`, `index_refused`; run the CLI) |
 | `get_toc` | Get the table of contents for a corpus or a specific document |
-| `delete` | Delete a file from an upload-enabled corpus (triggers incremental reindex) |
+| `delete` | Delete a file from an upload-enabled corpus (the reindex is refused: `indexed: false`, `index_refused`; run the CLI) |
 | `uploads_status` | Show the upload manifest's tracked, drifted, orphan and missing files |
 | `uploads_prune` | Remove stale manifest entries (dry run by default) |
 | `uploads_adopt` | Adopt pre-existing corpus files into the manifest (dry run by default) |

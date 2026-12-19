@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import layout
 from .config import GuaipecaConfig
 from .file_lock import file_lock
 from .hashing import sha256_file
@@ -762,15 +763,23 @@ def prune_orphans(config: GuaipecaConfig, corpus_name: str, apply: bool) -> dict
 
 
 def _load_index_hashes(config: GuaipecaConfig, corpus_name: str) -> dict | None:
-    """Read a corpus's ``file_hashes.json``, or None when it is absent.
+    """Read the live generation's ``file_hashes.json``, or None when absent.
 
     The keys are source-file paths recorded by the indexer and the values are
     SHA256 digests of the source bytes, which is the same function the upload
     manifest uses. A corrupt or missing file is reported as absent, so
     ``--from-index`` refuses instead of guessing; ``--all`` hashes the files
     itself and does not need this data.
+
+    Resolved through the corpus pointer (guaipeca#193, Q2): the file lives
+    inside the live generation folder, and a flat path is no longer current.
+    ``layout.resolve_hashes_path`` returns ``None`` both for "no live
+    generation" and "this generation has no hash file", which the caller's
+    refuse-rather-than-guess contract already covers.
     """
-    path = config.data_dir / corpus_name / "file_hashes.json"
+    path = layout.resolve_hashes_path(config.data_dir / corpus_name)
+    if path is None:
+        return None
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)

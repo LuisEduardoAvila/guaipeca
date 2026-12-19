@@ -32,6 +32,7 @@ acceptable. Read the posture first if you are choosing a deployment shape.
 | Page | What it covers |
 |---|---|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Pipeline, concurrency model, crash safety, and MCP transport internals. |
+| [`atomic-index-publish-design.md`](atomic-index-publish-design.md) | Atomic index publish: generation folders, the pointer, the path map, and recovery. |
 | [`network-access-design.md`](network-access-design.md) | Network access decision: trust classes, overlay networking, tailnet ACLs. |
 | [`document-access-design.md`](document-access-design.md) | Design of `get_document`, `list_documents` and the `/download/...` endpoint. |
 | [`return-mode-design.md`](return-mode-design.md) | Design of document-level search results (`return_mode`). |

@@ -213,12 +213,24 @@ class TestIndexing:
                 f"Vector count ({corpus_idx._faiss_index.ntotal}) != chunk count ({len(corpus_idx._chunks)})"
             )
 
-    def test_index_files_on_disk(self):
-        """Index files should exist on disk."""
-        index_dir = Path.home() / ".guaipeca" / "data-test" / "corpora" / "test-docs"
+    def test_index_files_on_disk(self, indexed_corpus):
+        """Index files should exist on disk, inside the live generation."""
+        from conftest import _published_index_dir
+
+        corpus_idx = indexed_corpus.corpora["test-docs"]
+        index_dir = _published_index_dir(corpus_idx)
         assert (index_dir / "faiss_index.fai").exists(), "FAISS index file missing"
         assert (index_dir / "metadata.json").exists(), "Metadata file missing"
         assert (index_dir / "file_hashes.json").exists(), "File hashes missing"
+        # The corpus directory carries the lock and the pointer. Flat artefacts
+        # from a pre-#193 install are deliberately *left* in place (the design
+        # page: the flat layout is not migrated and no shim is installed), so
+        # their presence here is expected on an upgraded data dir; what matters
+        # is that the reader resolves the generation and never reads them.
+        corpus_dir = Path(corpus_idx.index_dir)
+        assert (corpus_dir / "corpus.lock").exists()
+        assert (corpus_dir / "current.json").exists()
+        assert _published_index_dir(corpus_idx) != corpus_dir
 
 
 # ===========================================================================
@@ -687,3 +699,58 @@ class TestUpload:
             assert os.path.dirname(result["path"]) == tmp_corpus
         finally:
             shutil.rmtree(tmp_corpus, ignore_errors=True)
+
+class TestUpgradedFlatDataDir:
+    """F2: an upgraded data dir keeps its old flat files, and they are ignored.
+
+    The design page's position is that the flat layout is *not* migrated and no
+    shim is installed: the old files are left for the operator to delete. A
+    test that asserts "no flat artefact at the corpus root" therefore fails on
+    every persistent data dir that predates guaipeca#193 — which is the very
+    upgrade path this change has to keep working. The property that matters is
+    that the reader resolves the generation and never reads the flat files.
+    """
+
+    def test_reader_resolves_the_generation_and_ignores_planted_flat_files(self, tmp_path):
+        from conftest import _published_index_dir
+        from test_index_generation_recovery import StubEmbedder
+
+        from guaipeca import layout
+
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "a.md").write_text("# A\n\nalpha content\n", encoding="utf-8")
+        corpus = CorpusConfig(name="legacy", path=str(docs), extensions=[".md"])
+        indexing = IndexingConfig(data_dir=str(tmp_path / "data"))
+        chunking = ChunkingConfig()
+
+        first = CorpusIndex(
+            corpus=corpus, chunking=chunking, indexing=indexing,
+            embedding_service=StubEmbedder(),
+        )
+        first.index(force=True)
+        corpus_dir = Path(first.index_dir)
+        live = layout.live_generation_dir(corpus_dir)
+        assert live is not None
+
+        # The pre-#193 flat artefacts an upgraded install still holds, plus a
+        # marker that would be visibly wrong if the reader picked one up.
+        (corpus_dir / "metadata.json").write_text(
+            json.dumps([{"id": "flat-marker", "heading": "FLAT", "text": "flat"}]),
+            encoding="utf-8",
+        )
+        (corpus_dir / "file_hashes.json").write_text("{}", encoding="utf-8")
+        (corpus_dir / "faiss_index.fai").write_bytes(b"NOT A FAISS INDEX")
+
+        reader = CorpusIndex(
+            corpus=corpus, chunking=chunking, indexing=indexing,
+            embedding_service=StubEmbedder(),
+        )
+        reader._load()
+
+        assert _published_index_dir(reader) == live
+        assert reader._chunks, "reader loaded no chunks"
+        assert all(c.id != "flat-marker" for c in reader._chunks), (
+            "the reader read the stale flat metadata.json"
+        )
+        assert reader._faiss_index.ntotal == len(reader._chunks) > 0

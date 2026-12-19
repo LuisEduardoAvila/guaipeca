@@ -83,6 +83,16 @@ def _seed(idx: CorpusIndex, chunks: list[Chunk]) -> None:
     idx._build_bm25_index(idx._chunks)
 
 
+def _publish(idx: CorpusIndex) -> str:
+    """Persist the current in-memory state exactly as ``index()`` does.
+
+    Since guaipeca#193 that means assembling a generation in a staging folder
+    and publishing it with one pointer replace; ``_save()`` alone writes only
+    the staging folder and is not a publish.
+    """
+    return idx._build_and_publish(previous=None)
+
+
 def _reload(tmp_path) -> CorpusIndex:
     """A brand-new CorpusIndex over the same data dir: a process restart."""
     idx = _make_index(tmp_path)
@@ -112,7 +122,7 @@ def test_failed_equal_count_rebuild_discards_stale_generation(tmp_path):
 
     idx = _make_index(tmp_path)
     _seed(idx, old)
-    idx._save()
+    _publish(idx)
     assert idx.has_bm25_index is True
     assert idx.bm25_path.is_dir()
 
@@ -132,7 +142,7 @@ def test_failed_equal_count_rebuild_discards_stale_generation(tmp_path):
     try:
         idx._chunks = new
         idx._build_bm25_index(new)
-        idx._save()
+        _publish(idx)
     finally:
         bm25s.BM25.index = original_index
 
@@ -155,12 +165,15 @@ def test_empty_rebuild_removes_dir_and_reload_has_no_index(tmp_path):
 
     idx = _make_index(tmp_path)
     _seed(idx, [_chunk(OLD_TEXT, source)])
-    idx._save()
+    _publish(idx)
     assert idx.bm25_path.is_dir()
 
     idx._chunks = []
+    import faiss
+
+    idx._faiss_index = faiss.IndexFlatIP(DIMS)
     idx._build_bm25_index([])
-    idx._save()
+    _publish(idx)
     assert not idx.bm25_path.exists(), (
         "an empty rebuild left the previous BM25 generation on disk"
     )
@@ -175,27 +188,43 @@ def test_empty_rebuild_removes_dir_and_reload_has_no_index(tmp_path):
 
 
 def test_crash_window_new_metadata_old_bm25_dir_fails_closed(tmp_path):
-    """A crash between metadata.json and the BM25 swap must fail closed on load."""
+    """New chunks over an old BM25 generation must still fail closed on load.
+
+    Since guaipeca#193 the builder cannot produce this state: metadata is the
+    last artefact written into a staging folder nobody can name, and BM25 is
+    built into that same folder, so a published generation always pairs its own
+    metadata with its own BM25. The state is still *reachable* by hand (a copied
+    folder plus a written pointer), and the reader's signature check is what
+    makes it harmless — which is what this test now pins.
+    """
     source = tmp_path / "a.md"
     source.write_text(OLD_TEXT, encoding="utf-8")
 
     idx = _make_index(tmp_path)
     _seed(idx, [_chunk(OLD_TEXT, source)])
-    idx._save()
+    _publish(idx)
 
     new = [_chunk(NEW_TEXT, source)]
-    # The interrupted-swap state: metadata (and FAISS) describe the new chunks,
-    # while bm25_index/ is still the previous generation.
-    idx._chunks = new
-    idx._atomic_write_json(idx.metadata_path, [c.to_dict() for c in new])
-    idx._atomic_write_faiss(idx._faiss_index, idx.faiss_path)
-    assert idx.bm25_path.is_dir()
+    live = idx.generation_dir
+    # Hand-build the old window: a generation whose metadata and FAISS describe
+    # the new chunks while bm25_index/ is still the previous build's.
+    from guaipeca import layout
+
+    mixed = idx.index_dir / "gen-99999999t000000-1-ffff"
+    mixed.mkdir()
+    idx._atomic_write_json(mixed / "metadata.json", [c.to_dict() for c in new])
+    idx._atomic_write_faiss(idx._faiss_index, mixed / "faiss_index.fai")
+    import shutil
+
+    shutil.copytree(live / "bm25_index", mixed / "bm25_index")
+    layout.write_pointer(idx.index_dir, mixed.name)
+    assert (mixed / "bm25_index").is_dir()
 
     reloaded = _reload(tmp_path)
     assert [c.text for c in reloaded._chunks] == [NEW_TEXT]
     stale = _stale_hits(reloaded, "oldtoken", new)
     assert reloaded.has_bm25_index is False, (
-        "a BM25 generation older than metadata.json was loaded as current: "
+        "a BM25 generation built for other chunk texts was loaded as current: "
         f"has_bm25_index={reloaded.has_bm25_index}, "
         f"stale 'oldtoken' hits mapped onto the new text={stale}"
     )
@@ -209,10 +238,10 @@ def test_missing_signature_sidecar_fails_closed(tmp_path):
 
     idx = _make_index(tmp_path)
     _seed(idx, [_chunk(OLD_TEXT, source)])
-    # Write the generation exactly as the pre-fix code did: bm25s files only,
-    # metadata alongside, no signature sidecar.
-    idx._bm25_retriever.save(str(idx.bm25_path), corpus=idx._bm25_corpus_texts)
-    idx._atomic_write_json(idx.metadata_path, [c.to_dict() for c in idx._chunks])
+    _publish(idx)
+    # Strip the sidecar, leaving the generation exactly as the pre-fix code
+    # wrote it: bm25s files only, metadata alongside, no signature.
+    (idx.bm25_path / SIGNATURE_FILE).unlink()
     assert idx.bm25_path.is_dir()
     assert not (idx.bm25_path / SIGNATURE_FILE).exists()
 
@@ -231,7 +260,7 @@ def test_corrupt_signature_sidecar_fails_closed(tmp_path):
 
     idx = _make_index(tmp_path)
     _seed(idx, [_chunk(OLD_TEXT, source)])
-    idx._save()
+    _publish(idx)
     assert idx.has_bm25_index is True
 
     # Filesystem corruption or a hand edit: the sidecar is no longer valid JSON.
@@ -253,7 +282,7 @@ def test_successful_save_reload_keeps_live_retriever(tmp_path):
 
     idx = _make_index(tmp_path)
     _seed(idx, [_chunk("alpha content about retrieval", source)])
-    idx._save()
+    _publish(idx)
 
     reloaded = _reload(tmp_path)
     assert reloaded.has_bm25_index is True

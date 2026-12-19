@@ -247,7 +247,7 @@ upload:
   allow: ["epm-docs"]  # corpora that accept file uploads
   max_file_size: 52428800  # 50MB
   allowed_extensions: [.md, .txt, .pdf, .docx]
-  auto_index: true  # index after upload
+  auto_index: true  # MCP upload/delete: the reindex is refused (indexing is CLI-only)
   # replace:                  # per-corpus permission to overwrite a file the
   #   epm-docs: true          # server did not upload itself (default: refused)
 
@@ -297,8 +297,13 @@ The model name above is also the config key `embedding.model`, in the
 
 Guaipeca exposes thirteen MCP tools — `search`, `get_chunk`, `get_document`,
 `list_documents`, `index`, `status`, `list_folders`, `upload`, `get_toc`, `delete` and the
-three `uploads_*` manifest tools. Each mirrors a `guaipeca` CLI subcommand, so an integrator
-who has the CLI never needs a shell to reach the same index.
+three `uploads_*` manifest tools. Each mirrors a `guaipeca` CLI subcommand, with one deliberate
+exception: **`index` refuses**. Indexing is CLI-only — run `guaipeca index <corpus>` — because a
+build publishes a whole generation folder under the corpus lock; the tool reports that instead of
+rebuilding. `upload`/`delete` still perform their file operation and report
+`indexed: false, index_refused: …` when asked to reindex. An MCP upload/delete is a file
+operation only; until `guaipeca index` runs, the corpus keeps serving its previous generation and
+the new file is not searchable.
 
 Arguments, return shapes, `search` modes, the upload/delete manifest rules and the
 ToC-aware features are the reference in [`docs/MCP-TOOLS.md`](docs/MCP-TOOLS.md). The command
@@ -386,21 +391,35 @@ Indexer     Searcher     MCP Server
 ├── data/
 │   ├── corpora/
 │   │   ├── epm-docs/
-│   │   │   ├── faiss_index.fai
-│   │   │   ├── faiss_index.fai.bak  # backup (auto-generated)
-│   │   │   ├── metadata.json
-│   │   │   ├── file_hashes.json
-│   │   │   └── bm25_index/       # BM25 sparse keyword index
+│   │   │   ├── current.json     # pointer: names the live generation
+│   │   │   ├── corpus.lock      # per-corpus build lock (one builder at a time)
+│   │   │   └── gen-20261218t093012-1234-abcd/   # live generation
+│   │   │       ├── faiss_index.fai
+│   │   │       ├── faiss_index.fai.bak  # backup (auto-generated)
+│   │   │       ├── metadata.json        # written last: marks a complete folder
+│   │   │       ├── file_hashes.json
+│   │   │       └── bm25_index/          # BM25 sparse keyword index
 │   │   └── finance-reference/
-│   │       ├── faiss_index.fai
-│   │       ├── faiss_index.fai.bak  # backup (auto-generated)
-│   │       ├── metadata.json
-│   │       ├── file_hashes.json
-│   │       └── bm25_index/       # BM25 sparse keyword index
+│   │       ├── current.json
+│   │       ├── corpus.lock
+│   │       └── gen-20261218t093105-5678-ef01/   # live generation
+│   │           └── … (same five artefacts)
 │   └── converted/          # conversion cache (pymupdf + markitdown)
 └── models/
     └── all-MiniLM-L6-v2/   # cached embedding model
 ```
+
+A build writes a complete generation into a staging folder and makes it live
+with one `os.replace` of `current.json`; the previous generation is kept for one
+publish so a reader always has a consistent fallback. Readers resolve
+`current.json` and never guess a path.
+
+**Upgrading from a pre-0.7 install:** the old flat layout
+(`metadata.json`, `faiss_index.fai`, … directly under `corpora/<name>/`) is
+**not migrated and not read**. The first rebuild writes a `gen-<id>/` folder and
+a `current.json`; the leftover flat files are left for you to delete. See
+[docs/atomic-index-publish-design.md](docs/atomic-index-publish-design.md) for
+the design.
 
 ## Dependencies
 

@@ -1,7 +1,8 @@
 # MCP tool reference
 
-Guaipeca exposes thirteen MCP tools. Each mirrors a `guaipeca` CLI subcommand; the
-command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness that scores
+Guaipeca exposes thirteen MCP tools. Each mirrors a `guaipeca` CLI subcommand, with one
+deliberate exception: `index` refuses (indexing is CLI-only — run `guaipeca index <corpus>`);
+the command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness that scores
 `search` lives in [`../benchmarks/README.md`](../benchmarks/README.md); the README carries its
 [summary](../README.md#retrieval-quality-benchmark).
 
@@ -88,9 +89,12 @@ list_documents()  # all corpora
 ```
 
 ### index
-Trigger indexing for a corpus or all corpora.
+**Refuses. Indexing is CLI-only.** The tool no longer builds an index (guaipeca#193): a build
+assembles a complete generation folder and publishes it with one atomic pointer replace, under the
+corpus lock, and that is `guaipeca index`'s job. Every call returns an error naming the command to
+run instead:
 ```
-index(corpus="all", force=false)
+index(corpus="all", force=false)   # -> error: Indexing is CLI-only; run 'guaipeca index <corpus>'.
 ```
 
 ### status
@@ -111,6 +115,12 @@ Upload a file to a corpus for conversion and indexing. File content must be base
 upload(corpus="epm-docs", filename="report.pdf", content="<base64>", index=true)
 ```
 
+The file operation always runs; `index=true` no longer reindexes. The result carries
+`"indexed": false` and `"index_refused": "Indexing is CLI-only; run 'guaipeca index <corpus>'."`,
+and no generation is published. With `index=false` the result is unchanged (no refusal key).
+An MCP upload/delete is a file operation only; until `guaipeca index` runs, the corpus keeps
+serving its previous generation and the new file is not searchable.
+
 ### get_toc
 Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of all documents with their top-level headings. Non-structured documents return a `structured: false` flag.
 ```
@@ -119,10 +129,15 @@ get_toc(corpus="epm-docs", document="/path/to/report.md")
 ```
 
 ### delete
-Delete a file from a corpus that accepts uploads. Only corpora listed in `upload.allow` can have files deleted, and only files the server uploaded itself (tracked in the upload manifest) may be deleted. A file whose content was edited outside the API is refused as drift. The corpus is re-indexed after deletion to remove stale chunks. Delete-then-upload is the documented replacement flow but is **not atomic**: a delete followed by a failed (refused) upload leaves the document missing, so clients should validate the payload before deleting.
+Delete a file from a corpus that accepts uploads. Only corpora listed in `upload.allow` can have files deleted, and only files the server uploaded itself (tracked in the upload manifest) may be deleted. A file whose content was edited outside the API is refused as drift. `index=true` no longer reindexes: the result carries `"indexed": false` and `"index_refused"` naming `guaipeca index`, so the stale chunks stay until the next CLI run. Delete-then-upload is the documented replacement flow but is **not atomic**: a delete followed by a failed (refused) upload leaves the document missing, so clients should validate the payload before deleting.
 ```
 delete(corpus="epm-docs", filename="report.pdf", index=true)
 ```
+
+The deletion always runs; `index=true` no longer reindexes (same `indexed: false` /
+`index_refused` envelope as `upload`). With `index=false` the result is unchanged.
+An MCP upload/delete is a file operation only; until `guaipeca index` runs, the corpus keeps
+serving its previous generation and the new file is not searchable.
 
 ### uploads_status
 Show the upload-manifest state of a corpus: tracked files, drifted files (edited outside the API), orphan files on disk that were never uploaded through the server, and manifest entries with no file left. Read-only.

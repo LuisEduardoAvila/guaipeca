@@ -185,20 +185,28 @@ class Searcher:
         # Determine hybrid mode: explicit param overrides config
         use_hybrid = hybrid if hybrid is not None else self.config.search.hybrid
 
-        # Check if any corpora have indexed content
+        # Pin one generation per corpus for the whole request (Q3): the
+        # pre-flight reads, the BM25 refusal, and the dense+BM25 pair below
+        # all read this snapshot, so a reload landing mid-request cannot mix
+        # two generations in one RRF fusion.
+        snapshots = {}
         total_indexed = 0
         for name in search_corpora:
             corpus_idx = self.corpora[name]
             # Access stats under read lock to check ntotal
             with corpus_idx._rwlock.read_lock():
                 corpus_idx._load()
-                if corpus_idx._faiss_index and corpus_idx._faiss_index.ntotal > 0:
-                    total_indexed += corpus_idx._faiss_index.ntotal
-                # A populated BM25 index also means the corpus has indexed
-                # content: a corpus with chunks but zero FAISS vectors (e.g.
-                # a partially written index) must not be reported as empty.
-                if corpus_idx._bm25_retriever is not None:
-                    total_indexed += len(corpus_idx._bm25_corpus_texts)
+                # One snapshot: a reload may swap these between two reads (F10).
+                snapshot = corpus_idx._snapshot_state()
+            snapshots[name] = snapshot
+            chunks, faiss_index, bm25 = snapshot
+            if faiss_index and faiss_index.ntotal > 0:
+                total_indexed += faiss_index.ntotal
+            # A populated BM25 index also means the corpus has indexed
+            # content: a corpus with chunks but zero FAISS vectors (e.g.
+            # a partially written index) must not be reported as empty.
+            if bm25 is not None:
+                total_indexed += len(chunks)
 
         if total_indexed == 0:
             return {
@@ -208,6 +216,21 @@ class Searcher:
                 "error": "No indexed content found. Run 'guaipeca index' first.",
             }
 
+        if use_hybrid:
+            # Hybrid must not degrade silently (AC5). A corpus whose BM25
+            # generation is missing — a killed publish, a bm25s-less install —
+            # used to fuse dense hits with nothing and return them as if the
+            # hybrid had run. Refusing here makes the loss visible and matches
+            # the BM25-only path's envelope byte for byte.
+            missing_error = self._missing_bm25_error(
+                search_corpora, snapshots=snapshots
+            )
+            if missing_error is not None:
+                return {
+                    "results": [], "total": 0, "query": query,
+                    "error": missing_error,
+                }
+
         # If section_filter is specified, use section-restricted search
         if section_filter:
             return self._search_with_section_filter(
@@ -215,6 +238,7 @@ class Searcher:
                 corpora=search_corpora, hybrid=use_hybrid,
                 section_filter=section_filter,
                 max_distance=max_distance,
+                snapshots=snapshots,
             )
 
         # Embed query (always needed for dense search)
@@ -230,19 +254,26 @@ class Searcher:
             # Hybrid mode: run both dense and BM25, fuse with RRF
             for name in search_corpora:
                 corpus_idx = self.corpora[name]
+                snapshot = snapshots[name]
                 floor = self._resolve_max_distance(name, max_distance)
                 if floor is not None:
                     # The floor compares against cosine similarity. On an index
                     # that does not rank by inner product that comparison is
                     # wrong in direction, not just imprecise, so refuse rather
                     # than mis-filter. Plain search stays available either way.
-                    corpus_idx._check_dense_metric(require_floor=True)
-                dense_results = corpus_idx.search(query_vector, top_k=per_corpus_k)
+                    corpus_idx._check_dense_metric(
+                        snapshot[1], require_floor=True
+                    )
+                dense_results = corpus_idx.search(
+                    query_vector, top_k=per_corpus_k, snapshot=snapshot
+                )
                 if floor is not None:
                     floor_active = True
                     dense_results, dropped = self._filter_by_distance(dense_results, floor)
                     filtered_by_distance += dropped
-                sparse_results = corpus_idx.search_bm25(query, top_k=per_corpus_k)
+                sparse_results = corpus_idx.search_bm25(
+                    query, top_k=per_corpus_k, snapshot=snapshot
+                )
                 fused = self._rrf_fuse(
                     dense_results, sparse_results, top_k=per_corpus_k,
                     corpus_weight=corpus_idx.corpus.weight,
@@ -252,10 +283,15 @@ class Searcher:
             # Dense-only mode (original behavior)
             for name in search_corpora:
                 corpus_idx = self.corpora[name]
+                snapshot = snapshots[name]
                 floor = self._resolve_max_distance(name, max_distance)
                 if floor is not None:
-                    corpus_idx._check_dense_metric(require_floor=True)
-                results = corpus_idx.search(query_vector, top_k=per_corpus_k)
+                    corpus_idx._check_dense_metric(
+                        snapshot[1], require_floor=True
+                    )
+                results = corpus_idx.search(
+                    query_vector, top_k=per_corpus_k, snapshot=snapshot
+                )
                 if floor is not None:
                     floor_active = True
                     results, dropped = self._filter_by_distance(results, floor)
@@ -396,38 +432,9 @@ class Searcher:
                     "error": f"corpus not found: {name}",
                 }
 
-        # Fail closed before searching: a requested corpus with no BM25 index
-        # is missing scope, not an empty match set. Searching the rest and
-        # returning its hits would make "corpus b never ran" indistinguishable
-        # from "corpus b had no matches".
-        no_bm25_error = (
-            "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
-        )
-        if not search_corpora:
-            # corpora=None with no configured corpora: keep the old envelope.
-            return {
-                "results": [], "total": 0, "query": query, "error": no_bm25_error,
-            }
-
-        missing_bm25: list[str] = []
-        for name in search_corpora:
-            corpus_idx = self.corpora[name]
-            with corpus_idx._rwlock.read_lock():
-                corpus_idx._load()
-                if not corpus_idx.has_bm25_index:
-                    missing_bm25.append(name)
-
-        if missing_bm25:
-            if len(missing_bm25) == len(search_corpora):
-                error = no_bm25_error
-            else:
-                names = ", ".join(f"'{name}'" for name in missing_bm25)
-                noun = "corpus" if len(missing_bm25) == 1 else "corpora"
-                error = (
-                    f"No BM25 index for {noun} {names}. "
-                    "Re-run 'guaipeca index' with bm25s installed."
-                )
-            return {"results": [], "total": 0, "query": query, "error": error}
+        missing_error = self._missing_bm25_error(search_corpora)
+        if missing_error is not None:
+            return {"results": [], "total": 0, "query": query, "error": missing_error}
 
         all_results = []
         for name in search_corpora:
@@ -444,6 +451,54 @@ class Searcher:
             "mode": "bm25",
             "hybrid": False,
         }
+
+    def _missing_bm25_error(
+        self, corpora: list[str], snapshots: dict | None = None
+    ) -> str | None:
+        """The refusal string for a hybrid/BM25 request over unindexed corpora.
+
+        One function owns this envelope so the BM25-only path, the hybrid path
+        and the section-filtered hybrid path cannot word it differently
+        (guaipeca#193, AC5): a caller that asks for BM25 gets the same refusal
+        whichever entry point it used.
+
+        Fail closed: a requested corpus with no BM25 index is missing scope,
+        not an empty match set. Searching the rest and returning its hits would
+        make "corpus b never ran" indistinguishable from "corpus b had no
+        matches" — and after a killed publish it would silently drop BM25 from
+        the fusion.
+        """
+        no_bm25_error = (
+            "No BM25 index found. Re-run 'guaipeca index' with bm25s installed."
+        )
+        if not corpora:
+            # corpora=None with no configured corpora: keep the old envelope.
+            return no_bm25_error
+
+        missing_bm25: list[str] = []
+        for name in corpora:
+            if snapshots is not None and name in snapshots:
+                bm25 = snapshots[name][2]
+            else:
+                corpus_idx = self.corpora[name]
+                with corpus_idx._rwlock.read_lock():
+                    corpus_idx._load()
+                    # Read the retriever from one snapshot (F10): a reload could
+                    # otherwise clear it between the load and this check.
+                    *_, bm25 = corpus_idx._snapshot_state()
+            if bm25 is None:
+                missing_bm25.append(name)
+
+        if not missing_bm25:
+            return None
+        if len(missing_bm25) == len(corpora):
+            return no_bm25_error
+        names = ", ".join(f"'{name}'" for name in missing_bm25)
+        noun = "corpus" if len(missing_bm25) == 1 else "corpora"
+        return (
+            f"No BM25 index for {noun} {names}. "
+            "Re-run 'guaipeca index' with bm25s installed."
+        )
 
     def _resolve_max_distance(self, corpus_name: str, requested: float | None) -> float | None:
         """Effective relevance floor for one corpus.
@@ -784,6 +839,7 @@ class Searcher:
         hybrid: bool,
         section_filter: str,
         max_distance: float | None = None,
+        snapshots: dict | None = None,
     ) -> dict:
         """Search restricted to a specific section (Phase 4).
 
@@ -805,6 +861,19 @@ class Searcher:
         # O(chunks) work on a value that never changes.
         filter_lower = section_filter.lower()
 
+        if hybrid:
+            # Same refusal as every other BM25-dependent path (AC5).
+            missing_error = self._missing_bm25_error(corpora, snapshots=snapshots)
+            if missing_error is not None:
+                return {
+                    "results": [],
+                    "total": 0,
+                    "query": query,
+                    "hybrid": hybrid,
+                    "section_filter": section_filter,
+                    "error": missing_error,
+                }
+
         all_results = []
         section_found = False
         filtered_by_distance = 0
@@ -812,9 +881,11 @@ class Searcher:
 
         for name in corpora:
             corpus_idx = self.corpora[name]
+            snapshot = snapshots.get(name) if snapshots is not None else None
             floor = self._resolve_max_distance(name, max_distance)
             results = corpus_idx.search_section(
-                query_vector, section_filter, top_k=top_k, require_floor=floor is not None
+                query_vector, section_filter, top_k=top_k,
+                require_floor=floor is not None, snapshot=snapshot,
             )
             if floor is not None:
                 floor_active = True
@@ -825,11 +896,22 @@ class Searcher:
             # Also try BM25 if hybrid
             if hybrid:
                 # For BM25, get all results and filter by section
-                bm25_results = corpus_idx.search_bm25(query, top_k=top_k * 3)
+                bm25_results = corpus_idx.search_bm25(
+                    query, top_k=top_k * 3, snapshot=snapshot
+                )
                 # Filter BM25 results to only those in the matching sections
-                with corpus_idx._rwlock.read_lock():
-                    corpus_idx._load()
-                    section_map = dict(corpus_idx._section_map)
+                if snapshot is not None:
+                    chunks_snapshot = list(snapshot[0])
+                else:
+                    with corpus_idx._rwlock.read_lock():
+                        corpus_idx._load()
+                        chunks_snapshot = list(corpus_idx._chunks)
+                section_map: dict[str, list[str]] = {}
+                stable_id_to_pos: dict[str, int] = {}
+                for pos, chunk in enumerate(chunks_snapshot):
+                    stable_id_to_pos[chunk.id] = pos
+                    if chunk.section_id:
+                        section_map.setdefault(chunk.section_id, []).append(chunk.id)
                 section_chunk_ids = set()
                 for sid, cids in section_map.items():
                     # Direct match
@@ -840,9 +922,9 @@ class Searcher:
                     # Heading_path prefix match: check if any chunk in this section
                     # has a heading_path starting with the filter text
                     for cid in cids:
-                        pos = corpus_idx._stable_id_to_pos.get(cid)
-                        if pos is not None and pos < len(corpus_idx._chunks):
-                            chunk = corpus_idx._chunks[pos]
+                        pos = stable_id_to_pos.get(cid)
+                        if pos is not None and pos < len(chunks_snapshot):
+                            chunk = chunks_snapshot[pos]
                             if chunk.heading_path:
                                 # Fuzzy match: check if filter is a substring of any heading in the path,
                                 # or if the filter matches as a prefix of the joined heading_path.
@@ -1035,6 +1117,33 @@ class Searcher:
             if corpus_name not in self.corpora:
                 return {"error": f"corpus not found: {corpus_name}"}
             return self.corpora[corpus_name].index(force=force)
+
+    def refresh_if_changed(self) -> bool:
+        """Reload every corpus whose live generation moved since it loaded.
+
+        The long-running-process entry point (guaipeca#193, AC3): the MCP server
+        calls it once per request, so a ``guaipeca index`` run becomes visible
+        without a restart. Reuses ``CorpusIndex.refresh_if_changed`` — there is
+        no second detector.
+
+        The corpus read lock is not taken here: the reload swaps its state under
+        ``CorpusIndex._reload_lock`` (not the write lock, F10) and then releases
+        it; readers that pair several fields take ``_snapshot_state`` under the
+        same lock. Readers already hold the read lock around each individual
+        read, and serialisation of reloads is ``CorpusIndex._load_lock``.
+
+        Returns True when at least one corpus was reloaded.
+        """
+        changed = False
+        for corpus_idx in self.corpora.values():
+            # Deliberately *not* wrapped in the corpus read lock: the reload's
+            # swap takes ``_reload_lock`` (not the write lock, F10), reads
+            # under it take ``_snapshot_state``, and the reload is serialised
+            # by the corpus's ``_load_lock``. A read lock held here would be
+            # held across the whole reload and would not add anything.
+            if corpus_idx.refresh_if_changed():
+                changed = True
+        return changed
 
     @property
     def status(self) -> dict:

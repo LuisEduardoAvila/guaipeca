@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 
 import pytest
 
@@ -74,10 +75,22 @@ def _relative_config(tmp_path) -> GuaipecaConfig:
     )
 
 
-def _write_index(config: GuaipecaConfig, mapping: dict[str, str]) -> None:
-    d = config.data_dir / "uploads"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "file_hashes.json").write_text(json.dumps(mapping), encoding="utf-8")
+def _write_index(
+    config: GuaipecaConfig, mapping: dict[str, str], generation: str = "gen-test-0001"
+) -> None:
+    """Publish a generation holding *mapping* as its ``file_hashes.json``.
+
+    The shape ``guaipeca index`` leaves behind since guaipeca#193: a
+    ``gen-<id>`` folder named by ``current.json``. Writing the flat path here
+    would let ``--from-index`` keep its old, tautological test.
+    """
+    from guaipeca import layout
+
+    corpus_dir = config.data_dir / "uploads"
+    gen_dir = corpus_dir / generation
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    (gen_dir / "file_hashes.json").write_text(json.dumps(mapping), encoding="utf-8")
+    layout.write_pointer(corpus_dir, generation)
 
 
 def _sha(content: bytes) -> str:
@@ -935,3 +948,108 @@ def test_unaddressed_index_key_fallback_is_sanitised(tmp_path, monkeypatch):
     assert result["would_adopt"] == []
     assert result["skipped_missing"] == ["a.md"]
     assert str(corpus) not in json.dumps(result)
+
+
+# ---------------------------------------------------------------------------
+# guaipeca#193 (Q2): the hash file is resolved through the corpus pointer
+# ---------------------------------------------------------------------------
+
+
+def test_from_index_ignores_a_flat_file_hashes_json(tmp_path):
+    """The discriminator: a flat ``file_hashes.json`` is not the index.
+
+    Before the generation layout, ``--from-index`` read the flat path, so this
+    test could not fail. It must: a pre-upgrade leftover is not a published
+    generation, and adopting from it would seed the manifest with hashes that
+    describe no index the server can serve.
+    """
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+
+    flat = config.data_dir / "uploads"
+    flat.mkdir(parents=True, exist_ok=True)
+    (flat / "file_hashes.json").write_text(
+        json.dumps({str(corpus / "a.md"): _sha(b"hello")}), encoding="utf-8"
+    )
+
+    result = adopt_uploads(config, "uploads", "index", apply=False)
+
+    assert "error" in result, result
+    assert "No index hashes found" in result["error"]
+    assert _manifest(corpus) == {}
+
+
+def test_from_index_refuses_when_the_generation_has_no_hashes(tmp_path):
+    """A pointer whose generation lacks ``file_hashes.json`` refuses cleanly."""
+    from guaipeca import layout
+
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+
+    corpus_dir = config.data_dir / "uploads"
+    (corpus_dir / "gen-test-0002").mkdir(parents=True)
+    layout.write_pointer(corpus_dir, "gen-test-0002")
+
+    before = _manifest(corpus)
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert "error" in result, result
+    assert "No index hashes found" in result["error"]
+    assert _manifest(corpus) == before
+
+
+def test_from_index_end_to_end_with_the_real_cli(tmp_path):
+    """A corpus published by ``guaipeca index`` adopts the same file set."""
+    import subprocess
+    import sys
+
+    config = _config(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "a.md").write_text("hello", encoding="utf-8")
+    (corpus / "b.md").write_text("world", encoding="utf-8")
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "corpora:\n"
+        "  - name: uploads\n"
+        f"    path: {corpus}\n"
+        "    extensions: [.md, .txt]\n"
+        "indexing:\n"
+        f"  data_dir: {config.indexing.data_dir}\n"
+        "embedding:\n"
+        "  model: all-MiniLM-L6-v2\n"
+        "  dimensions: 384\n"
+        f"  cache_dir: {tmp_path / 'models'}\n"
+        "upload:\n"
+        "  allow: [uploads]\n"
+        "  allowed_extensions: [.md, .txt]\n"
+        "  max_file_size: 1024\n",
+        encoding="utf-8",
+    )
+
+    env = dict(os.environ)
+    env.pop("GUAIPECA_AUTH_TOKEN", None)
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    inherited = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{inherited}" if inherited else src
+    run = subprocess.run(
+        [sys.executable, "-m", "guaipeca", "--config", str(config_path), "index"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=600,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+
+    from guaipeca import layout
+
+    live = layout.live_generation_dir(config.data_dir / "uploads")
+    assert live is not None and (live / "file_hashes.json").exists()
+
+    result = adopt_uploads(config, "uploads", "index", apply=True)
+
+    assert "error" not in result, result
+    assert result["adopted"] == ["a.md", "b.md"]
