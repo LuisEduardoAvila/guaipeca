@@ -24,20 +24,27 @@ export UT_CACHE="${UT_CACHE:-$HOME/.guaipeca/models}"
 mkdir -p "$UT_DATA" "$HOME"
 ```
 
-Commands and citations were checked against `8614cfcc2c7929ccea40fa9a7e602c147a8843ec` (branch
+Commands and citations were checked against `e9d1a9f00916d437eb6894b73bae420baa5c3b44` (branch
 `user-test/atomic-publish-acceptance`; its only change over `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92`
-is this procedure and its index row — product code is identical to `e7cfdbc`).
+is this procedure and its index row — product code is identical to `e7cfdbc`). Later commits on
+this branch are docs-only too, so the product tree and every citation below still hold.
 
 ## Preconditions
 
-1. **Tree under test.** The checkout used for the image is at the pinned commit. Substitute your
-   checkout path for `/path/to/guaipeca`:
+1. **Tree under test.** The checkout used for the image must match the product tree under test.
+   Substitute your checkout path for `/path/to/guaipeca`:
    ```bash
+   git -C /path/to/guaipeca rev-parse --abbrev-ref HEAD
    git -C /path/to/guaipeca rev-parse HEAD
+   git -C /path/to/guaipeca diff --stat e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92..HEAD
    ```
-   Expected: `8614cfcc2c7929ccea40fa9a7e602c147a8843ec`. The procedure's `file:line` citations are
-   against this tree (`git diff e7cfdbc..8614cfc --stat` shows only the two `docs/user-tests/`
-   files).
+   Expected: branch `user-test/atomic-publish-acceptance`; `HEAD` is the branch tip (the
+   tree under audit was `e9d1a9f00916d437eb6894b73bae420baa5c3b44`, and a later docs-only commit
+   on this branch is equally valid); the diff lists only
+   `docs/user-tests/P10-atomic-publish-during-refresh.md` and `docs/user-tests/README.md` and
+   nothing under `src/`, `tests/`, `config/`, `Dockerfile*` or `pyproject.toml` — product code
+   identical to `e7cfdbc`. Compare the diff, not a literal HEAD hash: the procedure's
+   `file:line` citations are against that product tree.
 2. **Harness and Docker reachable.** The runner re-executes under `newgrp docker` when the socket
    is not reachable; on this host plain `docker` is not:
    ```bash
@@ -88,7 +95,10 @@ PY
    Expected: `no auth token in env`.
 6. **Model cache seeded (no network needed).** The container runs with `--network none`; the model
    `all-MiniLM-L6-v2` must come from the seeded `$UT_CACHE` (default cache at config/guaipeca.yaml:58;
-   `_lib.sh` `ut_seed_cache` copies it from `/opt/model-cache`; `EMBEDDING_CACHE_DIR=$UT_CACHE`).
+   `_lib.sh` `ut_seed_cache` copies it from `/opt/model-cache`). `EMBEDDING_CACHE_DIR=$UT_CACHE` is
+   set by `tests/user/run.sh:166` and `Dockerfile.usertest:83` but is not read anywhere in
+   `src/guaipeca`; the config's `embedding.cache_dir: $UT_CACHE` is what actually selects the
+   cache (config.py:147, 152-153).
    The script calls `ut_seed_cache` before the first `guaipeca` command. Check:
    ```bash
    ls -A "$UT_CACHE" | head
@@ -552,6 +562,9 @@ guaipeca --config "$HOME/.guaipeca/p10.yaml" --check-model; echo "EXIT=$?"
 
 Expected: `alpha.md` and `gamma.md`; `old-only corpus confirmed`;
 `Config is valid: /home/tester/.guaipeca/p10.yaml` and `EXIT=0`; then
+
+Note for the harness script: assert the file set (`alpha.md`, `gamma.md`) first — `grep -R`
+also exits non-zero on an empty or missing directory, so the echoed line alone is not a pass.
 `✓ Model 'all-MiniLM-L6-v2' is cached at /cache` and `EXIT=0`.
 
 ### 3. Publish the initial (old) generation
@@ -659,7 +672,8 @@ ls "$HOME/p10-corpus"
 grep -R -E 'P10MARK-ALPHA-OLD' "$HOME/p10-corpus" || echo "old marker removed from files"
 ```
 
-Expected: `alpha.md`, `beta.md`, `gamma.md`; `old marker removed from files`.
+Expected: `alpha.md`, `beta.md`, `gamma.md`; `old marker removed from files`. As in step 2,
+the script must assert the file set before treating the echoed line as a pass.
 
 ### 7. Start the reader loop and wait until it is serving the old generation
 
@@ -843,7 +857,7 @@ exits non-zero if any `fail` was recorded (`finish`).
   generation but the old generation remains the pointer target afterward.
 - **A staging or retention anomaly**: `.tmp-gen-*` left behind, the pointer target missing, or
   more than the expected two `gen-*` folders after a clean run (index.py:1843-1888,
-  1890-1928).
+  1890-1946).
 - **A reader summary with any entry in `violations`** other than the setup miss below; each entry
   names its own defect.
 
@@ -854,7 +868,7 @@ exits non-zero if any `fail` was recorded (`finish`).
 - **Different generations across two separate requests** (e.g. a `search` that is old and the
   following `status` that is new) — each response is individually one generation.
 - **Two `gen-*` folders after the run.** One step of previous generation is retained on purpose
-  (retain at index.py:1887; `_prune` at index.py:1890-1928); only an extra beyond those two or a
+  (retain at index.py:1887; `_prune` at index.py:1890-1946); only an extra beyond those two or a
   `.tmp-gen-*` folder is a problem.
 - **A loopback-no-token notice in `$UT_DATA/p10-serve.log`.** The config sets
   `server.host: 127.0.0.1` and no `auth_token`; a one-time notice is expected (mcp_sdk/http.py;
@@ -902,7 +916,7 @@ not hang and no process outlives the assertion. The procedure must leave `$UT_CA
   generation, index.py:1808-1828) -> `_build_and_publish` (index.py:1843-1888): staging folder
   index.py:1858, final folder rename index.py:1878, pointer write index.py:1881,
   `layout.write_pointer` (layout.py:154-191, `os.replace` at :184), prune at index.py:1887 and
-  `_prune` index.py:1890-1928.
+  `_prune` index.py:1890-1946.
 - **Pointer resolution per request**: `layout.read_pointer` (layout.py:103-151),
   `layout.live_generation_dir` (layout.py:239-244), `CorpusIndex.generation_dir`
   (index.py:305-308).
@@ -930,15 +944,17 @@ not hang and no process outlives the assertion. The procedure must leave `$UT_CA
 
 ## Assumptions
 
-- **Executable form not yet in the tree.** At `8614cfc` there is no `tests/user/p10_*.sh`; this
+- **Executable form not yet in the tree.** At `e9d1a9f` there is no `tests/user/p10_*.sh`; this
   contract defines the form as `tests/user/p10_atomic_publish.sh` run by
   `tests/user/run.sh P10 --rebuild`. The index row therefore stays `spec only` and names the
   planned script; the harness phase creates the script and flips the row to `script`. What would
   confirm: `test -f tests/user/p10_atomic_publish.sh` and `bash tests/user/run.sh P10` exiting 0
   on a clean pass.
-- **Commit and install.** The worktree is at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec`; product
-  code equals `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92` (`git diff --stat e7cfdbc..8614cfc` is
-  the two `docs/user-tests/` files only), so the citations remain valid. `guaipeca --version`
+- **Commit and install.** The tree under audit was at
+  `e9d1a9f00916d437eb6894b73bae420baa5c3b44`; product code equals
+  `e7cfdbc7d1d12b18d4183d2f16eb94d1e074da92` (`git diff --stat e7cfdbc..HEAD` is the two
+  `docs/user-tests/` files only, for any docs-only commit on this branch), so the citations
+  remain valid. `guaipeca --version`
   prints `0.7.0` (pyproject.toml:7; src/guaipeca/__init__.py:3). A different tree makes the
   `file:line` citations and the result non-comparable.
 - **Image rebuild required.** The existing `guaipeca:usertest` image was built 2026-12-17 and
@@ -973,7 +989,9 @@ not hang and no process outlives the assertion. The procedure must leave `$UT_CA
   update; the reader-observable PASS in steps 5/9/10 does not depend on the file path.
 - **Model cache path in the container.** The procedure sets `embedding.cache_dir: $UT_CACHE`
   (`/cache`) and the harness seeds it from `/opt/model-cache` (`ut_seed_cache`,
-  Dockerfile.usertest `EMBEDDING_CACHE_DIR=/cache`). A host run without the seeded cache may
+  Dockerfile.usertest:83 sets `EMBEDDING_CACHE_DIR=/cache`, which `src/guaipeca` does not read;
+  the `embedding.cache_dir: $UT_CACHE` key written in step 2 is what selects the cache). A host
+  run without the seeded cache may
   download once; the `--check-model` expectation is then the download lines, not the cached
   line.
 - **No network.** `# ut-network: none`; the only network traffic is the container's own loopback
@@ -985,15 +1003,16 @@ not hang and no process outlives the assertion. The procedure must leave `$UT_CA
 
 ## Verification of cited commands, flags, ports, paths and endpoints
 
-Checked at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec` in the worktree
-`/tmp/wt-user-test-atomic-publish-acceptance` (product code identical to `e7cfdbc`).
+Checked at `e9d1a9f00916d437eb6894b73bae420baa5c3b44` in the worktree
+`/tmp/wt-user-test-atomic-publish-acceptance` (product code identical to `e7cfdbc`; any later
+commit on this branch is docs-only).
 
 | Claim in this procedure | Source (`file:line`) | Verdict |
 |---|---|---|
 | Global `--config` option and explicit config path | `src/guaipeca/cli.py:1109`, `:190-197` | confirmed |
 | `guaipeca --version` exits 0 and prints bare `0.7.0` | `src/guaipeca/cli.py:1113`; `src/guaipeca/__init__.py:3`; `pyproject.toml:7` | confirmed |
 | `guaipeca config validate` prints `Config is valid: <path>` and exits 0 on a valid config | `src/guaipeca/cli.py:1333-1341`, `:1033-1074` (print at `:1074`) | confirmed |
-| `guaipeca --check-model` (top-level flag) loads config and checks/downloads the model | `src/guaipeca/cli.py:1115-1119`, `:1361-1363`, `:899-928` (cached line at `:918`) | confirmed |
+| `guaipeca --check-model` (top-level flag) loads config and checks/downloads the model | `src/guaipeca/cli.py:1115-1119`, `:1361-1363`, `:899-928` (cached line at `:919`) | confirmed |
 | `guaipeca index [corpus]` subcommand and its stats/generation output | `src/guaipeca/cli.py:1124-1130`, `:343-419`, `:324-336` | confirmed |
 | `guaipeca serve --transport http --port 8094` flags and override of `server.port` | `src/guaipeca/cli.py:1182-1185`, `:592-634` (port at `:598`, host at `:599`) | confirmed |
 | Port `8094` on loopback `127.0.0.1` is a valid config; `server.host` example is loopback | `config/guaipeca.yaml:84-86`; `src/guaipeca/cli.py:599`, `:598` | confirmed (the port number is harness-chosen) |
@@ -1019,7 +1038,7 @@ Checked at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec` in the worktree
 | A search request pins one corpus snapshot for dense+BM25+fusion | `src/guaipeca/search.py:188-201`, `:253-281` | confirmed |
 | Publish is one pointer rename; staging folder assembled then renamed; pointer written after | `src/guaipeca/index.py:1843-1888` (`:1858`, `:1878`, `:1881`); `src/guaipeca/layout.py:154-191` (`os.replace` at `:184`) | confirmed |
 | Load retry (`_STABLE_ATTEMPTS`), previous-snapshot fallback, `GenerationUnstable`, single swap | `src/guaipeca/index.py:48`, `:978-1036`, `:1061-1131`, `:1133-1145`, `:1147-1168` | confirmed |
-| Previous generation retained; staging leftovers removed by prune | `src/guaipeca/index.py:1887`, `:1890-1928` | confirmed |
+| Previous generation retained; staging leftovers removed by prune | `src/guaipeca/index.py:1887`, `:1890-1946` (staging cleanup `:1930-1946`) | confirmed |
 | `/health` body version equals the package version | `src/guaipeca/mcp_sdk/http.py:1080`; `src/guaipeca/__init__.py:3` | confirmed |
 | Health route without a token on loopback answers 200 | `src/guaipeca/mcp_sdk/http.py:1076-1082`, `:1398-1399`; `src/guaipeca/cli.py:613-615` | confirmed |
 | Seed chunking: one chunk per small `.md`; summary carries the heading text | `src/guaipeca/chunking.py:35-51`, `:111-118` | confirmed (checked with `chunk_text` on the four seed strings at this commit) |
@@ -1030,4 +1049,5 @@ Checked at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec` in the worktree
 No `wrong` or `not found` items. Line-number corrections made during this audit: `config/guaipeca.yaml`
 server block is `:84-86` (not `:83-86`); `CorpusIndex.stats` is `:2317-2327` (not `:2316-2327`);
 `_do_index` stats is `:1808-1828`; `mcp_server.py` result conversion is `:990-999`. Known defect
-expected to surface: none named for this scenario at `8614cfcc2c7929ccea40fa9a7e602c147a8843ec`.
+expected to surface: none named for this scenario at `e9d1a9f00916d437eb6894b73bae420baa5c3b44`
+(product code `e7cfdbc`).
