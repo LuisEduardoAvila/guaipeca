@@ -846,35 +846,37 @@ class CorpusIndex:
     # ---- End BM25 methods ----
 
     def _load_faiss_with_recovery(self, gen_dir: Path | None = None):
-        """Load FAISS for one generation, with an ordered recovery chain.
+        """Load FAISS for one generation from its own primary ``faiss_index.fai``.
 
-        Four steps, each tried only when the previous one failed, and each
-        logged:
+        Only the named generation's primary is accepted. FAISS carries no
+        generation, model or content identity — an index file is vectors under
+        sequential labels — so a file from any other build cannot be proven to
+        belong to this generation's chunks. A count match is not an identity:
+        two generations with the same chunk count and different texts pass the
+        I1 count check while ranking the live text by another build's vectors
+        (guaipeca#200).
 
-        1. the generation's primary ``faiss_index.fai``;
-        2. its ``faiss_index.fai.bak`` (inside the same generation folder, so
-           the two describe the same build — ``.bak`` is kept as-is);
-        3. the **previous** (non-live) generation folder's primary, then its
-           ``.bak``. That folder is a complete, mutually consistent earlier
-           build, retained for one publish, so it is the right thing to fall
-           back to when the live pair is unreadable;
-        4. a fresh empty index.
+        The two former fallbacks are therefore refused:
 
-        Step 3 never rewrites the pointer: a reader that "repaired" the corpus
-        by pointing at the previous generation would let a transient read error
-        roll the corpus back one publish. Readers read; only the builder
-        publishes.
+        * the sibling backup file next to the primary is written by copying
+          the *previous* live generation's primary into the staging folder
+          (see ``_save``), so it describes an earlier build, not this one;
+        * the previous generation folder is, by definition, another build.
+
+        If the primary is missing or unreadable this logs a warning and returns
+        a fresh empty index. Paired with the generation's chunks that trips I1
+        (0 vectors over N chunks) and enters the existing chain: retry -> whole
+        previous in-memory snapshot -> ``GenerationUnstable`` -> previous
+        snapshot kept; the next reindex rebuilds. A legitimately empty
+        generation (0 chunks) still loads. This never reads the backup file,
+        never reads another generation folder, and never rewrites the pointer.
+        Readers read; only the builder publishes.
 
         ``gen_dir`` defaults to the live generation (the loader passes the
         folder it resolved, so this also works for a folder the pointer does
-        not name, such as a test's copy).
-
-        ``gen_dir is None`` means the corpus has **no** live generation (never
-        built, or an unreadable/dangling pointer). Step 3 is then skipped: with
-        no named generation there is no "previous" one either, and reading an
-        arbitrary ``gen-*`` folder would hand the caller orphan vectors over an
-        empty ``_chunks`` — the next non-force build would ``add`` onto them and
-        publish metadata N over FAISS orphan+N (guaipeca#193, F1).
+        not name, such as a test's copy). ``gen_dir is None`` means the corpus
+        has no live generation (never built, or an unreadable/dangling
+        pointer): a fresh empty index, with no other folder consulted (F1).
         """
         import faiss
 
@@ -882,82 +884,23 @@ class CorpusIndex:
             gen_dir = self.generation_dir
         paths = _generation_paths(gen_dir) if gen_dir is not None else None
         primary = paths["faiss"] if paths else self.faiss_path
-        backup_path = primary.with_suffix(".fai.bak")
 
-        # Try primary index
         if primary.exists():
             try:
-                index = faiss.read_index(str(primary))
-                return index
+                return faiss.read_index(str(primary))
             except Exception as e:
                 logger.warning(
-                    f"FAISS index load failed for '{self.corpus.name}': {e}, "
-                    f"trying backup"
+                    "FAISS index load failed for '%s': %s; refusing "
+                    "cross-generation recovery and starting fresh",
+                    self.corpus.name, e,
                 )
-
-        # Try backup
-        if backup_path.exists():
-            try:
-                index = faiss.read_index(str(backup_path))
-                logger.warning(
-                    f"Recovered FAISS index from backup for '{self.corpus.name}' "
-                    f"({index.ntotal} vectors)"
-                )
-                return index
-            except Exception as e:
-                logger.warning(
-                    f"FAISS backup also corrupted for '{self.corpus.name}': {e}, "
-                    f"trying the previous generation"
-                )
-
-        # Try the previous (non-live) generation folder: a complete earlier
-        # build, retained for exactly this kind of recovery. Only meaningful
-        # once a live generation is named; see the docstring.
-        previous = (
-            self._previous_generation_dir(gen_dir) if gen_dir is not None else None
-        )
-        if previous is not None:
-            for candidate in (
-                previous / "faiss_index.fai",
-                previous / "faiss_index.fai.bak",
-            ):
-                if not candidate.exists():
-                    continue
-                try:
-                    index = faiss.read_index(str(candidate))
-                except Exception as e:
-                    logger.warning(
-                        f"Previous generation index {candidate} unusable for "
-                        f"'{self.corpus.name}': {e}"
-                    )
-                    continue
-                logger.warning(
-                    "Recovered FAISS index for '%s' from the previous "
-                    "generation %s (%d vectors); the pointer is left alone",
-                    self.corpus.name, previous.name, index.ntotal,
-                )
-                return index
-
-        # Fresh index
-        if primary.exists() or backup_path.exists() or previous is not None:
+        elif paths is not None:
             logger.warning(
-                f"No valid FAISS index found for '{self.corpus.name}', starting fresh"
+                "FAISS index missing for '%s' in %s; refusing "
+                "cross-generation recovery and starting fresh",
+                self.corpus.name, gen_dir,
             )
         return faiss.IndexFlatIP(self.embedder.dimensions)
-
-    def _previous_generation_dir(self, gen_dir: Path | None) -> Path | None:
-        """The newest generation folder that is not *gen_dir*, or ``None``.
-
-        A corpus keeps at most two generations (the live one and the one it
-        replaced), so this is the folder the last publish superseded. Used only
-        by FAISS recovery; nothing is written to or deleted from it.
-        """
-        live_name = gen_dir.name if gen_dir is not None else None
-        for candidate in layout.list_generations(self.index_dir):
-            if candidate.name == live_name:
-                continue
-            return candidate
-        return None
 
     def _check_dense_metric(
         self, index=None, *, require_floor: bool = False
@@ -1155,7 +1098,8 @@ class CorpusIndex:
                     for c in meta
                 ]
 
-        # Load FAISS index (with backup recovery, then the previous generation)
+        # Load FAISS from this generation's own primary only; no backup or
+        # previous-generation fallback (guaipeca#200).
         faiss_index = self._load_faiss_with_recovery(gen_dir)
         self._check_dense_metric(faiss_index)
 
@@ -1163,8 +1107,10 @@ class CorpusIndex:
         bm25_retriever = self._load_bm25(paths["bm25"], chunks)
 
         # I1: a generation is committed whole or not at all. Chunks and FAISS
-        # vectors are one pair; a folder whose metadata was damaged (or whose
-        # recovery crossed generations) can hold N vectors over 0 chunks.
+        # vectors are one pair, and the loader reads vectors only from this
+        # generation's own primary, so the pair cannot come from two builds.
+        # A folder whose metadata was damaged can still hold N vectors over 0
+        # chunks (or an unreadable primary leaves 0 vectors over N chunks).
         # Refusing here falls into _load_unlocked's retry -> previous snapshot
         # -> GenerationUnstable chain instead of committing an empty corpus
         # that reports success.
@@ -1281,7 +1227,8 @@ class CorpusIndex:
         1. FAISS index (atomic temp + rename), then the previous live
            generation's primary copied to ``faiss_index.fai.bak`` — only once
            the new primary is on disk, and only when the previous folder has
-           one.
+           one. The backup is retained for compatibility only: readers do not
+           consult it on load (guaipeca#200).
         2. File hashes (atomic).
         3. BM25 generation (its remove-then-rename window is inside our own
            staging folder, invisible to readers).
@@ -1623,7 +1570,38 @@ class CorpusIndex:
     def _do_index(self, force: bool) -> dict:
         """Internal indexing logic (called under write lock)."""
         start = time.time()
-        self._load()
+        refused_chunks = 0
+        load_refused = False
+        try:
+            self._load()
+        except layout.GenerationUnstable:
+            # The loader refuses a live generation it cannot load consistently
+            # (guaipeca#200: a corrupt primary is no longer substituted from
+            # the backup or a previous generation). A builder can still
+            # rebuild from the corpus source. Remember how many chunks the
+            # refused generation's metadata claimed so the empty-scan guard
+            # below stays armed, then drop state and re-embed everything.
+            load_refused = True
+            live = self.generation_dir
+            if live is not None:
+                try:
+                    meta = json.loads(
+                        _generation_paths(live)["metadata"].read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    refused_chunks = len(meta) if isinstance(meta, list) else 0
+                except (OSError, ValueError):
+                    refused_chunks = 0
+            logger.warning(
+                "Live generation%s for '%s' was refused; rebuilding from "
+                "source",
+                f" {live.name}" if live is not None else "",
+                self.corpus.name,
+            )
+            self._reset_state()
+            self._loaded_generation = None
+            self._committed_signature = None
 
         files = self._scan_files()
 
@@ -1653,7 +1631,8 @@ class CorpusIndex:
         # publish.
         new_chunks: list[Chunk] = []
 
-        if not force and len(self._chunks) > 0:
+        live_chunks = len(self._chunks) if self._chunks else refused_chunks
+        if not force and live_chunks > 0:
             nothing_to_publish = (
                 not files or self._scan_yields_no_chunks(files, self._file_hashes)
             )
@@ -1669,14 +1648,14 @@ class CorpusIndex:
                     "while the live generation has %d chunks "
                     "(override with --force)",
                     self.corpus.name, scanned, self.corpus.path,
-                    len(self._chunks),
+                    live_chunks,
                 )
                 return {
                     "corpus": self.corpus.name,
                     "error": (
                         f"refusing to publish: {scanned} in {self.corpus.path} "
                         f"while the live index for '{self.corpus.name}' holds "
-                        f"{len(self._chunks)} chunks. Re-run with --force to "
+                        f"{live_chunks} chunks. Re-run with --force to "
                         "publish an empty index deliberately."
                     ),
                     "refused_reason": "empty_scan",
@@ -1854,6 +1833,10 @@ class CorpusIndex:
         self._loaded_generation = self.generation_dir
         if self._loaded_generation is not None:
             self._committed_signature = _signature_for(self._loaded_generation)
+        if load_refused:
+            # The refused load left _loaded False; the published generation is
+            # now the in-memory state, so mark it loaded.
+            self._loaded = True
         logger.info(f"Indexed {self.corpus.name}: {stats}")
         return stats
 
@@ -1865,8 +1848,8 @@ class CorpusIndex:
         ``os.replace`` of the pointer. Returns the published generation name.
 
         ``previous`` is the generation being replaced; it is retained so the
-        corpus always has one step of history for ``.fai.bak`` and for the
-        reader's recovery fallback.
+        corpus always has one step of history for the reader's whole-snapshot
+        fallback and for the retained backup file (written, not read on load).
 
         On any failure the staging folder is removed and the exception
         propagates: the previous generation is still live and complete.
@@ -1913,7 +1896,8 @@ class CorpusIndex:
         check it could delete the generation it just published.
 
         The previous generation is retained deliberately: one step of history
-        is what the FAISS recovery fallback and ``.fai.bak`` need.
+        is what the reader's whole-snapshot fallback needs, and the backup
+        file is kept (written, not read on load).
         """
         if not self._lock_held:
             logger.debug(
