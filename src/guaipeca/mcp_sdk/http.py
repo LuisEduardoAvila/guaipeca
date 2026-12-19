@@ -1159,11 +1159,18 @@ def _delete_documents(server_instance: GuaipecaMCPServer):
         if not corpus_name or not filename:
             return JSONResponse({"error": "corpus and filename required"}, status_code=400)
 
-        # delete_upload() does file I/O and may re-index the corpus (a search
-        # write lock, CPU-bound embedding). Keep it off the event loop.
+        # delete_upload() does file I/O; keep it off the event loop. The
+        # reindex is refused, not performed (Q1/R2, F6): the CLI is the only
+        # builder, so ``do_index`` is False and the same ``index_refused``
+        # information the ``delete`` MCP tool returns is surfaced here.
         result = await asyncio.to_thread(
-            server_instance._handle_delete, corpus_name, filename, True
+            server_instance._handle_delete, corpus_name, filename, False
         )
+        if not result.get("error"):
+            result["indexed"] = False
+            result["index_refused"] = server_instance._refuse_in_process_index(
+                "delete"
+            )["error"]
         status = 400 if result.get("error") else 200
         return JSONResponse(_sanitise_write_result(result), status_code=status)
 

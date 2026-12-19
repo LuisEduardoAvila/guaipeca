@@ -181,3 +181,36 @@ def test_the_cli_builder_still_builds():
     assert "index(force=force)" in source
     assert "refuse" not in source.lower()
     assert "def index(" in inspect.getsource(CorpusIndex)
+
+
+# ---------------------------------------------------------------------------
+# F5: the advertised tools/list descriptions must not promise a build
+# ---------------------------------------------------------------------------
+
+
+def test_tools_list_descriptions_do_not_advertise_a_build():
+    """The machine-readable surface said `index` builds and upload/delete reindex.
+
+    Those statements became false with Q1 (indexing is CLI-only); the docs were
+    corrected but ``TOOLS`` — served verbatim by ``tools/list`` — was not.
+    """
+    from guaipeca.mcp_server import TOOLS
+
+    tools = {tool["name"]: tool for tool in TOOLS}
+
+    index_desc = tools["index"]["description"]
+    assert "CLI-only" in index_desc
+    assert "guaipeca index" in index_desc
+    assert "Trigger indexing" not in index_desc
+    assert "Incremental by default" not in index_desc
+
+    upload_desc = tools["upload"]["inputSchema"]["properties"]["index"]["description"]
+    assert "CLI-only" in upload_desc
+    assert "index the corpus after upload" not in upload_desc
+
+    delete_desc = tools["delete"]["description"]
+    assert "re-indexed after deletion" not in delete_desc
+    assert "CLI-only" in delete_desc
+    delete_flag = tools["delete"]["inputSchema"]["properties"]["index"]["description"]
+    assert "CLI-only" in delete_flag
+    assert "re-index the corpus after deletion" not in delete_flag

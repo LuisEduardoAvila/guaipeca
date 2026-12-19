@@ -262,8 +262,10 @@ TOOLS = [
     {
         "name": "index",
         "description": (
-            "Trigger indexing for a specific corpus or all corpora. "
-            "Incremental by default (only indexes changed files)."
+            "Refused: indexing is CLI-only. This tool returns an error that "
+            "points at 'guaipeca index <corpus>' and never builds an index "
+            "(guaipeca#193). The 'corpus' and 'force' arguments remain for "
+            "compatibility but do not change that."
         ),
         "inputSchema": {
             "type": "object",
@@ -332,7 +334,11 @@ TOOLS = [
                 },
                 "index": {
                     "type": "boolean",
-                    "description": "If true (default), index the corpus after upload.",
+                    "description": (
+                        "Compatibility flag; retained but the reindex is "
+                        "refused. Indexing is CLI-only: run 'guaipeca index "
+                        "<corpus>' after the upload."
+                    ),
                     "default": True,
                 },
             },
@@ -369,8 +375,10 @@ TOOLS = [
             "Only corpora configured in upload.allow can have files deleted, "
             "and only files the server uploaded itself (tracked in the upload "
             "manifest) may be deleted. A file whose content was edited outside "
-            "the API is refused as drift. The corpus is re-indexed after "
-            "deletion to remove stale chunks."
+            "the API is refused as drift. The reindex after deletion is "
+            "refused (indexing is CLI-only); the result reports "
+            "index_refused, and 'guaipeca index <corpus>' removes the stale "
+            "chunks."
         ),
         "inputSchema": {
             "type": "object",
@@ -387,7 +395,11 @@ TOOLS = [
                 },
                 "index": {
                     "type": "boolean",
-                    "description": "If true (default), re-index the corpus after deletion.",
+                    "description": (
+                        "Compatibility flag; retained but the reindex is "
+                        "refused. Indexing is CLI-only: run 'guaipeca index "
+                        "<corpus>' after deleting."
+                    ),
                     "default": True,
                 },
             },
