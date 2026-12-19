@@ -389,21 +389,35 @@ Indexer     Searcher     MCP Server
 ├── data/
 │   ├── corpora/
 │   │   ├── epm-docs/
-│   │   │   ├── faiss_index.fai
-│   │   │   ├── faiss_index.fai.bak  # backup (auto-generated)
-│   │   │   ├── metadata.json
-│   │   │   ├── file_hashes.json
-│   │   │   └── bm25_index/       # BM25 sparse keyword index
+│   │   │   ├── current.json     # pointer: names the live generation
+│   │   │   ├── corpus.lock      # per-corpus build lock (one builder at a time)
+│   │   │   └── gen-20261218t093012-1234-abcd/   # live generation
+│   │   │       ├── faiss_index.fai
+│   │   │       ├── faiss_index.fai.bak  # backup (auto-generated)
+│   │   │       ├── metadata.json        # written last: marks a complete folder
+│   │   │       ├── file_hashes.json
+│   │   │       └── bm25_index/          # BM25 sparse keyword index
 │   │   └── finance-reference/
-│   │       ├── faiss_index.fai
-│   │       ├── faiss_index.fai.bak  # backup (auto-generated)
-│   │       ├── metadata.json
-│   │       ├── file_hashes.json
-│   │       └── bm25_index/       # BM25 sparse keyword index
+│   │       ├── current.json
+│   │       ├── corpus.lock
+│   │       └── gen-20261218t093105-5678-ef01/   # live generation
+│   │           └── … (same five artefacts)
 │   └── converted/          # conversion cache (pymupdf + markitdown)
 └── models/
     └── all-MiniLM-L6-v2/   # cached embedding model
 ```
+
+A build writes a complete generation into a staging folder and makes it live
+with one `os.replace` of `current.json`; the previous generation is kept for one
+publish so a reader always has a consistent fallback. Readers resolve
+`current.json` and never guess a path.
+
+**Upgrading from a pre-0.7 install:** the old flat layout
+(`metadata.json`, `faiss_index.fai`, … directly under `corpora/<name>/`) is
+**not migrated and not read**. The first rebuild writes a `gen-<id>/` folder and
+a `current.json`; the leftover flat files are left for you to delete. See
+[docs/atomic-index-publish-design.md](docs/atomic-index-publish-design.md) for
+the design.
 
 ## Dependencies
 

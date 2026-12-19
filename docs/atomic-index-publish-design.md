@@ -35,15 +35,21 @@ corpora/<name>/gen-<id>/file_hashes.json
 corpora/<name>/gen-<id>/bm25_index/           (+ bm25_signature.json inside)
 ```
 
-A build:
+A build (`CorpusIndex.index()` → `_do_index()` → `_build_and_publish()`,
+`src/guaipeca/index.py:1831`):
 
-1. takes the corpus lock,
-2. chooses a generation name (`gen-<UTC ts>-<pid>-<4 hex>`),
-3. writes **every** artefact into a staging folder `.tmp-gen-<id>/` that no pointer names,
+1. takes the corpus lock (`_acquire_lock()`, `src/guaipeca/index.py:1302`),
+2. chooses a generation name (`layout.gen_dir_name()`, `src/guaipeca/layout.py:87`),
+3. writes **every** artefact into a staging folder `.tmp-gen-<id>/` that no pointer names
+   (`_save()`, `src/guaipeca/index.py:1243`),
 4. writes `metadata.json` **last** inside that folder (so a folder with metadata is a complete
-   folder),
-5. renames the staging folder to its final name, and
-6. publishes by **one `os.replace` of `current.json`**.
+   folder; `src/guaipeca/index.py:1243`),
+5. renames the staging folder to its final name (`src/guaipeca/index.py:1866`), and
+6. publishes by **one `os.replace` of `current.json`** (`layout.write_pointer()`,
+   `src/guaipeca/layout.py:154`, whose `os.replace` is `src/guaipeca/layout.py:184`).
+
+The old generation is pruned only after the publish (`_prune()`,
+`src/guaipeca/index.py:1878`), and only by the lock holder.
 
 Readers resolve the pointer **per request**. One rename therefore publishes all five artefacts at
 once, and no reader can assemble a set from two generations. Both old windows become unreachable
@@ -71,18 +77,24 @@ mean "this corpus has no live generation". Nothing guesses a folder.
 
 ### Path map
 
-| Artefact | Old path | New path | Read by |
-|---|---|---|---|
-| `metadata.json` | `corpora/<name>/metadata.json` | `corpora/<name>/gen-<id>/metadata.json` | reader (table of contents), `indexed_at`, signature |
-| `faiss_index.fai` | `corpora/<name>/faiss_index.fai` | `corpora/<name>/gen-<id>/faiss_index.fai` | reader (dense search), `_load_faiss_with_recovery` |
-| `faiss_index.fai.bak` | `corpora/<name>/faiss_index.fai.bak` | `corpora/<name>/gen-<id>/faiss_index.fai.bak` | `_load_faiss_with_recovery` (step 2) |
-| `file_hashes.json` | `corpora/<name>/file_hashes.json` | `corpora/<name>/gen-<id>/file_hashes.json` | reader (incremental scan), `uploads adopt --from-index` (through the pointer) |
-| `bm25_index/` (+ `bm25_signature.json`) | `corpora/<name>/bm25_index/` | `corpora/<name>/gen-<id>/bm25_index/` | reader (hybrid/BM25), signature |
-| `current.json` | — (**new**) | `corpora/<name>/current.json` | every reader; `layout.read_pointer` |
-| `gen-<id>/` | — (**new**) | `corpora/<name>/gen-<id>/` | resolves through the pointer only |
-| `corpus.lock` | `corpora/<name>/corpus.lock` | **DOES NOT MOVE** | `_acquire_lock` |
+| Artefact | Old path | New path | Read by | Source |
+|---|---|---|---|---|
+| `metadata.json` | `corpora/<name>/metadata.json` | `corpora/<name>/gen-<id>/metadata.json` | reader (table of contents), `indexed_at`, signature | `_load_generation` `src/guaipeca/index.py:1114` |
+| `faiss_index.fai` | `corpora/<name>/faiss_index.fai` | `corpora/<name>/gen-<id>/faiss_index.fai` | reader (dense search), `_load_faiss_with_recovery` | `src/guaipeca/index.py:844` |
+| `faiss_index.fai.bak` | `corpora/<name>/faiss_index.fai.bak` | `corpora/<name>/gen-<id>/faiss_index.fai.bak` | `_load_faiss_with_recovery` (step 2) | `src/guaipeca/index.py:844` |
+| `file_hashes.json` | `corpora/<name>/file_hashes.json` | `corpora/<name>/gen-<id>/file_hashes.json` | reader (incremental scan), `uploads adopt --from-index` (through the pointer) | `_load_generation` `src/guaipeca/index.py:1114` |
+| `bm25_index/` (+ `bm25_signature.json`) | `corpora/<name>/bm25_index/` | `corpora/<name>/gen-<id>/bm25_index/` | reader (hybrid/BM25), signature | `_load_bm25` `src/guaipeca/index.py:679` |
+| `current.json` | — (**new**) | `corpora/<name>/current.json` | every reader; `layout.read_pointer` | `read_pointer` `src/guaipeca/layout.py:103`, `write_pointer` `src/guaipeca/layout.py:154` |
+| `gen-<id>/` | — (**new**) | `corpora/<name>/gen-<id>/` | resolves through the pointer only | `list_generations` `src/guaipeca/layout.py:215`, `live_generation_dir` `src/guaipeca/layout.py:239` |
+| `corpus.lock` | `corpora/<name>/corpus.lock` | **DOES NOT MOVE** | `_acquire_lock` | `self.lock_path` `src/guaipeca/index.py:260`; `_acquire_lock` `src/guaipeca/index.py:1302` |
 
-`corpus.lock` stays at the corpus root because the lock must **outlive generations**. Inside a
+Every `file:line` above was re-resolved with `sed -n '<line>p'` against this
+branch's tree, and all cite the **branch head**, not a base-tree line: the plan's
+`index.py:198` for the lock path is a `ea12f32` number, and at this head the lock
+path is `src/guaipeca/index.py:260` (`self.lock_path = self.index_dir / "corpus.lock"`).
+
+`corpus.lock` stays at the corpus root because the lock must **outlive generations**
+(`src/guaipeca/index.py:260`). Inside a
 generation, two builders would lock two different folders and interleave. It is taken **before**
 the generation name is chosen, so two concurrent builders cannot pick the same name on a coarse
 clock and an abandoned folder from a dead builder can never collide with a later one.
