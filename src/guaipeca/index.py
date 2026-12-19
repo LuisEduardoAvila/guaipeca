@@ -179,6 +179,7 @@ class _ReadWriteLock:
             self._writer = False
             self._cond.notify_all()
 
+
     class _ReadContext:
         def __init__(self, lock):
             self._lock = lock
@@ -281,6 +282,11 @@ class CorpusIndex:
         # Serializes lazy loading: only one thread may populate index state from
         # disk at a time; others wait and then reuse the loaded index.
         self._load_lock = threading.Lock()
+        # Serializes *state publication* (guaipeca#193, F10). A reload runs
+        # while readers hold the shared read lock, so it cannot take the write
+        # lock to swap its state; readers instead take this lock only around
+        # the few field reads that must see one generation together.
+        self._reload_lock = threading.Lock()
 
         # Inter-process index lock state. _lock_failure records why the last
         # _acquire_lock() gave up, so callers can distinguish "another indexer
@@ -665,13 +671,20 @@ class CorpusIndex:
             )
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def _load_bm25(self, bm25_dir: Path | None = None) -> None:
-        """Load the BM25 generation only if it matches the current chunks.
+    def _load_bm25(
+        self, bm25_dir: Path | None = None, chunks: list[Chunk] | None = None
+    ):
+        """Load the BM25 generation only if it matches the chunks it pairs with.
+
+        Returns the retriever, or None; callers assign it to
+        ``_bm25_retriever``. Nothing here writes to ``self``, because a reload
+        runs while other readers hold the shared read lock (F10) and a cleared
+        retriever there is a spurious "No BM25 index found".
 
         Fails closed. A signature mismatch, a missing sidecar (a pre-fix dir),
-        or any load error leaves ``_bm25_retriever`` None, so ``has_bm25_index``
-        is False and ``search_bm25`` refuses, instead of pairing the old rows
-        with the new chunks.
+        or any load error yields None, so ``has_bm25_index`` is False and
+        ``search_bm25`` refuses, instead of pairing the old rows with the new
+        chunks.
 
         The directory is deliberately not touched here: this runs under the read
         lock, and the next successful build replaces the generation anyway.
@@ -680,31 +693,31 @@ class CorpusIndex:
             import bm25s
         except ImportError:
             logger.warning("bm25s not installed; BM25 hybrid search will be unavailable")
-            self._bm25_retriever = None
-            return
+            return None
 
-        self._bm25_retriever = None
         bm25_dir = self.bm25_path if bm25_dir is None else bm25_dir
         if not bm25_dir.exists():
-            return
+            return None
 
-        expected = _bm25_signature([c.text for c in self._chunks])
+        texts = [c.text for c in (self._chunks if chunks is None else chunks)]
+        expected = _bm25_signature(texts)
         if self._read_bm25_signature(bm25_dir) != expected:
             logger.warning(
                 "BM25 index for '%s' was built from different chunk texts "
                 "(stale generation); discarding it until the next reindex",
                 self.corpus.name,
             )
-            return
+            return None
 
         try:
-            self._bm25_retriever = bm25s.BM25.load(
+            retriever = bm25s.BM25.load(
                 str(bm25_dir),
             )
             logger.debug(f"Loaded BM25 index for '{self.corpus.name}'")
+            return retriever
         except Exception as e:
             logger.error(f"Failed to load BM25 index for '{self.corpus.name}': {e}")
-            self._bm25_retriever = None
+            return None
 
     @property
     def has_bm25_index(self) -> bool:
@@ -767,11 +780,13 @@ class CorpusIndex:
         except ImportError:
             return []
 
-        # Acquire read lock, load if needed, snapshot state
+        # Acquire read lock, load if needed, snapshot state. The retriever is
+        # keyed to the chunk texts it was built from, so both come from one
+        # snapshot (F10).
         with self._rwlock.read_lock():
             self._load()
-            retriever = self._bm25_retriever
-            chunks_snapshot = list(self._chunks)
+            chunks_snapshot, _faiss, retriever = self._snapshot_state()
+            chunks_snapshot = list(chunks_snapshot)
 
         if retriever is None or not chunks_snapshot:
             return []
@@ -846,6 +861,13 @@ class CorpusIndex:
         ``gen_dir`` defaults to the live generation (the loader passes the
         folder it resolved, so this also works for a folder the pointer does
         not name, such as a test's copy).
+
+        ``gen_dir is None`` means the corpus has **no** live generation (never
+        built, or an unreadable/dangling pointer). Step 3 is then skipped: with
+        no named generation there is no "previous" one either, and reading an
+        arbitrary ``gen-*`` folder would hand the caller orphan vectors over an
+        empty ``_chunks`` — the next non-force build would ``add`` onto them and
+        publish metadata N over FAISS orphan+N (guaipeca#193, F1).
         """
         import faiss
 
@@ -882,8 +904,11 @@ class CorpusIndex:
                 )
 
         # Try the previous (non-live) generation folder: a complete earlier
-        # build, retained for exactly this kind of recovery.
-        previous = self._previous_generation_dir(gen_dir)
+        # build, retained for exactly this kind of recovery. Only meaningful
+        # once a live generation is named; see the docstring.
+        previous = (
+            self._previous_generation_dir(gen_dir) if gen_dir is not None else None
+        )
         if previous is not None:
             for candidate in (
                 previous / "faiss_index.fai",
@@ -927,7 +952,9 @@ class CorpusIndex:
             return candidate
         return None
 
-    def _check_dense_metric(self, *, require_floor: bool = False) -> None:
+    def _check_dense_metric(
+        self, index=None, *, require_floor: bool = False
+    ) -> None:
         """Validate the dense index metric, proportionally to what is at stake.
 
         A wrong metric only corrupts the *relevance floor*, not ordinary
@@ -939,10 +966,15 @@ class CorpusIndex:
         - a search that sets ``max_distance``: raise. There the identity
           ``similarity == raw_score`` is load-bearing, and a silent mis-filter
           would drop the best chunks.
+
+        ``index`` is the object to judge; it defaults to the live
+        ``_faiss_index``. A load passes the index it has not published yet.
         """
-        if self._faiss_index is None:
+        if index is None:
+            index = self._faiss_index
+        if index is None:
             return
-        if _scores_are_cosine(self._faiss_index):
+        if _scores_are_cosine(index):
             return
 
         if require_floor:
@@ -950,7 +982,7 @@ class CorpusIndex:
 
             raise RuntimeError(
                 "The dense index does not rank by inner product "
-                f"(metric_type={getattr(self._faiss_index, 'metric_type', None)!r}, "
+                f"(metric_type={getattr(index, 'metric_type', None)!r}, "
                 f"expected faiss.METRIC_INNER_PRODUCT={faiss.METRIC_INNER_PRODUCT}), "
                 "so raw_score is not a cosine similarity and max_distance "
                 "(1 - cosine) cannot be applied. Omit max_distance, or re-index "
@@ -1058,12 +1090,19 @@ class CorpusIndex:
 
         A corpus with no live generation is not a broken corpus: it is one that
         has never been built. It still needs a usable empty dense index so a
-        first build can ``add()`` to it, which is why the fresh index is created
+        first build can ``add()`` to it, which is why a fresh index is created
         here rather than left as ``None``.
+
+        Deliberately not ``_load_faiss_with_recovery(None)``: recovery answers
+        "the pointer names a generation whose vectors are unreadable", and this
+        state has no named generation at all. Starting from an empty index is
+        what keeps an orphan folder's vectors out of a first build (F1).
         """
+        import faiss
+
         self._chunks = []
         self._file_hashes = {}
-        self._faiss_index = self._load_faiss_with_recovery(None)
+        self._faiss_index = faiss.IndexFlatIP(self.embedder.dimensions)
         self._bm25_retriever = None
         self._bm25_corpus_texts = []
         self._rebuild_stable_id_map()
@@ -1078,21 +1117,24 @@ class CorpusIndex:
         """
         paths = _generation_paths(gen_dir)
 
-        # Start from empty state: a reload must not carry chunks over from the
-        # generation it is replacing.
-        self._chunks = []
-        self._file_hashes = {}
+        # Read everything into locals first, then swap it in one place. A
+        # reload runs while other threads hold the *read* lock (F10), so
+        # clearing the fields in place would let a concurrent reader see
+        # ``_chunks == []`` or ``_bm25_retriever is None`` and refuse a healthy
+        # corpus. Nothing below writes to ``self`` until the final swap.
+        chunks: list[Chunk] = []
+        file_hashes: dict[str, str] = {}
 
         # Load file hashes
         if paths["hashes"].exists():
             with open(paths["hashes"], "r") as f:
-                self._file_hashes = json.load(f)
+                file_hashes = json.load(f)
 
         # Load metadata (chunks with text for get_chunk retrieval)
         if paths["metadata"].exists():
             with open(paths["metadata"], "r") as f:
                 meta = json.load(f)
-                self._chunks = [
+                chunks = [
                     Chunk(
                         id=c["id"],
                         heading=c.get("heading", ""),
@@ -1106,29 +1148,70 @@ class CorpusIndex:
                     for c in meta
                 ]
 
+        # Load FAISS index (with backup recovery, then the previous generation)
+        faiss_index = self._load_faiss_with_recovery(gen_dir)
+        self._check_dense_metric(faiss_index)
+
+        # Load BM25 index, which validates against the chunks it will pair with.
+        bm25_retriever = self._load_bm25(paths["bm25"], chunks)
+
+        # Publish the new state in one step under the reload lock. Readers that
+        # need several fields to agree take the same lock (see
+        # ``_snapshot_state``), so no reader can observe an emptied chunk list or
+        # a cleared BM25 retriever while a reload is in progress (F10).
+        with self._reload_lock:
+            self._apply_loaded_state(
+                chunks, file_hashes, faiss_index, bm25_retriever
+            )
+
+    def _snapshot_state(self):
+        """Read the loaded state as one consistent snapshot.
+
+        The read path holds the corpus read lock, but a reload swaps state under
+        ``_reload_lock`` (it cannot take the write lock without deadlocking the
+        reader that triggered it). Taking this lock for the duration of a
+        multi-field read keeps the fields from being read across a swap.
+
+        Returns ``(chunks, faiss_index, bm25_retriever)`` — the trio a search
+        pairs together. The derived maps move with them in the same swap.
+        """
+        with self._reload_lock:
+            return (self._chunks, self._faiss_index, self._bm25_retriever)
+
+    def _apply_loaded_state(
+        self,
+        chunks: list[Chunk],
+        file_hashes: dict,
+        faiss_index,
+        bm25_retriever,
+    ) -> None:
+        """Swap a completed load into the live state in one step.
+
+        Caller holds ``_reload_lock``, so no reader can observe a half-swapped
+        corpus (F10).
+        """
+        self._chunks = chunks
+        self._file_hashes = file_hashes
+        self._faiss_index = faiss_index
+        self._bm25_retriever = bm25_retriever
         # The ToC (section_map, toc_trees, section_to_positions) is derived
         # from the chunks, so rebuild it on every load instead of persisting a
         # cache. A stale toc_metadata.json from an older install is left
         # untouched and never read.
         self._rebuild_toc_metadata()
-
-        # Load FAISS index (with backup recovery, then the previous generation)
-        self._faiss_index = self._load_faiss_with_recovery(gen_dir)
-        self._check_dense_metric()
-
-        # Rebuild stable ID lookup map
         self._rebuild_stable_id_map()
-
-        # Load BM25 index
-        self._load_bm25(paths["bm25"])
 
     def refresh_if_changed(self) -> bool:
         """Reload the index if the live generation moved since the last commit.
 
         This is AC3's adoption path for a long-running process: the same
         ``index_signature()`` fingerprint the browser UI already polls, applied
-        to a server that would otherwise serve its first load forever. Called
-        inside the caller's read lock, so the reload sees no in-process writer.
+        to a server that would otherwise serve its first load forever.
+
+        The caller must **not** hold this corpus's read lock: ``_load_generation``
+        publishes the new state under the write lock (F10), so a read lock held
+        around this call would deadlock. ``_load_lock`` serialises reloads and
+        the write lock keeps every concurrent reader out of the swap.
 
         Returns True when state was reloaded, False when nothing moved. A load
         that cannot stabilise keeps the previous snapshot and returns False
@@ -1473,6 +1556,48 @@ class CorpusIndex:
             self._lock_held = False
             self._release_lock()
 
+    def _scan_yields_no_chunks(self, files: list[str], known_hashes: dict) -> bool:
+        """True when *no* scanned file can produce a chunk on this run.
+
+        The F7 half of the empty-scan guard: files are present, so the "0 files
+        scanned" test does not fire, but the publish would still replace a
+        populated index with an empty one. Two disjoint ways that happens:
+
+        1. every file is zero-length (truncated, or left as an empty shell), or
+        2. every file's *new* content chunks to nothing while its old chunks are
+           dropped (the unchanged-file case cannot reach here: those files are
+           skipped by the build and keep their chunks).
+
+        The check is deliberately cheap and conservative: it only calls the
+        guard on files it can read, an unreadable file returns ``False``
+        ("could yield a chunk") so a transient read error keeps today's
+        behaviour, and an unchanged file short-circuits to ``False``.
+        """
+        if not files:
+            return True
+        for file_path in files:
+            try:
+                if known_hashes.get(file_path) == sha256_file(file_path):
+                    # Unchanged and already known: skipped, chunks kept.
+                    return False
+                if os.path.getsize(file_path) == 0:
+                    continue
+                text = self.converter.convert(file_path)
+            except Exception:
+                # Whatever the builder cannot read here becomes an ``errors``
+                # entry and keeps its previous chunks; never guess "empty".
+                return False
+            if chunk_file(
+                file_path=file_path,
+                markdown_text=text,
+                max_size=self.chunking.max_size,
+                table_aware=self.chunking.table_aware,
+                split_on_headings=self.chunking.split_on_headings,
+                overlap=self.chunking.overlap,
+            ):
+                return False
+        return True
+
     def _do_index(self, force: bool) -> dict:
         """Internal indexing logic (called under write lock)."""
         start = time.time()
@@ -1480,34 +1605,65 @@ class CorpusIndex:
 
         files = self._scan_files()
 
-        # Empty-scan guard (guaipeca#193, H2). A scan that returns no files is
-        # only benign when there is nothing to lose. Over a live generation
-        # that has chunks it means the corpus path is wrong, unmounted or
-        # extension-mismatched, and publishing would silently replace a good
-        # index with an empty one. Refuse instead, before _save() and before
-        # the pointer moves, so the previous generation keeps serving.
-        # Deliberately-empty corpora (live chunks == 0) and --force over a
-        # genuinely emptied folder still publish.
-        if not files and len(self._chunks) > 0 and not force:
-            live = self.generation_dir
-            logger.error(
-                "Refusing to publish an empty index for '%s': 0 files scanned "
-                "while the live generation has %d chunks (override with --force)",
-                self.corpus.name, len(self._chunks),
+        # Empty-scan guard (guaipeca#193, H2, widened by F7). A build that
+        # would publish *zero chunks* is only benign when there is nothing to
+        # lose. Over a live generation that has chunks it means the corpus path
+        # is wrong, unmounted or extension-mismatched — or that the files are
+        # there but yield no chunks — and publishing would silently replace a
+        # good index with an empty one. Refuse instead, before any artefact is
+        # written and before the pointer moves, so the previous generation
+        # keeps serving.
+        #
+        # The condition is on the *resulting* chunk count, not on the scan
+        # alone: "files found, zero chunks" empties the corpus just as
+        # thoroughly as "no files found". Both cases are recognised here,
+        # before the loop below, because both leave nothing to publish:
+        #
+        #   - no files scanned (H2 as originally settled): a wiped folder, a
+        #     bad path, a missing mount;
+        #   - files scanned but none of them can yield a chunk (F7): every file
+        #     truncated to empty, or only whitespace/front-matter leftovers.
+        #
+        # An incremental build over unchanged files is *not* either case: it
+        # skips them and keeps their chunks and vectors, so the live chunks
+        # survive and nothing is published empty. Deliberately-empty corpora
+        # (live chunks == 0) and --force over a genuinely emptied folder still
+        # publish.
+        new_chunks: list[Chunk] = []
+
+        if not force and len(self._chunks) > 0:
+            nothing_to_publish = (
+                not files or self._scan_yields_no_chunks(files, self._file_hashes)
             )
-            return {
-                "corpus": self.corpus.name,
-                "error": (
-                    "refusing to publish: 0 files scanned in "
-                    f"{self.corpus.path} while the live index for "
-                    f"'{self.corpus.name}' holds {len(self._chunks)} chunks. "
-                    "Re-run with --force to publish an empty index deliberately."
-                ),
-                "refused_reason": "empty_scan",
-                "generation": None,
-                "published": False,
-                "previous_generation": live.name if live is not None else None,
-            }
+            if nothing_to_publish:
+                live = self.generation_dir
+                scanned = (
+                    "0 files scanned"
+                    if not files
+                    else f"0 chunks produced from {len(files)} file(s)"
+                )
+                logger.error(
+                    "Refusing to publish an empty index for '%s': %s in %s "
+                    "while the live generation has %d chunks "
+                    "(override with --force)",
+                    self.corpus.name, scanned, self.corpus.path,
+                    len(self._chunks),
+                )
+                return {
+                    "corpus": self.corpus.name,
+                    "error": (
+                        f"refusing to publish: {scanned} in {self.corpus.path} "
+                        f"while the live index for '{self.corpus.name}' holds "
+                        f"{len(self._chunks)} chunks. Re-run with --force to "
+                        "publish an empty index deliberately."
+                    ),
+                    "refused_reason": "empty_scan",
+                    "generation": None,
+                    "published": False,
+                    "previous_generation": (
+                        live.name if live is not None else None
+                    ),
+                }
 
         files_indexed = 0
         chunks_created = 0
@@ -1530,7 +1686,6 @@ class CorpusIndex:
             if hasattr(self.embedder, 'clear_cache'):
                 self.embedder.clear_cache()
 
-        new_chunks: list[Chunk] = []
         new_embeddings: list[np.ndarray] = []
 
         # Keep track of which files still exist (for cleanup)
@@ -1801,8 +1956,11 @@ class CorpusIndex:
         # be a data race on the shared native object (undefined behavior).
         with self._rwlock.read_lock():
             self._load()
-            faiss_index = self._faiss_index
-            chunks_snapshot = list(self._chunks)  # shallow copy for consistent reads
+            # Take both fields together: a reload swaps them under
+            # ``_reload_lock`` (F10), and pairing a new FAISS with old chunks
+            # would mislabel every hit.
+            chunks_snapshot, faiss_index, _bm25 = self._snapshot_state()
+            chunks_snapshot = list(chunks_snapshot)  # shallow copy for consistent reads
 
             if faiss_index is None or faiss_index.ntotal == 0:
                 return []

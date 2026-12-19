@@ -18,7 +18,7 @@ import pytest
 
 from guaipeca import layout
 from guaipeca.config import ChunkingConfig, CorpusConfig, IndexingConfig
-from guaipeca.index import CorpusIndex
+from guaipeca.index import _STABLE_ATTEMPTS, CorpusIndex
 
 
 class StubEmbedder:
@@ -197,19 +197,51 @@ def test_a_flip_between_resolve_and_read_commits_one_generation(tmp_path):
 
 
 def test_exhausted_retries_keep_the_previous_snapshot(tmp_path):
+    """Every attempt sees the signature move; the last good snapshot survives.
+
+    F8: the fake loader must *replace* the state it is asked to load, or the
+    "previous snapshot was kept" assertion reads a list nothing ever wrote to
+    and the test cannot fail (mutation-verified: committing without the
+    stability check left it green). Here ``unstable`` installs a visibly
+    different state on every attempt — chunks that are not the good ones — so
+    a commit through the retry path changes what the assertions read.
+    """
     writer = make_corpus(tmp_path)
     writer.index(force=True)
 
     reader = fresh_reader(tmp_path)
     reader._load()
     good = list(reader._chunks)
+    good_generation = reader._loaded_generation
+    assert good and good_generation is not None
 
-    # Every attempt sees the signature move: the loader must fall back to what
-    # it already had rather than commit a mixture.
     calls = {"n": 0}
+    real_load = CorpusIndex._load_generation
 
     def unstable(gen_dir):
+        # The keep-the-previous-snapshot fallback re-reads the generation after
+        # the retries are spent; that read is honest and must restore the good
+        # state. Only the first _STABLE_ATTEMPTS attempts are made unstable, and
+        # the folder is repaired before the fallback so its read stabilises.
+        if calls["n"] >= _STABLE_ATTEMPTS:
+            (gen_dir / "file_hashes.json").write_text("{}", encoding="utf-8")
+            real_load(reader, gen_dir)
+            return
         calls["n"] += 1
+        # Install a distinguishable state before the signature moves: if the
+        # loader commits this instead of keeping the previous snapshot, the
+        # assertions below see the sentinel.
+        from guaipeca.chunking import Chunk
+
+        reader._chunks = [
+            Chunk(
+                id=f"sentinel-{calls['n']}",
+                heading="SENTINEL",
+                text="not the good snapshot",
+                source_path=str(tmp_path / "sentinel.md"),
+                char_offset=0,
+            )
+        ]
         # Grow an artefact every call: the size changes even where the mtime
         # granularity is coarse, so sig_before != sig_after on every attempt.
         (gen_dir / "file_hashes.json").write_text("x" * (2 + calls["n"]), encoding="utf-8")
@@ -219,8 +251,11 @@ def test_exhausted_retries_keep_the_previous_snapshot(tmp_path):
     reader._load_generation = unstable
     reader.refresh_if_changed()
 
-    assert len(reader._chunks) == len(good)
-    assert calls["n"] >= 1
+    assert calls["n"] >= _STABLE_ATTEMPTS, calls
+    assert [c.id for c in reader._chunks] == [c.id for c in good], (
+        "the loader committed a state from a generation that never stabilised"
+    )
+    assert reader._loaded_generation == good_generation
 
 
 def test_exhausted_retries_with_no_snapshot_raise_generation_unstable(tmp_path):
@@ -239,3 +274,44 @@ def test_exhausted_retries_with_no_snapshot_raise_generation_unstable(tmp_path):
     with pytest.raises(layout.GenerationUnstable) as exc:
         reader._load()
     assert "alpha" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# F1: no live generation means no generation, not "any folder"
+# ---------------------------------------------------------------------------
+
+
+def test_orphan_generation_is_not_read_when_the_pointer_is_unreadable(tmp_path):
+    """An unreadable pointer must not turn an orphan folder into the reader's state.
+
+    The state is real: a builder killed after the staging->final rename and
+    before the pointer write leaves a complete ``gen-*`` folder and no
+    ``current.json``. A reader that "recovers" from it gets N vectors over an
+    empty ``_chunks``; the next non-force build then ``add``s onto those
+    orphans and publishes metadata N over FAISS orphan+N, so every subsequent
+    dense hit lands on the wrong chunk.
+    """
+    writer = make_corpus(tmp_path)
+    writer.index(force=True)
+    live = writer.generation_dir
+    assert live is not None
+    (live.parent / "current.json").write_text("{ not json", encoding="utf-8")
+
+    reader = fresh_reader(tmp_path)
+    reader._load()
+    assert reader.generation_dir is None
+    assert reader._chunks == []
+    assert reader._faiss_index.ntotal == 0, "orphan vectors were loaded"
+
+    # A following non-force build must publish matching counts.
+    docs = tmp_path / "docs"
+    (docs / "b.md").write_text("# B\n\nbeta second document text\n", encoding="utf-8")
+    stats = reader.index(force=False)
+    assert stats.get("published") is True, stats
+    published = reader.generation_dir
+    assert published is not None and published != live
+    metadata = json.loads((published / "metadata.json").read_text(encoding="utf-8"))
+    assert reader._faiss_index.ntotal == len(metadata), (
+        f"published metadata has {len(metadata)} chunks but FAISS has "
+        f"{reader._faiss_index.ntotal} vectors"
+    )

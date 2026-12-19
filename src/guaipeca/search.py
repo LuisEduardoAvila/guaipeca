@@ -192,12 +192,14 @@ class Searcher:
             # Access stats under read lock to check ntotal
             with corpus_idx._rwlock.read_lock():
                 corpus_idx._load()
-                if corpus_idx._faiss_index and corpus_idx._faiss_index.ntotal > 0:
-                    total_indexed += corpus_idx._faiss_index.ntotal
+                # One snapshot: a reload may swap these between two reads (F10).
+                _chunks, faiss_index, bm25 = corpus_idx._snapshot_state()
+                if faiss_index and faiss_index.ntotal > 0:
+                    total_indexed += faiss_index.ntotal
                 # A populated BM25 index also means the corpus has indexed
                 # content: a corpus with chunks but zero FAISS vectors (e.g.
                 # a partially written index) must not be reported as empty.
-                if corpus_idx._bm25_retriever is not None:
+                if bm25 is not None:
                     total_indexed += len(corpus_idx._bm25_corpus_texts)
 
         if total_indexed == 0:
@@ -455,7 +457,10 @@ class Searcher:
             corpus_idx = self.corpora[name]
             with corpus_idx._rwlock.read_lock():
                 corpus_idx._load()
-                if not corpus_idx.has_bm25_index:
+                # Read the retriever from one snapshot (F10): a reload could
+                # otherwise clear it between the load and this check.
+                *_, bm25 = corpus_idx._snapshot_state()
+                if bm25 is None:
                     missing_bm25.append(name)
 
         if not missing_bm25:
@@ -1077,17 +1082,26 @@ class Searcher:
         """Reload every corpus whose live generation moved since it loaded.
 
         The long-running-process entry point (guaipeca#193, AC3): the MCP server
-        calls it once per request, under each corpus's existing read lock, so a
-        ``guaipeca index`` run becomes visible without a restart. Reuses
-        ``CorpusIndex.refresh_if_changed`` — there is no second detector.
+        calls it once per request, so a ``guaipeca index`` run becomes visible
+        without a restart. Reuses ``CorpusIndex.refresh_if_changed`` — there is
+        no second detector.
+
+        The corpus read lock is not taken here: a reload must swap its state
+        under the *write* lock (F10), and a read lock held around it would
+        deadlock that upgrade. Readers already hold the read lock around each
+        individual read, and the reload waits for them there.
 
         Returns True when at least one corpus was reloaded.
         """
         changed = False
         for corpus_idx in self.corpora.values():
-            with corpus_idx._rwlock.read_lock():
-                if corpus_idx.refresh_if_changed():
-                    changed = True
+            # Deliberately *not* wrapped in the corpus read lock: the reload's
+            # swap needs the write lock (F10), and a read lock held here would
+            # make that upgrade deadlock against our own readers. The reload is
+            # serialised by the corpus's ``_load_lock`` and publishes its new
+            # state under the write lock, so readers never see a half rebuild.
+            if corpus_idx.refresh_if_changed():
+                changed = True
         return changed
 
     @property

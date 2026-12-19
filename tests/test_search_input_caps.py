@@ -62,6 +62,10 @@ class _StubCorpus:
     def _load(self):
         self.load_calls += 1
 
+    def _snapshot_state(self):
+        # The real reader takes these together under the reload lock (F10).
+        return (self._chunks, self._faiss_index, self._bm25_retriever)
+
     @property
     def has_bm25_index(self) -> bool:
         return self._bm25_retriever is not None
