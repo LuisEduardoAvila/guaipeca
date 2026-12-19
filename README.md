@@ -247,7 +247,7 @@ upload:
   allow: ["epm-docs"]  # corpora that accept file uploads
   max_file_size: 52428800  # 50MB
   allowed_extensions: [.md, .txt, .pdf, .docx]
-  auto_index: true  # index after upload
+  auto_index: true  # MCP upload/delete: the reindex is refused (indexing is CLI-only)
   # replace:                  # per-corpus permission to overwrite a file the
   #   epm-docs: true          # server did not upload itself (default: refused)
 

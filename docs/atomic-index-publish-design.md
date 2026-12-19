@@ -36,20 +36,20 @@ corpora/<name>/gen-<id>/bm25_index/           (+ bm25_signature.json inside)
 ```
 
 A build (`CorpusIndex.index()` → `_do_index()` → `_build_and_publish()`,
-`src/guaipeca/index.py:1838`):
+`src/guaipeca/index.py:1840`):
 
-1. takes the corpus lock (`_acquire_lock()`, `src/guaipeca/index.py:1309`),
+1. takes the corpus lock (`_acquire_lock()`, `src/guaipeca/index.py:1311`),
 2. chooses a generation name (`layout.gen_dir_name()`, `src/guaipeca/layout.py:87`),
 3. writes **every** artefact into a staging folder `.tmp-gen-<id>/` that no pointer names
-   (`_save()`, `src/guaipeca/index.py:1250`),
+   (`_save()`, `src/guaipeca/index.py:1252`),
 4. writes `metadata.json` **last** inside that folder (so a folder with metadata is a complete
-   folder; `src/guaipeca/index.py:1306`),
-5. renames the staging folder to its final name (`src/guaipeca/index.py:1873`), and
+   folder; `src/guaipeca/index.py:1308`),
+5. renames the staging folder to its final name (`src/guaipeca/index.py:1875`), and
 6. publishes by **one `os.replace` of `current.json`** (`layout.write_pointer()`,
    `src/guaipeca/layout.py:154`, whose `os.replace` is `src/guaipeca/layout.py:184`).
 
 The old generation is pruned only after the publish (`_prune()`,
-`src/guaipeca/index.py:1885`), and only by the lock holder.
+`src/guaipeca/index.py:1887`), and only by the lock holder.
 
 Readers resolve the pointer **per request**. One rename therefore publishes all five artefacts at
 once, and no reader can assemble a set from two generations. Both old windows become unreachable
@@ -86,7 +86,7 @@ mean "this corpus has no live generation". Nothing guesses a folder.
 | `bm25_index/` (+ `bm25_signature.json`) | `corpora/<name>/bm25_index/` | `corpora/<name>/gen-<id>/bm25_index/` | reader (hybrid/BM25), signature | `_load_bm25` `src/guaipeca/index.py:674` |
 | `current.json` | — (**new**) | `corpora/<name>/current.json` | every reader; `layout.read_pointer` | `read_pointer` `src/guaipeca/layout.py:103`, `write_pointer` `src/guaipeca/layout.py:154` |
 | `gen-<id>/` | — (**new**) | `corpora/<name>/gen-<id>/` | resolves through the pointer only | `list_generations` `src/guaipeca/layout.py:215`, `live_generation_dir` `src/guaipeca/layout.py:239` |
-| `corpus.lock` | `corpora/<name>/corpus.lock` | **DOES NOT MOVE** | `_acquire_lock` | `self.lock_path` `src/guaipeca/index.py:250`; `_acquire_lock` `src/guaipeca/index.py:1309` |
+| `corpus.lock` | `corpora/<name>/corpus.lock` | **DOES NOT MOVE** | `_acquire_lock` | `self.lock_path` `src/guaipeca/index.py:250`; `_acquire_lock` `src/guaipeca/index.py:1311` |
 
 Every `file:line` above was re-resolved with `sed -n '<line>p'` against this
 branch's tree, and all cite the **branch head**, not a base-tree line: the plan's
@@ -97,12 +97,12 @@ Resolution of every citation on this page at the branch head (`sed -n '<line>p'`
 
 | Citation | Claimed | Line at head |
 |---|---|---|
-| `src/guaipeca/index.py:1838` | `_build_and_publish()` def | `def _build_and_publish(self, previous: str \| None = None) -> str:` |
-| `src/guaipeca/index.py:1309` | `_acquire_lock()` def | `def _acquire_lock(self) -> bool:` |
-| `src/guaipeca/index.py:1250` | `_save()` def | `def _save(self):` |
-| `src/guaipeca/index.py:1306` | `metadata.json` written last | `staging / "metadata.json", [c.to_dict() for c in self._chunks]` |
-| `src/guaipeca/index.py:1873` | staging folder renamed to final name | `os.replace(str(staging), str(final))` |
-| `src/guaipeca/index.py:1885` | `_prune()` def | `def _prune(self, *, keep: str, retain: str \| None = None) -> None:` |
+| `src/guaipeca/index.py:1840` | `_build_and_publish()` def | `def _build_and_publish(self, previous: str \| None = None) -> str:` |
+| `src/guaipeca/index.py:1311` | `_acquire_lock()` def | `def _acquire_lock(self) -> bool:` |
+| `src/guaipeca/index.py:1252` | `_save()` def | `def _save(self):` |
+| `src/guaipeca/index.py:1308` | `metadata.json` written last | `staging / "metadata.json", [c.to_dict() for c in self._chunks]` |
+| `src/guaipeca/index.py:1875` | staging folder renamed to final name | `os.replace(str(staging), str(final))` |
+| `src/guaipeca/index.py:1887` | `_prune()` def | `def _prune(self, *, keep: str, retain: str \| None = None) -> None:` |
 | `src/guaipeca/index.py:1111` | `_load_generation` def | `def _load_generation(self, gen_dir: Path) -> None:` |
 | `src/guaipeca/index.py:841` | `_load_faiss_with_recovery` def | `def _load_faiss_with_recovery(self, gen_dir: Path \| None = None):` |
 | `src/guaipeca/index.py:674` | `_load_bm25` def | `def _load_bm25(` |
