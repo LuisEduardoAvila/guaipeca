@@ -67,8 +67,16 @@ class TestFAISSBackup:
         index = faiss.read_index(str(backup_path))
         assert index.ntotal > 0, "Backup FAISS index has 0 vectors"
 
-    def test_recovery_from_corrupted_index(self, isolated_indexed_corpus):
-        """If the primary .fai file is corrupted, load should fall back to .bak."""
+    def test_corrupted_index_is_refused(self, isolated_indexed_corpus):
+        """A corrupt live primary is refused, not recovered from .fai.bak.
+
+        Since guaipeca#200 the loader accepts only the live generation's own
+        primary: the ``.bak`` holds the previous generation's vectors, so
+        recovering it would pair this generation's metadata with another
+        build's vectors. No previous snapshot exists here, so the load raises.
+        """
+        from guaipeca import layout
+
         searcher = isolated_indexed_corpus
         corpus_idx = searcher.corpora["test-docs"]
 
@@ -80,24 +88,20 @@ class TestFAISSBackup:
         with corpus_idx._rwlock.write_lock():
             corpus_idx._loaded = False
             corpus_idx._faiss_index = None
-            corpus_idx._load()
+            with pytest.raises(layout.GenerationUnstable):
+                corpus_idx._load()
 
-            # Should have recovered from backup
-            assert corpus_idx._faiss_index is not None
-            assert corpus_idx._faiss_index.ntotal > 0, (
-                "FAISS index not recovered from backup after corruption"
-            )
+            assert corpus_idx._chunks == []
+            assert corpus_idx._faiss_index is None
 
     def test_recovery_from_both_corrupted(self, isolated_indexed_corpus):
-        """With no valid FAISS anywhere, refuse rather than serve 0 vectors / N chunks.
+        """With no valid FAISS primary, refuse rather than serve 0 vectors / N chunks.
 
-        Since guaipeca#193 the chain continues past ``.fai.bak`` into the
-        previous generation folder, so "both corrupted" is only the last-resort
-        case once that folder is unusable too. The previous-generation step has
-        its own tests in ``test_index_generation_recovery.py``; here it is
-        corrupted as well, which is what the name promises. The fresh empty
-        index the chain falls back to no longer loads over the generation's
-        chunks: the I1 invariant refuses the mismatch and raises.
+        Since guaipeca#200 the loader accepts only the live generation's own
+        primary: a corrupt primary is not replaced by ``.fai.bak`` or the
+        previous generation folder. The fresh empty index it falls back to no
+        longer loads over the generation's chunks: the I1 invariant refuses
+        the mismatch and raises.
         """
         from guaipeca import layout
 
@@ -111,8 +115,9 @@ class TestFAISSBackup:
         with open(backup_path, "wb") as f:
             f.write(b"CORRUPTED_BACKUP")
 
-        # ...and every artefact of the previous generation, so no recovery is
-        # possible at all.
+        # ...and every artefact of the previous generation. The loader no
+        # longer consults them; corrupting them keeps this the last-resort
+        # state the name promises.
         live = corpus_idx.generation_dir
         for gen_dir in layout.list_generations(corpus_idx.index_dir):
             if live is not None and gen_dir.name == live.name:

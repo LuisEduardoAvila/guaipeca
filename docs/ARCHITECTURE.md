@@ -27,7 +27,7 @@ Indexer (index.py)                   Searcher (search.py)
   │   ├─ LRU+TTL cache (10K entries, 1hr)    │
   │   └─ fastembed (L2 norm)              ├─ RRF Fusion (k=60) when hybrid
   ├─ FAISS IndexFlatIP (per corpus)       │
-  │   └─ .fai.bak backup before writes       │
+  │   └─ .fai.bak written in staging (not read on load) │
   ├─ BM25 Index (bm25s, per corpus)       ├─ Weighted merge by corpus weight
   ├─ Atomic writes (temp + rename)       │
   └─ File locking (fcntl.flock)           └─ Top-k results
@@ -114,28 +114,33 @@ build's staging folder and `_build_and_publish()` makes the folder live with a
 single `os.replace` of `corpora/<name>/current.json`. The authoritative
 description of the write order, the crash safety and the load chain is the
 `## Indexing` section below (`### Crash-safe write ordering` and
-`### Load-time validation and fallback`); this section only states the
+`### Load-time validation: primary only, then refusal`); this section only states the
 invariants.
 
 ### FAISS backup + corruption recovery
 
 When a generation is written, the previous live generation's `faiss_index.fai`
-is copied to this generation's `faiss_index.fai.bak`, so a corpus keeps one
-step of history for exactly this kind of recovery. The copy happens inside the
-staging folder, after the new primary is on disk.
+is copied to this generation's `faiss_index.fai.bak` inside the staging folder,
+after the new primary is on disk. The backup is **written but not read on
+load** (guaipeca#200): it is a copy of the previous build, and FAISS carries no
+generation identity, so it cannot be proven to match the live metadata.
 
-**Load-time fallback chain** (`_load_faiss_with_recovery(gen_dir)`):
+**Load-time chain** (`_load_faiss_with_recovery(gen_dir)`):
 1. the named generation's `faiss_index.fai` — if valid, use it
-2. its `faiss_index.fai.bak` — same folder, same build; log a warning
-3. the **previous (non-live) generation folder's** primary, then its `.bak` —
-   a complete earlier build, retained for one publish; log a warning
-4. a fresh empty `IndexFlatIP` — log a warning, start from scratch
+2. otherwise: log a warning and return a fresh empty `IndexFlatIP`; it is never
+   substituted from `.fai.bak` or another generation folder. Paired with the
+   generation's chunks, the empty index trips I1 (`0 vectors != N chunks`),
+   which is a load refusal, not a fallback
+3. the refusal enters the existing chain: retry (`_STABLE_ATTEMPTS` attempts,
+   each checking the six signatures held still) → re-read the whole previous
+   generation into memory if one was committed → `GenerationUnstable`
+4. `refresh_if_changed()` catches `GenerationUnstable` and keeps the previous
+   in-memory snapshot; the next reindex rebuilds from source
 
-Step 3 is only taken when a live generation is actually named: a corpus with a
-missing or unreadable pointer starts from an empty index rather than adopting
-an orphan `gen-*` folder (guaipeca#193, F1). No step rewrites the pointer —
-readers read, only the builder publishes. Every fallback logs a warning so
-corruption is visible.
+A corpus with a missing or unreadable pointer starts from an empty index rather
+than adopting an orphan `gen-*` folder (guaipeca#193, F1). No step rewrites the
+pointer — readers read, only the builder publishes. Every refusal logs a
+warning so corruption is visible.
 
 ### Crash safety
 
@@ -186,8 +191,9 @@ An in-process LRU cache prevents redundant embedding computations on repeated co
 Location: `index.py`, `layout.py`
 
 The on-disk layout — one pointer (`current.json`) and one index generation folder
-(`gen-<id>/`) per corpus, the exact old → new path map, the recovery chain and the platform scope
-are designed in [`atomic-index-publish-design.md`](atomic-index-publish-design.md).
+(`gen-<id>/`) per corpus, the exact old → new path map, the primary-only loader and its refusal
+chain, and the platform scope are designed in
+[`atomic-index-publish-design.md`](atomic-index-publish-design.md).
 
 ### Incremental indexing
 
@@ -210,16 +216,22 @@ This ensures a crash during write doesn't corrupt files — the old version rema
 `.bak` lives **inside the generation folder**, beside the primary it mirrors: when a new
 generation is assembled, the previous live generation's `faiss_index.fai` is copied to the new
 folder's `faiss_index.fai.bak` — only after the new primary was written, and only when the previous
-folder has a primary. The first generation of a corpus therefore has no `.bak`. Retiring `.bak`
-altogether is a follow-up (see the design page).
+folder has a primary. The first generation of a corpus therefore has no `.bak`. `.bak` is
+**written but never read on load** (guaipeca#200); retiring the write altogether is a follow-up
+(see the design page).
 
-### Load-time validation and fallback
+### Load-time validation: primary only, then refusal
 
-On load (`_load_faiss_with_recovery(gen_dir)`), the chain is: the generation's primary `.fai`, its
-`.fai.bak` (same folder, same build), then the **previous (non-live) generation folder's** primary
-and its `.bak`, and only then a fresh empty index. The previous folder is a complete earlier build
-retained for one publish, so it is the right fallback when the live pair is unreadable; a reader
-that used it does **not** rewrite the pointer. All fallback paths log warnings.
+On load (`_load_faiss_with_recovery(gen_dir)`) only the generation's own primary `.fai` is
+accepted. A missing or unreadable primary logs a warning and returns a fresh empty index; paired
+with the generation's chunks that trips I1 (count mismatch) and refuses the generation. The
+refusal enters the existing chain: retry the load (`_STABLE_ATTEMPTS` attempts, each checking the
+six signatures held still) → re-read the whole previous generation into memory if one was
+committed → `GenerationUnstable`. `refresh_if_changed()` catches `GenerationUnstable` and keeps the
+previous in-memory snapshot; a reader never rewrites the pointer. The next reindex rebuilds: its
+load tolerance catches `GenerationUnstable` and re-embeds the corpus source. Neither `.fai.bak`
+nor a previous generation folder is read on load — both are other builds. All refusals log
+warnings.
 
 ### Cache clearing on force reindex
 
@@ -232,7 +244,8 @@ folder (`.tmp-gen-<id>/`) that no pointer names, then `_build_and_publish()` pub
 `os.replace` of `corpora/<name>/current.json`. Inside the staging folder the order is:
 
 1. **FAISS first**, then the previous generation's primary copied to this generation's
-   `.fai.bak`.
+   `.fai.bak` (written, not read on load — see `### Load-time validation: primary only, then
+   refusal`).
 2. **File hashes.**
 3. **BM25** — built into the staging folder, so its remove-then-rename window is inside a folder
    no reader can reach.

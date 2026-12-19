@@ -32,7 +32,7 @@ Proven on a Raspberry Pi 5 (8GB RAM, ARM64) alongside other services. If it runs
 - **Structure-aware chunking** — splits on headings, treats tables as atomic units, zero LLM calls
 - **Local embeddings** — fastembed (ONNX Runtime) on CPU, no GPU or API keys needed
 - **Incremental indexing** — SHA256 file hashing, only re-indexes changed files; a changed or deleted file triggers a rebuild of the index so its old chunks never survive
-- **FAISS backup + recovery** — automatic `.fai.bak` backup before writes, fallback chain on load (primary → backup → fresh)
+- **FAISS primary-only load** — `.fai.bak` is still written (written, not read on load); a corrupt or missing live `faiss_index.fai` refuses the generation and enters the retry → whole previous snapshot → `GenerationUnstable` chain, keeping the previous snapshot; the next reindex rebuilds (guaipeca#200)
 - **Embedding cache (LRU + TTL)** — 10K-entry LRU cache with 1hr TTL, memory-pressure aware eviction via psutil
 - **Content preprocessing** — heading + first 500 chars sent to embedder for better semantic signal; full text stored in metadata
 - **Concurrent** — read-write lock allows multiple simultaneous searches, exclusive indexing
@@ -395,7 +395,7 @@ Indexer     Searcher     MCP Server
 │   │   │   ├── corpus.lock      # per-corpus build lock (one builder at a time)
 │   │   │   └── gen-20261218t093012-1234-abcd/   # live generation
 │   │   │       ├── faiss_index.fai
-│   │   │       ├── faiss_index.fai.bak  # backup (auto-generated)
+│   │   │       ├── faiss_index.fai.bak  # written in staging; not read on load
 │   │   │       ├── metadata.json        # written last: marks a complete folder
 │   │   │       ├── file_hashes.json
 │   │   │       └── bm25_index/          # BM25 sparse keyword index
@@ -411,8 +411,11 @@ Indexer     Searcher     MCP Server
 
 A build writes a complete generation into a staging folder and makes it live
 with one `os.replace` of `current.json`; the previous generation is kept for one
-publish so a reader always has a consistent fallback. Readers resolve
-`current.json` and never guess a path.
+publish, so a reader has a whole consistent snapshot to fall back to. Readers
+resolve `current.json` and never guess a path. A missing or unreadable live
+`faiss_index.fai` is not substituted from `.fai.bak` or the previous generation
+folder: the generation is refused, the previous in-memory snapshot is kept, and
+the next `guaipeca index` rebuilds.
 
 **Upgrading from a pre-0.7 install:** the old flat layout
 (`metadata.json`, `faiss_index.fai`, … directly under `corpora/<name>/`) is

@@ -165,9 +165,11 @@ rm -rf /tmp/gp-060 /tmp/gp-current-venv ~/.guaipeca-p5 ~/corpus /tmp/p5-serve.lo
 
 ## Covers
 
-- `guaipeca.index:CorpusIndex` load path (pointer resolution; primary FAISS → `.fai.bak` → the
-  previous generation folder → fresh; metadata read; `_load_bm25` signature check). The layout and
-  the old → new path map are in `docs/atomic-index-publish-design.md`.
+- `guaipeca.index:CorpusIndex` load path (pointer resolution; primary FAISS only — a missing or
+  unreadable primary is refused, not substituted from `.fai.bak` or a previous generation folder;
+  retry → whole previous snapshot → `GenerationUnstable` → previous snapshot kept; next reindex
+  rebuilds; metadata read; `_load_bm25` signature check). The layout and the old → new path map are
+  in `docs/atomic-index-publish-design.md`.
 - `guaipeca.embedding:EmbeddingService` model cache reuse across releases (`cache_dir`).
 - `guaipeca.search:Searcher.search` on a pre-existing data dir; `Searcher.status` (`bm25_available`).
 - `guaipeca.cli:cmd_index` incremental path (`incremental: true`, SHA256 file hashing).
