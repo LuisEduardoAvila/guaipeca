@@ -636,6 +636,75 @@ def _sanitise_write_result(result: dict) -> dict:
     return clean
 
 
+_PATH_PLACEHOLDER = " [path]"
+
+# An absolute-path head on a whole list value: a root slash, a drive letter
+# followed by a separator, or a UNC prefix. ``_CLIENT_PATH_RE`` ends a match
+# at ``"``/``<``/``>``/backtick - right for an exception message, where the
+# quote delimits the path - so a list value carrying one of those characters
+# would keep the rest of the path. A list element is a whole path, not a
+# sentence, so test the *original* value and mask the element as a whole.
+_CLIENT_ABSOLUTE_PATH_RE = re.compile(r"^(?:/|[A-Za-z]:[\\/]|\\\\)")
+
+
+def _sanitise_list_paths(result: dict) -> dict:
+    """Return an uploads listing result with path-shaped list values masked.
+
+    Strictly for listing results, unlike ``_sanitise_write_result`` (which
+    handles upload/delete results): ``uploads_status``, ``uploads_prune`` and
+    ``uploads_adopt`` return lists of paths to a remote client, and their
+    error branches are already handled before the call sites. Every
+    list-valued field is rebuilt; non-list values (``corpus``, ``tracked``,
+    ``dry_run``, ``source``, ``index_available``) pass through unchanged, and
+    the caller's dict is never mutated.
+
+    Dict elements are recursed into because three path-carrying fields are
+    dict values inside lists: ``drifted[].filename``,
+    ``skipped_drifted[].filename`` and ``skipped_changed[].filename``; a
+    string-only walk would leave those three open. Nested lists are recursed
+    into too.
+
+    String rules, in order: a value whose *original* form starts with an
+    absolute-path head (``/``, ``X:\\``/``X:/`` or ``\\\\``) is masked as a
+    whole; otherwise the existing ``_CLIENT_PATH_RE`` replacement with
+    ``" [path]"``; a Win32 namespace prefix (``\\\\?\\...``) is masked wherever
+    it appears in the value; a relative backslash traversal (any ``..``
+    component, split on both ``/`` and ``\\``) is masked with the same
+    placeholder.
+    Deliberately left verbatim: POSIX relative traversal (``../../x.md``),
+    backslash-separated values without ``..`` (``exports\\report.md``),
+    drive-relative paths (``C:x.md``) and single-backslash-rooted values
+    without ``..`` (``\\Users\\alice\\secret\\leadspace.md``; the head test
+    needs two backslashes). An absolute path with leading whitespace is
+    outside the anchored head test and falls through to ``_CLIENT_PATH_RE``,
+    which keeps any tail after the first ``"`` (``  /home/example/secret/a"b.md``
+    becomes ``   [path]"b.md``).
+    """
+
+    def clean(value: object) -> object:
+        if isinstance(value, str):
+            if _CLIENT_ABSOLUTE_PATH_RE.match(value):
+                return _PATH_PLACEHOLDER
+            masked = _CLIENT_PATH_RE.sub(_PATH_PLACEHOLDER, value)
+            if "\\\\?\\" in masked:
+                return _PATH_PLACEHOLDER
+            if "\\" in masked and ".." in re.split(r"[\\/]", masked):
+                return _PATH_PLACEHOLDER
+            return masked
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return {
+        key: [clean(element) for element in value]
+        if isinstance(value, list)
+        else value
+        for key, value in result.items()
+    }
+
+
 def _check_model_cached(embedder: EmbeddingService) -> bool:
     """Check if the embedding model is cached locally.
 
@@ -948,7 +1017,7 @@ class GuaipecaMCPServer:
                 result = manifest_status(self.config, corpus)
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
-                return self._result_to_mcp(result)
+                return self._result_to_mcp(_sanitise_list_paths(result))
 
             elif tool_name == "uploads_prune":
                 corpus = arguments.get("corpus", "")
@@ -956,7 +1025,7 @@ class GuaipecaMCPServer:
                 result = prune_orphans(self.config, corpus, apply=apply)
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
-                return self._result_to_mcp(result)
+                return self._result_to_mcp(_sanitise_list_paths(result))
 
             elif tool_name == "uploads_adopt":
                 corpus = arguments.get("corpus", "")
@@ -974,7 +1043,7 @@ class GuaipecaMCPServer:
                 result = adopt_uploads(self.config, corpus, source, apply=apply)
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
-                return self._result_to_mcp(result)
+                return self._result_to_mcp(_sanitise_list_paths(result))
 
             else:
                 return self._error_result(f"Unknown tool: {tool_name}")

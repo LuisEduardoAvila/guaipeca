@@ -5,6 +5,20 @@ Notable changes to Guaipeca. Format loosely follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`uploads_status`, `uploads_prune` and `uploads_adopt` mask paths in their list
+  fields.** Absolute paths, relative backslash traversal such as `..\..\x.md`,
+  and Win32 `\\?\` namespace-prefixed paths are replaced with `[path]` and no
+  longer reach an MCP client verbatim. Other path-shaped entries are unchanged
+  and still reach the client as-is: POSIX relative traversal (`../../x.md`),
+  backslash-separated relative paths without `..` (`exports\report.md`),
+  drive-relative paths (`C:x.md`) and single-backslash-rooted values without
+  `..` (`\Users\alice\secret\leadspace.md`). An absolute path with leading
+  whitespace is only masked by the shared path regex and keeps any tail after
+  a quote (`  /home/example/secret/a"b.md` → `   [path]"b.md`). The CLI and
+  library callers still see the raw values.
+
 ## [0.7.0] — 2026-12-19
 
 ### Migration note
