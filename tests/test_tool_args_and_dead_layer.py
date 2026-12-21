@@ -11,8 +11,10 @@ These tests fail on unfixed code.
 from __future__ import annotations
 
 import base64
+import copy
 import importlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -519,3 +521,369 @@ def test_path_containing_apostrophe_is_sanitised():
     assert "brien" not in out, f"leaked the apostrophe path tail: {out!r}"
     assert "secret.pdf" not in out, out
     assert "[path]" in out, out
+
+
+# --------------------------------------------------------------------------
+# #182 - the three uploads tools return lists of paths; list fields must be
+# masked for the MCP client while the library/CLI keeps the raw values.
+# --------------------------------------------------------------------------
+
+_UPLOADS_STATUS_LIST_FIELDS = ("drifted", "orphan_files", "missing_files")
+_UPLOADS_PRUNE_LIST_FIELDS = ("would_remove", "removed")
+_UPLOADS_ADOPT_LIST_FIELDS = (
+    "would_adopt",
+    "adopted",
+    "skipped_existing",
+    "skipped_drifted",
+    "skipped_missing",
+    "skipped_outside",
+    "skipped_nested",
+    "skipped_non_absolute",
+    "skipped_reserved",
+    "skipped_extension",
+    "skipped_changed",
+    "unindexed",
+    "notes",
+)
+_ALL_UPLOADS_LIST_FIELDS = (
+    _UPLOADS_STATUS_LIST_FIELDS
+    + _UPLOADS_PRUNE_LIST_FIELDS
+    + _UPLOADS_ADOPT_LIST_FIELDS
+)
+
+# The ten list fields whose elements are plain path strings.
+_UPLOADS_STRING_LIST_CARRIERS = (
+    "orphan_files",
+    "missing_files",
+    "would_remove",
+    "removed",
+    "would_adopt",
+    "adopted",
+    "skipped_existing",
+    "skipped_missing",
+    "skipped_non_absolute",
+    "unindexed",
+)
+
+# The three path-carrying fields whose elements are dicts.
+_UPLOADS_NESTED_DICT_FIELDS = ("drifted", "skipped_drifted", "skipped_changed")
+
+_UPLOADS_NOTES_PROSE = (
+    "Some index keys could not be matched to corpus.path. Relative keys "
+    "are matched against the configured corpus.path; if that does not line "
+    "up, make corpus.path absolute and re-run 'guaipeca index'."
+)
+
+
+@pytest.mark.parametrize("field", _UPLOADS_STRING_LIST_CARRIERS)
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "C:\\Users\\alice\\secret\\a.md",
+        "/home/example/corpus/a.md",
+    ],
+)
+def test_uploads_list_paths_are_masked(field, planted):
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    source = {
+        "corpus": "docs",
+        "tracked": 3,
+        "dry_run": True,
+        field: [planted],
+    }
+
+    clean = _sanitise_list_paths(source)
+
+    assert clean[field] == [" [path]"]
+    assert clean["corpus"] == "docs"
+    assert clean["tracked"] == 3
+    assert clean["dry_run"] is True
+
+
+@pytest.mark.parametrize("field", _UPLOADS_NESTED_DICT_FIELDS)
+def test_uploads_nested_dict_filenames_are_masked(field):
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    source = {
+        field: [
+            {
+                "filename": "C:\\Users\\alice\\secret\\a.md",
+                "expected": "aa",
+                "actual": "bb",
+            }
+        ]
+    }
+
+    clean = _sanitise_list_paths(source)
+
+    assert clean[field][0]["filename"] == " [path]"
+    assert clean[field][0]["expected"] == "aa"
+    assert clean[field][0]["actual"] == "bb"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "..\\..\\x.md",
+        "..\\x.md",
+        "sub\\..\\..\\x.md",
+        "..\\..\\x.md ",
+    ],
+)
+def test_uploads_relative_backslash_traversal_is_masked(value):
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    clean = _sanitise_list_paths({"missing_files": [value]})
+    absolute = _sanitise_list_paths(
+        {"missing_files": ["C:\\Users\\alice\\secret\\a.md"]}
+    )
+
+    assert clean["missing_files"] == [" [path]"]
+    assert clean["missing_files"][0] == absolute["missing_files"][0]
+
+
+def test_uploads_list_sanitiser_leaves_non_path_strings_unchanged():
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    non_carriers = {
+        "skipped_outside": ["a.md"],
+        "skipped_nested": ["sub/a.md"],
+        "skipped_reserved": ["notes.tmp"],
+        "skipped_extension": ["report.txt"],
+        "notes": [_UPLOADS_NOTES_PROSE],
+    }
+    sha256_hex = (
+        "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+    )
+    source = {
+        **non_carriers,
+        "drifted": [
+            {
+                "filename": "notes.md",
+                "expected": sha256_hex,
+                "actual": "7f8b1dfc466b6249f06cbe55c9174df2578e7754da793fded244ef5cba2a38f1",
+            }
+        ],
+    }
+
+    clean = _sanitise_list_paths(source)
+
+    for field, value in non_carriers.items():
+        assert clean[field] == value
+    assert clean["drifted"][0]["filename"] == "notes.md"
+    assert clean["drifted"][0]["expected"] == sha256_hex
+    assert clean["drifted"][0]["actual"].startswith("7f8b1d")
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("missing_files", "../../x.md"),
+        ("orphan_files", "exports\\report.md"),
+        ("would_remove", "C:x.md"),
+    ],
+)
+def test_uploads_list_sanitiser_names_its_residuals(field, value):
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    clean = _sanitise_list_paths({field: [value]})
+
+    assert clean[field] == [value]
+
+
+def test_uploads_list_sanitiser_does_not_mutate_input():
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    source = {
+        "corpus": "docs",
+        "tracked": 1,
+        "drifted": [
+            {
+                "filename": "C:\\Users\\alice\\secret\\a.md",
+                "expected": "aa",
+                "actual": "bb",
+            }
+        ],
+        "orphan_files": ["/home/example/corpus/a.md"],
+        "missing_files": ["..\\..\\x.md"],
+    }
+    snapshot = copy.deepcopy(source)
+
+    clean = _sanitise_list_paths(source)
+
+    assert source == snapshot
+    assert clean is not source
+    for field in ("drifted", "orphan_files", "missing_files"):
+        assert clean[field] is not source[field]
+    assert clean["drifted"][0] is not source["drifted"][0]
+    assert clean["drifted"][0]["filename"] == " [path]"
+    assert clean["orphan_files"] == [" [path]"]
+    assert clean["missing_files"] == [" [path]"]
+
+
+def test_uploads_list_sanitiser_is_idempotent():
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    source = {
+        "corpus": "docs",
+        "drifted": [
+            {
+                "filename": "C:\\Users\\alice\\secret\\a.md",
+                "expected": "aa",
+                "actual": "bb",
+            }
+        ],
+        "orphan_files": ["/home/example/corpus/a.md"],
+        "missing_files": ["..\\..\\x.md", "missing: /home/example/corpus/a.md"],
+    }
+
+    once = _sanitise_list_paths(source)
+    twice = _sanitise_list_paths(once)
+
+    assert twice == once
+
+
+@pytest.mark.parametrize("field", _ALL_UPLOADS_LIST_FIELDS)
+def test_uploads_all_eighteen_list_fields_survive(field):
+    from guaipeca.mcp_server import _sanitise_list_paths
+
+    if field in _UPLOADS_NESTED_DICT_FIELDS:
+        value = [
+            {
+                "filename": "C:\\Users\\alice\\secret\\a.md",
+                "expected": "aa",
+                "actual": "bb",
+            }
+        ]
+    else:
+        value = ["C:\\Users\\alice\\secret\\a.md", "safe.md"]
+    source = {"corpus": "docs", field: value}
+
+    clean = _sanitise_list_paths(source)
+
+    assert set(clean) == set(source)
+    assert len(clean[field]) == len(source[field])
+    if field in _UPLOADS_NESTED_DICT_FIELDS:
+        assert clean[field][0]["filename"] == " [path]"
+        assert clean[field][0]["expected"] == "aa"
+    else:
+        assert clean[field][0] == " [path]"
+        assert clean[field][1] == "safe.md"
+
+
+def _plant_upload(server, filename: str, *, remove: bool) -> Path:
+    """Upload *filename* through the public tool, optionally deleting it."""
+    result = _call(
+        server,
+        "upload",
+        corpus="docs",
+        filename=filename,
+        content=base64.b64encode(b"hello").decode(),
+        index=False,
+    )
+    payload = json.loads(result["content"][0]["text"])
+    assert payload["saved"] is True, payload
+    corpus_path = Path(server.config.corpora[0].path)
+    if remove:
+        (corpus_path / filename).unlink()
+    return corpus_path
+
+
+def test_uploads_status_masks_planted_path(server):
+    planted = "C:\\Users\\alice\\secret\\notes.md"
+    corpus_path = _plant_upload(server, planted, remove=True)
+
+    result = _call(server, "uploads_status", corpus="docs")
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["missing_files"] == [" [path]"]
+    assert "C:\\Users" not in text
+    assert str(corpus_path) not in text
+
+
+def test_uploads_prune_masks_planted_path(server):
+    planted = "C:\\Users\\alice\\secret\\notes.md"
+    corpus_path = _plant_upload(server, planted, remove=True)
+
+    result = _call(server, "uploads_prune", corpus="docs")
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["would_remove"] == [" [path]"]
+    assert "C:\\Users" not in text
+    assert str(corpus_path) not in text
+
+
+def test_uploads_adopt_masks_planted_path(server):
+    corpus_path = Path(server.config.corpora[0].path)
+    (corpus_path / "a.md").unlink()
+    planted = "C:\\Users\\alice\\secret\\notes.md"
+    _plant_upload(server, planted, remove=False)
+
+    result = _call(server, "uploads_adopt", corpus="docs", source="all")
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+
+    assert payload["skipped_existing"] == [" [path]"]
+    assert payload["unindexed"] == [" [path]"]
+    assert payload["skipped_non_absolute"] == []
+    assert payload["skipped_missing"] == []
+    assert payload["skipped_nested"] == []
+    assert "C:\\Users" not in text
+    assert str(corpus_path) not in text
+
+
+def test_uploads_relative_backslash_reaches_wire_as_mask(server):
+    planted = "..\\..\\x.md"
+    corpus_path = _plant_upload(server, planted, remove=True)
+
+    status_result = _call(server, "uploads_status", corpus="docs")
+    status_text = status_result["content"][0]["text"]
+    prune_result = _call(server, "uploads_prune", corpus="docs")
+    prune_text = prune_result["content"][0]["text"]
+
+    assert json.loads(status_text)["missing_files"] == [" [path]"]
+    assert json.loads(prune_text)["would_remove"] == [" [path]"]
+    assert "..\\..\\x.md" not in status_text
+    assert "..\\..\\x.md" not in prune_text
+    assert str(corpus_path) not in status_text
+    assert str(corpus_path) not in prune_text
+
+
+def test_uploads_win32_long_path_reaches_wire_as_mask(server):
+    planted = "\\\\?\\C:\\Users\\alice\\secret\\win32long.md"
+    corpus_path = _plant_upload(server, planted, remove=True)
+
+    status_result = _call(server, "uploads_status", corpus="docs")
+    status_text = status_result["content"][0]["text"]
+    prune_result = _call(server, "uploads_prune", corpus="docs")
+    prune_text = prune_result["content"][0]["text"]
+
+    assert json.loads(status_text)["missing_files"] == [" [path]"]
+    assert json.loads(prune_text)["would_remove"] == [" [path]"]
+    assert "\\\\?\\" not in status_text
+    assert "\\\\?\\" not in prune_text
+    assert str(corpus_path) not in status_text
+    assert str(corpus_path) not in prune_text
+
+
+def test_uploads_cli_boundary_still_shows_raw_path(server):
+    import guaipeca.uploads as uploads_module
+    from guaipeca.uploads import manifest_status
+
+    planted = "C:\\Users\\alice\\secret\\notes.md"
+    corpus_path = _plant_upload(server, planted, remove=True)
+
+    result = _call(server, "uploads_status", corpus="docs")
+    text = result["content"][0]["text"]
+    payload = json.loads(text)
+    raw = manifest_status(server.config, "docs")
+
+    assert raw["missing_files"] == [planted]
+    assert payload["missing_files"] == [" [path]"]
+    assert planted not in text
+    assert str(corpus_path) not in text
+    source = Path(uploads_module.__file__).read_text(encoding="utf-8")
+    assert "mcp_server" not in source
