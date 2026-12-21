@@ -626,6 +626,7 @@ def test_uploads_nested_dict_filenames_are_masked(field):
     "value",
     [
         "..\\..\\x.md",
+        "../..\\x.md",
         "..\\x.md",
         "sub\\..\\..\\x.md",
         "..\\..\\x.md ",
@@ -818,6 +819,9 @@ def test_uploads_prune_masks_planted_path(server):
 
 def test_uploads_adopt_masks_planted_path(server):
     corpus_path = Path(server.config.corpora[0].path)
+    # Load-bearing: with source="all" the fixture document is an unindexed
+    # manageable file, so `unindexed` would gain "a.md" and the exact-equality
+    # assertion below would fail for a reason unrelated to masking.
     (corpus_path / "a.md").unlink()
     planted = "C:\\Users\\alice\\secret\\notes.md"
     _plant_upload(server, planted, remove=False)
@@ -867,6 +871,49 @@ def test_uploads_win32_long_path_reaches_wire_as_mask(server):
     assert "\\\\?\\" not in prune_text
     assert str(corpus_path) not in status_text
     assert str(corpus_path) not in prune_text
+
+
+def test_uploads_leading_space_win32_long_path_reaches_wire_as_mask(server):
+    """R1: the ``\\\\?\\`` prefix is matched anywhere, not only at index 0."""
+    planted = " \\\\?\\C:\\Users\\alice\\secret\\leadspace.md"
+    corpus_path = _plant_upload(server, planted, remove=True)
+
+    status_result = _call(server, "uploads_status", corpus="docs")
+    status_text = status_result["content"][0]["text"]
+    prune_result = _call(server, "uploads_prune", corpus="docs")
+    prune_text = prune_result["content"][0]["text"]
+
+    assert json.loads(status_text)["missing_files"] == [" [path]"]
+    assert json.loads(prune_text)["would_remove"] == [" [path]"]
+    assert "\\\\?\\" not in status_text
+    assert "\\\\?\\" not in prune_text
+    assert "leadspace.md" not in status_text
+    assert "leadspace.md" not in prune_text
+    assert str(corpus_path) not in status_text
+    assert str(corpus_path) not in prune_text
+
+
+def test_uploads_foreign_manifest_absolute_key_reaches_wire_as_mask(server):
+    """R3: a whole absolute key is masked as a whole, even past a quote.
+
+    An absolute manifest key cannot come through ``save_upload`` on POSIX
+    (names are reduced to a ``basename``), so this plants the foreign-manifest
+    shape the finding describes.
+    """
+    corpus_path = Path(server.config.corpora[0].path)
+    planted = '/home/example/secret/a"b.md'
+    (corpus_path / "uploaded.json").write_text(
+        json.dumps({planted: {"sha256": "0" * 64, "size": 1}}),
+        encoding="utf-8",
+    )
+
+    result = _call(server, "uploads_status", corpus="docs")
+    text = result["content"][0]["text"]
+
+    assert json.loads(text)["missing_files"] == [" [path]"]
+    assert planted not in text
+    assert 'b.md"' not in text
+    assert str(corpus_path) not in text
 
 
 def test_uploads_cli_boundary_still_shows_raw_path(server):

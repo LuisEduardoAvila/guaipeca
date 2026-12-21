@@ -638,6 +638,14 @@ def _sanitise_write_result(result: dict) -> dict:
 
 _PATH_PLACEHOLDER = " [path]"
 
+# An absolute-path head on a whole list value: a root slash, a drive letter
+# followed by a separator, or a UNC prefix. ``_CLIENT_PATH_RE`` ends a match
+# at ``"``/``<``/``>``/backtick - right for an exception message, where the
+# quote delimits the path - so a list value carrying one of those characters
+# would keep the rest of the path. A list element is a whole path, not a
+# sentence, so test the *original* value and mask the element as a whole.
+_CLIENT_ABSOLUTE_PATH_RE = re.compile(r"^(?:/|[A-Za-z]:[\\/]|\\\\)")
+
 
 def _sanitise_list_paths(result: dict) -> dict:
     """Return an uploads listing result with path-shaped list values masked.
@@ -656,10 +664,13 @@ def _sanitise_list_paths(result: dict) -> dict:
     string-only walk would leave those three open. Nested lists are recursed
     into too.
 
-    String rules, in order: the existing ``_CLIENT_PATH_RE`` replacement with
-    ``" [path]"``; a Win32 namespace prefix (``\\\\?\\...``) is masked; a
-    relative backslash traversal (any ``..`` component in a
-    backslash-separated value) is masked with the same placeholder.
+    String rules, in order: a value whose *original* form starts with an
+    absolute-path head (``/``, ``X:\\``/``X:/`` or ``\\\\``) is masked as a
+    whole; otherwise the existing ``_CLIENT_PATH_RE`` replacement with
+    ``" [path]"``; a Win32 namespace prefix (``\\\\?\\...``) is masked wherever
+    it appears in the value; a relative backslash traversal (any ``..``
+    component, split on both ``/`` and ``\\``) is masked with the same
+    placeholder.
     Deliberately left verbatim: POSIX relative traversal (``../../x.md``),
     backslash-separated values without ``..`` (``exports\\report.md``) and
     drive-relative paths (``C:x.md``).
@@ -667,10 +678,12 @@ def _sanitise_list_paths(result: dict) -> dict:
 
     def clean(value: object) -> object:
         if isinstance(value, str):
-            masked = _CLIENT_PATH_RE.sub(_PATH_PLACEHOLDER, value)
-            if masked.startswith("\\\\?\\"):
+            if _CLIENT_ABSOLUTE_PATH_RE.match(value):
                 return _PATH_PLACEHOLDER
-            if "\\" in masked and ".." in masked.split("\\"):
+            masked = _CLIENT_PATH_RE.sub(_PATH_PLACEHOLDER, value)
+            if "\\\\?\\" in masked:
+                return _PATH_PLACEHOLDER
+            if "\\" in masked and ".." in re.split(r"[\\/]", masked):
                 return _PATH_PLACEHOLDER
             return masked
         if isinstance(value, dict):
