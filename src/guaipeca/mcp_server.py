@@ -672,8 +672,13 @@ def _sanitise_list_paths(result: dict) -> dict:
     component, split on both ``/`` and ``\\``) is masked with the same
     placeholder.
     Deliberately left verbatim: POSIX relative traversal (``../../x.md``),
-    backslash-separated values without ``..`` (``exports\\report.md``) and
-    drive-relative paths (``C:x.md``).
+    backslash-separated values without ``..`` (``exports\\report.md``),
+    drive-relative paths (``C:x.md``) and single-backslash-rooted values
+    without ``..`` (``\\Users\\alice\\secret\\leadspace.md``; the head test
+    needs two backslashes). An absolute path with leading whitespace is
+    outside the anchored head test and falls through to ``_CLIENT_PATH_RE``,
+    which keeps any tail after the first ``"`` (``  /home/example/secret/a"b.md``
+    becomes ``   [path]"b.md``).
     """
 
     def clean(value: object) -> object:
