@@ -5,6 +5,14 @@ Notable changes to Guaipeca. Format loosely follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`uploads_status`, `uploads_prune` and `uploads_adopt` mask paths in their list
+  fields.** Path-shaped entries no longer reach an MCP client verbatim: absolute
+  paths, relative backslash traversal such as `..\..\x.md`, and Win32 `\\?\`
+  namespace-prefixed paths are replaced with `[path]`. The CLI and library callers
+  still see the raw values.
+
 ## [0.7.0] — 2026-12-19
 
 ### Migration note
