@@ -2313,6 +2313,19 @@ class CorpusIndex:
                 "chunk_count": chunk_count,
             }
 
+    def is_tracked_file(self, source_path: str | os.PathLike[str]) -> bool:
+        """True when ``source_path`` resolves to a file this index tracks.
+
+        Membership is compared on resolved paths: index keys are recorded as
+        walked from the configured corpus path (which may be relative or pass
+        through a symlinked parent), while callers such as the download route
+        reach the file as a resolved path.
+        """
+        target = os.path.realpath(os.fspath(source_path))
+        with self._rwlock.read_lock():
+            self._load()
+            return any(os.path.realpath(key) == target for key in self._file_hashes)
+
     @property
     def stats(self) -> dict:
         """Index statistics."""

@@ -68,6 +68,7 @@ from starlette.routing import Route
 
 from guaipeca import __version__
 from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
+from guaipeca.uploads import _display_path, _is_reserved_name
 
 from .tools import build_server
 
@@ -1132,12 +1133,36 @@ def _download(server_instance: GuaipecaMCPServer):
         corpus_path = Path(corpus_cfg.path)
         file_path = corpus_path / filename
         try:
-            file_path.resolve().relative_to(corpus_path.resolve())
+            resolved_path = file_path.resolve()
+            relative_path = resolved_path.relative_to(corpus_path.resolve())
         except ValueError:
             return JSONResponse({"error": "path outside corpus directory"}, status_code=400)
 
         if not file_path.exists() or not file_path.is_file():
             return JSONResponse({"error": f"file not found: {filename}"}, status_code=404)
+
+        # Reject reserved and hidden names using the same predicates the
+        # upload and scanner paths apply (uploads._is_reserved_name and the
+        # dotfile rule at uploads._iter_manageable_documents), on every
+        # resolved component so nested dot-directories are covered too.
+        if any(
+            part.startswith(".") or _is_reserved_name(part)
+            for part in relative_path.parts
+        ):
+            return JSONResponse(
+                {"error": f"file not found: {_display_path(corpus_path, str(resolved_path))}"},
+                status_code=404,
+            )
+
+        # Serve only documents the corpus index tracks. Fail closed when the
+        # corpus has no index or the searcher is unavailable.
+        searcher = getattr(server_instance, "searcher", None)
+        corpus_idx = getattr(searcher, "corpora", {}).get(corpus_name)
+        if corpus_idx is None or not corpus_idx.is_tracked_file(resolved_path):
+            return JSONResponse(
+                {"error": f"file not found: {_display_path(corpus_path, str(resolved_path))}"},
+                status_code=404,
+            )
 
         content_type, _ = mimetypes.guess_type(str(file_path))
         return FileResponse(

@@ -44,10 +44,30 @@ EVIL_ORIGIN = "https://evil.example"
 # ---- Stub server instance ---------------------------------------------------
 
 
+class _StubCorpusIndex:
+    """Only the index-membership predicate the download route asks for."""
+
+    def __init__(self, tracked_paths: list[str] | None):
+        self._tracked = {Path(p).resolve() for p in (tracked_paths or [])}
+
+    def is_tracked_file(self, source_path) -> bool:
+        return Path(source_path).resolve() in self._tracked
+
+
+class _StubSearcher:
+    def __init__(self, corpora: dict[str, _StubCorpusIndex]):
+        self.corpora = corpora
+
+
 class StubMCPServer:
     """Stands in for ``GuaipecaMCPServer`` without the model or searcher."""
 
-    def __init__(self, auth_token: str | None = None, corpus_dir: str | None = None):
+    def __init__(
+        self,
+        auth_token: str | None = None,
+        corpus_dir: str | None = None,
+        tracked_paths: list[str] | None = None,
+    ):
         server_config = ServerConfig()
         server_config.auth_token = auth_token
         config = type("Config", (), {})()
@@ -57,6 +77,9 @@ class StubMCPServer:
             (c for c in config.corpora if c.name == name), None
         )
         self.config = config
+        self.searcher = _StubSearcher({
+            c.name: _StubCorpusIndex(tracked_paths) for c in config.corpora
+        })
         self.deleted: list[tuple[str, str]] = []
         self.delete_calls: list[tuple[str, str, bool]] = []
 
@@ -487,7 +510,9 @@ def test_delete_documents_requires_auth(auth_client):
 
 def test_download_serves_file_from_corpus(tmp_path):
     (tmp_path / "doc.md").write_text("hello", encoding="utf-8")
-    stub = StubMCPServer(corpus_dir=str(tmp_path))
+    stub = StubMCPServer(
+        corpus_dir=str(tmp_path), tracked_paths=[str(tmp_path / "doc.md")]
+    )
     with _make_client(stub)[0] as test_client:
         response = test_client.get("/download/docs/doc.md")
 

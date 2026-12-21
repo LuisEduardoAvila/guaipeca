@@ -493,6 +493,112 @@ class TestDownloadEndpoint:
             assert "test-doc.pdf" in cd
 
 
+class TestDownloadIndexMembership:
+    """The real ASGI download route serves only indexed, non-reserved files."""
+
+    @pytest.fixture
+    def download_client(self, tmp_path, embedder, converter):
+        from guaipeca.mcp_sdk.http import build_app
+        from starlette.testclient import TestClient
+
+        corpus_dir = tmp_path / "docs"
+        corpus_dir.mkdir()
+        (corpus_dir / "root.md").write_text("# Root\n\nindexed root\n", encoding="utf-8")
+        nested_dir = corpus_dir / "sub"
+        nested_dir.mkdir()
+        (nested_dir / "nested.md").write_text("# Nested\n\nindexed nested\n", encoding="utf-8")
+
+        # Files the route must refuse: manifest, lock, dotfile, dot-directory
+        # content, and a regular file the index does not track.
+        (corpus_dir / "uploaded.json").write_text(
+            '{"root.md": {"sha256": "manifest-marker"}}', encoding="utf-8"
+        )
+        (corpus_dir / ".guaipeca-manifest.lock").write_text(
+            "LOCK_BYTES_MARKER", encoding="utf-8"
+        )
+        (corpus_dir / ".secret").write_text("SECRET_BYTES_MARKER", encoding="utf-8")
+        git_dir = nested_dir / ".git"
+        git_dir.mkdir()
+        (git_dir / "config").write_text("GIT_CONFIG_MARKER\n", encoding="utf-8")
+        (corpus_dir / "unindexed.txt").write_text("UNINDEXED_BYTES_MARKER", encoding="utf-8")
+
+        config = GuaipecaConfig(
+            corpora=[
+                CorpusConfig(
+                    name="docs",
+                    path=str(corpus_dir),
+                    topic="test",
+                    extensions=[".md"],
+                )
+            ],
+            indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        )
+        searcher = Searcher(config=config, embedding_service=embedder, converter=converter)
+        stats = searcher.index_corpus(corpus_name="docs")
+        assert "error" not in stats
+
+        class _Server:
+            def __init__(self, config, searcher):
+                self.config = config
+                self.searcher = searcher
+
+            def _tools_with_corpus_enum(self):
+                return []
+
+        server = _Server(config, searcher)
+        app = build_app(config, server)
+        with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+            yield client, corpus_dir
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/download/docs/uploaded.json",
+            "/download/docs/.guaipeca-manifest.lock",
+            "/download/docs/.secret",
+            "/download/docs/sub/.git/config",
+            "/download/docs/unindexed.txt",
+        ],
+        ids=["manifest", "lock", "dotfile", "dot-directory", "unindexed"],
+    )
+    def test_download_rejects_untracked_or_reserved_paths(self, download_client, path):
+        client, corpus_dir = download_client
+        response = client.get(path)
+
+        assert response.status_code == 404
+        body = response.text
+        # Never return the file's bytes on a rejection.
+        for marker in (
+            "manifest-marker",
+            "LOCK_BYTES_MARKER",
+            "SECRET_BYTES_MARKER",
+            "GIT_CONFIG_MARKER",
+            "UNINDEXED_BYTES_MARKER",
+        ):
+            assert marker not in body
+        # Never echo an absolute server path.
+        assert str(corpus_dir) not in body
+        assert str(corpus_dir.parent) not in body
+
+    def test_download_serves_indexed_root_document(self, download_client):
+        client, _ = download_client
+        response = client.get("/download/docs/root.md")
+
+        assert response.status_code == 200
+        assert response.content == b"# Root\n\nindexed root\n"
+        assert "root.md" in response.headers.get("content-disposition", "")
+        assert "text" in response.headers.get("content-type", "")
+
+    def test_download_serves_indexed_nested_document(self, download_client):
+        client, _ = download_client
+        response = client.get("/download/docs/sub/nested.md")
+
+        assert response.status_code == 200
+        assert response.content == b"# Nested\n\nindexed nested\n"
+        assert "nested.md" in response.headers.get("content-disposition", "")
+        assert "text" in response.headers.get("content-type", "")
+
+
 # ===========================================================================
 # 4. Search result document references
 # ===========================================================================
