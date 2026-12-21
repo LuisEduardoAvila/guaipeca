@@ -493,6 +493,269 @@ class TestDownloadEndpoint:
             assert "test-doc.pdf" in cd
 
 
+class TestDownloadIndexMembership:
+    """The real ASGI download route serves only indexed, non-reserved files."""
+
+    @pytest.fixture
+    def download_client(self, tmp_path, embedder, converter):
+        from guaipeca.mcp_sdk.http import build_app
+        from starlette.testclient import TestClient
+
+        corpus_dir = tmp_path / "docs"
+        corpus_dir.mkdir()
+        (corpus_dir / "root.md").write_text("# Root\n\nindexed root\n", encoding="utf-8")
+        nested_dir = corpus_dir / "sub"
+        nested_dir.mkdir()
+        (nested_dir / "nested.md").write_text("# Nested\n\nindexed nested\n", encoding="utf-8")
+
+        # Files the route must refuse: manifest, lock, dotfile, dot-directory
+        # content, and a regular file the index does not track.
+        (corpus_dir / "uploaded.json").write_text(
+            '{"root.md": {"sha256": "manifest-marker"}}', encoding="utf-8"
+        )
+        (corpus_dir / ".guaipeca-manifest.lock").write_text(
+            "LOCK_BYTES_MARKER", encoding="utf-8"
+        )
+        (corpus_dir / ".secret").write_text("SECRET_BYTES_MARKER", encoding="utf-8")
+        git_dir = nested_dir / ".git"
+        git_dir.mkdir()
+        (git_dir / "config").write_text("GIT_CONFIG_MARKER\n", encoding="utf-8")
+        (corpus_dir / "unindexed.txt").write_text("UNINDEXED_BYTES_MARKER", encoding="utf-8")
+
+        config = GuaipecaConfig(
+            corpora=[
+                CorpusConfig(
+                    name="docs",
+                    path=str(corpus_dir),
+                    topic="test",
+                    extensions=[".md"],
+                )
+            ],
+            indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        )
+        searcher = Searcher(config=config, embedding_service=embedder, converter=converter)
+        stats = searcher.index_corpus(corpus_name="docs")
+        assert "error" not in stats
+
+        class _Server:
+            def __init__(self, config, searcher):
+                self.config = config
+                self.searcher = searcher
+
+            def _tools_with_corpus_enum(self):
+                return []
+
+        server = _Server(config, searcher)
+        app = build_app(config, server)
+        with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+            yield client, corpus_dir
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/download/docs/uploaded.json",
+            "/download/docs/.guaipeca-manifest.lock",
+            "/download/docs/.secret",
+            "/download/docs/sub/.git/config",
+            "/download/docs/unindexed.txt",
+        ],
+        ids=["manifest", "lock", "dotfile", "dot-directory", "unindexed"],
+    )
+    def test_download_rejects_untracked_or_reserved_paths(self, download_client, path):
+        client, corpus_dir = download_client
+        response = client.get(path)
+
+        assert response.status_code == 404
+        body = response.text
+        # Never return the file's bytes on a rejection.
+        for marker in (
+            "manifest-marker",
+            "LOCK_BYTES_MARKER",
+            "SECRET_BYTES_MARKER",
+            "GIT_CONFIG_MARKER",
+            "UNINDEXED_BYTES_MARKER",
+        ):
+            assert marker not in body
+        # Never echo an absolute server path.
+        assert str(corpus_dir) not in body
+        assert str(corpus_dir.parent) not in body
+
+    def test_download_serves_indexed_root_document(self, download_client):
+        client, _ = download_client
+        response = client.get("/download/docs/root.md")
+
+        assert response.status_code == 200
+        assert response.content == b"# Root\n\nindexed root\n"
+        assert "root.md" in response.headers.get("content-disposition", "")
+        assert "text" in response.headers.get("content-type", "")
+
+    def test_download_serves_indexed_nested_document(self, download_client):
+        client, _ = download_client
+        response = client.get("/download/docs/sub/nested.md")
+
+        assert response.status_code == 200
+        assert response.content == b"# Nested\n\nindexed nested\n"
+        assert "nested.md" in response.headers.get("content-disposition", "")
+        assert "text" in response.headers.get("content-type", "")
+
+
+def _download_client_for(config, searcher):
+    """A real ASGI download app around a minimal server for freshness tests."""
+    from starlette.testclient import TestClient
+
+    from guaipeca.mcp_sdk.http import build_app
+
+    class _Server:
+        def __init__(self, config, searcher):
+            self.config = config
+            self.searcher = searcher
+
+        def _tools_with_corpus_enum(self):
+            return []
+
+    return TestClient(
+        build_app(config, _Server(config, searcher)),
+        base_url="http://127.0.0.1:8090",
+    )
+
+
+class TestDownloadFreshnessAndPathDisplay:
+    """Cross-Searcher freshness, relative corpus paths, and unstable generations."""
+
+    @pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+    @pytest.mark.parametrize(
+        "url,expected",
+        [
+            ("/download/docs/sub/.git/config", "sub/.git/config"),
+            ("/download/docs/sub/untracked.txt", "sub/untracked.txt"),
+        ],
+        ids=["reserved", "untracked"],
+    )
+    def test_download_rejection_names_full_corpus_relative_path(
+        self, tmp_path, embedder, converter, monkeypatch, relative, url, expected
+    ):
+        corpus_dir = tmp_path / "docs"
+        (corpus_dir / "sub" / ".git").mkdir(parents=True)
+        (corpus_dir / "root.md").write_text("# Root\n\nindexed root\n", encoding="utf-8")
+        (corpus_dir / "sub" / ".git" / "config").write_text(
+            "GIT_CONFIG_MARKER\n", encoding="utf-8"
+        )
+        (corpus_dir / "sub" / "untracked.txt").write_text(
+            "UNTRACKED_MARKER\n", encoding="utf-8"
+        )
+
+        if relative:
+            monkeypatch.chdir(tmp_path)
+            corpus_path = "docs"
+        else:
+            corpus_path = str(corpus_dir)
+
+        config = GuaipecaConfig(
+            corpora=[
+                CorpusConfig(
+                    name="docs",
+                    path=corpus_path,
+                    topic="test",
+                    extensions=[".md"],
+                )
+            ],
+            indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        )
+        searcher = Searcher(config=config, embedding_service=embedder, converter=converter)
+        stats = searcher.index_corpus(corpus_name="docs")
+        assert "error" not in stats
+
+        with _download_client_for(config, searcher) as client:
+            response = client.get(url)
+
+        assert response.status_code == 404
+        assert response.json() == {"error": f"file not found: {expected}"}
+        assert "GIT_CONFIG_MARKER" not in response.text
+        assert "UNTRACKED_MARKER" not in response.text
+        assert str(tmp_path) not in response.text
+
+    def test_download_sees_generation_published_by_another_searcher(
+        self, tmp_path, embedder, converter
+    ):
+        corpus_dir = tmp_path / "docs"
+        corpus_dir.mkdir()
+        (corpus_dir / "root.md").write_text("# Root\n\nindexed root\n", encoding="utf-8")
+        config = GuaipecaConfig(
+            corpora=[
+                CorpusConfig(
+                    name="docs",
+                    path=str(corpus_dir),
+                    topic="test",
+                    extensions=[".md"],
+                )
+            ],
+            indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        )
+
+        serving = Searcher(config=config, embedding_service=embedder, converter=converter)
+        stats = serving.index_corpus(corpus_name="docs")
+        assert "error" not in stats
+
+        with _download_client_for(config, serving) as client:
+            # A second, independent Searcher publishes a generation adding a
+            # file; the route must adopt it before checking membership.
+            writer = Searcher(
+                config=config, embedding_service=embedder, converter=converter
+            )
+            (corpus_dir / "fresh.md").write_text(
+                "# Fresh\n\nnewly published\n", encoding="utf-8"
+            )
+            stats = writer.index_corpus(corpus_name="docs")
+            assert "error" not in stats
+
+            added = client.get("/download/docs/fresh.md")
+            assert added.status_code == 200
+            assert added.text == "# Fresh\n\nnewly published\n"
+
+            # The same second Searcher publishes a generation that drops the
+            # file; the route must stop serving it.
+            (corpus_dir / "fresh.md").unlink()
+            stats = writer.index_corpus(corpus_name="docs")
+            assert "error" not in stats
+
+            dropped = client.get("/download/docs/fresh.md")
+            assert dropped.status_code == 404
+            assert dropped.json()["error"] == "file not found: fresh.md"
+
+    def test_download_maps_unstable_generation_to_not_found(
+        self, tmp_path, embedder, converter
+    ):
+        corpus_dir = tmp_path / "docs"
+        corpus_dir.mkdir()
+        (corpus_dir / "root.md").write_text("# Root\n\nindexed root\n", encoding="utf-8")
+        config = GuaipecaConfig(
+            corpora=[
+                CorpusConfig(
+                    name="docs",
+                    path=str(corpus_dir),
+                    topic="test",
+                    extensions=[".md"],
+                )
+            ],
+            indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        )
+        writer = Searcher(config=config, embedding_service=embedder, converter=converter)
+        stats = writer.index_corpus(corpus_name="docs")
+        assert "error" not in stats
+        live = writer.corpora["docs"].generation_dir
+        assert live is not None
+        (live / "faiss_index.fai").write_bytes(b"NOT A FAISS INDEX")
+
+        # A fresh reader has no previous snapshot and cannot load the live
+        # generation, so the membership check raises GenerationUnstable.
+        reader = Searcher(config=config, embedding_service=embedder, converter=converter)
+        with _download_client_for(config, reader) as client:
+            response = client.get("/download/docs/root.md")
+
+        assert response.status_code == 404
+        assert response.json() == {"error": "file not found: root.md"}
+
+
 # ===========================================================================
 # 4. Search result document references
 # ===========================================================================

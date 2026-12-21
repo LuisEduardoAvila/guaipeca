@@ -44,19 +44,51 @@ EVIL_ORIGIN = "https://evil.example"
 # ---- Stub server instance ---------------------------------------------------
 
 
+class _StubCorpusIndex:
+    """Only the index-membership predicate the download route asks for."""
+
+    def __init__(self, tracked_paths: list[str] | None):
+        self._tracked = {Path(p).resolve() for p in (tracked_paths or [])}
+
+    def is_tracked_file(self, source_path) -> bool:
+        return Path(source_path).resolve() in self._tracked
+
+
+class _StubSearcher:
+    def __init__(self, corpora: dict[str, _StubCorpusIndex]):
+        self.corpora = corpora
+
+
 class StubMCPServer:
     """Stands in for ``GuaipecaMCPServer`` without the model or searcher."""
 
-    def __init__(self, auth_token: str | None = None, corpus_dir: str | None = None):
+    def __init__(
+        self,
+        auth_token: str | None = None,
+        corpus_dir: str | None = None,
+        tracked_paths: list[str] | None = None,
+        tracked_by_corpus: dict[str, list[str]] | None = None,
+        corpora: list[CorpusConfig] | None = None,
+    ):
         server_config = ServerConfig()
         server_config.auth_token = auth_token
         config = type("Config", (), {})()
         config.server = server_config
-        config.corpora = [CorpusConfig(name="docs", path=corpus_dir)] if corpus_dir else []
+        if corpora is not None:
+            config.corpora = corpora
+        elif corpus_dir:
+            config.corpora = [CorpusConfig(name="docs", path=corpus_dir)]
+        else:
+            config.corpora = []
         config.get_corpus = lambda name: next(
             (c for c in config.corpora if c.name == name), None
         )
         self.config = config
+        by_corpus = tracked_by_corpus or {}
+        self.searcher = _StubSearcher({
+            c.name: _StubCorpusIndex(by_corpus.get(c.name, tracked_paths))
+            for c in config.corpora
+        })
         self.deleted: list[tuple[str, str]] = []
         self.delete_calls: list[tuple[str, str, bool]] = []
 
@@ -487,7 +519,9 @@ def test_delete_documents_requires_auth(auth_client):
 
 def test_download_serves_file_from_corpus(tmp_path):
     (tmp_path / "doc.md").write_text("hello", encoding="utf-8")
-    stub = StubMCPServer(corpus_dir=str(tmp_path))
+    stub = StubMCPServer(
+        corpus_dir=str(tmp_path), tracked_paths=[str(tmp_path / "doc.md")]
+    )
     with _make_client(stub)[0] as test_client:
         response = test_client.get("/download/docs/doc.md")
 
@@ -502,6 +536,57 @@ def test_download_rejects_unknown_corpus(tmp_path):
         response = test_client.get("/download/nope/doc.md")
     assert response.status_code == 404
     assert "corpus not found" in response.json()["error"]
+
+
+def test_download_fails_closed_without_searcher(tmp_path):
+    doc = tmp_path / "doc.md"
+    doc.write_text("SECRET_BYTES", encoding="utf-8")
+    stub = StubMCPServer(corpus_dir=str(tmp_path), tracked_paths=[str(doc)])
+    stub.searcher = None
+    with _make_client(stub)[0] as test_client:
+        response = test_client.get("/download/docs/doc.md")
+    assert response.status_code == 404
+    assert "SECRET_BYTES" not in response.text
+    assert response.json()["error"] == "file not found: doc.md"
+
+
+def test_download_fails_closed_when_searcher_lacks_corpus(tmp_path):
+    doc = tmp_path / "doc.md"
+    doc.write_text("SECRET_BYTES", encoding="utf-8")
+    stub = StubMCPServer(corpus_dir=str(tmp_path), tracked_paths=[str(doc)])
+    stub.searcher = _StubSearcher({})
+    with _make_client(stub)[0] as test_client:
+        response = test_client.get("/download/docs/doc.md")
+    assert response.status_code == 404
+    assert "SECRET_BYTES" not in response.text
+    assert response.json()["error"] == "file not found: doc.md"
+
+
+def test_download_refuses_file_tracked_only_by_another_corpus(tmp_path):
+    alpha_dir = tmp_path / "alpha"
+    beta_dir = tmp_path / "beta"
+    alpha_dir.mkdir()
+    beta_dir.mkdir()
+    (alpha_dir / "shared.md").write_text("alpha bytes", encoding="utf-8")
+    (beta_dir / "shared.md").write_text("beta bytes", encoding="utf-8")
+    stub = StubMCPServer(
+        corpora=[
+            CorpusConfig(name="alpha", path=str(alpha_dir)),
+            CorpusConfig(name="beta", path=str(beta_dir)),
+        ],
+        tracked_by_corpus={
+            "alpha": [],
+            "beta": [str(beta_dir / "shared.md")],
+        },
+    )
+    with _make_client(stub)[0] as test_client:
+        alpha = test_client.get("/download/alpha/shared.md")
+        beta = test_client.get("/download/beta/shared.md")
+    assert alpha.status_code == 404
+    assert "alpha bytes" not in alpha.text
+    assert alpha.json()["error"] == "file not found: shared.md"
+    assert beta.status_code == 200
+    assert beta.text == "beta bytes"
 
 
 # ---- 7. Ported from the retired hand-rolled transport suite -----------------
