@@ -66,9 +66,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from guaipeca import __version__
+from guaipeca import __version__, layout
 from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
-from guaipeca.uploads import _display_path, _is_reserved_name
+from guaipeca.uploads import _is_reserved_name
 
 from .tools import build_server
 
@@ -1150,17 +1150,40 @@ def _download(server_instance: GuaipecaMCPServer):
             for part in relative_path.parts
         ):
             return JSONResponse(
-                {"error": f"file not found: {_display_path(corpus_path, str(resolved_path))}"},
+                {"error": f"file not found: {relative_path}"},
                 status_code=404,
             )
 
-        # Serve only documents the corpus index tracks. Fail closed when the
-        # corpus has no index or the searcher is unavailable.
-        searcher = getattr(server_instance, "searcher", None)
-        corpus_idx = getattr(searcher, "corpora", {}).get(corpus_name)
-        if corpus_idx is None or not corpus_idx.is_tracked_file(resolved_path):
+        # Serve only documents the corpus index tracks. Run the generation
+        # refresh and the membership check off the event loop: both touch disk
+        # and take the corpus's reload lock. Fail closed when the searcher is
+        # unavailable or cannot adopt a generation.
+        def _is_tracked_after_refresh() -> bool:
+            searcher = getattr(server_instance, "searcher", None)
+            refresh = getattr(searcher, "refresh_if_changed", None)
+            if refresh is not None:
+                try:
+                    refresh()
+                except Exception as e:  # pragma: no cover - never fail a request
+                    logger.warning("index refresh check failed: %s", e)
+            corpus_idx = getattr(searcher, "corpora", {}).get(corpus_name)
+            if corpus_idx is None:
+                return False
+            return bool(corpus_idx.is_tracked_file(resolved_path))
+
+        try:
+            tracked = await asyncio.to_thread(_is_tracked_after_refresh)
+        except layout.GenerationUnstable:
+            # A rebuild is in progress and no consistent generation is
+            # available yet; a request must not fail because of that
+            # (CorpusIndex.refresh_if_changed: "a request must not fail
+            # because a rebuild is in progress"). Map to this route's
+            # not-found shape rather than a 500.
+            tracked = False
+
+        if not tracked:
             return JSONResponse(
-                {"error": f"file not found: {_display_path(corpus_path, str(resolved_path))}"},
+                {"error": f"file not found: {relative_path}"},
                 status_code=404,
             )
 
