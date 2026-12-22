@@ -59,6 +59,7 @@ class _EmbeddingCache:
         self._hits = 0
         self._misses = 0
         self._evictions = 0
+        self._psutil_fallback_warned = False
 
     def _is_expired(self, key: str) -> bool:
         """Check if a key has expired based on TTL."""
@@ -134,9 +135,21 @@ class _EmbeddingCache:
         """
         try:
             import psutil
-            return psutil.virtual_memory().percent >= threshold * 100
         except ImportError:
-            pass
+            # Genuinely absent: the documented fallback case; no log.
+            psutil = None
+        except Exception as e:
+            # Broken or partial install: log once per cache, then degrade (#222).
+            psutil = None
+            if not self._psutil_fallback_warned:
+                self._psutil_fallback_warned = True
+                logger.warning(
+                    "could not import psutil (%s: %s); falling back to /proc/meminfo",
+                    type(e).__name__,
+                    e,
+                )
+        if psutil is not None:
+            return psutil.virtual_memory().percent >= threshold * 100
 
         # Fallback: /proc/meminfo (Linux only)
         try:
