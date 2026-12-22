@@ -46,7 +46,7 @@ class UiState:
         self._searcher = None
         self._signatures: dict[str, object] | None = None
 
-    # ---- service construction (same parameters as cli._create_services) ----
+    # ---- service construction (all three via guaipeca.services) ----
 
     def _build_embedder(self):
         from .. import services
