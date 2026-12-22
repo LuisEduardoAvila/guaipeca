@@ -286,6 +286,142 @@ The `delete` MCP tool and `DELETE /documents` HTTP endpoint remove files from up
 
 Once the CLI reindex runs, it detects the removed file via `_scan_files()` → `deleted = set(self._file_hashes.keys()) - current_files`, removes its hash, and relies on the stale chunk cleanup above (index-time rebuild + search-time filtering). Until then, search-time filtering means the removed file's chunks are never returned even though they are still in the served generation. A `force=True` reindex is not needed for correctness.
 
+## Service Construction
+
+Location: `services.py`
+
+Every `EmbeddingService`, `Converter` and `Searcher` under `src/guaipeca/` is
+built by `services.py`. The CLI, the MCP server and the browser UI call it
+instead of assembling the constructor arguments themselves, because each of
+those argument lists is a copy of the config and every parameter has a default:
+a copy that dropped one still constructs a working service, silently, with the
+default.
+
+### The field list
+
+`EMBEDDING_PARAMETERS` is the authoritative map from an `EmbeddingConfig` field
+to the `EmbeddingService` keyword argument that receives it:
+
+```python
+EMBEDDING_PARAMETERS = {
+    "model": "model_name",
+    "cache_dir": "cache_dir",
+    "dimensions": "dimensions",
+    "preprocess": "preprocess",
+    "cache_ttl_seconds": "cache_ttl_seconds",
+    "cache_max_entries": "cache_max_entries",
+}
+```
+
+`build_embedder` forwards exactly these fields and nothing else, so a new
+`EmbeddingConfig` field reaches the constructor only by being added here. Adding
+one is therefore a three-part edit: the field's default in `config.py`, its key
+in `EMBEDDING_PARAMETERS`, and — only where the names differ — the matching
+`EmbeddingService` parameter. `model` → `model_name` is the one rename in the
+current map, which is why the parity assertion compares the map's keys against
+`EmbeddingConfig.__dataclass_fields__` rather than comparing names for equality:
+
+```text
+assert set(services.EMBEDDING_PARAMETERS) == set(EmbeddingConfig.__dataclass_fields__)
+```
+
+That assertion lives in `tests/test_service_factory.py` and fails on a seventh
+field until the map carries it. It is the parity check, not the guard below: a
+correct implementation cannot satisfy it by name equality, so do not "fix" it
+into a literal comparison.
+
+### Builders
+
+| Builder | Returns | Notes |
+|---|---|---|
+| `build_embedder(config)` | `EmbeddingService` | Forwards `config.embedding` through `EMBEDDING_PARAMETERS`. Model load stays lazy. |
+| `build_converter(config)` | `Converter` | Cache directory is `<indexing.data_dir>/converted`, created on construction. |
+| `build_default_converter()` | `Converter` | Cacheless (`cache_dir is None`). For callers with no config. |
+| `build_searcher(config, embedder, converter=None)` | `Searcher` | Forwards `converter` as given, **including `None`**. |
+
+The three classes are imported inside each builder rather than at module scope.
+That is what keeps a test which replaces `guaipeca.embedding.EmbeddingService` or
+`guaipeca.search.Searcher` on its defining module reaching the construction; a
+module-scope import in `services.py` would freeze the original class there. The
+flip side is that patching `guaipeca.services.EmbeddingService` does nothing,
+because the module has no such attribute.
+
+Callers import the module and use its attributes (`services.build_embedder`), so
+a test can replace one builder and every entry point sees the replacement:
+
+```python
+from . import services
+
+embedder = services.build_embedder(config)
+```
+
+### The two config-less fallbacks
+
+`Searcher.__init__` and `CorpusIndex.__init__` both accept `converter=None`, and
+both build a cacheless default through `build_default_converter()`. They stay
+cacheless on purpose: neither path has a config to read `indexing.data_dir`
+from, and the `Searcher` built for `guaipeca status` is created just to read its
+`status` mapping, so giving it a writing converter cache would create directories
+as a side effect of a read-only command. The two truthiness forms are kept as
+they were — `search.py` tests `if converter is None:`, `index.py` tests
+`converter or …` — and they disagree only on a falsy, non-`None` converter.
+
+`build_searcher` forwards `None` rather than substituting, so a caller that omits
+the converter gets `Searcher`'s own default rather than an object the factory
+chose. `guaipeca status` relies on this.
+
+### The UI's searcher is lazy
+
+`UiState(config)` builds the embedder and the converter eagerly and leaves
+`self._searcher` as `None`; `get_searcher()` builds it on first call and caches
+it. The UI process serves page loads that never search, and a `Searcher`
+constructs a `CorpusIndex` per configured corpus, so eager construction would pay
+that cost on every request that only lists corpora.
+
+```python
+state = UiState(config)          # embedder + converter built here
+state.get_searcher()             # searcher built and cached here
+```
+
+Injected services bypass the builders entirely: `UiState(config, embedder=…,
+converter=…)` calls no builder, and its searcher is still built lazily from the
+injected objects.
+
+### What the guard does not catch
+
+`tests/test_service_construction_guard.py` fails if any file under
+`src/guaipeca/**/*.py` other than `services.py` contains the substrings
+`EmbeddingService(`, `Converter(` or `Searcher(`. The exemption is the factory by
+resolved path, so a new `services_helpers.py` is not silently exempt.
+
+It is a substring scan, and it does not prove that no service is constructed
+outside the factory. Three evasions were measured against the scanner and are
+**not** caught:
+
+```python
+from .converter import Converter as _C   # aliased import
+getattr(module, "Converter")(...)        # attribute lookup
+cls = Converter; cls(...)                # local alias
+```
+
+A construction split across lines **is** caught, because the `Name(` token sits
+on the opening line. `tests/` is not scanned at all: it holds the test doubles
+these very tests need, so scanning it would forbid the test strategy and prove
+nothing.
+
+Two further limits are structural rather than accidental. The scan's scope stops
+at the package, so `tools/eval_retrieval.py` still builds the same three services
+from the same six fields and is outside the guard — the drift the factory removes
+for `src/guaipeca/` still applies to that harness. And the guard cannot see a
+construction that reaches a service class through a path it does not spell out,
+which includes anything imported dynamically.
+
+Read the guard as "the sixth hand-written `EmbeddingService(...)` block will go
+red", which is the failure that actually occurred, not as an invariant that
+construction cannot happen elsewhere. guaipeca#212 is why the invariant exists at
+all: five copies of the argument list agreed by inspection for as long as nobody
+checked, and one comment was the whole maintenance plan.
+
 ## Concurrency Model
 
 Location: `index.py` `_ReadWriteLock` class (lines 30–77).
