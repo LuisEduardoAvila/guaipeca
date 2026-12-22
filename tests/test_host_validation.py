@@ -336,7 +336,9 @@ def test_wildcard_bind_without_psutil_warns_loopback_only(monkeypatch, caplog):
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["127.0.1.1"]))
 
     with caplog.at_level(logging.INFO, logger="guaipeca.mcp_sdk.http"), _client(host="0.0.0.0") as client:
-        # A client on another machine is refused; loopback still serves.
+        # A Host outside the allowlist is refused; loopback still serves. The
+        # matcher reads only the Host header, never the peer: this TestClient
+        # presents the literal ("testclient", 50000).
         assert client.get("/health", headers={**AUTH, "Host": "192.0.2.50:8090"}).status_code == 421
         assert client.get("/health", headers={**AUTH, "Host": "127.0.0.1:8090"}).status_code == 200
 
@@ -367,10 +369,13 @@ def test_wildcard_bind_loopback_warning_qualifies_allowed_origins(monkeypatch, c
     """The loopback-only warning must not promise 421 when allowed_origins serves a client.
 
     ``_allowed_host_patterns`` appends every ``allowed_origins`` hostname to
-    the same allowlist on every bind shape, so a client from another machine
-    that sends that hostname is served even though the derived set is
-    loopback only. The warning asserted the 421 unconditionally, and no test
-    set ``allowed_origins`` on a wildcard bind, so the false claim went
+    the same allowlist on every bind shape, so a client that sends that
+    hostname is served even though the derived set is loopback only. The
+    peer is not what admits it, and this fixture does not vary the peer: a
+    ``TestClient`` presents ``("testclient", 50000)``, which is neither
+    loopback nor a parseable address, and the matcher reads only the ``Host``
+    header. The warning asserted the 421 unconditionally, and no test set
+    ``allowed_origins`` on a wildcard bind, so the false claim went
     unchallenged (#137).
     """
     monkeypatch.setitem(sys.modules, "psutil", None)
@@ -379,8 +384,8 @@ def test_wildcard_bind_loopback_warning_qualifies_allowed_origins(monkeypatch, c
     with caplog.at_level(logging.INFO, logger="guaipeca.mcp_sdk.http"), _client(
         host="0.0.0.0", allowed_origins=["https://guaipeca.example.com"]
     ) as client:
-        # The configured origin's host reaches the server from another machine
-        # while the derivation is loopback only; a bare LAN address still 421s.
+        # Sending the configured origin's host as Host is served while the
+        # derivation is loopback only; a bare LAN address still 421s.
         assert (
             client.get("/health", headers={**AUTH, "Host": "guaipeca.example.com:8090"}).status_code
             == 200
@@ -396,11 +401,23 @@ def test_wildcard_bind_loopback_warning_qualifies_allowed_origins(monkeypatch, c
     ]
     assert warning, caplog.text
     message = warning[0]
-    assert "client connecting from another machine gets 421" not in message, (
-        "the warning states a peer property the Host check never reads and ignores "
-        "server.allowed_origins: " + message
+    # The load-bearing assertion: the scoped claim. Pinning one absent sentence
+    # lets an equally false rewording through, and a bare check for the name
+    # ``server.allowed_origins`` is satisfied by a false claim containing it.
+    assert "A Host that is not in the allowlist gets 421" in message, (
+        "the warning no longer scopes the 421 to a Host outside the allowlist, "
+        "the property the matcher decides: " + message
     )
-    assert "server.allowed_origins" in message, caplog.text
+    # The exception that admits the origin host, stated as an exception to it.
+    assert "unless server.allowed_origins names the host it sends" in message, (
+        "the warning does not scope the 421 with the server.allowed_origins "
+        "exception that admits the origin's host: " + message
+    )
+    # Negative, kept for its narrower point: the 421 is a Host decision, so the
+    # warning must not restate it as a peer property.
+    assert "connecting from another machine gets 421" not in message, (
+        "the warning states a peer property the Host check never reads: " + message
+    )
 
 
 # ---------------------------------------------------------------------------
