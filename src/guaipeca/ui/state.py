@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from pathlib import Path
 
 from ..config import GuaipecaConfig
 from ..index import _STABLE_ATTEMPTS
@@ -50,31 +49,22 @@ class UiState:
     # ---- service construction (same parameters as cli._create_services) ----
 
     def _build_embedder(self):
-        from ..embedding import EmbeddingService
+        from .. import services
 
-        return EmbeddingService(
-            model_name=self.config.embedding.model,
-            cache_dir=self.config.embedding.cache_dir,
-            dimensions=self.config.embedding.dimensions,
-            preprocess=self.config.embedding.preprocess,
-            cache_ttl_seconds=self.config.embedding.cache_ttl_seconds,
-            cache_max_entries=self.config.embedding.cache_max_entries,
-        )
+        return services.build_embedder(self.config)
 
     def _build_converter(self):
-        from ..converter import Converter
+        from .. import services
 
-        return Converter(
-            cache_dir=str(Path(self.config.indexing.data_dir) / "converted")
-        )
+        return services.build_converter(self.config)
 
     def _build_searcher(self):
-        from ..search import Searcher
+        from .. import services
 
-        return Searcher(
-            config=self.config,
-            embedding_service=self._embedder,
-            converter=self._converter,
+        return services.build_searcher(
+            self.config,
+            self._embedder,
+            self._converter,
         )
 
     # ---- freshness -------------------------------------------------------

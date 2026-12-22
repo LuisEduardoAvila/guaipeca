@@ -271,22 +271,11 @@ def _create_services(config: GuaipecaConfig):
 
     Shared helper to avoid duplicated service initialization across CLI commands.
     """
-    from .converter import Converter
-    from .embedding import EmbeddingService
-    from .search import Searcher
+    from . import services
 
-    converter = Converter(
-        cache_dir=str(Path(config.indexing.data_dir) / "converted")
-    )
-    embedder = EmbeddingService(
-        model_name=config.embedding.model,
-        cache_dir=config.embedding.cache_dir,
-        dimensions=config.embedding.dimensions,
-        preprocess=config.embedding.preprocess,
-        cache_ttl_seconds=config.embedding.cache_ttl_seconds,
-        cache_max_entries=config.embedding.cache_max_entries,
-    )
-    searcher = Searcher(config=config, embedding_service=embedder, converter=converter)
+    converter = services.build_converter(config)
+    embedder = services.build_embedder(config)
+    searcher = services.build_searcher(config, embedder, converter)
     return converter, embedder, searcher
 
 
@@ -534,23 +523,17 @@ def cmd_search(args):
 
 def cmd_status(args):
     """Show corpus status."""
-    # Imported from the module rather than inside the function so tests can
-    # replace them wholesale (tests/test_install_guards.py pins the read-side
-    # warning this way without loading a model).
-    from .embedding import EmbeddingService
-    from .search import Searcher
+    # Built through the factory, which resolves the classes at call time, so
+    # tests that replace guaipeca.embedding.EmbeddingService or
+    # guaipeca.search.Searcher wholesale still reach the construction
+    # (tests/test_install_guards.py pins the read-side warning without loading a
+    # model). No converter: Searcher substitutes its cacheless default.
+    from . import services
 
     config = _load_config(args.config)
 
-    embedder = EmbeddingService(
-        model_name=config.embedding.model,
-        cache_dir=config.embedding.cache_dir,
-        dimensions=config.embedding.dimensions,
-        preprocess=config.embedding.preprocess,
-        cache_ttl_seconds=config.embedding.cache_ttl_seconds,
-        cache_max_entries=config.embedding.cache_max_entries,
-    )
-    searcher = Searcher(config=config, embedding_service=embedder)
+    embedder = services.build_embedder(config)
+    searcher = services.build_searcher(config, embedder)
 
     status = searcher.status
     if args.json:
@@ -899,16 +882,10 @@ def cmd_uploads_adopt(args):
 def cmd_check_model(args):
     """Check if the embedding model is cached locally, download if needed."""
     config = _load_config(args.config)
-    from .embedding import EmbeddingService
 
-    embedder = EmbeddingService(
-        model_name=config.embedding.model,
-        cache_dir=config.embedding.cache_dir,
-        dimensions=config.embedding.dimensions,
-        preprocess=config.embedding.preprocess,
-        cache_ttl_seconds=config.embedding.cache_ttl_seconds,
-        cache_max_entries=config.embedding.cache_max_entries,
-    )
+    from . import services
+
+    embedder = services.build_embedder(config)
 
     # Check if model is cached
     import os
