@@ -12,8 +12,9 @@ Two rules keep the module usable from its callers:
   modules and then call a CLI command (``tests/test_install_guards.py``,
   ``tests/test_cli_json_output.py``); a module-scope ``from .embedding import …``
   would freeze the original class here and the patch would no longer reach the
-  construction. It also keeps this module off the import path that
-  ``tests/test_lazy_imports.py`` guards.
+  construction. That patchability is the only reason for the deferral, not import
+  cost: ``mcp_server`` and ``index`` import this module at module scope themselves,
+  and none of the three deferred modules pulls a heavy package.
 * Callers import the *module* and call its attributes (``services.build_embedder``),
   so a test can replace a builder and have every entry point see the replacement.
 
