@@ -471,7 +471,20 @@ def _interface_host_candidates() -> list[str]:
     try:
         import psutil
     except ImportError:
+        # Genuinely absent: the documented fallback case. The wildcard-bind
+        # warning below carries the operator-facing message; no log here.
         psutil = None
+    except Exception as exc:
+        # A broken/partial install, a shadowing psutil.py on sys.path, or an
+        # OSError from a missing shared library. Best effort, like the
+        # getaddrinfo and net_if_addrs guards above: log and carry on (#137).
+        psutil = None
+        logger.warning(
+            "could not import psutil (%s: %s); the wildcard-bind Host "
+            "derivation falls back to socket.getaddrinfo",
+            type(exc).__name__,
+            exc,
+        )
     if psutil is not None:
         try:
             for addresses in psutil.net_if_addrs().values():
