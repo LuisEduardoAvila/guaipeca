@@ -524,8 +524,11 @@ Push to `main` triggers a GitHub Actions workflow that:
   [`docs/security.md`](docs/security.md). Which deployment shapes are supported at all is the
   [deployment security posture](docs/deployment-security-posture.md).
   The interface addresses a wildcard bind derives come from `psutil` when it is importable and
-  from the hostname otherwise: `psutil` is not a core dependency, so on Debian/Ubuntu the
-  derivation is loopback only and anything else a client sends needs `server.allowed_hosts`.
+  from the hostname otherwise. `psutil` is not a core dependency, but a plain install currently
+  obtains it transitively through `pymupdf`; when it is not importable the derivation falls back
+  to the hostname, which Debian and Ubuntu map to `127.0.1.1` — loopback only. Then a `Host`
+  outside the allowlist gets `421`, unless `server.allowed_origins` names the host a client
+  sends; `server.allowed_hosts` is the escape hatch.
 
 ## License
 
