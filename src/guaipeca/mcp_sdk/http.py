@@ -440,9 +440,9 @@ def _derived_loopback_only(addresses: list[str]) -> bool:
     """Whether every derived address is loopback (an empty list counts).
 
     Only the wildcard-bind warning uses this. An empty list counts because
-    with nothing derived the enforced allowlist is
-    ``_LOOPBACK_HOST_PATTERNS``, which is loopback-only in effect too
-    (issue #137).
+    nothing was derived: the enforced allowlist is ``_LOOPBACK_HOST_PATTERNS``
+    plus any ``server.allowed_origins`` hostname, so the derived part is
+    loopback only (issue #137).
     """
     if not addresses:
         return True
@@ -1442,10 +1442,13 @@ def build_app(
         if _derived_loopback_only(interface_hosts or []):
             logger.warning(
                 "wildcard bind %r: Host allowlist derived only loopback "
-                "addresses (%s). A client connecting from another machine "
-                "gets 421 Invalid Host header. Add the address it uses to "
-                "server.allowed_hosts as addr:* — a bare addr entry matches "
-                "only a portless Host, so list both forms if both must work.",
+                "addresses (%s). A Host that is not in the allowlist gets 421 "
+                "Invalid Host header — with this derivation that is every "
+                "client on the network unless server.allowed_origins names "
+                "the host it sends. Add the address it uses to "
+                "server.allowed_hosts as addr:* (IPv4) or [addr]:* (IPv6) — a "
+                "bare addr entry matches only a portless Host, so list both "
+                "forms if both must work.",
                 bind_host,
                 derived or "none found",
             )
@@ -1454,9 +1457,10 @@ def build_app(
                 "wildcard bind %r: Host allowlist derived from this host's own "
                 "addresses (%s). A published/NAT address or a proxy hostname is "
                 "invisible from inside the process, so if clients connect through "
-                "one it must be listed in server.allowed_hosts as addr:* — a "
-                "bare addr entry matches only a portless Host, so list both "
-                "forms if both must work.",
+                "one it must be listed in server.allowed_hosts as addr:* "
+                "(IPv4) or [addr]:* (IPv6), unless server.allowed_origins "
+                "names it — a bare addr entry matches only a portless Host, "
+                "so list both forms if both must work.",
                 bind_host,
                 derived or "none found",
             )
