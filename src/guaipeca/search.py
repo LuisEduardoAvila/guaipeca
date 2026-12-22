@@ -44,8 +44,8 @@ class Searcher:
         # Falls back to a default Converter so document reading works even
         # when the caller did not supply one.
         if converter is None:
-            from .converter import Converter
-            converter = Converter()
+            from . import services
+            converter = services.build_default_converter()
         self.converter = converter
 
         # Build corpus indexes
