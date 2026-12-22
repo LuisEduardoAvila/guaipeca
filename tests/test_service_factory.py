@@ -76,6 +76,13 @@ def test_zero_cache_settings_disable_the_embedding_cache(tmp_path):
     embedder = services.build_embedder(config)
 
     assert embedder.cache_stats["enabled"] is False
+    # ``enabled`` is ``maxsize > 0 and ttl > 0``, so it stays ``False`` while
+    # *either* field is forwarded: a build that dropped ``cache_max_entries``
+    # keeps the cache at its 10000 default and still reads as disabled. Read the
+    # two configured values back off the cache the constructor built — that is
+    # the observation that proves both fields were forwarded, not defaulted.
+    assert embedder._cache.maxsize == 0
+    assert embedder._cache.ttl == 0
     # Construction must stay model-free, which is what keeps this test offline.
     assert embedder.is_loaded is False
 
