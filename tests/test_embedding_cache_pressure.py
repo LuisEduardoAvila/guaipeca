@@ -12,6 +12,8 @@ on Linux, macOS and Windows (there the fallback simply sees no file).
 from __future__ import annotations
 
 import builtins
+import importlib.abc
+import logging
 import sys
 
 import numpy as np
@@ -72,6 +74,29 @@ def _vector() -> np.ndarray:
     return np.zeros(3, dtype=np.float32)
 
 
+class _RaisingFinder(importlib.abc.MetaPathFinder):
+    """A ``sys.meta_path`` finder that fails the ``psutil`` import on demand."""
+
+    def __init__(self, exc: BaseException):
+        self.exc = exc
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "psutil":
+            raise self.exc
+
+
+def _block_psutil_import(monkeypatch, exc):
+    """Make ``import psutil`` raise ``exc`` even when it is already imported.
+
+    A finder only runs for an import that is not already cached, and sibling
+    tests in this suite import psutil, so the ``sys.modules`` entry has to go.
+    ``sys.modules["psutil"] = None`` is not a substitute: it raises
+    ``ModuleNotFoundError`` without ever consulting ``sys.meta_path``.
+    """
+    monkeypatch.delitem(sys.modules, "psutil", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_RaisingFinder(exc), *sys.meta_path])
+
+
 class TestMemoryPressureEviction:
     def test_pressure_evicts_to_seventy_percent_then_inserts(self, meminfo, no_psutil):
         """A full 10-entry cache is trimmed to 7 under pressure, then grows to 8."""
@@ -121,3 +146,52 @@ class TestMemoryPressureEviction:
         cache = _EmbeddingCache(maxsize=10, ttl=3600)
 
         assert cache._is_memory_pressure_high() is False
+
+
+class TestNonImportErrorImportFailure:
+    def test_put_survives_non_importerror_import_failure(self, meminfo, monkeypatch):
+        """A broken psutil install must not abort ``put()`` (#222, AC3/AC4)."""
+        _block_psutil_import(monkeypatch, RuntimeError("broken psutil install"))
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+
+        cache.put("k1", _vector())
+
+        assert cache.stats["size"] == 1
+
+    @pytest.mark.parametrize(
+        "total_kb,available_kb,expected",
+        [
+            (1000, 100, True),  # 90% used: above the 85% bar
+            (1000, 900, False),  # 10% used: below it
+        ],
+    )
+    def test_non_importerror_degrades_to_meminfo_verdict(
+        self, meminfo, monkeypatch, total_kb, available_kb, expected
+    ):
+        """The fallback decides the verdict from fabricated meminfo (#222, AC1/AC2)."""
+        _block_psutil_import(monkeypatch, RuntimeError("broken psutil install"))
+        meminfo["lines"] = _meminfo_lines(total_kb, available_kb)
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+
+        assert cache._is_memory_pressure_high() is expected
+
+    @pytest.mark.parametrize(
+        "exc,expected_warnings",
+        [
+            (ImportError("no psutil"), 0),  # genuinely absent: still silent
+            (RuntimeError("broken psutil install"), 1),  # broken: one latched warning
+        ],
+    )
+    def test_only_non_importerror_warns(
+        self, meminfo, monkeypatch, caplog, exc, expected_warnings
+    ):
+        """Silence for ImportError, one latched warning otherwise (#222, AC6)."""
+        _block_psutil_import(monkeypatch, exc)
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+
+        with caplog.at_level(logging.WARNING, logger="guaipeca.embedding"):
+            for i in range(3):
+                cache.put(f"k{i}", _vector())
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == expected_warnings
