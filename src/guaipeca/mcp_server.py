@@ -34,13 +34,12 @@ import os
 import re
 import threading
 import urllib.parse
-from pathlib import Path
 from typing import Any
 
+from . import services
 from .config import GuaipecaConfig
-from .converter import Converter
 from .embedding import EmbeddingService
-from .search import MAX_SECTION_FILTER_LENGTH, Searcher
+from .search import MAX_SECTION_FILTER_LENGTH
 from .uploads import (
     adopt_uploads,
     delete_upload,
@@ -731,17 +730,8 @@ class GuaipecaMCPServer:
 
     def __init__(self, config: GuaipecaConfig):
         self.config = config
-        self.converter = Converter(
-            cache_dir=str(Path(config.indexing.data_dir) / "converted")
-        )
-        self.embedder = EmbeddingService(
-            model_name=config.embedding.model,
-            cache_dir=config.embedding.cache_dir,
-            dimensions=config.embedding.dimensions,
-            preprocess=config.embedding.preprocess,
-            cache_ttl_seconds=config.embedding.cache_ttl_seconds,
-            cache_max_entries=config.embedding.cache_max_entries,
-        )
+        self.converter = services.build_converter(config)
+        self.embedder = services.build_embedder(config)
 
         # Check if model is cached before starting
         if not _check_model_cached(self.embedder):
@@ -764,10 +754,10 @@ class GuaipecaMCPServer:
         # the first search/index request isn't slow.
         self._warmup_model()
 
-        self.searcher = Searcher(
-            config=config,
-            embedding_service=self.embedder,
-            converter=self.converter,
+        self.searcher = services.build_searcher(
+            config,
+            self.embedder,
+            self.converter,
         )
 
     def _warmup_model(self) -> None:

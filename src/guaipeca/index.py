@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
-from . import layout
+from . import layout, services
 from .chunking import Chunk, chunk_file
 from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
 from .converter import Converter
@@ -232,7 +232,7 @@ class CorpusIndex:
         self.chunking = chunking
         self.indexing = indexing
         self.embedder = embedding_service
-        self.converter = converter or Converter()
+        self.converter = converter or services.build_default_converter()
 
         # Defensive: a hand-built CorpusConfig bypasses config validation, and
         # the name becomes a path component under data_dir immediately below.
