@@ -523,6 +523,9 @@ Push to `main` triggers a GitHub Actions workflow that:
   what the browser UI validates instead, the endpoint list, and error sanitisation — is in
   [`docs/security.md`](docs/security.md). Which deployment shapes are supported at all is the
   [deployment security posture](docs/deployment-security-posture.md).
+  The interface addresses a wildcard bind derives come from `psutil` when it is importable and
+  from the hostname otherwise: `psutil` is not a core dependency, so on Debian/Ubuntu the
+  derivation is loopback only and anything else a client sends needs `server.allowed_hosts`.
 
 ## License
 

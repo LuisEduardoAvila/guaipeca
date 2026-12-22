@@ -103,6 +103,22 @@ rule that matters before anything else: a non-loopback bind
   unknown `word:word` such as `smtp:example.com` is accepted verbatim. The
   derived set is a startup snapshot: a new DHCP/VPN address needs a restart
   or an explicit entry.
+
+  **Where those interface addresses come from.** `psutil` is not a core
+  dependency: four extras name it (`all`, `monitor`, `monitoring`, `dev`), and
+  a plain install currently obtains it transitively through `pymupdf`, the PDF
+  dependency. That is not a contract: a `pymupdf` release that stops requiring
+  `psutil` takes it away again. Without an importable `psutil` the derivation
+  falls back to `socket.getaddrinfo(socket.gethostname(), None)`, and Debian
+  and Ubuntu's default `/etc/hosts` maps the hostname to `127.0.1.1`, so the
+  derived set is loopback only and a wildcard bind answers `421` to clients on
+  other machines. Startup now says which of the two happened and names
+  `server.allowed_hosts` as the escape hatch; a `psutil` import that fails
+  with anything other than "not installed" is logged and treated the same way
+  rather than aborting startup.
+
+  The spelling matters: a bare `addr` entry matches only a portless `Host`,
+  while `addr:*` matches `Host: addr:port`. List both forms to accept both.
 - **HTTP endpoints:**
   - `POST /mcp` — Streamable HTTP transport (MCP protocol version `2025-11-25`); JSON-RPC request in, JSON-RPC response inline. `initialize` issues an `Mcp-Session-Id` header used on subsequent requests. Modern clients should prefer this endpoint. A client may send `MCP-Protocol-Version` on subsequent requests; an absent header is treated as the `2025-03-26` baseline, an unknown value gets `400`.
   - `DELETE /mcp` — terminate a Streamable HTTP session (send the `Mcp-Session-Id` header)

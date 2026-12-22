@@ -127,7 +127,7 @@ client is used. The `#37` rule applies: no wildcards, list each origin explicitl
 
 ### 4. Host validation (every route)
 
-The `421` Host check now covers every route, not just the SDK's own: `POST /mcp`, the SSE routes, and the custom routes (`/health`, `/tools`, `/download`, `DELETE /documents`) all pass through one middleware that applies the SDK's own matcher, before auth and before origin. The default allowlist is loopback plus the bind host; on a wildcard bind the host's own interface addresses are derived instead of a loopback-only list (and logged at startup). An explicit `server.allowed_hosts` list is the escape hatch for what the process cannot see — a reverse-proxy hostname, a container's published address — with only a trailing `:*` wildcard. This does not change the bind policy: `_check_bind_exposure()` is unchanged.
+The `421` Host check now covers every route, not just the SDK's own: `POST /mcp`, the SSE routes, and the custom routes (`/health`, `/tools`, `/download`, `DELETE /documents`) all pass through one middleware that applies the SDK's own matcher, before auth and before origin. The default allowlist is loopback plus the bind host; on a wildcard bind the host's own interface addresses are derived instead of a loopback-only list when `psutil` is importable, and the hostname's addresses when it is not (either way logged at startup, with a warning when the result is loopback only). An explicit `server.allowed_hosts` list is the escape hatch for what the process cannot see — a reverse-proxy hostname, a container's published address — with only a trailing `:*` wildcard. This does not change the bind policy: `_check_bind_exposure()` is unchanged.
 
 ### 5. Tailnet ACLs (deployment, not code)
 
