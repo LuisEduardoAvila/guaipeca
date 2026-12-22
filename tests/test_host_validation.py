@@ -73,7 +73,7 @@ class _Stub:
 
 
 @contextmanager
-def _client(host="127.0.0.1", allowed_hosts=None, auth_token=TOKEN, **kwargs):
+def _client(host="127.0.0.1", allowed_hosts=None, auth_token=TOKEN, allowed_origins=None, **kwargs):
     """App under a TestClient with the lifespan entered (the SDK's session
     manager task group starts there, the test_mcp_sdk_http.py pattern)."""
     config = type("Config", (), {})()
@@ -82,6 +82,8 @@ def _client(host="127.0.0.1", allowed_hosts=None, auth_token=TOKEN, **kwargs):
     config.server.auth_token = auth_token
     if allowed_hosts is not None:
         config.server.allowed_hosts = allowed_hosts
+    if allowed_origins is not None:
+        config.server.allowed_origins = allowed_origins
     config.corpora = []
     config.get_corpus = lambda name: None
     app = build_app(config, _Stub(config), host=host, **kwargs)
@@ -345,8 +347,60 @@ def test_wildcard_bind_without_psutil_warns_loopback_only(monkeypatch, caplog):
     ]
     assert warning, caplog.text
     message = warning[0]
-    for substring in ("127.0.1.1", "only loopback", "server.allowed_hosts", ":*"):
+    # The whole IPv6 spelling, not a ':*' substring: the invalid bare form
+    # ('2001:db8::5:*') also contains ':*', so a substring check would let a
+    # remedy that refuses startup pass.
+    for substring in ("127.0.1.1", "only loopback", "server.allowed_hosts", "addr:*", "[addr]:*"):
         assert substring in message, caplog.text
+    # Apply the remedy the message names: both spellings must be accepted
+    # entries, and the bare IPv6 form must still be refused at startup.
+    assert _validate_allowed_hosts(["addr:*", "[addr]:*"]) == ["addr:*", "[addr]:*"]
+    assert _validate_allowed_hosts(["192.0.2.50:*", "[2001:db8::5]:*"]) == [
+        "192.0.2.50:*",
+        "[2001:db8::5]:*",
+    ]
+    with pytest.raises(ValueError, match=r"combines a port with the ':\*' wildcard"):
+        _validate_allowed_hosts(["2001:db8::5:*"])
+
+
+def test_wildcard_bind_loopback_warning_qualifies_allowed_origins(monkeypatch, caplog):
+    """The loopback-only warning must not promise 421 when allowed_origins serves a client.
+
+    ``_allowed_host_patterns`` appends every ``allowed_origins`` hostname to
+    the same allowlist on every bind shape, so a client from another machine
+    that sends that hostname is served even though the derived set is
+    loopback only. The warning asserted the 421 unconditionally, and no test
+    set ``allowed_origins`` on a wildcard bind, so the false claim went
+    unchallenged (#137).
+    """
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["127.0.1.1"]))
+
+    with caplog.at_level(logging.INFO, logger="guaipeca.mcp_sdk.http"), _client(
+        host="0.0.0.0", allowed_origins=["https://guaipeca.example.com"]
+    ) as client:
+        # The configured origin's host reaches the server from another machine
+        # while the derivation is loopback only; a bare LAN address still 421s.
+        assert (
+            client.get("/health", headers={**AUTH, "Host": "guaipeca.example.com:8090"}).status_code
+            == 200
+        )
+        assert (
+            client.get("/health", headers={**AUTH, "Host": "192.0.2.50:8090"}).status_code == 421
+        )
+
+    warning = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "wildcard bind" in r.getMessage()
+    ]
+    assert warning, caplog.text
+    message = warning[0]
+    assert "client connecting from another machine gets 421" not in message, (
+        "the warning states a peer property the Host check never reads and ignores "
+        "server.allowed_origins: " + message
+    )
+    assert "server.allowed_origins" in message, caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +684,10 @@ def test_wildcard_bind_logs_derived_hosts(monkeypatch, caplog):
     assert any("[2001:db8::5]" in r.getMessage() for r in info), caplog.text
     warning = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert any(
-        "[2001:db8::5]" in r.getMessage() and "server.allowed_hosts" in r.getMessage() for r in warning
+        "[2001:db8::5]" in r.getMessage()
+        and "server.allowed_hosts" in r.getMessage()
+        and "[addr]:*" in r.getMessage()
+        for r in warning
     ), caplog.text
 
 # ---------------------------------------------------------------------------
