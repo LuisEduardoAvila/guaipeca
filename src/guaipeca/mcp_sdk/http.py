@@ -1191,7 +1191,7 @@ def _download(server_instance: GuaipecaMCPServer):
         return FileResponse(
             file_path,
             media_type=content_type or "application/octet-stream",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            filename=filename,
         )
 
     return _handler
