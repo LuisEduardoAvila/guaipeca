@@ -1,9 +1,9 @@
-"""The single place where the embedder, converter and searcher are constructed.
+"""The single place under ``src/guaipeca/`` where the three services are constructed.
 
 Every entry point — the CLI commands, the MCP server and the browser UI — used to
 carry its own copy of the six-field ``EmbeddingService`` argument list. The copies
 agreed by inspection only; nothing failed when one of them was left behind. This
-module owns that list once (guaipeca#212).
+module owns that list once for the package (guaipeca#212).
 
 Two rules keep the module usable from its callers:
 
@@ -18,6 +18,11 @@ Two rules keep the module usable from its callers:
   so a test can replace a builder and have every entry point see the replacement.
 
 Nothing about what the services do lives here — only how they are built.
+
+Scope is the package. ``tools/eval_retrieval.py`` still builds the same three from
+the same six fields; that harness is outside this change and deliberately not
+migrated here, so it is the one hand-built copy left — and the drift this module
+removes for ``src/guaipeca/`` still applies to it.
 """
 
 # ``EmbeddingConfig`` field → ``EmbeddingService`` keyword argument.
