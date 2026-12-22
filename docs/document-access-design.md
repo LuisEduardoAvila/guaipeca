@@ -44,7 +44,13 @@ URLs.
 
 - **Serves the original binary file** — PDF, DOCX, etc. as-is.
 - **Proper headers:** `Content-Type` from mimetypes, `Content-Disposition`
-  with `attachment; filename="..."`.
+  set by `FileResponse(filename=...)` — never built as a string. A plain
+  name that needs no encoding keeps the quoted form
+  `attachment; filename="doc.md"`; a name needing encoding is sent as
+  `attachment; filename*=utf-8''...` (RFC 6266/5987, percent-encoded, always
+  ASCII), e.g. `attachment; filename*=utf-8''r%C3%A9sum%C3%A9-caf%C3%A9.md`.
+  Clients recover the stored name by percent-decoding the `filename*`
+  parameter.
 - **Auth required:** same Bearer token check as other HTTP endpoints.
 - **Path traversal protection:** reject paths containing `..` or absolute
   paths. Only the filename (basename) is used to construct the path.
