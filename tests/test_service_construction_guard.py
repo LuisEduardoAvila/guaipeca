@@ -7,9 +7,13 @@ comment was the whole maintenance plan.
 
 The scan is a plain substring grep over the package's own ``*.py`` files — the
 criterion says "greps each line", and every construction in ``src/`` is a
-single-line call. ``tests/`` is deliberately out of scope: it holds 116 matching
-lines across 33 files, mostly the doubles these very tests need, so scanning it
-would forbid the test strategy and prove nothing.
+single-line call. A construction *split* across lines is still caught, because
+the ``Name(`` token sits on the opening line. What does evade the match, measured
+against this scanner: an aliased import (``from … import Converter as _C``, then
+``_C(…)``), ``getattr(module, "Converter")(…)``, and a local alias
+(``cls = Converter; cls(…)``). ``tests/`` is deliberately out of scope: it holds
+116 matching lines across 33 files, mostly the doubles these very tests need, so
+scanning it would forbid the test strategy and prove nothing.
 
 ``tests/`` is also outside AC-7's lint criterion, which names ``ruff check src``
 only; the issue lists the test-only lint baseline as out of scope. The
