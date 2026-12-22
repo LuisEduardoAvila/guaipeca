@@ -13,8 +13,8 @@ wildcard bind, the host's own interface addresses (or an explicit
 ``server.allowed_hosts`` list) instead of loopback-only.
 
 Sanitisation: only the task-list placeholders appear here
-(``192.168.x.y``, ``100.x.y.z``, ``2001:db8::5``, ``evil.example``,
-``guaipeca.example.com``) — never a real LAN/tailnet address from the
+(``192.168.x.y``, ``100.x.y.z``, ``2001:db8::5``, ``192.0.2.50``,
+``evil.example``, ``guaipeca.example.com``) — never a real LAN/tailnet address from the
 issue body or a test host. Note ``192.168.x.y`` and ``100.x.y.z`` are not
 parseable IPs on purpose: they exercise the exact-match and
 non-wildcard-bind paths, which never parse; ``2001:db8::5`` (a
@@ -25,10 +25,12 @@ enumeration returns.
 from __future__ import annotations
 
 import asyncio
+import importlib.abc
 import ipaddress
 import logging
 import re
 import socket
+import sys
 from contextlib import contextmanager
 
 import pytest
@@ -284,6 +286,67 @@ def test_build_app_survives_psutil_error(monkeypatch):
         # The getaddrinfo candidates still reach the allowlist and /tools.
         response = client.get("/tools", headers={**AUTH, "Host": "[2001:db8::5]:8090"})
         assert response.status_code == 200
+
+
+def test_interface_host_candidates_survives_non_importerror_import_failure(monkeypatch, caplog):
+    """A broken psutil install must be logged, not abort build_app (#137, AC1).
+
+    The import guard caught only ImportError, so a shadowing ``psutil.py`` on
+    ``sys.path`` or an OSError from a missing shared library escaped
+    ``build_app`` and killed startup. A ``sys.meta_path`` finder runs only for
+    an import that is not already cached, so the cache is cleared first:
+    sibling tests above import psutil via
+    ``monkeypatch.setattr("psutil.net_if_addrs", ...)``.
+    """
+
+    class _RaisingFinder(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name == "psutil":
+                raise RuntimeError("broken psutil install")
+
+    monkeypatch.delitem(sys.modules, "psutil", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_RaisingFinder(), *sys.meta_path])
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["2001:db8::5"]))
+
+    with caplog.at_level(logging.INFO, logger="guaipeca.mcp_sdk.http"), _client(host="0.0.0.0") as client:
+        # The app builds; the getaddrinfo candidates are still enforced.
+        response = client.get("/tools", headers={**AUTH, "Host": "[2001:db8::5]:8090"})
+        assert response.status_code == 200
+
+    warning = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        "RuntimeError" in r.getMessage() and "psutil" in r.getMessage() for r in warning
+    ), caplog.text
+
+
+def test_wildcard_bind_without_psutil_warns_loopback_only(monkeypatch, caplog):
+    """Without psutil the Debian hostname mapping derives loopback only (#137, AC2/AC4).
+
+    ``sys.modules["psutil"] = None`` makes ``import psutil`` raise
+    ImportError (the issue's own block), and the ``getaddrinfo`` stub reports
+    the ``127.0.1.1`` that Debian/Ubuntu put in ``/etc/hosts`` for the
+    hostname. The startup warning must name the derived address, say the set
+    is loopback-only, and name ``server.allowed_hosts`` in the ``addr:*``
+    spelling that matches the ``Host: addr:port`` a client sends — a bare
+    ``addr`` entry matches only a portless ``Host``.
+    """
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["127.0.1.1"]))
+
+    with caplog.at_level(logging.INFO, logger="guaipeca.mcp_sdk.http"), _client(host="0.0.0.0") as client:
+        # A client on another machine is refused; loopback still serves.
+        assert client.get("/health", headers={**AUTH, "Host": "192.0.2.50:8090"}).status_code == 421
+        assert client.get("/health", headers={**AUTH, "Host": "127.0.0.1:8090"}).status_code == 200
+
+    warning = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "wildcard bind" in r.getMessage()
+    ]
+    assert warning, caplog.text
+    message = warning[0]
+    for substring in ("127.0.1.1", "only loopback", "server.allowed_hosts", ":*"):
+        assert substring in message, caplog.text
 
 
 # ---------------------------------------------------------------------------
