@@ -90,6 +90,9 @@ server:
   #   # DNS-rebinding check accepts (no scheme; a trailing ":*" matches any
   #   # port). Loopback and the bind host stay allowed; on a 0.0.0.0 bind the
   #   # host's own interface addresses are added, and this list replaces them.
+  #   # The derived addresses come from psutil when it is importable and from
+  #   # the hostname otherwise — psutil is not a core dependency, and Debian
+  #   # maps the hostname to 127.0.1.1 (loopback only). See docs/security.md.
   #   # Use it for a hostname, a reverse proxy, or a published address the
   #   # process cannot see from inside:
   #   - guaipeca.example.com

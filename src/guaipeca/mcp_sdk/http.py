@@ -436,6 +436,19 @@ def _is_wildcard_bind(host: str) -> bool:
         return False
 
 
+def _derived_loopback_only(addresses: list[str]) -> bool:
+    """Whether every derived address is loopback (an empty list counts).
+
+    Only the wildcard-bind warning uses this. An empty list counts because
+    nothing was derived: the enforced allowlist is ``_LOOPBACK_HOST_PATTERNS``
+    plus any ``server.allowed_origins`` hostname, so the derived part is
+    loopback only (issue #137).
+    """
+    if not addresses:
+        return True
+    return all(ipaddress.ip_address(address).is_loopback for address in addresses)
+
+
 def _interface_host_candidates() -> list[str]:
     """The host's own IP addresses, as Host-header candidates (issue #59).
 
@@ -471,7 +484,20 @@ def _interface_host_candidates() -> list[str]:
     try:
         import psutil
     except ImportError:
+        # Genuinely absent: the documented fallback case. The wildcard-bind
+        # warning below carries the operator-facing message; no log here.
         psutil = None
+    except Exception as exc:
+        # A broken/partial install, a shadowing psutil.py on sys.path, or an
+        # OSError from a missing shared library. Best effort, like the
+        # getaddrinfo and net_if_addrs guards above: log and carry on (#137).
+        psutil = None
+        logger.warning(
+            "could not import psutil (%s: %s); the wildcard-bind Host "
+            "derivation falls back to socket.getaddrinfo",
+            type(exc).__name__,
+            exc,
+        )
     if psutil is not None:
         try:
             for addresses in psutil.net_if_addrs().values():
@@ -1413,14 +1439,31 @@ def build_app(
         # the documented container shape publishes on 127.0.0.1 while binding
         # 0.0.0.0 inside.
         derived = ", ".join(f"[{a}]" if ":" in a else a for a in (interface_hosts or []))
-        logger.warning(
-            "wildcard bind %r: Host allowlist derived from this host's own "
-            "addresses (%s). A published/NAT address or a proxy hostname is "
-            "invisible from inside the process, so if clients connect through "
-            "one it must be listed in server.allowed_hosts.",
-            bind_host,
-            derived or "none found",
-        )
+        if _derived_loopback_only(interface_hosts or []):
+            logger.warning(
+                "wildcard bind %r: Host allowlist derived only loopback "
+                "addresses (%s). A Host that is not in the allowlist gets 421 "
+                "Invalid Host header — with this derivation that is every "
+                "client on the network unless server.allowed_origins names "
+                "the host it sends. Add the address it uses to "
+                "server.allowed_hosts as addr:* (IPv4) or [addr]:* (IPv6) — a "
+                "bare addr entry matches only a portless Host, so list both "
+                "forms if both must work.",
+                bind_host,
+                derived or "none found",
+            )
+        else:
+            logger.warning(
+                "wildcard bind %r: Host allowlist derived from this host's own "
+                "addresses (%s). A published/NAT address or a proxy hostname is "
+                "invisible from inside the process, so if clients connect through "
+                "one it must be listed in server.allowed_hosts as addr:* "
+                "(IPv4) or [addr]:* (IPv6), unless server.allowed_origins "
+                "names it — a bare addr entry matches only a portless Host, "
+                "so list both forms if both must work.",
+                bind_host,
+                derived or "none found",
+            )
 
     srv = build_server(server_instance)
 

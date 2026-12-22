@@ -7,6 +7,15 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **Startup survives a broken `psutil` import, and the wildcard-bind warning
+  names the escape hatch that works.** A `psutil` import that failed with
+  anything other than `ImportError` propagated out of `build_app` and aborted
+  startup; it is now logged and the hostname fallback runs. On a wildcard bind
+  whose derived allowlist is loopback only, the warning says so, scopes the
+  `421` to a `Host` outside the allowlist rather than to the peer, and names
+  `server.allowed_hosts` in the `addr:*` (IPv4) and `[addr]:*` (IPv6)
+  spellings that match `Host: addr:port` (the bare `addr` form matches only a
+  portless `Host`).
 - **`uploads_status`, `uploads_prune` and `uploads_adopt` mask paths in their list
   fields.** Absolute paths, relative backslash traversal such as `..\..\x.md`,
   and Win32 `\\?\` namespace-prefixed paths are replaced with `[path]` and no
