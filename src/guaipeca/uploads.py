@@ -556,7 +556,7 @@ def delete_upload(
     try:
         real_path = file_path.resolve()
         real_corpus = corpus_path.resolve()
-        if not str(real_path).startswith(str(real_corpus)):
+        if not real_path.is_relative_to(real_corpus):
             return {"error": "Invalid filename (path traversal detected)"}
     except Exception:
         return {"error": "Invalid filename"}
