@@ -15,6 +15,7 @@ import builtins
 import importlib.abc
 import logging
 import sys
+import types
 
 import numpy as np
 import pytest
@@ -95,6 +96,21 @@ def _block_psutil_import(monkeypatch, exc):
     """
     monkeypatch.delitem(sys.modules, "psutil", raising=False)
     monkeypatch.setattr(sys, "meta_path", [_RaisingFinder(exc), *sys.meta_path])
+
+
+def _stub_psutil(monkeypatch, exc: BaseException):
+    """Install an importable ``psutil`` whose ``virtual_memory()`` raises ``exc``.
+
+    ``sys.modules`` makes ``import psutil`` succeed, so the failure happens at
+    call time rather than import time — the distinction the guard keeps (#222).
+    """
+    stub = types.ModuleType("psutil")
+
+    def virtual_memory():
+        raise exc
+
+    stub.virtual_memory = virtual_memory
+    monkeypatch.setitem(sys.modules, "psutil", stub)
 
 
 class TestMemoryPressureEviction:
@@ -195,3 +211,57 @@ class TestNonImportErrorImportFailure:
 
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == expected_warnings
+        if warnings:
+            # The text must stay true where /proc/meminfo does not exist: the
+            # fallback is named as Linux-only, not promised (#222, F3/D1).
+            message = warnings[0].getMessage()
+            assert str(exc) in message
+            assert "/proc/meminfo" in message
+            assert "Linux" in message
+
+
+class TestCallTimeFailurePropagates:
+    """A psutil that imports and then fails at call time must not be swallowed.
+
+    ``virtual_memory()`` is deliberately outside the import arm (#222): the
+    failure is a call-time defect, so it propagates instead of being degraded
+    under a message that blames the import.
+    """
+
+    def test_virtual_memory_failure_propagates_out_of_pressure_check(
+        self, meminfo, monkeypatch, caplog
+    ):
+        """The pressure check re-raises; no import-failure record is emitted."""
+        _stub_psutil(monkeypatch, RuntimeError("psutil cannot read /proc/stat"))
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+
+        with (
+            caplog.at_level(logging.WARNING, logger="guaipeca.embedding"),
+            pytest.raises(RuntimeError, match="psutil cannot read /proc/stat"),
+        ):
+            cache._is_memory_pressure_high()
+
+        messages = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert not any("could not import psutil" in m for m in messages), messages
+
+    def test_virtual_memory_failure_propagates_out_of_put(self, meminfo, monkeypatch):
+        """``put()`` does not store and does not degrade: the caller sees the failure."""
+        _stub_psutil(monkeypatch, RuntimeError("psutil cannot read /proc/stat"))
+        cache = _EmbeddingCache(maxsize=10, ttl=3600)
+
+        with pytest.raises(RuntimeError, match="psutil cannot read /proc/stat"):
+            cache.put("k1", _vector())
+
+        assert cache.stats["size"] == 0
+
+
+class TestConstructionBypass:
+    def test_object_new_instance_degrades_instead_of_raising(self, meminfo, monkeypatch):
+        """An instance built without ``__init__`` can still read its latch (#222, F4)."""
+        _block_psutil_import(monkeypatch, RuntimeError("broken psutil install"))
+        cache = object.__new__(_EmbeddingCache)
+
+        assert cache._is_memory_pressure_high() is False
+        assert cache._psutil_fallback_warned is True
