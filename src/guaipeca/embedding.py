@@ -38,6 +38,10 @@ class _EmbeddingCache:
     - Stats tracking: hits, misses, evictions, size
     """
 
+    # Class-level default: the latch is read in an ``except`` handler, so an
+    # instance built without ``__init__`` must still be able to read it (#222).
+    _psutil_fallback_warned: bool = False
+
     def __init__(self, maxsize: int = 10000, ttl: int = 3600):
         """
         Args:
@@ -144,11 +148,13 @@ class _EmbeddingCache:
             if not self._psutil_fallback_warned:
                 self._psutil_fallback_warned = True
                 logger.warning(
-                    "could not import psutil (%s: %s); falling back to /proc/meminfo",
+                    "could not import psutil (%s: %s); memory pressure falls back to "
+                    "/proc/meminfo on Linux and is reported as no pressure elsewhere",
                     type(e).__name__,
                     e,
                 )
         if psutil is not None:
+            # Outside the import arm on purpose: a call-time failure is not an import failure.
             return psutil.virtual_memory().percent >= threshold * 100
 
         # Fallback: /proc/meminfo (Linux only)
