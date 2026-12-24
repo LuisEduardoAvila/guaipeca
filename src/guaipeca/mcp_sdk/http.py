@@ -1599,25 +1599,49 @@ def _probe_bind(host: str, port: int) -> None:
     The address family and the sockaddr both come from ``getaddrinfo``, so
     ``::`` and ``::1`` are probed on ``AF_INET6`` instead of being refused by
     this probe's own family choice (issue #134). A host name resolves here:
-    the first entry is used, which on a dual-stack name need not be the one
-    uvicorn later resolves to.
+    the records are tried in order, and the first sockaddr that binds is the
+    answer. ``EADDRNOTAVAIL``/``EAFNOSUPPORT`` skip to the next record exactly
+    as ``asyncio.create_server`` does (bpo-30945), so a name whose first
+    record's family this host cannot bind is not a startup abort; if no
+    record binds, the last of those errors is re-raised unchanged.
 
-    Raises OSError (EADDRINUSE) when the address is taken, unchanged. Any
-    other OSError — the platform's ``EADDRNOTAVAIL``/``EAFNOSUPPORT`` for an
-    address this host does not own, a ``gaierror`` for a name that does not
-    resolve — propagates as the platform raised it, so a bind that cannot
-    work is never silently narrowed to another family. There is an inherent
-    race between this probe and uvicorn's own bind; a second process grabbing
-    the port in between surfaces as uvicorn's ``sys.exit(3)``.
+    Raises OSError (EADDRINUSE) when the address is taken, unchanged and
+    without trying another record: the port is what is unavailable, and
+    ``_pick_port`` advances it. A ``gaierror`` for a name that does not
+    resolve propagates from ``getaddrinfo`` itself. There is an inherent race
+    between this probe and uvicorn's own bind; a second process grabbing the
+    port in between surfaces as uvicorn's ``sys.exit(3)``.
+
+    An ``AF_INET6`` socket gets ``IPV6_V6ONLY`` set before ``bind``, as
+    ``asyncio`` sets it on every socket it creates, so an IPv4-only listener
+    on the same port is not a conflict for the IPv6 socket uvicorn will bind.
     """
     import socket
 
-    family, socktype, proto, _canonname, sockaddr = socket.getaddrinfo(
+    last_error: OSError | None = None
+    for family, socktype, proto, _canonname, sockaddr in socket.getaddrinfo(
         host, port, type=socket.SOCK_STREAM
-    )[0]
-    with socket.socket(family, socktype, proto) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(sockaddr)
+    ):
+        try:
+            with socket.socket(family, socktype, proto) as sock:
+                if family == socket.AF_INET6:
+                    # A dual-stack probe asks a strictly stronger question than
+                    # the v6-only socket base_events.create_server binds, and
+                    # would move a ``::`` bind off a port uvicorn can take.
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(sockaddr)
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                raise
+            last_error = exc
+            continue
+        return
+    if last_error is not None:
+        raise last_error
+    # Unreachable for a name that resolved: getaddrinfo raises instead of
+    # answering with no record. Kept so the function cannot return silently.
+    raise OSError(errno.EADDRNOTAVAIL, f"getaddrinfo returned no record for {host!r}")
 
 
 def _pick_port(host: str, port: int) -> int:

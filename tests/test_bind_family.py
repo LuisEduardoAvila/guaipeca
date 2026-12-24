@@ -119,11 +119,45 @@ def _getaddrinfo_returning(record):
     return _getaddrinfo, calls
 
 
+class _RefusingSocket(_FakeSocket):
+    """A ``_FakeSocket`` whose ``bind`` refuses the sockaddrs it is told to.
+
+    The platform's answer to an address this host does not own is a bind
+    error, so a stubbed resolver alone cannot express "the first record is
+    not bindable here". Injecting the refusal keeps the test independent of
+    this host's IPv6 support and of its resolver.
+    """
+
+    failures: ClassVar[dict[tuple, OSError]] = {}
+
+    def bind(self, sockaddr) -> None:
+        failure = _RefusingSocket.failures.get(sockaddr)
+        if failure is not None:
+            raise failure
+        super().bind(sockaddr)
+
+
+def _record(family, sockaddr):
+    """One ``getaddrinfo`` record, in the shape the probe unpacks."""
+    return (family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr)
+
+
+def _getaddrinfo_returning_all(records):
+    """A ``getaddrinfo`` stub that answers with every record, in order."""
+
+    def _getaddrinfo(host, port, *args, **kwargs):
+        return list(records)
+
+    return _getaddrinfo
+
+
 @pytest.fixture(autouse=True)
 def _fresh_fake_sockets():
     _FakeSocket.instances.clear()
+    _RefusingSocket.failures.clear()
     yield
     _FakeSocket.instances.clear()
+    _RefusingSocket.failures.clear()
 
 
 # ---- T1: the probe takes its family from getaddrinfo ------------------------
@@ -222,6 +256,112 @@ def test_pick_port_returns_a_free_ipv6_loopback_port():
     assert isinstance(port, int)
     with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
         sock.bind(("::1", port))
+
+
+# ---- F1/F2: the probe walks the records and asks uvicorn's question --------
+
+
+@pytest.mark.parametrize(
+    "error_number",
+    [errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT],
+    ids=["eaddrnotavail", "eafnosupport"],
+)
+def test_probe_bind_falls_through_a_record_this_host_cannot_bind(monkeypatch, error_number):
+    """A name whose first record is unavailable binds through the next record.
+
+    The record order is the one glibc answers without ``AI_ADDRCONFIG`` on a
+    host whose IPv6 is disabled — the v6 record first, the v4 record second.
+    Base bound ``127.0.0.1`` for that name and served; a probe that takes
+    record ``[0]`` alone aborts the start, which is F1. ``asyncio`` skips
+    both of these errnos for the next record (bpo-30945), and so must this.
+    """
+    unavailable = ("2001:db8::1", 8090, 0, 0)
+    bindable = ("127.0.0.1", 8090)
+    getaddrinfo = _getaddrinfo_returning_all(
+        [_record(socket.AF_INET6, unavailable), _record(socket.AF_INET, bindable)]
+    )
+    _RefusingSocket.failures[unavailable] = OSError(error_number, "record not bindable")
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _RefusingSocket)
+
+    _probe_bind("localhost", 8090)
+
+    assert [sock.bound for sock in _RefusingSocket.instances] == [None, bindable]
+
+
+def test_probe_bind_raises_the_last_error_when_no_record_binds(monkeypatch):
+    """Exhausting the records re-raises the last platform error, not a new one."""
+    first = ("2001:db8::1", 8090, 0, 0)
+    second = ("2001:db8::2", 8090, 0, 0)
+    getaddrinfo = _getaddrinfo_returning_all(
+        [_record(socket.AF_INET6, first), _record(socket.AF_INET6, second)]
+    )
+    failures = {
+        first: OSError(errno.EADDRNOTAVAIL, "first record"),
+        second: OSError(errno.EAFNOSUPPORT, "second record"),
+    }
+    _RefusingSocket.failures.update(failures)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _RefusingSocket)
+
+    with pytest.raises(OSError) as excinfo:
+        _probe_bind("guaipeca.example.test", 8090)
+
+    assert excinfo.value is failures[second]
+
+
+def test_probe_bind_does_not_fall_through_a_busy_record(monkeypatch):
+    """``EADDRINUSE`` keeps its meaning: the port is taken, no record is spared.
+
+    A guard, green before and after the walk — the walk must not turn a busy
+    port into a free one by binding another record instead, because
+    ``_pick_port`` advances the port on exactly this errno.
+    """
+    busy = ("127.0.0.1", 8090)
+    getaddrinfo = _getaddrinfo_returning_all(
+        [_record(socket.AF_INET, busy), _record(socket.AF_INET6, ("::1", 8090, 0, 0))]
+    )
+    failure = OSError(errno.EADDRINUSE, "Address already in use")
+    _RefusingSocket.failures[busy] = failure
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _RefusingSocket)
+
+    with pytest.raises(OSError) as excinfo:
+        _probe_bind("localhost", 8090)
+
+    assert excinfo.value is failure
+    assert len(_RefusingSocket.instances) == 1
+
+
+def test_probe_bind_sets_ipv6_v6only_on_an_ipv6_record(monkeypatch):
+    """An ``AF_INET6`` probe socket is v6-only before it binds, as uvicorn's is.
+
+    ``asyncio.create_server`` sets ``IPV6_V6ONLY`` on every ``AF_INET6``
+    socket it binds. A dual-stack probe instead reports ``EADDRINUSE`` for a
+    port an IPv4-only listener holds, and ``_pick_port`` moves a ``::`` bind
+    one port above the one uvicorn then binds. The option and its value are
+    asserted; "the bind succeeded" cannot see this.
+    """
+    getaddrinfo = _getaddrinfo_returning_all([_record(socket.AF_INET6, ("::", 8090, 0, 0))])
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _FakeSocket)
+
+    _probe_bind("::", 8090)
+
+    sock = _FakeSocket.instances[-1]
+    assert (socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1) in sock.options
+
+
+def test_probe_bind_does_not_set_ipv6_v6only_on_an_ipv4_record(monkeypatch):
+    """The option is IPv6-only; a v4 socket sets none, so no platform refuses it."""
+    getaddrinfo = _getaddrinfo_returning_all([_record(socket.AF_INET, ("127.0.0.1", 8090))])
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _FakeSocket)
+
+    _probe_bind("127.0.0.1", 8090)
+
+    sock = _FakeSocket.instances[-1]
+    assert not any(option[0] == socket.IPPROTO_IPV6 for option in sock.options)
 
 
 # ---- Harness: the app is real, uvicorn's run loop is a recorder ------------
