@@ -28,6 +28,22 @@ Notable changes to Guaipeca. Format loosely follows
   a quote (`  /home/example/secret/a"b.md` → `   [path]"b.md`). The CLI and
   library callers still see the raw values.
 
+- **An IPv6 bind starts, and every place that names the address brackets it.**
+  `serve(host="::")` and `serve(host="::1")` raised
+  `socket.gaierror [Errno -9] Address family for hostname not supported` before
+  `build_app` ran, because the port probe built an `AF_INET` socket and bound a
+  `(host, port)` pair whatever the address was. The probe now takes the family,
+  socket type, protocol and sockaddr from `getaddrinfo`, so an IPv6 literal is
+  probed as IPv6 and a host name is resolved. The auth issuer/resource URLs,
+  the Host allowlist and both startup lines carry a bracketed authority
+  (`http://[::1]:8090`, `Host: [2001:db8::1]:*`) instead of `http://::1:8090`
+  and a bare `2001:db8::1` no client sends, and a `::1` bind no longer appends
+  `::1` / `::1:*` beside the bracketed loopback patterns. The port the auth
+  URLs advertise is the bound port, not `server.port`. A real `::1` listener
+  answering `GET /health` is tested with and without a token. The `[0.7.0]`
+  entry "Wildcard bind no longer loopback-only" was published before a `::`
+  bind could start at all; its `::` clause holds from this release.
+
 ## [0.7.0] — 2026-12-19
 
 ### Migration note
