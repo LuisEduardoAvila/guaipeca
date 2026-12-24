@@ -364,6 +364,108 @@ def test_probe_bind_does_not_set_ipv6_v6only_on_an_ipv4_record(monkeypatch):
     assert not any(option[0] == socket.IPPROTO_IPV6 for option in sock.options)
 
 
+# ---- I1: the probe asks the question uvicorn's bind asks -------------------
+
+
+def test_probe_bind_raises_when_a_later_record_is_busy(monkeypatch):
+    """One busy record condemns the port although an earlier record binds.
+
+    ``asyncio.create_server`` binds *every* record of a name, so a name whose
+    ``::1`` record is free and whose ``127.0.0.1`` record is taken still fails
+    the server that is about to start. A probe that returns at the first
+    bindable record passes here and uvicorn then exits 3 on the busy record —
+    I1. Red before the probe stopped at the first bind.
+    """
+    bindable = ("::1", 8090, 0, 0)
+    busy = ("127.0.0.1", 8090)
+    getaddrinfo = _getaddrinfo_returning_all(
+        [_record(socket.AF_INET6, bindable), _record(socket.AF_INET, busy)]
+    )
+    failure = OSError(errno.EADDRINUSE, "Address already in use")
+    _RefusingSocket.failures[busy] = failure
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _RefusingSocket)
+
+    with pytest.raises(OSError) as excinfo:
+        _probe_bind("localhost", 8090)
+
+    assert excinfo.value is failure
+    assert [sock.bound for sock in _RefusingSocket.instances] == [bindable, None]
+
+
+def test_probe_bind_probes_every_record_when_all_bind(monkeypatch):
+    """Every record is asked, not just the first one that binds.
+
+    ``create_server`` binds each record in turn; a probe that returns on the
+    first success has checked half the question. Red before the walk was
+    added: one socket was built for two bindable records.
+    """
+    first = ("::1", 8090, 0, 0)
+    second = ("127.0.0.1", 8090)
+    getaddrinfo = _getaddrinfo_returning_all(
+        [_record(socket.AF_INET6, first), _record(socket.AF_INET, second)]
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _FakeSocket)
+
+    _probe_bind("localhost", 8090)
+
+    assert [sock.bound for sock in _FakeSocket.instances] == [first, second]
+
+
+def test_probe_bind_does_not_raise_for_a_skipped_record_after_a_bind(monkeypatch):
+    """A record this host cannot bind does not fail a name that did bind.
+
+    The F1 case in the other order: the bindable record comes first and the
+    unavailable one second. Red before, because the second record was never
+    probed; after the walk it pins the other half of the contract, that the
+    last skipped error is raised only when nothing bound at all — re-raising
+    ``last_error`` unconditionally is red here.
+    """
+    bindable = ("127.0.0.1", 8090)
+    unavailable = ("2001:db8::1", 8090, 0, 0)
+    getaddrinfo = _getaddrinfo_returning_all(
+        [_record(socket.AF_INET, bindable), _record(socket.AF_INET6, unavailable)]
+    )
+    _RefusingSocket.failures[unavailable] = OSError(errno.EADDRNOTAVAIL, "record not bindable")
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _RefusingSocket)
+
+    _probe_bind("localhost", 8090)
+
+    assert [sock.bound for sock in _RefusingSocket.instances] == [bindable, None]
+
+
+def test_pick_port_advances_past_a_busy_record_and_not_past_a_free_one(monkeypatch, caplog):
+    """The busy name moves exactly one port, to the port uvicorn then binds.
+
+    Both records are free at 18091 and only ``127.0.0.1`` is held at 18090, so
+    the answer is 18090 + 1: a probe that skips past a genuinely free port
+    would answer 18092 and be red here, and the pre-fix probe answered 18090.
+    """
+    ports_seen: list[int] = []
+
+    def _getaddrinfo(host, port, *args, **kwargs):
+        ports_seen.append(port)
+        return [
+            _record(socket.AF_INET6, ("::1", port, 0, 0)),
+            _record(socket.AF_INET, ("127.0.0.1", port)),
+        ]
+
+    _RefusingSocket.failures[("127.0.0.1", 18090)] = OSError(
+        errno.EADDRINUSE, "Address already in use"
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", _getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _RefusingSocket)
+
+    with caplog.at_level(logging.WARNING):
+        picked = _pick_port("localhost", 18090)
+
+    assert picked == 18091
+    assert ports_seen == [18090, 18091], f"the probe skipped past a free port: {ports_seen}"
+    assert caplog.messages == ["Port 18090 in use, trying 18091"]
+
+
 # ---- Harness: the app is real, uvicorn's run loop is a recorder ------------
 
 

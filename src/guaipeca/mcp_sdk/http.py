@@ -1598,19 +1598,26 @@ def _probe_bind(host: str, port: int) -> None:
 
     The address family and the sockaddr both come from ``getaddrinfo``, so
     ``::`` and ``::1`` are probed on ``AF_INET6`` instead of being refused by
-    this probe's own family choice (issue #134). A host name resolves here:
-    the records are tried in order, and the first sockaddr that binds is the
-    answer. ``EADDRNOTAVAIL``/``EAFNOSUPPORT`` skip to the next record exactly
-    as ``asyncio.create_server`` does (bpo-30945), so a name whose first
-    record's family this host cannot bind is not a startup abort; if no
-    record binds, the last of those errors is re-raised unchanged.
+    this probe's own family choice (issue #134). A host name resolves here and
+    **every** record is bound, which is the question uvicorn's own bind asks:
+    ``asyncio.create_server`` binds each record of the name in turn, so the
+    server about to start fails on the first record that is busy. A probe that
+    stopped at the first record it could bind passed a name whose IPv4 record
+    was held, and uvicorn then exited 3 on that record (I1) — hence the whole
+    set, not one member. A busy record on *any* family therefore means the port
+    is unavailable to the server, and ``EADDRINUSE`` is raised unchanged so
+    ``_pick_port`` advances it.
 
-    Raises OSError (EADDRINUSE) when the address is taken, unchanged and
-    without trying another record: the port is what is unavailable, and
-    ``_pick_port`` advances it. A ``gaierror`` for a name that does not
-    resolve propagates from ``getaddrinfo`` itself. There is an inherent race
-    between this probe and uvicorn's own bind; a second process grabbing the
-    port in between surfaces as uvicorn's ``sys.exit(3)``.
+    ``EADDRNOTAVAIL``/``EAFNOSUPPORT`` skip to the next record exactly as
+    ``asyncio.create_server`` does (bpo-30945), so a name whose record's family
+    this host cannot bind is not a startup abort; that error is re-raised
+    unchanged only when no record bound at all.
+
+    Any other errno (``EADDRINUSE``, ``EACCES``, ...) is re-raised immediately,
+    as before. A ``gaierror`` for a name that does not resolve propagates from
+    ``getaddrinfo`` itself. There is an inherent race between this probe and
+    uvicorn's own bind; a second process grabbing the port in between surfaces
+    as uvicorn's ``sys.exit(3)``.
 
     An ``AF_INET6`` socket gets ``IPV6_V6ONLY`` set before ``bind``, as
     ``asyncio`` sets it on every socket it creates, so an IPv4-only listener
@@ -1619,6 +1626,7 @@ def _probe_bind(host: str, port: int) -> None:
     import socket
 
     last_error: OSError | None = None
+    bound = False
     for family, socktype, proto, _canonname, sockaddr in socket.getaddrinfo(
         host, port, type=socket.SOCK_STREAM
     ):
@@ -1636,12 +1644,13 @@ def _probe_bind(host: str, port: int) -> None:
                 raise
             last_error = exc
             continue
-        return
-    if last_error is not None:
-        raise last_error
-    # Unreachable for a name that resolved: getaddrinfo raises instead of
-    # answering with no record. Kept so the function cannot return silently.
-    raise OSError(errno.EADDRNOTAVAIL, f"getaddrinfo returned no record for {host!r}")
+        bound = True
+    if not bound:
+        if last_error is not None:
+            raise last_error
+        # Unreachable for a name that resolved: getaddrinfo raises instead of
+        # answering with no record. Kept so the function cannot return silently.
+        raise OSError(errno.EADDRNOTAVAIL, f"getaddrinfo returned no record for {host!r}")
 
 
 def _pick_port(host: str, port: int) -> int:
