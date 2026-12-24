@@ -557,6 +557,26 @@ def _matched_origin(origin: str, allowed_origins: list[str] | None) -> str | Non
     return None
 
 
+def _host_authority(host: str) -> str:
+    """``host`` in the spelling an authority uses: an IPv6 literal in brackets.
+
+    A URL authority and a ``Host`` header both write an IPv6 literal as
+    ``[::1]``, and neither accepts the bare form: pydantic reads
+    ``http://::1:8090`` as an empty host, and the SDK's matcher never matches
+    ``::1`` against ``Host: [::1]``. One place decides the spelling, so the
+    auth URLs, the Host allowlist and the startup message cannot disagree
+    (issue #134).
+
+    Idempotent: an already-bracketed value is returned unchanged, so a
+    literal that came from a config file in that spelling is not bracketed
+    twice. IPv4 literals and host names carry no colon and are returned
+    unchanged.
+    """
+    if ":" in host and not host.startswith("["):
+        return f"[{host}]"
+    return host
+
+
 def _allowed_host_patterns(
     host: str,
     allowed_origins: list[str] | None,
@@ -597,11 +617,19 @@ def _allowed_host_patterns(
     elif bind and bind not in {
         "localhost",
         "127.0.0.1",
+        # The bracketed forms are already in _LOOPBACK_HOST_PATTERNS, so a
+        # loopback bind has nothing to append; adding the bare spellings
+        # would put two entries in the list that no Host header matches
+        # (issue #134).
+        "::1",
         "[::1]",
     }:
-        # Non-wildcard bind (a LAN address): clients address it directly.
-        patterns.append(bind)
-        patterns.append(f"{bind}:*")
+        # Non-wildcard bind (a LAN address, or an IPv6 literal): clients
+        # address it directly. Bracketed, because a Host header and a URL
+        # authority both spell an IPv6 literal that way (issue #134).
+        authority = _host_authority(bind)
+        patterns.append(authority)
+        patterns.append(f"{authority}:*")
     if allowed_hosts and not _is_wildcard_bind(bind):
         # A specific bind already allows its own address; explicit entries
         # add the names a proxy or published address presents.
@@ -1359,7 +1387,11 @@ def _announce_unauthenticated_loopback(bind_host: str) -> None:
 
 
 def build_app(
-    config: GuaipecaConfig, server_instance: GuaipecaMCPServer, *, host: str | None = None
+    config: GuaipecaConfig,
+    server_instance: GuaipecaMCPServer,
+    *,
+    host: str | None = None,
+    port: int | None = None,
 ) -> Any:
     """Assemble the HTTP app: SDK Streamable HTTP plus Guaipeca's plain endpoints.
 
@@ -1370,6 +1402,10 @@ def build_app(
     ``host`` is the bind address, used to refuse an unauthenticated public
     bind and to add its Host header form to the allowlist. Omitted, the
     loopback defaults apply.
+
+    ``port`` is the port the server actually bound, advertised in the auth
+    issuer/resource URLs. Omitted, ``server.port`` is used — which is the
+    wrong value whenever ``serve``'s port probe fell back.
 
     Raises:
         ValueError: when ``host`` binds beyond loopback and no ``auth_token``
@@ -1506,7 +1542,10 @@ def build_app(
         # the token. Issuer/resource point at this server because Guaipeca is
         # its own resource server with a single shared secret, not an
         # OAuth-delegating one.
-        base_url = f"http://{bind_host}:{getattr(server_config, 'port', 8090)}"
+        base_url = (
+            f"http://{_host_authority(bind_host)}:"
+            f"{port if port is not None else getattr(server_config, 'port', 8090)}"
+        )
         kwargs["auth"] = AuthSettings(
             issuer_url=base_url,
             resource_server_url=base_url,
@@ -1557,15 +1596,61 @@ _PORT_ATTEMPTS = 5
 def _probe_bind(host: str, port: int) -> None:
     """Bind and immediately release ``(host, port)`` to test availability.
 
-    Raises OSError (EADDRINUSE) when the address is taken. There is an
-    inherent race between this probe and uvicorn's own bind; a second process
-    grabbing the port in between surfaces as uvicorn's ``sys.exit(3)``.
+    The address family and the sockaddr both come from ``getaddrinfo``, so
+    ``::`` and ``::1`` are probed on ``AF_INET6`` instead of being refused by
+    this probe's own family choice (issue #134). A host name resolves here and
+    **every** record is bound, which is the question uvicorn's own bind asks:
+    ``asyncio.create_server`` binds each record of the name in turn, so the
+    server about to start fails on the first record that is busy. A probe that
+    stopped at the first record it could bind passed a name whose IPv4 record
+    was held, and uvicorn then exited 3 on that record (I1) — hence the whole
+    set, not one member. A busy record on *any* family therefore means the port
+    is unavailable to the server, and ``EADDRINUSE`` is raised unchanged so
+    ``_pick_port`` advances it.
+
+    ``EADDRNOTAVAIL``/``EAFNOSUPPORT`` skip to the next record exactly as
+    ``asyncio.create_server`` does (bpo-30945), so a name whose record's family
+    this host cannot bind is not a startup abort; that error is re-raised
+    unchanged only when no record bound at all.
+
+    Any other errno (``EADDRINUSE``, ``EACCES``, ...) is re-raised immediately,
+    as before. A ``gaierror`` for a name that does not resolve propagates from
+    ``getaddrinfo`` itself. There is an inherent race between this probe and
+    uvicorn's own bind; a second process grabbing the port in between surfaces
+    as uvicorn's ``sys.exit(3)``.
+
+    An ``AF_INET6`` socket gets ``IPV6_V6ONLY`` set before ``bind``, as
+    ``asyncio`` sets it on every socket it creates, so an IPv4-only listener
+    on the same port is not a conflict for the IPv6 socket uvicorn will bind.
     """
     import socket
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((host, port))
+    last_error: OSError | None = None
+    bound = False
+    for family, socktype, proto, _canonname, sockaddr in socket.getaddrinfo(
+        host, port, type=socket.SOCK_STREAM
+    ):
+        try:
+            with socket.socket(family, socktype, proto) as sock:
+                if family == socket.AF_INET6:
+                    # A dual-stack probe asks a strictly stronger question than
+                    # the v6-only socket base_events.create_server binds, and
+                    # would move a ``::`` bind off a port uvicorn can take.
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(sockaddr)
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                raise
+            last_error = exc
+            continue
+        bound = True
+    if not bound:
+        if last_error is not None:
+            raise last_error
+        # Unreachable for a name that resolved: getaddrinfo raises instead of
+        # answering with no record. Kept so the function cannot return silently.
+        raise OSError(errno.EADDRNOTAVAIL, f"getaddrinfo returned no record for {host!r}")
 
 
 def _pick_port(host: str, port: int) -> int:
@@ -1601,7 +1686,7 @@ def serve(
 
     actual_port = _pick_port(host, port)
     try:
-        app = build_app(config, server_instance, host=host)
+        app = build_app(config, server_instance, host=host, port=actual_port)
     except ValueError as exc:
         # #74: build_app validates the configuration (a '*' in
         # allowed_origins, an unauthenticated public bind, ...); a raw
@@ -1612,8 +1697,12 @@ def serve(
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    logger.info(f"Starting Guaipeca MCP server (HTTP/Streamable) on {host}:{actual_port}")
-    print(f"Guaipeca MCP server listening on http://{host}:{actual_port}", file=sys.stderr)
+    authority = _host_authority(host)
+    logger.info(f"Starting Guaipeca MCP server (HTTP/Streamable) on {authority}:{actual_port}")
+    print(
+        f"Guaipeca MCP server listening on http://{authority}:{actual_port}",
+        file=sys.stderr,
+    )
 
     uvicorn_server = uvicorn.Server(
         uvicorn.Config(app, host=host, port=actual_port, log_level="info")

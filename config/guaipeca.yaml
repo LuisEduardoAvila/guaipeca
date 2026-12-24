@@ -83,8 +83,9 @@ indexing:
 server:
   transport: both                # stdio | http | both
   port: 8090                     # HTTP port (if http or both)
-  host: 127.0.0.1                # HTTP bind address. 0.0.0.0 exposes every route
-                                # to the network and REQUIRES auth_token below.
+  host: 127.0.0.1                # HTTP bind address; an IPv6 literal (::1) or a
+                                # host name also works. 0.0.0.0 exposes every
+                                # route to the network and REQUIRES auth_token below.
   # auth_token: <your-secret-token>  # Optional: set to require Bearer token auth on HTTP
   # allowed_hosts:                   # Optional: extra exact Host header values the
   #   # DNS-rebinding check accepts (no scheme; a trailing ":*" matches any

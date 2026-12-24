@@ -35,6 +35,9 @@ from contextlib import contextmanager
 
 import pytest
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 from starlette.testclient import TestClient
 
 import guaipeca.mcp_sdk.http as http_module
@@ -42,8 +45,10 @@ from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
     _allowed_host_patterns,
+    _HostMiddleware,
     _interface_host_candidates,
     _is_wildcard_bind,
+    _security_settings,
     _validate_allowed_hosts,
     build_app,
 )
@@ -200,13 +205,19 @@ def test_ipv6_loopback_bind_is_not_a_wildcard(monkeypatch):
     patterns = _allowed_host_patterns("::1", None)
     assert "2001:db8::5" not in patterns and "[2001:db8::5]" not in patterns
     assert set(_LOOPBACK_HOST_PATTERNS) <= set(patterns)
+    # The bind form is bracketed, so it duplicates the loopback constants
+    # rather than adding two entries no Host header can match (issue #134).
+    assert "::1" not in patterns and "::1:*" not in patterns
 
     # No token: ::1 is loopback, so the app builds without auth and the test
-    # exercises the wildcard predicate alone (a token would hit the unrelated
-    # bracket-less base_url in the auth settings).
+    # exercises the wildcard predicate alone (a token used to hit the
+    # bracket-less base_url in the auth settings, fixed in #134).
     with _client(host="::1", auth_token=None) as client:
         assert client.post("/mcp", headers={"Host": "[2001:db8::5]:8090"}, json=MCP_INITIALIZE).status_code == 421
         assert client.post("/mcp", headers={"Host": "127.0.0.1:8090"}, json=MCP_INITIALIZE).status_code != 421
+        # The bracketed loopback forms really are what a ::1 client sends.
+        assert client.get("/health", headers={"Host": "[::1]"}).status_code == 200
+        assert client.get("/health", headers={"Host": "[::1]:8090"}).status_code == 200
 
 
 def test_non_wildcard_bind_host_is_allowed(monkeypatch):
@@ -1129,3 +1140,89 @@ def test_null_host_is_not_reported_as_public_bind():
     with pytest.raises(ValueError) as excinfo:
         build_app(config, _Stub(config))
     assert "unauthenticated public bind" not in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# #134: a concrete IPv6 bind emits a bracketed Host authority
+# ---------------------------------------------------------------------------
+
+
+def _health_only_app():
+    """A Starlette app with one route, for the matcher-level criteria."""
+
+    async def health(request):
+        return JSONResponse({"status": "ok"})
+
+    return Starlette(routes=[Route("/health", health)])
+
+
+def _guarded_by_host_allowlist(host: str):
+    """``_security_settings`` applied through the production wrapper, no app build.
+
+    The matcher is where the 421 is decided, and a token-bearing app on a
+    concrete IPv6 bind could not be built at all before #134's auth-URL fix —
+    which is why the AC3 verdicts are asserted here rather than through
+    ``build_app``.
+    """
+    return _HostMiddleware(_health_only_app(), _security_settings(host, None))
+
+
+@pytest.mark.parametrize("bind", ["2001:db8::1", "[2001:db8::1]"], ids=["bare", "bracketed"])
+def test_concrete_ipv6_bind_emits_bracketed_host_patterns(bind):
+    """The bind form is bracketed, once, in both spellings of the input."""
+    assert _allowed_host_patterns(bind, None, None, None) == [
+        "localhost:*",
+        "localhost",
+        "127.0.0.1:*",
+        "127.0.0.1",
+        "[::1]:*",
+        "[::1]",
+        "[2001:db8::1]",
+        "[2001:db8::1]:*",
+    ]
+
+
+def test_concrete_ipv6_bind_accepts_bracketed_host_headers():
+    """``Host: [2001:db8::1]`` and ``:8090`` reach the route; the bare form does not."""
+    app = _guarded_by_host_allowlist("2001:db8::1")
+
+    with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+        assert client.get("/health", headers={"Host": "[2001:db8::1]"}).status_code == 200
+        assert client.get("/health", headers={"Host": "[2001:db8::1]:8090"}).status_code == 200
+        # The decision inversion: nothing matches a bare IPv6 literal, so the
+        # header a client can never legitimately send is refused.
+        assert client.get("/health", headers={"Host": "2001:db8::1"}).status_code == 421
+        # The loopback forms are unaffected.
+        assert client.get("/health", headers={"Host": "127.0.0.1:8090"}).status_code == 200
+
+
+def test_concrete_ipv6_app_with_a_token_accepts_the_bracketed_host():
+    """The same verdicts through a real token-bearing app on that bind.
+
+    Before #134 this app could not be built: the auth URL was
+    ``http://2001:db8::1:8090``, which pydantic refused.
+    """
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.host = "2001:db8::1"
+    config.server.auth_token = TOKEN
+    config.corpora = []
+    config.get_corpus = lambda name: None
+
+    app = build_app(config, _Stub(config), host="2001:db8::1")
+
+    with TestClient(app, base_url="http://[2001:db8::1]:8090") as client:
+        assert client.get("/health", headers={**AUTH, "Host": "[2001:db8::1]:8090"}).status_code == 200
+        assert client.get("/health", headers={**AUTH, "Host": "[2001:db8::1]"}).status_code == 200
+        assert client.get("/health", headers={**AUTH, "Host": "2001:db8::1"}).status_code == 421
+
+
+def test_ipv6_loopback_bind_emits_no_bare_patterns():
+    """A ``::1`` bind's allowlist is the loopback constants, nothing appended."""
+    patterns = _allowed_host_patterns("::1", None)
+
+    assert patterns == list(_LOOPBACK_HOST_PATTERNS)
+    assert "::1" not in patterns
+    assert "::1:*" not in patterns
+    assert patterns.count("[::1]") == 1
+    assert patterns.count("[::1]:*") == 1

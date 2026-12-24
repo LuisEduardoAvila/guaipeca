@@ -11,6 +11,13 @@ rule that matters before anything else: a non-loopback bind
 
 - **Default binding:** The HTTP server binds to `127.0.0.1` (localhost) by default.
   Change `host: 0.0.0.0` in config only if you need network access.
+  `server.host` also accepts an IPv6 literal or a host name: `::1` (IPv6
+  loopback) and a concrete address such as `2001:db8::1` (or `::`, the IPv6
+  wildcard) all start, are probed on the address family the name resolves
+  to, and appear bracketed in the startup lines (`http://[::1]:8090`) and
+  in the auth issuer/resource URLs. Those URLs carry the port the server
+  actually bound — the configured `server.port`, or the next free port when
+  it is busy — not the value in the file.
 - **Reaching it from another machine:** use an encrypted overlay network (Tailscale
   or any WireGuard/SSH tunnel) rather than binding to a plaintext LAN address.
   Bind to the *specific* overlay address, not `0.0.0.0` — `0.0.0.0` also listens on
@@ -89,9 +96,16 @@ rule that matters before anything else: a non-loopback bind
       - 192.168.x.y:8090
   ```
   Loopback is always allowed and a concrete bind address is added
-  automatically; a wildcard bind has no Host form. A non-empty list is
+  automatically, bracketed when it is an IPv6 literal: a `server.host:
+  2001:db8::1` bind adds `[2001:db8::1]` and `[2001:db8::1]:*`, and a
+  `server.host: ::1` bind adds nothing because `[::1]` and `[::1]:*` are
+  already loopback; a wildcard bind has no Host form. A non-empty list is
   added on top of those and, on a wildcard bind, replaces the derived
-  interface addresses (an empty list is treated as unset). Entries are
+  interface addresses (an empty list is treated as unset). A bracketed
+  IPv6 `Host` header is accepted — `Host: [2001:db8::1]` and
+  `Host: [2001:db8::1]:8090` — while the bare form (`Host: 2001:db8::1`,
+  `Host: 2001:db8::1:8090`) is refused with `421`, because no client spells
+  an IPv6 authority that way. Entries are
   exact and case-sensitive — the SDK compares the raw header bytes, so
   only a trailing `:*` is a wildcard; any other `*`, or a known scheme
   word with a non-numeric tail, is rejected at startup with a message
