@@ -486,6 +486,21 @@ def save_upload(
     return result
 
 
+def _containment_error(file_path: Path, corpus_path: Path) -> dict | None:
+    """Refuse ``file_path`` unless it resolves inside ``corpus_path``.
+
+    Uses a path predicate, not a string prefix, so a sibling such as
+    ``/tmp/corpus-other`` is not treated as inside ``/tmp/corpus``. This is
+    defense in depth behind the basename strip in ``delete_upload``.
+    """
+    try:
+        if not file_path.resolve().is_relative_to(corpus_path.resolve()):
+            return {"error": "Invalid filename (path traversal detected)"}
+    except Exception:
+        return {"error": "Invalid filename"}
+    return None
+
+
 def delete_upload(
     config: GuaipecaConfig,
     corpus_name: str,
@@ -553,13 +568,9 @@ def delete_upload(
     corpus_path = Path(corpus.path)
     file_path = corpus_path / filename
 
-    try:
-        real_path = file_path.resolve()
-        real_corpus = corpus_path.resolve()
-        if not real_path.is_relative_to(real_corpus):
-            return {"error": "Invalid filename (path traversal detected)"}
-    except Exception:
-        return {"error": "Invalid filename"}
+    error = _containment_error(file_path, corpus_path)
+    if error is not None:
+        return error
 
     # Delete rule: only files the server uploaded itself may be deleted.
     manifest = _read_manifest(corpus_path)

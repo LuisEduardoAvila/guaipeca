@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 
 from guaipeca.config import CorpusConfig, GuaipecaConfig, UploadConfig
 from guaipeca.uploads import (
+    _containment_error,
     delete_upload,
     list_upload_folders,
     manifest_status,
@@ -361,49 +361,32 @@ def test_manifest_not_listed_as_document(tmp_path):
 # Containment guard: prefix-sharing paths outside the corpus are refused
 # --------------------------------------------------------------------------
 
-def _prefix_corpus(tmp_path, monkeypatch):
+def test_containment_rejects_sibling_directory(tmp_path):
     corpus = tmp_path / "corpus"
     corpus.mkdir()
-    config = _config(tmp_path)
-    config.corpora[0].path = str(corpus)
-    # delete_upload normally strips directories first; keep the full path so
-    # the containment check sees it.
-    monkeypatch.setattr(os.path, "basename", lambda name: name)
-    return config, corpus
+    outside = tmp_path / "corpus-other" / "x.md"
+    outside.parent.mkdir()
+    outside.write_bytes(b"SECRET DATA")
 
-
-def _track_outside_file(corpus, key, path, body):
-    path.parent.mkdir(exist_ok=True)
-    path.write_bytes(body)
-    (corpus / MANIFEST).write_text(
-        json.dumps({
-            key: {"sha256": hashlib.sha256(body).hexdigest(), "size_bytes": len(body)}
-        })
-    )
-
-
-def test_delete_rejects_sibling_directory(tmp_path, monkeypatch):
-    config, corpus = _prefix_corpus(tmp_path, monkeypatch)
-    outside = tmp_path / "corpus-other" / "secret.md"
-    _track_outside_file(corpus, str(outside), outside, b"SECRET DATA")
-
-    result = delete_upload(config, "uploads", str(outside), do_index=False)
-
-    assert result == {"error": "Invalid filename (path traversal detected)"}
+    assert _containment_error(outside, corpus) == {
+        "error": "Invalid filename (path traversal detected)"
+    }
     assert outside.read_bytes() == b"SECRET DATA"
 
 
-def test_delete_rejects_prefix_sharing_paths(tmp_path, monkeypatch):
-    config, corpus = _prefix_corpus(tmp_path, monkeypatch)
+def test_containment_rejects_prefix_sharing_paths(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
     targets = [
         tmp_path / "corpus-evil" / "x.md",
         corpus / ".." / "corpus-other" / "x.md",
     ]
     for index, target in enumerate(targets):
         body = f"outside {index}".encode()
-        _track_outside_file(corpus, str(target), target, body)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
 
-        result = delete_upload(config, "uploads", str(target), do_index=False)
-
-        assert result == {"error": "Invalid filename (path traversal detected)"}
+        assert _containment_error(target, corpus) == {
+            "error": "Invalid filename (path traversal detected)"
+        }
         assert target.read_bytes() == body
