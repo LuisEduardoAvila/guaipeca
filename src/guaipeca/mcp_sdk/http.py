@@ -1557,15 +1557,28 @@ _PORT_ATTEMPTS = 5
 def _probe_bind(host: str, port: int) -> None:
     """Bind and immediately release ``(host, port)`` to test availability.
 
-    Raises OSError (EADDRINUSE) when the address is taken. There is an
-    inherent race between this probe and uvicorn's own bind; a second process
-    grabbing the port in between surfaces as uvicorn's ``sys.exit(3)``.
+    The address family and the sockaddr both come from ``getaddrinfo``, so
+    ``::`` and ``::1`` are probed on ``AF_INET6`` instead of being refused by
+    this probe's own family choice (issue #134). A host name resolves here:
+    the first entry is used, which on a dual-stack name need not be the one
+    uvicorn later resolves to.
+
+    Raises OSError (EADDRINUSE) when the address is taken, unchanged. Any
+    other OSError — the platform's ``EADDRNOTAVAIL``/``EAFNOSUPPORT`` for an
+    address this host does not own, a ``gaierror`` for a name that does not
+    resolve — propagates as the platform raised it, so a bind that cannot
+    work is never silently narrowed to another family. There is an inherent
+    race between this probe and uvicorn's own bind; a second process grabbing
+    the port in between surfaces as uvicorn's ``sys.exit(3)``.
     """
     import socket
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    family, socktype, proto, _canonname, sockaddr = socket.getaddrinfo(
+        host, port, type=socket.SOCK_STREAM
+    )[0]
+    with socket.socket(family, socktype, proto) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((host, port))
+        sock.bind(sockaddr)
 
 
 def _pick_port(host: str, port: int) -> int:

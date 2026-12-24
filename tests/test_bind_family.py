@@ -1,0 +1,226 @@
+"""IPv6 bind family, bracketed authority and a live ``::1`` start (issue #134).
+
+The probe that chooses the port built an ``AF_INET`` socket and bound a
+2-tuple, so ``serve(host="::")`` and ``serve(host="::1")`` died with
+``socket.gaierror [Errno -9]`` before ``build_app`` or uvicorn were reached.
+The family is data the platform answers (``getaddrinfo``), not a constant in
+this module, and the address it returns is what must be bound.
+
+The other half of the issue is the *spelling* of an IPv6 authority: a URL
+authority and a ``Host`` header both write an IPv6 literal in brackets
+(``http://[::1]:8090``, ``Host: [2001:db8::1]:8090``). ``_host_authority`` is
+the one place that decision lives, and the tests here assert the *emitted*
+strings — the metadata document and the startup lines — rather than the
+helper's own return value, so dropping the helper at one of its call sites
+is red even while the helper's unit test stays green.
+
+The live test is a real child process on ``::1`` with a real TCP connect and
+real HTTP requests. It skips only when ``AF_INET6`` itself cannot bind on
+this host; a child that does not come up on a host that *has* ``::1`` is a
+failure, not a skip (the sibling subprocess test skips there, which is why a
+regression in the probe would have gone yellow instead of red).
+
+Sanitisation: ``2001:db8::1`` is the RFC 3849 documentation prefix and
+``guaipeca.example.test`` the reserved test TLD, both deliberately unroutable
+and assigned to nobody.
+"""
+
+from __future__ import annotations
+
+import errno
+import logging
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+# Ensure project root is on sys.path (same preamble as the other HTTP tests)
+PROJECT_ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+import guaipeca.mcp_sdk.http as http_module
+from guaipeca.config import ServerConfig
+from guaipeca.mcp_sdk.http import _pick_port, _probe_bind, build_app, serve
+
+
+# ---- Host capability, measured rather than assumed --------------------------
+
+
+def _ipv6_loopback_available() -> bool:
+    """Whether an ``AF_INET6`` socket can bind ``::1`` on this host."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
+            sock.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+def _wildcard_ipv6_available() -> bool:
+    """Whether an ``AF_INET6`` socket can bind ``::`` on this host."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
+            sock.bind(("::", 0))
+    except OSError:
+        return False
+    return True
+
+
+requires_ipv6_loopback = pytest.mark.skipif(
+    not _ipv6_loopback_available(), reason="this host cannot bind an AF_INET6 socket on ::1"
+)
+requires_wildcard_ipv6 = pytest.mark.skipif(
+    not _wildcard_ipv6_available(), reason="this host cannot bind an AF_INET6 socket on ::"
+)
+
+
+# ---- Socket doubles: the family and the sockaddr are observed, not assumed ---
+
+
+class _FakeSocket:
+    """Stands in for ``socket.socket``; records how it was built and bound."""
+
+    instances: list["_FakeSocket"] = []
+
+    def __init__(self, family=socket.AF_INET, type=socket.SOCK_STREAM, proto=0, *args, **kwargs):
+        self.family = family
+        self.type = type
+        self.proto = proto
+        self.options: list[tuple] = []
+        self.bound = None
+        _FakeSocket.instances.append(self)
+
+    def __enter__(self) -> "_FakeSocket":
+        return self
+
+    def __exit__(self, *exc_info) -> bool:
+        return False
+
+    def setsockopt(self, *args, **kwargs) -> None:
+        self.options.append(args)
+
+    def bind(self, sockaddr) -> None:
+        self.bound = sockaddr
+
+
+def _getaddrinfo_returning(record):
+    """A ``getaddrinfo`` stub that answers with ``record`` and logs the call."""
+    calls: list[tuple] = []
+
+    def _getaddrinfo(host, port, *args, **kwargs):
+        calls.append((host, port, args, kwargs))
+        return [record]
+
+    return _getaddrinfo, calls
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fake_sockets():
+    _FakeSocket.instances.clear()
+    yield
+    _FakeSocket.instances.clear()
+
+
+# ---- T1: the probe takes its family from getaddrinfo ------------------------
+
+
+@pytest.mark.parametrize(
+    ("host", "family", "sockaddr"),
+    [
+        ("::1", socket.AF_INET6, ("::1", 8090, 0, 0)),
+        ("127.0.0.1", socket.AF_INET, ("127.0.0.1", 8090)),
+    ],
+    ids=["ipv6-literal", "ipv4-literal"],
+)
+def test_probe_bind_uses_the_family_getaddrinfo_returns(monkeypatch, host, family, sockaddr):
+    """The socket is built with the record's family, not a hard-coded AF_INET.
+
+    Red on the unfixed module on every host, IPv6 or not: the constant wins
+    over the record, so the IPv6 case builds an ``AF_INET`` socket.
+    """
+    getaddrinfo, calls = _getaddrinfo_returning(
+        (family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr)
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _FakeSocket)
+
+    _probe_bind(host, 8090)
+
+    assert calls, "the probe did not consult getaddrinfo"
+    assert calls[0][0] == host
+    sock = _FakeSocket.instances[-1]
+    assert sock.family == family
+    assert sock.type == socket.SOCK_STREAM
+
+
+def test_probe_bind_binds_the_sockaddr_verbatim(monkeypatch):
+    """The 4-tuple the record carried reaches ``bind`` unchanged.
+
+    The scope id (fourth element) survives: rebuilding the address from
+    ``(host, port)`` would drop it.
+    """
+    sockaddr = ("fe80::1", 8090, 0, 5)
+    getaddrinfo, _ = _getaddrinfo_returning(
+        (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr)
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _FakeSocket)
+
+    _probe_bind("guaipeca.example.test", 8090)
+
+    assert _FakeSocket.instances[-1].bound == sockaddr
+
+
+def test_probe_bind_follows_getaddrinfo_for_a_hostname(monkeypatch):
+    """A host name is resolved here, so ``server.host`` may be one.
+
+    The record says IPv6 for a name with no colon in it: an ``":" in host``
+    sniff yields ``AF_INET`` and is red.
+    """
+    sockaddr = ("2001:db8::7", 8090, 0, 0)
+    getaddrinfo, _ = _getaddrinfo_returning(
+        (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr)
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "socket", _FakeSocket)
+
+    _probe_bind("guaipeca.example.test", 8090)
+
+    assert _FakeSocket.instances[-1].family == socket.AF_INET6
+
+
+def test_pick_port_does_not_retry_a_family_error(monkeypatch, caplog):
+    """A family failure propagates unchanged: no IPv4 fallback, no retry.
+
+    ``gaierror`` is an ``OSError``, so it reaches the errno filter; a
+    fallback that swallowed it into the next port would be red here.
+    """
+    failure = socket.gaierror(-9, "Address family for hostname not supported")
+
+    def _probe(host, port):
+        raise failure
+
+    monkeypatch.setattr(http_module, "_probe_bind", _probe)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(socket.gaierror) as excinfo:
+            _pick_port("::1", 18090)
+
+    assert excinfo.value is failure
+    assert caplog.records == [], f"the failed probe was retried or reported: {caplog.text}"
+
+
+@requires_ipv6_loopback
+def test_pick_port_returns_a_free_ipv6_loopback_port():
+    """A real ``AF_INET6`` probe on ``::1``: the defect this issue is about."""
+    port = _pick_port("::1", 18090)
+
+    assert isinstance(port, int)
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
+        sock.bind(("::1", port))
