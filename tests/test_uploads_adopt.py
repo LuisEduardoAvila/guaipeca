@@ -195,6 +195,140 @@ def test_drifted_file_is_reported_not_adopted(tmp_path):
     assert "a.md" not in _manifest(corpus)
 
 
+def test_all_reports_a_changed_file_as_drifted(tmp_path):
+    """--all must refuse a file whose bytes changed since indexing."""
+    dry_root = tmp_path / "dry"
+    dry_root.mkdir()
+    config = _config(dry_root)
+    corpus = dry_root / "corpus"
+    (corpus / "changed.md").write_bytes(b"new")
+    (corpus / "unread.md").write_bytes(b"never indexed")
+    _write_index(config, {str(corpus / "changed.md"): _sha(b"old")})
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert [d["filename"] for d in result["skipped_drifted"]] == ["changed.md"]
+    assert result["skipped_drifted"][0]["expected"] == _sha(b"old")
+    assert result["skipped_drifted"][0]["actual"] == _sha(b"new")
+    assert "changed.md" not in result["would_adopt"]
+    assert "changed.md" not in result["unindexed"]
+    assert result["unindexed"] == ["unread.md"]
+    assert "changed.md" not in _manifest(corpus)
+
+    apply_root = tmp_path / "apply"
+    apply_root.mkdir()
+    apply_config = _config(apply_root)
+    apply_corpus = apply_root / "corpus"
+    (apply_corpus / "changed.md").write_bytes(b"new")
+    (apply_corpus / "unread.md").write_bytes(b"never indexed")
+    _write_index(apply_config, {str(apply_corpus / "changed.md"): _sha(b"old")})
+
+    applied = adopt_uploads(apply_config, "uploads", "all", apply=True)
+
+    assert applied["adopted"] == ["unread.md"]
+    assert "changed.md" not in _manifest(apply_corpus)
+    assert "unread.md" in _manifest(apply_corpus)
+
+
+def test_all_with_unaddressable_index_key_still_adopts_and_lists_unindexed(tmp_path):
+    """No usable recorded digest: adopt the file and keep it ``unindexed``."""
+    non_absolute_root = tmp_path / "non-absolute"
+    non_absolute_root.mkdir()
+    config = _config(non_absolute_root)
+    corpus = non_absolute_root / "corpus"
+    (corpus / "a.md").write_bytes(b"hello")
+    _write_index(config, {"corpus/a.md": _sha(b"hello")})
+
+    result = adopt_uploads(config, "uploads", "all", apply=False)
+
+    assert result["would_adopt"] == ["a.md"]
+    assert result["unindexed"] == ["a.md"]
+    assert result["skipped_non_absolute"] == ["a.md"]
+    assert result["skipped_drifted"] == []
+
+    nested_root = tmp_path / "nested"
+    nested_root.mkdir()
+    nested_config = _config(nested_root)
+    nested_corpus = nested_root / "corpus"
+    (nested_corpus / "target.md").write_bytes(b"hello")
+    (nested_corpus / "sub").mkdir()
+    os.symlink(nested_corpus / "target.md", nested_corpus / "sub" / "link.md")
+    _write_index(
+        nested_config, {str(nested_corpus / "sub" / "link.md"): _sha(b"hello")}
+    )
+
+    nested = adopt_uploads(nested_config, "uploads", "all", apply=False)
+
+    assert nested["would_adopt"] == ["target.md"]
+    assert nested["unindexed"] == ["target.md"]
+    assert nested["skipped_drifted"] == []
+
+    no_index_root = tmp_path / "no-index"
+    no_index_root.mkdir()
+    no_index_config = _config(no_index_root)
+    (no_index_root / "corpus" / "x.md").write_bytes(b"hello")
+
+    no_index = adopt_uploads(no_index_config, "uploads", "all", apply=False)
+
+    assert no_index["index_available"] is False
+    assert no_index["would_adopt"] == ["x.md"]
+    assert no_index["unindexed"] == ["x.md"]
+    assert no_index["skipped_drifted"] == []
+
+    corrupt_root = tmp_path / "corrupt"
+    corrupt_root.mkdir()
+    corrupt_config = _config(corrupt_root)
+    (corrupt_root / "corpus" / "y.md").write_bytes(b"hello")
+    from guaipeca import layout
+
+    gen_dir = corrupt_config.data_dir / "uploads" / "gen-test-0001"
+    gen_dir.mkdir(parents=True)
+    (gen_dir / "file_hashes.json").write_text("{not json", encoding="utf-8")
+    layout.write_pointer(corrupt_config.data_dir / "uploads", "gen-test-0001")
+
+    corrupt = adopt_uploads(corrupt_config, "uploads", "all", apply=False)
+
+    assert corrupt["index_available"] is False
+    assert corrupt["would_adopt"] == ["y.md"]
+    assert corrupt["unindexed"] == ["y.md"]
+    assert corrupt["skipped_drifted"] == []
+
+
+def test_all_and_from_index_agree_on_a_changed_file(tmp_path):
+    """--all and --from-index must report the same drift for the same file."""
+    dry_root = tmp_path / "dry"
+    dry_root.mkdir()
+    config = _config(dry_root)
+    corpus = dry_root / "corpus"
+    (corpus / "a.md").write_bytes(b"new")
+    _write_index(config, {str(corpus / "a.md"): _sha(b"old")})
+
+    by_index = adopt_uploads(config, "uploads", "index", apply=False)
+    by_all = adopt_uploads(config, "uploads", "all", apply=False)
+
+    for result in (by_index, by_all):
+        assert [d["filename"] for d in result["skipped_drifted"]] == ["a.md"]
+        assert "a.md" not in result["would_adopt"]
+        assert "a.md" not in result["adopted"]
+    assert by_all["skipped_drifted"][0]["expected"] == by_index["skipped_drifted"][0]["expected"]
+    assert by_all["skipped_drifted"][0]["actual"] == by_index["skipped_drifted"][0]["actual"]
+
+    apply_root = tmp_path / "apply"
+    apply_root.mkdir()
+    apply_config = _config(apply_root)
+    apply_corpus = apply_root / "corpus"
+    (apply_corpus / "a.md").write_bytes(b"new")
+    _write_index(apply_config, {str(apply_corpus / "a.md"): _sha(b"old")})
+
+    applied_by_index = adopt_uploads(apply_config, "uploads", "index", apply=True)
+    applied_by_all = adopt_uploads(apply_config, "uploads", "all", apply=True)
+
+    for applied in (applied_by_index, applied_by_all):
+        assert applied["adopted"] == []
+        assert [d["filename"] for d in applied["skipped_drifted"]] == ["a.md"]
+    assert "a.md" not in _manifest(apply_corpus)
+
+
 def test_existing_manifest_entry_is_not_overwritten(tmp_path):
     config = _config(tmp_path)
     corpus = tmp_path / "corpus"
