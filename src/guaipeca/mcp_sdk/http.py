@@ -617,11 +617,19 @@ def _allowed_host_patterns(
     elif bind and bind not in {
         "localhost",
         "127.0.0.1",
+        # The bracketed forms are already in _LOOPBACK_HOST_PATTERNS, so a
+        # loopback bind has nothing to append; adding the bare spellings
+        # would put two entries in the list that no Host header matches
+        # (issue #134).
+        "::1",
         "[::1]",
     }:
-        # Non-wildcard bind (a LAN address): clients address it directly.
-        patterns.append(bind)
-        patterns.append(f"{bind}:*")
+        # Non-wildcard bind (a LAN address, or an IPv6 literal): clients
+        # address it directly. Bracketed, because a Host header and a URL
+        # authority both spell an IPv6 literal that way (issue #134).
+        authority = _host_authority(bind)
+        patterns.append(authority)
+        patterns.append(f"{authority}:*")
     if allowed_hosts and not _is_wildcard_bind(bind):
         # A specific bind already allows its own address; explicit entries
         # add the names a proxy or published address presents.
