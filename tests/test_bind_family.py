@@ -34,9 +34,8 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+from typing import ClassVar, Self
 
 import pytest
 from starlette.testclient import TestClient
@@ -47,8 +46,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 import guaipeca.mcp_sdk.http as http_module
 from guaipeca.config import ServerConfig
-from guaipeca.mcp_sdk.http import _pick_port, _probe_bind, build_app, serve
-
+from guaipeca.mcp_sdk.http import _pick_port, _probe_bind, serve
 
 # ---- Host capability, measured rather than assumed --------------------------
 
@@ -87,7 +85,7 @@ requires_wildcard_ipv6 = pytest.mark.skipif(
 class _FakeSocket:
     """Stands in for ``socket.socket``; records how it was built and bound."""
 
-    instances: list["_FakeSocket"] = []
+    instances: ClassVar[list[_FakeSocket]] = []
 
     def __init__(self, family=socket.AF_INET, type=socket.SOCK_STREAM, proto=0, *args, **kwargs):
         self.family = family
@@ -97,7 +95,7 @@ class _FakeSocket:
         self.bound = None
         _FakeSocket.instances.append(self)
 
-    def __enter__(self) -> "_FakeSocket":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc_info) -> bool:
@@ -209,9 +207,8 @@ def test_pick_port_does_not_retry_a_family_error(monkeypatch, caplog):
 
     monkeypatch.setattr(http_module, "_probe_bind", _probe)
 
-    with caplog.at_level(logging.WARNING):
-        with pytest.raises(socket.gaierror) as excinfo:
-            _pick_port("::1", 18090)
+    with caplog.at_level(logging.WARNING), pytest.raises(socket.gaierror) as excinfo:
+        _pick_port("::1", 18090)
 
     assert excinfo.value is failure
     assert caplog.records == [], f"the failed probe was retried or reported: {caplog.text}"
