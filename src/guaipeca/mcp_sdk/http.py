@@ -557,6 +557,26 @@ def _matched_origin(origin: str, allowed_origins: list[str] | None) -> str | Non
     return None
 
 
+def _host_authority(host: str) -> str:
+    """``host`` in the spelling an authority uses: an IPv6 literal in brackets.
+
+    A URL authority and a ``Host`` header both write an IPv6 literal as
+    ``[::1]``, and neither accepts the bare form: pydantic reads
+    ``http://::1:8090`` as an empty host, and the SDK's matcher never matches
+    ``::1`` against ``Host: [::1]``. One place decides the spelling, so the
+    auth URLs, the Host allowlist and the startup message cannot disagree
+    (issue #134).
+
+    Idempotent: an already-bracketed value is returned unchanged, so a
+    literal that came from a config file in that spelling is not bracketed
+    twice. IPv4 literals and host names carry no colon and are returned
+    unchanged.
+    """
+    if ":" in host and not host.startswith("["):
+        return f"[{host}]"
+    return host
+
+
 def _allowed_host_patterns(
     host: str,
     allowed_origins: list[str] | None,
@@ -1359,7 +1379,11 @@ def _announce_unauthenticated_loopback(bind_host: str) -> None:
 
 
 def build_app(
-    config: GuaipecaConfig, server_instance: GuaipecaMCPServer, *, host: str | None = None
+    config: GuaipecaConfig,
+    server_instance: GuaipecaMCPServer,
+    *,
+    host: str | None = None,
+    port: int | None = None,
 ) -> Any:
     """Assemble the HTTP app: SDK Streamable HTTP plus Guaipeca's plain endpoints.
 
@@ -1370,6 +1394,10 @@ def build_app(
     ``host`` is the bind address, used to refuse an unauthenticated public
     bind and to add its Host header form to the allowlist. Omitted, the
     loopback defaults apply.
+
+    ``port`` is the port the server actually bound, advertised in the auth
+    issuer/resource URLs. Omitted, ``server.port`` is used — which is the
+    wrong value whenever ``serve``'s port probe fell back.
 
     Raises:
         ValueError: when ``host`` binds beyond loopback and no ``auth_token``
@@ -1506,7 +1534,10 @@ def build_app(
         # the token. Issuer/resource point at this server because Guaipeca is
         # its own resource server with a single shared secret, not an
         # OAuth-delegating one.
-        base_url = f"http://{bind_host}:{getattr(server_config, 'port', 8090)}"
+        base_url = (
+            f"http://{_host_authority(bind_host)}:"
+            f"{port if port is not None else getattr(server_config, 'port', 8090)}"
+        )
         kwargs["auth"] = AuthSettings(
             issuer_url=base_url,
             resource_server_url=base_url,

@@ -1145,3 +1145,61 @@ def test_delete_documents_refuses_the_reindex_and_builds_no_generation(tmp_path)
     assert stub.delete_calls == [("docs", "a.md", False)], stub.delete_calls
     assert sorted(p.name for p in corpus_dir.glob("gen-*")) == generations_before
     assert not (corpus_dir / "current.json").exists()
+
+
+# ---- 13. The auth URLs carry a bracketed IPv6 authority (issue #134) -------
+#
+# ``base_url`` was ``f"http://{bind_host}:{port}"``, so an IPv6 bind produced
+# ``http://::1:8090`` and pydantic refused to build the ``AuthSettings`` at
+# all: a token-bearing server on ``::1`` could not start. ``_host_authority``
+# brackets the literal once, and ``build_app`` can be told the port uvicorn
+# actually bound instead of reading ``server.port``.
+
+
+def _metadata(client) -> dict:
+    """The SDK's protected-resource document, read from the built app."""
+    response = client.get("/.well-known/oauth-protected-resource")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_ipv6_auth_urls_are_bracketed():
+    """``host="::1"`` with a token: a URL authority, not a ValidationError."""
+    stub = StubMCPServer(auth_token="tok")
+    app = build_app(stub.config, stub, host="::1")
+
+    # The Host header is an IPv4 loopback form so this test reads the auth
+    # URLs alone; the bracketed Host forms are the Host-allowlist tests' job.
+    with TestClient(app, base_url="http://127.0.0.1:8090") as test_client:
+        body = _metadata(test_client)
+
+    assert body["resource"] == "http://[::1]:8090"
+    assert body["authorization_servers"] == ["http://[::1]:8090"]
+
+
+def test_wildcard_ipv6_auth_urls_are_bracketed():
+    """The wildcard ``::`` bind gets the same bracketed authority."""
+    stub = StubMCPServer(auth_token="tok")
+    app = build_app(stub.config, stub, host="::")
+
+    with TestClient(app, base_url="http://127.0.0.1:8090") as test_client:
+        body = _metadata(test_client)
+
+    assert body["resource"] == "http://[::]:8090"
+    assert body["authorization_servers"] == ["http://[::]:8090"]
+
+
+def test_explicit_port_wins_over_the_configured_port():
+    """The advertised port is the bound one, not ``server.port``.
+
+    An ``or``-style default or an ignored parameter reads 8090 here.
+    """
+    stub = StubMCPServer(auth_token="tok")
+    assert stub.config.server.port == 8090  # the configured value being overridden
+    app = build_app(stub.config, stub, port=18090)
+
+    with TestClient(app, base_url="http://127.0.0.1:18090") as test_client:
+        body = _metadata(test_client)
+
+    assert body["resource"] == "http://127.0.0.1:18090"
+    assert body["authorization_servers"] == ["http://127.0.0.1:18090"]
