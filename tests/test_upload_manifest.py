@@ -16,6 +16,7 @@ import json
 
 from guaipeca.config import CorpusConfig, GuaipecaConfig, UploadConfig
 from guaipeca.uploads import (
+    _containment_error,
     delete_upload,
     list_upload_folders,
     manifest_status,
@@ -354,3 +355,38 @@ def test_manifest_not_listed_as_document(tmp_path):
     # any per-corpus file enumeration the status command exposes.
     status = manifest_status(config, "uploads")
     assert MANIFEST not in status["orphan_files"]
+
+
+# --------------------------------------------------------------------------
+# Containment guard: prefix-sharing paths outside the corpus are refused
+# --------------------------------------------------------------------------
+
+def test_containment_rejects_sibling_directory(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    outside = tmp_path / "corpus-other" / "x.md"
+    outside.parent.mkdir()
+    outside.write_bytes(b"SECRET DATA")
+
+    assert _containment_error(outside, corpus) == {
+        "error": "Invalid filename (path traversal detected)"
+    }
+    assert outside.read_bytes() == b"SECRET DATA"
+
+
+def test_containment_rejects_prefix_sharing_paths(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    targets = [
+        tmp_path / "corpus-evil" / "x.md",
+        corpus / ".." / "corpus-other" / "x.md",
+    ]
+    for index, target in enumerate(targets):
+        body = f"outside {index}".encode()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+
+        assert _containment_error(target, corpus) == {
+            "error": "Invalid filename (path traversal detected)"
+        }
+        assert target.read_bytes() == body
