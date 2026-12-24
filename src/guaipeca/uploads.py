@@ -768,8 +768,10 @@ def _load_index_hashes(config: GuaipecaConfig, corpus_name: str) -> dict | None:
     The keys are source-file paths recorded by the indexer and the values are
     SHA256 digests of the source bytes, which is the same function the upload
     manifest uses. A corrupt or missing file is reported as absent, so
-    ``--from-index`` refuses instead of guessing; ``--all`` hashes the files
-    itself and does not need this data.
+    ``--from-index`` refuses instead of guessing. ``--all`` still adopts
+    without it, hashing each file itself, but when the data is present it
+    compares those recorded digests against the files on disk and reports a
+    changed file as drifted instead of adopting it.
 
     Resolved through the corpus pointer (guaipeca#193, Q2): the file lives
     inside the live generation folder, and a flat path is no longer current.
@@ -883,7 +885,8 @@ def adopt_uploads(
         ``all``: hash every allowed-extension file directly inside the corpus
             directory. Files the indexer never read are adopted too and are
             listed as ``unindexed``; they stay unsearchable until the next
-            ``guaipeca index``.
+            ``guaipeca index``. A file the indexer read whose bytes changed
+            since indexing is reported as drifted and is not adopted.
 
     Dry run by default: ``apply`` false reports what would be adopted and
     writes nothing. Adoption grants write authority over a file, so it must
@@ -1006,31 +1009,45 @@ def adopt_uploads(
             candidates[name] = {"sha256": actual, "size_bytes": size_bytes}
     else:  # source == "all"
         index_hashes = _load_index_hashes(config, corpus_name)
-        index_names: set[str] = set()
+        # name -> digest the index recorded for it. Built from the items, not
+        # the keys: the recorded value is what separates "changed since
+        # indexing" from "the index never read this file". A name with no
+        # usable recorded digest (unaddressable key, non-str value) stays out
+        # of this map and is adopted and listed ``unindexed`` below.
+        index_digests: dict[str, str] = {}
         index_available = index_hashes is not None
         if index_hashes is not None:
-            for key in index_hashes:
+            for key, recorded in index_hashes.items():
                 if not isinstance(key, str):
                     continue
                 _, name, skip = _address_index_key(
                     corpus_path, corpus_resolved, key
                 )
                 if skip is None and name is not None:
-                    index_names.add(name)
+                    if isinstance(recorded, str):
+                        # First key wins should two keys ever name one file;
+                        # a direct corpus-root key is unique per file, so this
+                        # is unreachable for addressable keys.
+                        index_digests.setdefault(name, recorded)
                 elif skip == "non_absolute":
                     skipped_non_absolute.append(_display_path(corpus_path, key))
         for name, path in _iter_manageable_documents(
             corpus_path, config.upload.allowed_extensions
         ):
             try:
-                candidates[name] = {
-                    "sha256": sha256_file(path),
-                    "size_bytes": path.stat().st_size,
-                }
+                actual = sha256_file(path)
+                size_bytes = path.stat().st_size
             except (OSError, RuntimeError, ValueError):
                 skipped_missing.append(name)
                 continue
-            if name not in index_names:
+            recorded = index_digests.get(name)
+            if recorded is not None and name not in manifest and actual != recorded:
+                skipped_drifted.append(
+                    {"filename": name, "expected": recorded, "actual": actual}
+                )
+                continue
+            candidates[name] = {"sha256": actual, "size_bytes": size_bytes}
+            if recorded is None:
                 unindexed.append(name)
 
     if skipped_non_absolute:
