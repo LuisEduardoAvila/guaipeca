@@ -518,7 +518,10 @@ Push to `main` triggers a GitHub Actions workflow that:
 - **The rule:** the HTTP server binds `127.0.0.1` by default. Binding it to anything else —
   `0.0.0.0`, a LAN address, a container publish — **requires `auth_token`**; the server refuses to
   start otherwise. Prefer an encrypted overlay (Tailscale, WireGuard, an SSH tunnel) over a plain
-  LAN bind, and bind to the specific overlay address rather than `0.0.0.0`.
+  LAN bind, and bind to the specific overlay address rather than `0.0.0.0`. `server.host` also
+  takes an IPv6 literal: `::1` (IPv6 loopback) and `::` (the IPv6 wildcard) start like their
+  IPv4 counterparts, with the address written bracketed (`http://[::1]:8090`, `Host:
+  [::1]`) in the startup lines, the auth URLs and the Host allowlist.
 - **Everything else** — token encoding rules, `server.allowed_origins` and `server.allowed_hosts`,
   what the browser UI validates instead, the endpoint list, and error sanitisation — is in
   [`docs/security.md`](docs/security.md). Which deployment shapes are supported at all is the
