@@ -224,3 +224,152 @@ def test_pick_port_returns_a_free_ipv6_loopback_port():
     assert isinstance(port, int)
     with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
         sock.bind(("::1", port))
+
+
+# ---- Harness: the app is real, uvicorn's run loop is a recorder ------------
+
+
+class _Stub:
+    """``GuaipecaMCPServer`` stand-in: no model, no searcher (the sibling tests')."""
+
+    def __init__(self, config):
+        self.config = config
+
+    def _tools_with_corpus_enum(self) -> list[dict]:
+        return []
+
+
+def _stub_config(auth_token=None, host="127.0.0.1", port=8090) -> object:
+    """A config object with the ``server`` section ``build_app`` reads."""
+    config = type("Config", (), {})()
+    config.server = ServerConfig()
+    config.server.host = host
+    config.server.port = port
+    config.server.auth_token = auth_token
+    config.corpora = []
+    config.get_corpus = lambda name: None
+    return config
+
+
+def _record_uvicorn(monkeypatch) -> dict:
+    """Replace uvicorn's server with a recorder; no listener is opened."""
+    import uvicorn
+
+    captured: dict = {}
+
+    def _config(app, host=None, port=None, **kwargs):
+        captured["app"] = app
+        captured["host"] = host
+        captured["port"] = port
+        captured["config_kwargs"] = kwargs
+        return {"app": app, "host": host, "port": port}
+
+    class _RecordingServer:
+        def __init__(self, config):
+            captured["server_config"] = config
+
+        def run(self) -> None:
+            captured["ran"] = True
+
+    monkeypatch.setattr(uvicorn, "Config", _config)
+    monkeypatch.setattr(uvicorn, "Server", _RecordingServer)
+    return captured
+
+
+def _free_ipv6_port() -> int:
+    """A port the kernel has just shown to be free on ``::``."""
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
+        sock.bind(("::", 0))
+        return sock.getsockname()[1]
+
+
+def _metadata_of(app, base_url: str) -> dict:
+    with TestClient(app, base_url=base_url) as client:
+        response = client.get("/.well-known/oauth-protected-resource")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+# ---- T3: serve tells the app the bound port and prints a valid authority ----
+
+
+def test_serve_passes_the_actual_port_to_build_app(monkeypatch):
+    """The advertised port is the one uvicorn bound, not ``server.port``.
+
+    ``server.port`` stays 8090 and the probe returns 43210: a ``serve`` that
+    passes nothing, or passes ``server.port``, advertises 8090.
+    """
+    config = _stub_config(auth_token="tok", port=8090)
+    captured = _record_uvicorn(monkeypatch)
+    monkeypatch.setattr(http_module, "_pick_port", lambda host, port: 43210)
+
+    serve(config, _Stub(config), "127.0.0.1", 8090)
+
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] == 43210
+    assert captured["ran"] is True
+    body = _metadata_of(captured["app"], "http://127.0.0.1:43210")
+    assert body["resource"] == "http://127.0.0.1:43210"
+    assert body["authorization_servers"] == ["http://127.0.0.1:43210"]
+
+
+def test_serve_reports_a_bracketed_ipv6_url(monkeypatch, capsys, caplog):
+    """Both startup lines name ``http://[::1]:8090``, not ``http://::1:8090``."""
+    config = _stub_config(auth_token="tok", host="::1")
+    _record_uvicorn(monkeypatch)
+    monkeypatch.setattr(http_module, "_pick_port", lambda host, port: 8090)
+
+    with caplog.at_level(logging.INFO):
+        serve(config, _Stub(config), "::1", 8090)
+
+    stderr = capsys.readouterr().err
+    assert "Guaipeca MCP server listening on http://[::1]:8090" in stderr
+    assert "http://::1:8090" not in stderr
+    assert "Starting Guaipeca MCP server (HTTP/Streamable) on [::1]:8090" in caplog.text
+
+
+@requires_wildcard_ipv6
+def test_serve_host_ipv6_reaches_uvicorn(monkeypatch, capsys):
+    """AC1a: a ``::`` bind passes the probe, builds the app and reaches uvicorn.
+
+    The token is a precondition, not a workaround: an unauthenticated
+    non-loopback bind is refused by design.
+    """
+    port = _free_ipv6_port()
+    config = _stub_config(auth_token="tok", host="::", port=port)
+    captured = _record_uvicorn(monkeypatch)
+
+    serve(config, _Stub(config), "::", port)
+
+    assert captured["host"] == "::"
+    assert captured["port"] == port
+    assert captured["ran"] is True
+    assert f"http://[::]:{port}" in capsys.readouterr().err
+
+
+def test_serve_concrete_ipv6_bind_fails_with_a_named_oserror():
+    """AC1b: an address this host does not own fails as OSError, not gaierror.
+
+    ``None`` for both arguments proves the failure lands before the config or
+    the server instance is touched — so before model load and before build_app.
+    """
+    with pytest.raises(OSError) as excinfo:
+        serve(None, None, "2001:db8::1", 18090)
+
+    failure = excinfo.value
+    assert not isinstance(failure, socket.gaierror), f"the family bug is back: {failure!r}"
+    assert failure.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT), failure
+
+
+@requires_wildcard_ipv6
+def test_serve_refuses_an_unauthenticated_wildcard_bind(monkeypatch, capsys):
+    """The exposure refusal still precedes every URL decision."""
+    port = _free_ipv6_port()
+    config = _stub_config(auth_token=None, host="::", port=port)
+    _record_uvicorn(monkeypatch)
+
+    with pytest.raises(SystemExit) as excinfo:
+        serve(config, _Stub(config), "::", port)
+
+    assert excinfo.value.code == 1
+    assert "Error: refusing to serve an unauthenticated public bind" in capsys.readouterr().err

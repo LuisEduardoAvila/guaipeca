@@ -1645,7 +1645,7 @@ def serve(
 
     actual_port = _pick_port(host, port)
     try:
-        app = build_app(config, server_instance, host=host)
+        app = build_app(config, server_instance, host=host, port=actual_port)
     except ValueError as exc:
         # #74: build_app validates the configuration (a '*' in
         # allowed_origins, an unauthenticated public bind, ...); a raw
@@ -1656,8 +1656,12 @@ def serve(
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    logger.info(f"Starting Guaipeca MCP server (HTTP/Streamable) on {host}:{actual_port}")
-    print(f"Guaipeca MCP server listening on http://{host}:{actual_port}", file=sys.stderr)
+    authority = _host_authority(host)
+    logger.info(f"Starting Guaipeca MCP server (HTTP/Streamable) on {authority}:{actual_port}")
+    print(
+        f"Guaipeca MCP server listening on http://{authority}:{actual_port}",
+        file=sys.stderr,
+    )
 
     uvicorn_server = uvicorn.Server(
         uvicorn.Config(app, host=host, port=actual_port, log_level="info")
