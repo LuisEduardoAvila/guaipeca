@@ -768,8 +768,10 @@ def _load_index_hashes(config: GuaipecaConfig, corpus_name: str) -> dict | None:
     The keys are source-file paths recorded by the indexer and the values are
     SHA256 digests of the source bytes, which is the same function the upload
     manifest uses. A corrupt or missing file is reported as absent, so
-    ``--from-index`` refuses instead of guessing; ``--all`` hashes the files
-    itself and does not need this data.
+    ``--from-index`` refuses instead of guessing. ``--all`` still adopts
+    without it, hashing each file itself, but when the data is present it
+    compares those recorded digests against the files on disk and reports a
+    changed file as drifted instead of adopting it.
 
     Resolved through the corpus pointer (guaipeca#193, Q2): the file lives
     inside the live generation folder, and a flat path is no longer current.
