@@ -28,6 +28,7 @@ and assigned to nobody.
 from __future__ import annotations
 
 import errno
+import json
 import logging
 import socket
 import subprocess
@@ -373,3 +374,143 @@ def test_serve_refuses_an_unauthenticated_wildcard_bind(monkeypatch, capsys):
 
     assert excinfo.value.code == 1
     assert "Error: refusing to serve an unauthenticated public bind" in capsys.readouterr().err
+
+
+# ---- T6: a real server on ::1, with and without a token --------------------
+#
+# The defect is only observable end to end: a listener on ::1 that answers a
+# real HTTP request. The child is the real ``serve`` (which is what
+# ``run_http_sdk`` delegates to); only ``GuaipecaMCPServer``'s model load is
+# patched out, exactly as ``test_graceful_shutdown.py`` does. On a host that
+# has ``::1``, a child that does not come up is a *failure*: the sibling
+# subprocess test skips there, which is how a probe regression stayed yellow.
+
+_IPV6_SERVER_SCRIPT = """\
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path({src!r}) / "src"))
+
+from guaipeca.mcp_server import GuaipecaMCPServer
+
+def _patched_init(self, config):
+    self.config = config
+def _patched_warmup(self):
+    pass
+
+GuaipecaMCPServer.__init__ = _patched_init
+GuaipecaMCPServer._warmup_model = _patched_warmup
+
+class FakeConfig:
+    def __init__(self):
+        self.server = type(
+            "server",
+            (),
+            {{
+                "auth_token": {token!r},
+                "host": "::1",
+                "port": {port},
+                "max_body_size": 73400320,
+                "allowed_origins": None,
+                "allowed_hosts": None,
+            }},
+        )()
+
+from guaipeca.mcp_sdk.http import serve
+
+config = FakeConfig()
+serve(config, GuaipecaMCPServer(config), "::1", {port})
+"""
+
+
+def _free_ipv6_loopback_port() -> int:
+    """A port the kernel has just shown to be free on ``::1``."""
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
+        sock.bind(("::1", 0))
+        return sock.getsockname()[1]
+
+
+def _start_ipv6_subprocess(port: int, auth_token: str | None) -> subprocess.Popen:
+    script = _IPV6_SERVER_SCRIPT.format(
+        src=str(PROJECT_ROOT), port=port, token=auth_token
+    )
+    return subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def _wait_for_ipv6(port: int, timeout: float = 20.0) -> bool:
+    """Whether a TCP connection to ``[::1]:port`` succeeds within ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("::1", port), timeout=1):
+                return True
+        except OSError:
+            time.sleep(0.3)
+    return False
+
+
+def _stop_and_read(proc: subprocess.Popen) -> tuple[int | None, str]:
+    """Terminate the child, then read its stderr (a pipe: read only after exit)."""
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        _, stderr_bytes = proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        _, stderr_bytes = proc.communicate(timeout=5)
+    return proc.returncode, (stderr_bytes or b"").decode("utf-8", errors="replace")
+
+
+def _http_get(port: int, path: str, headers: dict | None = None) -> tuple[int, str]:
+    """One ``GET`` over a real socket to ``[::1]:port``; no proxy in the way."""
+    request = f"GET {path} HTTP/1.1\r\nHost: [::1]:{port}\r\nConnection: close\r\n"
+    for name, value in (headers or {}).items():
+        request += f"{name}: {value}\r\n"
+    request += "\r\n"
+    with socket.create_connection(("::1", port), timeout=5) as sock:
+        sock.sendall(request.encode("ascii"))
+        chunks = []
+        while True:
+            data = sock.recv(65536)
+            if not data:
+                break
+            chunks.append(data)
+    raw = b"".join(chunks)
+    head, _, body = raw.partition(b"\r\n\r\n")
+    status = int(head.split(b" ", 2)[1])
+    return status, body.decode("utf-8", errors="replace")
+
+
+@requires_ipv6_loopback
+@pytest.mark.parametrize("auth_token", [None, "tok"], ids=["no-token", "token"])
+def test_ipv6_loopback_serve_starts_and_answers(auth_token):
+    """C1: ``serve(host="::1")`` really listens and answers, token or not."""
+    port = _free_ipv6_loopback_port()
+    proc = _start_ipv6_subprocess(port, auth_token)
+    try:
+        if not _wait_for_ipv6(port):
+            returncode, stderr = _stop_and_read(proc)
+            pytest.fail(
+                f"the ::1 server did not listen on port {port} within 20s "
+                f"(exit={returncode}); child stderr:\n{stderr[-2000:]}"
+            )
+
+        status, body = _http_get(port, "/health")
+        if auth_token is None:
+            assert status == 200, body
+            assert json.loads(body)["status"] == "ok", body
+        else:
+            # The token is enforced on this route too, and a correct token
+            # answers: the auth-URL fix made this app buildable at all.
+            assert status == 401, body
+            assert json.loads(body) == {"error": "unauthorized"}, body
+            status, body = _http_get(port, "/health", {"Authorization": "Bearer tok"})
+            assert status == 200, body
+            assert json.loads(body)["status"] == "ok", body
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
