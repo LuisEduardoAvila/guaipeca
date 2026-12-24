@@ -45,10 +45,12 @@ still reported, and it skips the wildcard, broadcast and default-route forms
 "Keep", loopback (`127.0.0.0/8`), and the placeholders. Changed filenames are
 scanned too and reported at line 0. It prints one `path:line: match` per
 finding and exits 0 when clean, 1 when it found something, and 2 when git
-cannot read the index. Bare hostnames and
-IPv6 literals are NOT detected and need manual review — the rule above still
-forbids them. A version that looks like a dotted quad is flagged and may carry
-a trailing `# sanitize-ignore` comment on its line (`// sanitize-ignore` and
+cannot read the index. Bare hostnames, IPv6 literals, and quads followed
+immediately by a word character or underscore (`192.0.2.7_host`,
+`198.51.100.9_gw`, `203.0.113.5x`, a filename such as `192.0.2.7_backup.md`)
+are NOT detected and need manual review — the rule above still forbids them.
+A version that looks like a dotted quad is flagged and may carry a trailing
+`# sanitize-ignore` comment on its line (`// sanitize-ignore` and
 `<!-- sanitize-ignore ... -->` work too); the bare word is not an escape.
 The escape suppresses only that non-private, version-like quad — never a
 private-range IPv4 (10/8, 172.16/12, 192.168/16, 100.64/10), a `/home/<name>`
