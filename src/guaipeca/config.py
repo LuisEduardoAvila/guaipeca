@@ -272,6 +272,22 @@ class UiConfig:
     allowed_hosts: list[str] | None = None
 
 
+def _zone_scoped_host_error(host: str) -> str:
+    """Refusal for ``server.host`` carrying a ``%`` suffix (issue #227).
+
+    Any ``%`` is treated as an IPv6 zone id, not a host name: a zone is
+    bind-side information and never appears in a Host header, so refusing is
+    the only honest answer. Shared with ``build_app`` so a direct caller gets
+    the same message as the loader.
+    """
+    return (
+        f"server.host must not carry an IPv6 zone id; got: {host!r}. "
+        "Bind the address without the zone (e.g. fe80::1) and list the Host "
+        "clients actually send, e.g. '[fe80::1]' and '[fe80::1]:*', in "
+        "server.allowed_hosts."
+    )
+
+
 def _auth_token_errors(token, key: str) -> list[str]:
     """Type/portability checks shared by ``server.auth_token`` and ``ui.auth_token``.
 
@@ -706,6 +722,9 @@ class GuaipecaConfig:
         # never passes through this method (issue #135).
         if not isinstance(self.server.host, str):
             errors.append(f"server.host must be a string, got: {type(self.server.host).__name__}")
+        elif "%" in self.server.host:
+            # #227: any '%' is treated as a zone id, not a host name.
+            errors.append(_zone_scoped_host_error(self.server.host))
         errors.extend(_auth_token_errors(self.server.auth_token, "server.auth_token"))
         body_ok = (
             isinstance(self.server.max_body_size, int)

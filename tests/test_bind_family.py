@@ -30,6 +30,7 @@ from __future__ import annotations
 import errno
 import json
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -613,6 +614,48 @@ def test_serve_refuses_an_unauthenticated_wildcard_bind(monkeypatch, capsys):
 
     assert excinfo.value.code == 1
     assert "Error: refusing to serve an unauthenticated public bind" in capsys.readouterr().err
+
+
+def test_serve_refuses_zone_scoped_host_with_one_error_line(tmp_path):
+    """serve() turns the zone-scoped host refusal into one Error: line (#227).
+
+    The probe is stubbed because this host may not own fe80::1 on lo; the
+    build_app refusal is the behaviour under test. Run in a child with
+    PYTHONPATH=src to match the operator's path.
+    """
+    path = tmp_path / "zone-host.yaml"
+    path.write_text("server:\n  host: 'fe80::1%lo'\n  auth_token: tok\n")
+    script = f"""\
+from guaipeca.config import GuaipecaConfig
+from guaipeca.mcp_sdk import http
+
+class _Stub:
+    pass
+
+config = GuaipecaConfig.from_yaml({str(path)!r}, apply_env_token=False, validate_types=False)
+http._pick_port = lambda host, port: port
+http.serve(config, _Stub(), "fe80::1%lo", 18090)
+"""
+    env = dict(os.environ)
+    src = str(PROJECT_ROOT / "src")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stderr
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    assert len(lines) == 1, result.stderr
+    assert lines[0].startswith("Error:"), result.stderr
+    assert "server.host" in lines[0]
+    assert "fe80::1%lo" in lines[0]
+    assert "server.allowed_hosts" in lines[0]
+    assert "Traceback (most recent call last)" not in result.stderr
 
 
 # ---- T6: a real server on ::1, with and without a token --------------------

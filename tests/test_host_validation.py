@@ -34,6 +34,7 @@ import sys
 from contextlib import contextmanager
 
 import pytest
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -45,6 +46,7 @@ from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
     _allowed_host_patterns,
+    _host_authority,
     _HostMiddleware,
     _interface_host_candidates,
     _is_wildcard_bind,
@@ -1226,3 +1228,72 @@ def test_ipv6_loopback_bind_emits_no_bare_patterns():
     assert "::1:*" not in patterns
     assert patterns.count("[::1]") == 1
     assert patterns.count("[::1]:*") == 1
+
+
+# ---------------------------------------------------------------------------
+# #227: a zone-scoped server.host is refused at config load and in build_app
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("host", ["fe80::1%lo", "example.com%25name"])
+def test_config_type_errors_refuses_percent_host(tmp_path, host):
+    """A '%' in server.host is treated as a zone id, not a host name (#227).
+
+    Deliberately any '%' rather than matching %\\w+$: a narrow pattern invites
+    the next reader to widen it back into a matcher. The message must point at
+    server.allowed_hosts and show at least one concrete Host form.
+    """
+    path = tmp_path / "zone-host.yaml"
+    path.write_text(f"server:\n  host: '{host}'\n  auth_token: tok\n")
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
+
+    errors = config.type_errors()
+    assert errors
+    message = "\n".join(errors)
+    assert "server.host" in message
+    assert host in message
+    assert "server.allowed_hosts" in message
+    assert "[fe80::1]" in message or "[fe80::1]:*" in message
+
+    with pytest.raises(ValueError) as excinfo:
+        GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+    assert "server.host" in str(excinfo.value)
+    assert host in str(excinfo.value)
+
+
+def test_build_app_refuses_zone_scoped_server_host():
+    """Direct construction bypasses the loader, so build_app refuses too."""
+    config = _null_host_config("fe80::1%lo")
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config))
+    message = str(excinfo.value)
+    assert "server.host" in message
+    assert "fe80::1%lo" in message
+    assert "server.allowed_hosts" in message
+    assert "[fe80::1]" in message or "[fe80::1]:*" in message
+
+
+def test_build_app_refuses_zone_scoped_host_override():
+    """The explicit host= override is the resolved bind host and is refused."""
+    config = _null_host_config("127.0.0.1")
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config), host="fe80::1%lo")
+    message = str(excinfo.value)
+    assert "server.host" in message
+    assert "server.allowed_hosts" in message
+
+
+def test_zone_scoped_host_refusal_adds_no_encoding_and_keeps_inert_patterns():
+    """Guard: the fix refuses the host, it does not teach URLs or patterns."""
+    assert _host_authority("fe80::1%lo") == "[fe80::1%lo]"
+    base_url = "http://[fe80::1%lo]:8090"
+    with pytest.raises(ValueError):
+        AuthSettings(
+            issuer_url=base_url,
+            resource_server_url=base_url,
+            required_scopes=None,
+            validate_token_resource=False,
+        )
+    patterns = _allowed_host_patterns("fe80::1%lo", None, None, None)
+    assert "[fe80::1%lo]" in patterns
+    assert "[fe80::1%lo]:*" in patterns
