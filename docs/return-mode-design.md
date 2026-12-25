@@ -86,7 +86,9 @@ Returns `chunks` shape if total result text size < `max_chars`, otherwise return
 - Add `return_mode` parameter to `Searcher.search()`
 - Add `max_chars` parameter to `Searcher.search()` (defaults to config value)
 - Add `_collapse_to_documents()` method that:
-  - Groups chunk results by `source_path`
+  - Groups chunk results by `source_path` — the recorded path carried on each
+    chunk result, not a prefix of `location` (a display string of the form
+    `<source_path>#<heading>`, so splitting it truncates any path containing `#`)
   - For each unique source path, reads the full document text from disk
   - Sets document score = best (highest) chunk score from that document
   - Counts matched chunks per document

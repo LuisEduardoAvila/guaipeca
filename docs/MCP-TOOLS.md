@@ -21,7 +21,7 @@ search(query="revenue", section_filter="Financial Statements")
 
 **return_mode** controls result granularity:
 - `chunks` (default) — returns individual chunks with summary, location, and score
-- `documents` — returns full source documents, deduplicated by path, with best chunk score as document score
+- `documents` — returns full source documents, deduplicated by path, with best chunk score as document score. The path is the indexed `source_path`, not a parse of `location`, so a document whose path contains `#` is returned.
 - `auto` — returns chunks if total result size < `search.max_chars` (default 8000), otherwise collapses to documents
 
 **Argument validation:** `top_k` must be an integer — a numeric string like

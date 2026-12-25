@@ -636,6 +636,12 @@ class Searcher:
         Groups chunk results by source_path, reads the full document text
         from disk, and returns one result per unique source document.
 
+        Every chunk dict here comes from ``CorpusIndex._result_dict``, which
+        always sets ``source_path``; the transforms between producer and this
+        method copy the dict or filter in place. A ``KeyError`` therefore means
+        a producer was added that bypasses ``_result_dict``: fix the producer,
+        and never re-derive identity from ``location``.
+
         Document score = best (highest) chunk score from that document.
 
         Args:
