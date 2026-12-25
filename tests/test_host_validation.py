@@ -753,7 +753,7 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
             called["run"] = True
 
     monkeypatch.setattr("guaipeca.mcp_server.GuaipecaMCPServer", _FakeServer)
-    monkeypatch.setattr(cli, "_load_config", lambda _p: config)
+    monkeypatch.setattr(cli, "_load_config", lambda _p, **_k: config)
 
     args = type("Args", (), {})()
     args.config = "x.yaml"
@@ -1273,6 +1273,78 @@ def test_config_type_errors_allows_zone_scoped_server_host_for_stdio(tmp_path):
     )
     config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
     assert config.type_errors() == []
+
+
+def test_config_type_errors_zone_host_honors_transport_override(tmp_path):
+    """serve --transport stdio can load a both file whose host has a zone (#227)."""
+    path = tmp_path / "zone-both-host.yaml"
+    path.write_text(
+        "server:\n  transport: both\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    with pytest.raises(ValueError, match=r"server\.host must not carry"):
+        GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+
+    config = GuaipecaConfig.from_yaml(
+        str(path), apply_env_token=False, validate_types=False
+    )
+    assert config.type_errors("stdio") == []
+    assert any("server.host" in e for e in config.type_errors("http"))
+    loaded = GuaipecaConfig.from_yaml(
+        str(path), apply_env_token=False, transport="stdio"
+    )
+    assert loaded.type_errors("stdio") == []
+
+
+def test_cmd_serve_transport_stdio_allows_zone_host_override(tmp_path, monkeypatch):
+    """The audit regression: serve --transport stdio starts on a both file."""
+    from guaipeca import cli
+
+    path = tmp_path / "zone-serve.yaml"
+    path.write_text(
+        "server:\n  transport: both\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    called = {}
+
+    class _FakeServer:
+        def __init__(self, config):
+            called["config"] = config
+
+        def run(self, **kwargs):
+            called["run"] = kwargs
+
+    monkeypatch.setattr("guaipeca.mcp_server.GuaipecaMCPServer", _FakeServer)
+    args = type(
+        "Args", (), {"config": str(path), "transport": "stdio", "port": None}
+    )()
+    cli.cmd_serve(args)
+    assert called["run"]["transport"] == "stdio"
+    assert called["run"]["host"] == "fe80::1%lo"
+
+
+def test_cmd_serve_transport_http_refuses_zone_host_from_stdio_file(
+    tmp_path, monkeypatch, capsys
+):
+    """serve --transport http judges an stdio file as the process it starts."""
+    from guaipeca import cli
+
+    path = tmp_path / "zone-stdio-serve.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    monkeypatch.setattr(
+        "guaipeca.mcp_server.GuaipecaMCPServer",
+        lambda *a, **k: pytest.fail("server constructed"),
+    )
+    args = type(
+        "Args", (), {"config": str(path), "transport": "http", "port": None}
+    )()
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_serve(args)
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: server.host must not carry an IPv6 zone id" in err
+    assert "server.allowed_hosts" in err
+    assert "Traceback" not in err
 
 
 def test_config_type_errors_refuses_zone_scoped_ui_host(tmp_path):
