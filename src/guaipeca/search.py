@@ -644,12 +644,11 @@ class Searcher:
         Returns:
             List of document-level result dicts, sorted by score descending.
         """
-        # Group chunks by source_path
-        # Extract file path from location (before # heading separator)
+        # Group chunks by the path the index recorded. `location` is a display
+        # string (<source_path>#<heading>); it is not a machine-readable key.
         docs: dict[str, dict] = {}
         for chunk in chunk_results:
-            location = chunk.get("location", "")
-            source_path = location.split("#")[0] if "#" in location else location
+            source_path = chunk["source_path"]
 
             if not source_path:
                 continue
