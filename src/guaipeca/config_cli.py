@@ -18,7 +18,7 @@ import json
 
 import yaml
 
-from .config import GuaipecaConfig
+from .config import GuaipecaConfig, _zone_scoped_host_error
 
 
 class ConfigDecodeError(Exception):
@@ -115,6 +115,16 @@ def validate_config(
     warnings = config.validate()
 
     effective_transport = transport or config.server.transport
+    # type_errors() gates the zone refusal on the file's transport; a
+    # --transport http override of a stdio file must still report it (#227).
+    if (
+        effective_transport != "stdio"
+        and isinstance(config.server.host, str)
+        and "%" in config.server.host
+    ):
+        zone_error = _zone_scoped_host_error(config.server.host)
+        if zone_error not in errors:
+            errors.append(zone_error)
     from .mcp_sdk.http import (
         _allowed_origin_patterns,
         _check_bind_exposure_and_announce,

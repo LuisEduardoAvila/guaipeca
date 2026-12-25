@@ -415,7 +415,11 @@ def create_app(
     """Build the UI ASGI app, wrapped in the security middleware stack."""
     bind_host = host or config.ui.host
     if isinstance(bind_host, str) and "%" in bind_host:
-        raise ValueError(_zone_scoped_host_error(bind_host, "ui.host"))
+        from_arg = host is not None and bind_host is host
+        key = "host= (overriding ui.host)" if from_arg else "ui.host"
+        raise ValueError(
+            _zone_scoped_host_error(bind_host, key, allowed_hosts_key="ui.allowed_hosts")
+        )
     sessions = sessions if sessions is not None else SessionStore()
     allowed_hosts = _validate_allowed_hosts(
         config.ui.allowed_hosts, key="ui.allowed_hosts"
@@ -448,7 +452,11 @@ def run_ui(config: GuaipecaConfig, host: str | None = None, port: int | None = N
     """Bind and serve the UI; refuses a non-loopback bind without a token."""
     bind_host = host or config.ui.host
     if isinstance(bind_host, str) and "%" in bind_host:
-        raise ValueError(_zone_scoped_host_error(bind_host, "ui.host"))
+        from_arg = host is not None and bind_host is host
+        key = "host= (overriding ui.host)" if from_arg else "ui.host"
+        raise ValueError(
+            _zone_scoped_host_error(bind_host, key, allowed_hosts_key="ui.allowed_hosts")
+        )
     bind_port = port if port is not None else config.ui.port
     token = config.effective_ui_auth_token
 

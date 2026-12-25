@@ -1293,6 +1293,24 @@ def test_config_type_errors_refuses_zone_scoped_ui_host(tmp_path):
     assert "[fe80::1]" in message or "[fe80::1]:*" in message
 
 
+def test_validate_config_transport_override_applies_zone_host_refusal(tmp_path):
+    """config validate --transport http reports the zone host a stdio file hides."""
+    from guaipeca.config_cli import validate_config
+
+    path = tmp_path / "zone-stdio-host.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+    stdio_errors, _ = validate_config(config)
+    assert stdio_errors == []
+
+    http_errors, _ = validate_config(config, transport="http")
+    assert any("server.host" in e for e in http_errors), http_errors
+    assert any("server.allowed_hosts" in e for e in http_errors), http_errors
+    assert any("fe80::1%lo" in e for e in http_errors), http_errors
+
+
 def test_ui_app_and_run_refuse_zone_scoped_host(monkeypatch):
     """UI direct callers get the same refusal before building or serving."""
     import uvicorn
@@ -1302,15 +1320,27 @@ def test_ui_app_and_run_refuse_zone_scoped_host(monkeypatch):
     config = GuaipecaConfig()
     config.ui.host = "fe80::1%lo"
     with pytest.raises(ValueError) as excinfo:
-        create_app(config, state=object(), token=None, host="fe80::1%lo")
-    assert "ui.host" in str(excinfo.value)
+        create_app(config, state=object(), token=None)
+    assert "ui.host must not carry an IPv6 zone id" in str(excinfo.value)
     assert "ui.allowed_hosts" in str(excinfo.value)
 
+    config.ui.host = "127.0.0.1"
+    with pytest.raises(ValueError) as excinfo:
+        create_app(config, state=object(), token=None, host="fe80::1%lo")
+    message = str(excinfo.value)
+    assert message.startswith("host= (overriding ui.host) must not carry")
+    assert "ui.allowed_hosts" in message
+
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("uvicorn ran"))
+    config.ui.host = "fe80::1%lo"
+    with pytest.raises(ValueError) as excinfo:
+        run_ui(config)
+    assert "ui.host must not carry an IPv6 zone id" in str(excinfo.value)
+
+    config.ui.host = "127.0.0.1"
     with pytest.raises(ValueError) as excinfo:
         run_ui(config, host="fe80::1%lo")
-    assert "ui.host" in str(excinfo.value)
-    assert "ui.allowed_hosts" in str(excinfo.value)
+    assert "host= (overriding ui.host) must not carry" in str(excinfo.value)
 
 
 def test_build_app_refuses_zone_scoped_server_host():
