@@ -205,11 +205,13 @@ def _find_config(explicit: str | None = None) -> str:
     sys.exit(1)
 
 
-def _load_config(explicit: str | None = None) -> GuaipecaConfig:
+def _load_config(
+    explicit: str | None = None, transport: str | None = None
+) -> GuaipecaConfig:
     """Load config and print warnings."""
     path = _find_config(explicit)
     try:
-        config = GuaipecaConfig.from_yaml(path)
+        config = GuaipecaConfig.from_yaml(path, transport=transport)
     except ValueError as exc:
         # A ValueError from the loader: a type violation, an empty file, or a
         # file that cannot be read/decoded. The message is validate's own
@@ -574,7 +576,7 @@ _CONFIG_VALIDATE_HINT = (
 
 def cmd_serve(args):
     """Start MCP server."""
-    config = _load_config(args.config)
+    config = _load_config(args.config, transport=args.transport)
 
     # CLI overrides config
     transport = args.transport or config.server.transport
@@ -1018,8 +1020,9 @@ def cmd_config_validate(args):
     ``--transport`` is resolved exactly as ``serve --transport`` does, so a config
     whose file says ``stdio`` is still judged against the HTTP guards when the
     command being checked would run ``http`` (and the reverse). The effective
-    transport decides the guards; every other field is judged as written, which
-    matches ``serve`` because a file it can load already has valid values there.
+    transport decides the transport-dependent checks; every other field is
+    judged as written, which matches ``serve`` because a file it can load
+    already has valid values there.
     """
     path = _find_config(args.config)
     try:

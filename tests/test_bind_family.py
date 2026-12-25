@@ -30,6 +30,7 @@ from __future__ import annotations
 import errno
 import json
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -613,6 +614,68 @@ def test_serve_refuses_an_unauthenticated_wildcard_bind(monkeypatch, capsys):
 
     assert excinfo.value.code == 1
     assert "Error: refusing to serve an unauthenticated public bind" in capsys.readouterr().err
+
+
+def test_serve_refuses_zone_scoped_host_before_probe(monkeypatch, capsys):
+    """serve() refuses a zone host before _pick_port, so unowned hosts cannot
+    raise an OSError traceback first (#227)."""
+    config = _stub_config(auth_token="tok", host="127.0.0.1")
+
+    def _probe_must_not_run(*args, **kwargs):
+        raise AssertionError("_pick_port ran before the zone-scoped host refusal")
+
+    monkeypatch.setattr(http_module, "_pick_port", _probe_must_not_run)
+    with pytest.raises(SystemExit) as excinfo:
+        serve(config, _Stub(config), "fe80::1%lo", 18090)
+
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error:")
+    assert "host=" in err
+    assert "server.host" in err
+    assert "server.allowed_hosts" in err
+    assert "Traceback (most recent call last)" not in err
+
+
+def test_serve_refuses_zone_scoped_host_with_one_error_line(tmp_path):
+    """serve() turns the zone-scoped host refusal into one Error: line (#227).
+
+    No probe stub: an unowned zone-scoped host must exit 1 with one line
+    rather than raising OSError from _pick_port. Run in a child with
+    PYTHONPATH=src to match the operator's path.
+    """
+    path = tmp_path / "zone-host.yaml"
+    path.write_text("server:\n  host: 'fe80::1%lo'\n  auth_token: tok\n")
+    script = f"""\
+from guaipeca.config import GuaipecaConfig
+from guaipeca.mcp_sdk import http
+
+class _Stub:
+    pass
+
+config = GuaipecaConfig.from_yaml({str(path)!r}, apply_env_token=False, validate_types=False)
+http.serve(config, _Stub(), "fe80::1%lo", 18090)
+"""
+    env = dict(os.environ)
+    src = str(PROJECT_ROOT / "src")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stderr
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    assert len(lines) == 1, result.stderr
+    assert lines[0].startswith("Error:"), result.stderr
+    assert "server.host" in lines[0]
+    assert "fe80::1%lo" in lines[0]
+    assert "server.allowed_hosts" in lines[0]
+    assert "Traceback (most recent call last)" not in result.stderr
 
 
 # ---- T6: a real server on ::1, with and without a token --------------------

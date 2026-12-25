@@ -111,10 +111,10 @@ def validate_config(
     ``serve`` uses, so ``validate --transport http`` judges the process that
     command would actually start rather than the file as written.
     """
-    errors = config.type_errors()
+    effective_transport = transport or config.server.transport
+    errors = config.type_errors(effective_transport)
     warnings = config.validate()
 
-    effective_transport = transport or config.server.transport
     from .mcp_sdk.http import (
         _allowed_origin_patterns,
         _check_bind_exposure_and_announce,

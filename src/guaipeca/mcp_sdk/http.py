@@ -67,6 +67,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Route
 
 from guaipeca import __version__, layout
+from guaipeca.config import _zone_scoped_host_error
 from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
 from guaipeca.uploads import _is_reserved_name
 
@@ -1413,6 +1414,7 @@ def build_app(
             resolved bind host is not a string, naming ``server.host``: a
             config that bypassed the loader (``from_yaml(validate_types=False)``
             or direct construction) must not reach the helpers as ``None``.
+            Also when the resolved bind host carries an IPv6 zone id (#227).
     """
     server_config = _server_config(config)
     auth_token = getattr(server_config, "auth_token", None)
@@ -1442,6 +1444,17 @@ def build_app(
             f"server.host must be a string, got: {type(bind_host).__name__}. "
             f"Set server.host to a string in the config."
         )
+    if "%" in bind_host:
+        from_arg = host is not None and bind_host is host
+        if from_arg:
+            raise ValueError(
+                _zone_scoped_host_error(
+                    bind_host,
+                    "host= (overriding server.host)",
+                    allowed_hosts_key="server.allowed_hosts",
+                )
+            )
+        raise ValueError(_zone_scoped_host_error(bind_host))
 
     # Announce only if nobody has yet: cmd_serve checks before constructing the
     # server, so in the normal serve path the warning has already been emitted
@@ -1684,8 +1697,18 @@ def serve(
     """
     import uvicorn
 
-    actual_port = _pick_port(host, port)
     try:
+        if isinstance(host, str) and "%" in host:
+            config_host = getattr(getattr(config, "server", None), "host", None)
+            key = "server.host" if config_host == host else "host= (overriding server.host)"
+            raise ValueError(
+                _zone_scoped_host_error(
+                    host,
+                    key,
+                    allowed_hosts_key="server.allowed_hosts",
+                )
+            )
+        actual_port = _pick_port(host, port)
         app = build_app(config, server_instance, host=host, port=actual_port)
     except ValueError as exc:
         # #74: build_app validates the configuration (a '*' in

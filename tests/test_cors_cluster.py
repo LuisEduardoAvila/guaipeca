@@ -91,7 +91,7 @@ def test_star_in_allowed_origins_is_a_clean_error_not_a_traceback(monkeypatch, c
             called["run"] = True
 
     monkeypatch.setattr("guaipeca.mcp_server.GuaipecaMCPServer", _FakeServer)
-    monkeypatch.setattr(cli, "_load_config", lambda _p: config)
+    monkeypatch.setattr(cli, "_load_config", lambda _p, **_k: config)
 
     args = type("Args", (), {})()
     args.config = "x.yaml"

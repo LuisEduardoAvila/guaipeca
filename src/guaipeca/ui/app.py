@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
-from ..config import GuaipecaConfig
+from ..config import GuaipecaConfig, _zone_scoped_host_error
 from ..mcp_sdk.http import (
     _check_bind_exposure_and_announce,
     _HostMiddleware,
@@ -413,6 +413,13 @@ def create_app(
     host: str | None = None,
 ):
     """Build the UI ASGI app, wrapped in the security middleware stack."""
+    bind_host = host or config.ui.host
+    if isinstance(bind_host, str) and "%" in bind_host:
+        from_arg = host is not None and bind_host is host
+        key = "host= (overriding ui.host)" if from_arg else "ui.host"
+        raise ValueError(
+            _zone_scoped_host_error(bind_host, key, allowed_hosts_key="ui.allowed_hosts")
+        )
     sessions = sessions if sessions is not None else SessionStore()
     allowed_hosts = _validate_allowed_hosts(
         config.ui.allowed_hosts, key="ui.allowed_hosts"
@@ -431,7 +438,7 @@ def create_app(
     inner = SessionAuthMiddleware(inner, token=token, sessions=sessions)
     inner = _HostMiddleware(
         inner,
-        _security_settings(host or config.ui.host, None, allowed_hosts),
+        _security_settings(bind_host, None, allowed_hosts),
     )
     app = SecurityHeadersMiddleware(inner)
     # Test/introspection helpers: the ASGI wrapper is not a Starlette instance,
@@ -444,6 +451,12 @@ def create_app(
 def run_ui(config: GuaipecaConfig, host: str | None = None, port: int | None = None):
     """Bind and serve the UI; refuses a non-loopback bind without a token."""
     bind_host = host or config.ui.host
+    if isinstance(bind_host, str) and "%" in bind_host:
+        from_arg = host is not None and bind_host is host
+        key = "host= (overriding ui.host)" if from_arg else "ui.host"
+        raise ValueError(
+            _zone_scoped_host_error(bind_host, key, allowed_hosts_key="ui.allowed_hosts")
+        )
     bind_port = port if port is not None else config.ui.port
     token = config.effective_ui_auth_token
 

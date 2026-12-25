@@ -34,6 +34,7 @@ import sys
 from contextlib import contextmanager
 
 import pytest
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -45,6 +46,7 @@ from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
     _allowed_host_patterns,
+    _host_authority,
     _HostMiddleware,
     _interface_host_candidates,
     _is_wildcard_bind,
@@ -751,7 +753,7 @@ def test_star_in_allowed_hosts_is_a_clean_cli_error(monkeypatch, capsys):
             called["run"] = True
 
     monkeypatch.setattr("guaipeca.mcp_server.GuaipecaMCPServer", _FakeServer)
-    monkeypatch.setattr(cli, "_load_config", lambda _p: config)
+    monkeypatch.setattr(cli, "_load_config", lambda _p, **_k: config)
 
     args = type("Args", (), {})()
     args.config = "x.yaml"
@@ -1226,3 +1228,227 @@ def test_ipv6_loopback_bind_emits_no_bare_patterns():
     assert "::1:*" not in patterns
     assert patterns.count("[::1]") == 1
     assert patterns.count("[::1]:*") == 1
+
+
+# ---------------------------------------------------------------------------
+# #227: a zone-scoped server.host is refused at config load and in build_app
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("host", ["fe80::1%lo", "example.com%25name"])
+def test_config_type_errors_refuses_percent_host(tmp_path, host):
+    """A '%' in server.host is treated as a zone id, not a host name (#227).
+
+    Deliberately any '%' rather than matching %\\w+$: a narrow pattern invites
+    the next reader to widen it back into a matcher. The message must point at
+    server.allowed_hosts and show at least one concrete Host form.
+    """
+    path = tmp_path / "zone-host.yaml"
+    path.write_text(f"server:\n  host: '{host}'\n  auth_token: tok\n")
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
+
+    errors = config.type_errors()
+    assert errors
+    message = "\n".join(errors)
+    assert "server.host" in message
+    assert host in message
+    assert "server.allowed_hosts" in message
+    assert "[fe80::1]" in message or "[fe80::1]:*" in message
+    # A zone-less link-local bind fails with EINVAL on Linux; suggest a
+    # zone-less address the kernel accepts (e.g. :: with auth) instead.
+    assert "(e.g. fe80::1)" not in message
+    assert "'::'" in message
+
+    with pytest.raises(ValueError) as excinfo:
+        GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+    assert "server.host" in str(excinfo.value)
+    assert host in str(excinfo.value)
+
+
+def test_config_type_errors_allows_zone_scoped_server_host_for_stdio(tmp_path):
+    """transport: stdio never binds server.host, so it stays loadable (#227)."""
+    path = tmp_path / "zone-stdio-host.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+    assert config.type_errors() == []
+
+
+def test_config_type_errors_zone_host_honors_transport_override(tmp_path):
+    """serve --transport stdio can load a both file whose host has a zone (#227)."""
+    path = tmp_path / "zone-both-host.yaml"
+    path.write_text(
+        "server:\n  transport: both\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    with pytest.raises(ValueError, match=r"server\.host must not carry"):
+        GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+
+    config = GuaipecaConfig.from_yaml(
+        str(path), apply_env_token=False, validate_types=False
+    )
+    assert config.type_errors("stdio") == []
+    assert any("server.host" in e for e in config.type_errors("http"))
+    loaded = GuaipecaConfig.from_yaml(
+        str(path), apply_env_token=False, transport="stdio"
+    )
+    assert loaded.type_errors("stdio") == []
+
+
+def test_cmd_serve_transport_stdio_allows_zone_host_override(tmp_path, monkeypatch):
+    """The audit regression: serve --transport stdio starts on a both file."""
+    from guaipeca import cli
+
+    path = tmp_path / "zone-serve.yaml"
+    path.write_text(
+        "server:\n  transport: both\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    called = {}
+
+    class _FakeServer:
+        def __init__(self, config):
+            called["config"] = config
+
+        def run(self, **kwargs):
+            called["run"] = kwargs
+
+    monkeypatch.setattr("guaipeca.mcp_server.GuaipecaMCPServer", _FakeServer)
+    args = type(
+        "Args", (), {"config": str(path), "transport": "stdio", "port": None}
+    )()
+    cli.cmd_serve(args)
+    assert called["run"]["transport"] == "stdio"
+    assert called["run"]["host"] == "fe80::1%lo"
+
+
+def test_cmd_serve_transport_http_refuses_zone_host_from_stdio_file(
+    tmp_path, monkeypatch, capsys
+):
+    """serve --transport http judges an stdio file as the process it starts."""
+    from guaipeca import cli
+
+    path = tmp_path / "zone-stdio-serve.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    monkeypatch.setattr(
+        "guaipeca.mcp_server.GuaipecaMCPServer",
+        lambda *a, **k: pytest.fail("server constructed"),
+    )
+    args = type(
+        "Args", (), {"config": str(path), "transport": "http", "port": None}
+    )()
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_serve(args)
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: server.host must not carry an IPv6 zone id" in err
+    assert "server.allowed_hosts" in err
+    assert "Traceback" not in err
+
+
+def test_config_type_errors_refuses_zone_scoped_ui_host(tmp_path):
+    """ui.host always binds, so stdio does not exempt it (#227)."""
+    path = tmp_path / "zone-ui-host.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\nui:\n  host: 'fe80::1%lo'\n  port: 8091\n"
+    )
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
+
+    errors = config.type_errors()
+    assert errors
+    message = "\n".join(errors)
+    assert "ui.host" in message
+    assert "fe80::1%lo" in message
+    assert "ui.allowed_hosts" in message
+    assert "server.allowed_hosts" not in message
+    assert "[fe80::1]" in message or "[fe80::1]:*" in message
+
+
+def test_validate_config_transport_override_applies_zone_host_refusal(tmp_path):
+    """config validate --transport http reports the zone host a stdio file hides."""
+    from guaipeca.config_cli import validate_config
+
+    path = tmp_path / "zone-stdio-host.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+    stdio_errors, _ = validate_config(config)
+    assert stdio_errors == []
+
+    http_errors, _ = validate_config(config, transport="http")
+    assert any("server.host" in e for e in http_errors), http_errors
+    assert any("server.allowed_hosts" in e for e in http_errors), http_errors
+    assert any("fe80::1%lo" in e for e in http_errors), http_errors
+
+
+def test_ui_app_and_run_refuse_zone_scoped_host(monkeypatch):
+    """UI direct callers get the same refusal before building or serving."""
+    import uvicorn
+
+    from guaipeca.ui.app import create_app, run_ui
+
+    config = GuaipecaConfig()
+    config.ui.host = "fe80::1%lo"
+    with pytest.raises(ValueError) as excinfo:
+        create_app(config, state=object(), token=None)
+    assert "ui.host must not carry an IPv6 zone id" in str(excinfo.value)
+    assert "ui.allowed_hosts" in str(excinfo.value)
+
+    config.ui.host = "127.0.0.1"
+    with pytest.raises(ValueError) as excinfo:
+        create_app(config, state=object(), token=None, host="fe80::1%lo")
+    message = str(excinfo.value)
+    assert message.startswith("host= (overriding ui.host) must not carry")
+    assert "ui.allowed_hosts" in message
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("uvicorn ran"))
+    config.ui.host = "fe80::1%lo"
+    with pytest.raises(ValueError) as excinfo:
+        run_ui(config)
+    assert "ui.host must not carry an IPv6 zone id" in str(excinfo.value)
+
+    config.ui.host = "127.0.0.1"
+    with pytest.raises(ValueError) as excinfo:
+        run_ui(config, host="fe80::1%lo")
+    assert "host= (overriding ui.host) must not carry" in str(excinfo.value)
+
+
+def test_build_app_refuses_zone_scoped_server_host():
+    """Direct construction bypasses the loader, so build_app refuses too."""
+    config = _null_host_config("fe80::1%lo")
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config))
+    message = str(excinfo.value)
+    assert "server.host" in message
+    assert "fe80::1%lo" in message
+    assert "server.allowed_hosts" in message
+    assert "[fe80::1]" in message or "[fe80::1]:*" in message
+
+
+def test_build_app_refuses_zone_scoped_host_override():
+    """The explicit host= override is the resolved bind host and is refused."""
+    config = _null_host_config("127.0.0.1")
+    with pytest.raises(ValueError) as excinfo:
+        build_app(config, _Stub(config), host="fe80::1%lo")
+    message = str(excinfo.value)
+    assert "host=" in message
+    assert "server.host" in message
+    assert "server.allowed_hosts" in message
+
+
+def test_zone_scoped_host_refusal_adds_no_encoding_and_keeps_inert_patterns():
+    """Guard: the fix refuses the host, it does not teach URLs or patterns."""
+    assert _host_authority("fe80::1%lo") == "[fe80::1%lo]"
+    base_url = "http://[fe80::1%lo]:8090"
+    with pytest.raises(ValueError):
+        AuthSettings(
+            issuer_url=base_url,
+            resource_server_url=base_url,
+            required_scopes=None,
+            validate_token_resource=False,
+        )
+    patterns = _allowed_host_patterns("fe80::1%lo", None, None, None)
+    assert "[fe80::1%lo]" in patterns
+    assert "[fe80::1%lo]:*" in patterns

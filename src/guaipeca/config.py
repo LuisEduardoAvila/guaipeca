@@ -272,6 +272,32 @@ class UiConfig:
     allowed_hosts: list[str] | None = None
 
 
+def _zone_scoped_host_error(
+    host: str,
+    key: str = "server.host",
+    *,
+    allowed_hosts_key: str | None = None,
+) -> str:
+    """Refusal for a bind host carrying a ``%`` suffix (issue #227).
+
+    Any ``%`` is treated as an IPv6 zone id, not a host name: a zone is
+    bind-side information and never appears in a Host header, so refusing is
+    the only honest answer. The repair names a zone-less bind the kernel
+    accepts (a link-local literal without a zone fails with EINVAL) and the
+    ``<section>.allowed_hosts`` entry for the Host form. Shared with
+    ``build_app``, ``serve`` and the UI so direct callers get the loader's
+    message.
+    """
+    if allowed_hosts_key is None:
+        allowed_hosts_key = f"{key.split('.', 1)[0]}.allowed_hosts"
+    return (
+        f"{key} must not carry an IPv6 zone id; got: {host!r}. "
+        "Bind a reachable zone-less address (e.g. '::' with authentication "
+        "configured, or a global address) and list the Host clients actually "
+        f"send, e.g. '[fe80::1]' and '[fe80::1]:*', in {allowed_hosts_key}."
+    )
+
+
 def _auth_token_errors(token, key: str) -> list[str]:
     """Type/portability checks shared by ``server.auth_token`` and ``ui.auth_token``.
 
@@ -433,6 +459,7 @@ class GuaipecaConfig:
         apply_env_token: bool = True,
         *,
         validate_types: bool = True,
+        transport: str | None = None,
     ) -> GuaipecaConfig:
         """Load config from a YAML file.
 
@@ -445,6 +472,10 @@ class GuaipecaConfig:
         fails with the first type error exactly as before. The config CLI passes
         ``False`` to get the loaded object and then asks
         :meth:`type_errors` for the whole list.
+
+        ``transport`` is an effective-transport override (``serve --transport``)
+        for transport-dependent checks such as the IPv6 zone refusal; other
+        fields are still judged as written.
         """
         path = os.path.expanduser(path)
         text = _read_config_text(path)
@@ -537,11 +568,11 @@ class GuaipecaConfig:
 
         # P2-6: Validate config value types
         if validate_types:
-            config._validate_types()
+            config._validate_types(transport)
 
         return config
 
-    def _validate_types(self) -> None:
+    def _validate_types(self, transport: str | None = None) -> None:
         """Raise the first type/limit violation reported by :meth:`type_errors`.
 
         Every message text is unchanged from the old raise path. The first
@@ -551,11 +582,11 @@ class GuaipecaConfig:
         the section error sorts first. That move is deliberate - it is what lets
         ``config validate`` aggregate and ``config get`` still load the file.
         """
-        errors = self.type_errors()
+        errors = self.type_errors(transport)
         if errors:
             raise ValueError(errors[0])
 
-    def type_errors(self) -> list[str]:
+    def type_errors(self, transport: str | None = None) -> list[str]:
         """Return every type/limit violation, in a stable, documented order.
 
         Every message that existed before is identical to the string the old
@@ -565,6 +596,9 @@ class GuaipecaConfig:
         check reports the earlier section first, because those upload checks
         moved here from ``from_yaml`` so ``config validate`` can aggregate them
         and ``config get`` can still load a file ``config set`` is repairing.
+
+        ``transport`` overrides ``server.transport`` for transport-dependent
+        checks, matching the process ``serve --transport`` would start.
 
         Dependent checks are guarded so one bad value cannot hide the others
         behind a ``TypeError``/``AttributeError``.
@@ -706,6 +740,11 @@ class GuaipecaConfig:
         # never passes through this method (issue #135).
         if not isinstance(self.server.host, str):
             errors.append(f"server.host must be a string, got: {type(self.server.host).__name__}")
+        elif "%" in self.server.host and (transport or self.server.transport) != "stdio":
+            # #227: any '%' is treated as a zone id, not a host name. transport:
+            # stdio never binds server.host (host-gate-scope), so it is exempt;
+            # a --transport override decides the process that actually runs.
+            errors.append(_zone_scoped_host_error(self.server.host))
         errors.extend(_auth_token_errors(self.server.auth_token, "server.auth_token"))
         body_ok = (
             isinstance(self.server.max_body_size, int)
@@ -753,6 +792,8 @@ class GuaipecaConfig:
         # server.transport, so its fields are checked here like the server's.
         if not isinstance(self.ui.host, str):
             errors.append(f"ui.host must be a string, got: {type(self.ui.host).__name__}")
+        elif "%" in self.ui.host:
+            errors.append(_zone_scoped_host_error(self.ui.host, "ui.host"))
         if (not isinstance(self.ui.port, int) or isinstance(self.ui.port, bool)
                 or self.ui.port < 1 or self.ui.port > 65535):
             errors.append(f"ui.port must be an integer 1-65535, got: {self.ui.port!r}")
