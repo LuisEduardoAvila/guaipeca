@@ -31,6 +31,7 @@ import logging
 import re
 import socket
 import sys
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -46,11 +47,13 @@ from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
     _allowed_host_patterns,
+    _escape_control_bytes,
     _host_authority,
     _HostMiddleware,
     _interface_host_candidates,
     _is_wildcard_bind,
     _security_settings,
+    _TransportLogFilter,
     _validate_allowed_hosts,
     build_app,
 )
@@ -1497,3 +1500,43 @@ def test_repeated_invalid_host_warnings_are_rate_limited(caplog):
         if r.name == "mcp.server.transport_security" and r.levelno == logging.WARNING
     ]
     assert len(warnings) == 1, [r.getMessage() for r in warnings]
+
+
+def test_escape_control_bytes_covers_c1_not_only_c0_and_del():
+    """The C1 range escapes too; httpx cannot send it, so only a unit test reaches it.
+
+    Starlette decodes header bytes as latin-1, so wire bytes 0x80-0x9F (0x9B is
+    CSI, the same terminal-escape family as ESC) arrive as U+0080-U+009F and
+    must be escaped; a dropped or narrowed C1 clause would be invisible to the
+    HTTP tests (httpx refuses non-ASCII header values).
+    """
+    assert _escape_control_bytes("e\x9b\x1b") == "e\\x9b\\x1b"
+    # The boundaries: 0x7F and 0x9F escape, 0x20 and 0xA0 pass through.
+    assert _escape_control_bytes("\x1f\x7f\x9f") == "\\x1f\\x7f\\x9f"
+    assert _escape_control_bytes(" \xa0~") == " \xa0~"
+
+
+def test_transport_log_filter_reopens_after_the_window():
+    """The throttle suppresses within a window but never permanently silences.
+
+    Without the re-emission, a long-running server goes dark after the first
+    warning per category — the kill-switch regression no HTTP test can see.
+    """
+    filter = _TransportLogFilter(interval=0.05)
+
+    def record(message):
+        return logging.LogRecord(
+            "mcp.server.transport_security", logging.WARNING, "t", 1, message, (), None
+        )
+
+    # Suppression and reopen for the categories the SDK emits.
+    for message in (
+        "Invalid Host header: a",
+        "Invalid Origin header: b",
+        "Missing Host header in request",
+        "something else",
+    ):
+        assert filter.filter(record(message)) is True, message
+        assert filter.filter(record(message)) is False, message
+        time.sleep(0.06)
+        assert filter.filter(record(message)) is True, message
