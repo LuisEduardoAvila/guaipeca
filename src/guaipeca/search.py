@@ -636,6 +636,12 @@ class Searcher:
         Groups chunk results by source_path, reads the full document text
         from disk, and returns one result per unique source document.
 
+        Every chunk dict here comes from ``CorpusIndex._result_dict``, which
+        always sets ``source_path``; the transforms between producer and this
+        method copy the dict or filter in place. A ``KeyError`` therefore means
+        a producer was added that bypasses ``_result_dict``: fix the producer,
+        and never re-derive identity from ``location``.
+
         Document score = best (highest) chunk score from that document.
 
         Args:
@@ -644,12 +650,11 @@ class Searcher:
         Returns:
             List of document-level result dicts, sorted by score descending.
         """
-        # Group chunks by source_path
-        # Extract file path from location (before # heading separator)
+        # Group chunks by the path the index recorded. `location` is a display
+        # string (<source_path>#<heading>); it is not a machine-readable key.
         docs: dict[str, dict] = {}
         for chunk in chunk_results:
-            location = chunk.get("location", "")
-            source_path = location.split("#")[0] if "#" in location else location
+            source_path = chunk["source_path"]
 
             if not source_path:
                 continue

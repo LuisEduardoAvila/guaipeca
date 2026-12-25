@@ -7,6 +7,17 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **A document whose path contains `#` is returned by `documents` mode and by a
+  collapsing `auto`.** Document mode derived the document's identity by cutting
+  `location` at its first `#`, which is the heading separator — so a path like
+  `notes/my#doc.md`, whose `location` is `notes/my#doc.md#Section`, was cut to
+  `notes/my`, a path that does not exist, and the document's chunks were dropped
+  from the result. The row is now grouped on the `source_path` the index
+  recorded, so such a document gets its own row with its own `matched_chunks` and
+  score, in `documents` mode and in an `auto` result that collapses. Paths without
+  `#` return the same rows, scores and `matched_chunks` as before, and a chunk
+  whose file no longer exists is still dropped. No output field, `return_mode`
+  value or `location` format changed.
 - **Startup survives a broken `psutil` import, and the wildcard-bind warning
   names the escape hatch that works.** A `psutil` import that failed with
   anything other than `ImportError` propagated out of `build_app` and aborted
