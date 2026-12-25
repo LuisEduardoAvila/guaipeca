@@ -10,6 +10,7 @@ import logging
 import os
 import re
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .hashing import sha256_file
@@ -219,315 +220,32 @@ class Converter:
         doc = pymupdf.open(file_path)
 
         # --- Phase 1: Font size histogram ---
-        size_histogram: dict[float, int] = {}
-        for page in doc:
-            page_dict = page.get_text("dict")
-            for block in page_dict.get("blocks", []):
-                if block.get("type", 0) != 0:  # skip image blocks
-                    continue
-                for line in block.get("lines", []):
-                    for span in line.get("spans", []):
-                        text = span["text"].strip()
-                        # Short spans are normally noise, but a bare section
-                        # label ("5", the chapter number of a single-digit
-                        # chapter) is one character and must still register its
-                        # font size.  Otherwise a label size that appears
-                        # nowhere else is dropped from size_to_level, the label
-                        # reads as body text, and the cross-block merge never
-                        # sees it.
-                        if len(text) < _HEADING_MIN_TEXT_LEN and not (
-                            _BARE_SECTION_LABEL.match(text)
-                        ):
-                            continue
-                        size = round(span["size"], 1)
-                        size_histogram[size] = (
-                            size_histogram.get(size, 0) + len(text)
-                        )
+        profile = _build_pdf_heading_profile(doc)
 
-        if not size_histogram:
+        if profile.body_size is None:
             doc.close()
             logger.info(f"pymupdf extracted no text from {file_path}, falling back to markitdown")
             result = self.markitdown.convert(file_path)
             return result.text_content or ""
 
-        # Body text = most common size by total character count
-        body_size = max(size_histogram, key=size_histogram.get)
-
-        # Heading sizes = sizes significantly larger than body text
-        heading_sizes = sorted(
-            [s for s in size_histogram if s > body_size + _HEADING_SIZE_THRESHOLD],
-            reverse=True,
-        )
-
         # If no heading sizes detected, fall back to markitdown (uniform font)
-        if not heading_sizes:
+        if not profile.heading_sizes:
             doc.close()
             logger.info(
                 f"No heading sizes detected in {file_path} "
-                f"(body={body_size}pt, all text similar size), using markitdown"
+                f"(body={profile.body_size}pt, all text similar size), using markitdown"
             )
             result = self.markitdown.convert(file_path)
             return result.text_content or ""
 
-        # Map heading sizes to levels (largest → H1, next → H2, ...)
-        size_to_level = {
-            s: min(i + 1, _MAX_HEADING_LEVELS)
-            for i, s in enumerate(heading_sizes[:_MAX_HEADING_LEVELS])
-        }
-
+        size_to_level = profile.size_to_level
         logger.info(
-            f"PDF heading detection: body={body_size}pt, "
+            f"PDF heading detection: body={profile.body_size}pt, "
             f"{len(size_to_level)} heading levels: {size_to_level}"
         )
 
         # --- Phase 2: Emit markdown with heading markers ---
-        #
-        # Heading line-wrap stitching:
-        # Oracle PDFs wrap long titles across 2+ physical lines.  pymupdf
-        # groups the lines of a wrapped heading into a single *block* (with
-        # type=0) containing multiple *line* entries at the same heading
-        # font size.  We exploit this block structure: within a block we
-        # collect consecutive heading-sized lines and join them into ONE
-        # logical heading before emitting.  This is more reliable than
-        # size+punctuation heuristics because the block boundary is a
-        # structural signal from the PDF layout engine, not an inference.
-        #
-        # Measurement on 4 real Oracle FCCS PDFs (2026-09-22):
-        #   - 0 blocks mix heading-sized lines with body-sized lines
-        #     (heading and body are always in separate blocks)
-        #   - cross-block heading-size adjacency is extremely rare
-        #     (1 case in 200 pages, TOC numbers in separate blocks)
-        # So stitching is confined to lines *within* a single block.
-        #
-        output_lines: list[str] = []
-        emitted_headings: list[tuple[int, str, float]] = []  # (level, text, size)
-        # A bare section label is held until the following block, where it may
-        # be merged with its title.  Document scope, so the label survives both
-        # block and page boundaries.
-        pending_label: tuple[int, str, float] | None = None
-        for page in doc:
-            page_dict = page.get_text("dict")
-            for block in page_dict.get("blocks", []):
-                if block.get("type", 0) != 0:
-                    continue
-
-                # Collect heading-sized and body lines within this block.
-                # Consecutive heading-sized lines are stitched into a single
-                # logical heading.  Two cases merge:
-                #   (a) identical size — e.g. a title wrapped onto 2 lines
-                #   (b) a BARE SECTION LABEL ("5", "5.2", "A") followed
-                #       immediately by heading-sized text at a DIFFERENT size
-                #       — Oracle FCCS emits "30pt chapter number + 24pt title".
-                #       The number's size wins for level mapping (it is the
-                #       chapter level), and the label is kept in the text.
-                heading_parts: list[str] = []  # accumulator for stitched heading
-                heading_size: float | None = None  # size of the most recent line
-                # Size used to map the logical heading to a markdown level.
-                # Normally equal to heading_size, but when a bare chapter label
-                # is merged with a differently-sized title (case b), the label's
-                # size is retained here so the chapter keeps its level (H2)
-                # instead of being demoted to the title's level (H3).  That
-                # keeps the chunker's H2 section boundaries intact.
-                heading_level_size: float | None = None
-                heading_is_label = False  # current heading is a bare label
-                # Track the last emitted marker for duplicate suppression
-                # (output_lines[-1] is always blank after heading emission).
-                last_marker: list[str | None] = [None]
-
-                def _flush_heading(
-                    _last_marker: list[str | None] = last_marker,
-                    hold_label: bool = False,
-                ) -> None:
-                    """Emit and reset the pending heading accumulator.
-
-                    With *hold_label*, a bare label is stored in
-                    ``pending_label`` (document scope) instead of being emitted,
-                    so the next block's title can merge with it.
-                    """
-                    nonlocal heading_parts, heading_size, heading_level_size, heading_is_label, pending_label
-                    if heading_parts:
-                        if (
-                            heading_is_label
-                            and len(heading_parts) == 1
-                            and hold_label
-                            and pending_label is None
-                        ):
-                            text = " ".join(heading_parts)
-                            level = size_to_level.get(
-                                heading_level_size if heading_level_size is not None else heading_size,
-                                2,
-                            )
-                            pending_label = (level, text, heading_size)
-                        else:
-                            _emit_heading(
-                                heading_parts,
-                                heading_level_size if heading_level_size is not None else heading_size,
-                                size_to_level,
-                                output_lines, emitted_headings,
-                                _last_marker,
-                            )
-                    heading_parts = []
-                    heading_size = None
-                    heading_level_size = None
-                    heading_is_label = False
-
-                for line in block.get("lines", []):
-                    spans = [s for s in line.get("spans", []) if s["text"].strip()]
-                    if not spans:
-                        continue
-
-                    max_size = max(round(s["size"], 1) for s in spans)
-                    line_text = "".join(s["text"] for s in spans).strip()
-
-                    if not line_text:
-                        continue
-
-                    if max_size in size_to_level:
-                        # Heading-sized line.
-                        is_bare_label = bool(_BARE_SECTION_LABEL.match(line_text))
-                        if not heading_parts:
-                            # Check for a pending bare label from the previous
-                            # block.
-                            if pending_label is not None:
-                                _, label_text, label_size = pending_label
-                                if is_bare_label:
-                                    # Two bare labels in a row (e.g. a TOC's
-                                    # chapter numbers) are separate headings;
-                                    # never stitch them into one.
-                                    _emit_heading(
-                                        [label_text],
-                                        label_size,
-                                        size_to_level,
-                                        output_lines, emitted_headings,
-                                        last_marker,
-                                    )
-                                    pending_label = None
-                                    heading_parts = [line_text]
-                                    heading_size = max_size
-                                    heading_level_size = max_size
-                                    heading_is_label = True
-                                elif (
-                                    max_size <= label_size
-                                    and label_size - max_size <= _MAX_LABEL_TITLE_GAP
-                                ):
-                                    # Merge label + title into one heading.
-                                    # Seed the accumulator with BOTH parts and
-                                    # let _flush_heading emit it once through
-                                    # _emit_heading, so last_marker, hyphen
-                                    # joining and duplicate suppression all
-                                    # apply. Emitting inline here as well
-                                    # double-emitted the title.
-                                    #
-                                    # The same merge applies when the title is
-                                    # a different size (Oracle FCCS chapters
-                                    # 10+ put the number and title in separate
-                                    # blocks at 30pt/24pt): the label's size
-                                    # carries the chapter level, the title's
-                                    # size is used for subsequent wrapped
-                                    # lines.  A title larger than the label, or
-                                    # more than _MAX_LABEL_TITLE_GAP below it,
-                                    # is not a continuation.
-                                    pending_label = None
-                                    heading_parts = [label_text, line_text]
-                                    heading_size = max_size
-                                    heading_level_size = label_size
-                                    heading_is_label = False
-                                else:
-                                    # The following heading is not this label's
-                                    # title (it is larger, or too far below):
-                                    # emit the held label standalone and start
-                                    # the new heading.
-                                    _emit_heading(
-                                        [label_text],
-                                        label_size,
-                                        size_to_level,
-                                        output_lines, emitted_headings,
-                                        last_marker,
-                                    )
-                                    pending_label = None
-                                    heading_parts = [line_text]
-                                    heading_size = max_size
-                                    heading_level_size = max_size
-                                    heading_is_label = is_bare_label
-                            else:
-                                # Start a new heading.
-                                heading_parts = [line_text]
-                                heading_size = max_size
-                                heading_level_size = max_size
-                                heading_is_label = is_bare_label
-                        elif (
-                            heading_is_label
-                            and max_size != heading_size
-                            and not is_bare_label
-                            and max_size <= heading_size
-                            and heading_size - max_size <= _MAX_LABEL_TITLE_GAP
-                        ):
-                            # Case (b): bare label followed by the title at a
-                            # different size — merge, keep the label's level.
-                            # Adopt the title's size for the running accumulator
-                            # so subsequent lines (e.g. the wrapped tail of a
-                            # long title) accumulate via case (a) instead of
-                            # being flushed as a new heading.  heading_level_size
-                            # still holds the label's size, so the emitted
-                            # heading keeps the chapter's level.
-                            heading_parts.append(line_text)
-                            heading_is_label = False
-                            heading_size = max_size
-                        elif max_size == heading_size and not (
-                            heading_is_label and is_bare_label
-                        ):
-                            # Case (a): wrapped title, same size — accumulate.
-                            # The label-on-label guard only applies when the
-                            # accumulator IS a bare label: two bare labels in a
-                            # row are separate headings and must not stitch.
-                            # A normal wrapped heading whose tail happens to
-                            # look like a label ("Chapter" + "5") is still one
-                            # heading, so requiring ``not is_bare_label`` here
-                            # split it (found in adversarial review).
-                            heading_parts.append(line_text)
-                            heading_is_label = False
-                        else:
-                            # Genuinely different heading (or a new bare
-                            # label): flush and start new.
-                            _flush_heading()
-                            heading_parts = [line_text]
-                            heading_size = max_size
-                            heading_level_size = max_size
-                            heading_is_label = is_bare_label
-                    else:
-                        # Body-sized line.  A held label is standalone, so
-                        # emit it first, then flush any running heading.
-                        if pending_label is not None:
-                            _emit_heading(
-                                [pending_label[1]],
-                                pending_label[2],
-                                size_to_level,
-                                output_lines, emitted_headings,
-                                last_marker,
-                            )
-                            pending_label = None
-                        _flush_heading()
-                        output_lines.append(_escape_heading_marks(line_text))
-
-                # End of block: hold a bare label so the next block can merge
-                # its title, and flush any complete heading.
-                _flush_heading(hold_label=True)
-
-            # A label held at the bottom of a page is not a continuation of
-            # anything on the next page: a footer or page number must not bind
-            # to the next page's first heading.  Emit it standalone before the
-            # page break.
-            if pending_label is not None:
-                _emit_heading(
-                    [pending_label[1]],
-                    pending_label[2],
-                    size_to_level,
-                    output_lines, emitted_headings,
-                    [None],
-                )
-                pending_label = None
-            output_lines.append("")  # page break separator
-
+        output_lines, emitted_headings = _stitch_pdf_headings(doc, size_to_level)
         doc.close()
 
         # --- Phase 3: Validate the emitted heading tree ---
@@ -734,6 +452,394 @@ def _emit_heading(
     emitted_headings.append((level, text, size))
     if last_marker:
         last_marker[0] = marker
+
+
+@dataclass(frozen=True)
+class _PdfHeadingProfile:
+    """Result of the PDF heading-size phase."""
+
+    body_size: float | None
+    heading_sizes: tuple[float, ...]
+    size_to_level: dict[float, int]
+
+
+@dataclass
+class _PdfHeadingAccumulator:
+    """Per-block accumulator for one heading being stitched."""
+
+    parts: list[str] = field(default_factory=list)
+    size: float | None = None
+    # Size used to map the logical heading to a markdown level.
+    # Normally equal to size, but when a bare chapter label is merged with a
+    # differently-sized title (case b), the label's size is retained here so
+    # the chapter keeps its level (H2) instead of being demoted to the title's
+    # level (H3).  That keeps the chunker's H2 section boundaries intact.
+    level_size: float | None = None
+    is_label: bool = False
+
+
+def _build_pdf_heading_profile(doc) -> _PdfHeadingProfile:
+    """Phase 1: build the font-size histogram and heading-size mapping."""
+    size_histogram: dict[float, int] = {}
+    for page in doc:
+        page_dict = page.get_text("dict")
+        for block in page_dict.get("blocks", []):
+            if block.get("type", 0) != 0:  # skip image blocks
+                continue
+            for line in block.get("lines", []):
+                for span in line.get("spans", []):
+                    text = span["text"].strip()
+                    # Short spans are normally noise, but a bare section
+                    # label ("5", the chapter number of a single-digit
+                    # chapter) is one character and must still register its
+                    # font size.  Otherwise a label size that appears
+                    # nowhere else is dropped from size_to_level, the label
+                    # reads as body text, and the cross-block merge never
+                    # sees it.
+                    if len(text) < _HEADING_MIN_TEXT_LEN and not (
+                        _BARE_SECTION_LABEL.match(text)
+                    ):
+                        continue
+                    size = round(span["size"], 1)
+                    size_histogram[size] = (
+                        size_histogram.get(size, 0) + len(text)
+                    )
+
+    if not size_histogram:
+        return _PdfHeadingProfile(None, (), {})
+
+    # Body text = most common size by total character count
+    body_size = max(size_histogram, key=size_histogram.get)
+
+    # Heading sizes = sizes significantly larger than body text
+    heading_sizes = tuple(sorted(
+        [s for s in size_histogram if s > body_size + _HEADING_SIZE_THRESHOLD],
+        reverse=True,
+    ))
+
+    # Map heading sizes to levels (largest → H1, next → H2, ...)
+    size_to_level = {
+        s: min(i + 1, _MAX_HEADING_LEVELS)
+        for i, s in enumerate(heading_sizes[:_MAX_HEADING_LEVELS])
+    }
+    return _PdfHeadingProfile(body_size, heading_sizes, size_to_level)
+
+
+def _start_pdf_heading(
+    acc: _PdfHeadingAccumulator,
+    parts: list[str],
+    size: float,
+    *,
+    level_size: float | None = None,
+    is_label: bool,
+) -> None:
+    acc.parts = parts
+    acc.size = size
+    acc.level_size = level_size if level_size is not None else size
+    acc.is_label = is_label
+
+
+def _emit_pending_label(
+    pending_label: tuple[int, str, float],
+    size_to_level: dict[float, int],
+    output_lines: list[str],
+    emitted_headings: list[tuple[int, str, float]],
+    last_marker: list[str | None],
+) -> None:
+    _emit_heading(
+        [pending_label[1]],
+        pending_label[2],
+        size_to_level,
+        output_lines,
+        emitted_headings,
+        last_marker,
+    )
+
+
+def _apply_pending_label(
+    acc: _PdfHeadingAccumulator,
+    pending_label: tuple[int, str, float],
+    line_text: str,
+    max_size: float,
+    is_bare_label: bool,
+    size_to_level: dict[float, int],
+    output_lines: list[str],
+    emitted_headings: list[tuple[int, str, float]],
+    last_marker: list[str | None],
+) -> None:
+    _, label_text, label_size = pending_label
+    if is_bare_label:
+        # Two bare labels in a row (e.g. a TOC's chapter numbers) are
+        # separate headings; never stitch them into one.
+        _emit_pending_label(
+            pending_label, size_to_level, output_lines, emitted_headings, last_marker
+        )
+        _start_pdf_heading(acc, [line_text], max_size, is_label=True)
+    elif max_size <= label_size and label_size - max_size <= _MAX_LABEL_TITLE_GAP:
+        # Merge label + title into one heading.  Seed the accumulator with
+        # BOTH parts and let _flush_pdf_heading emit it once through
+        # _emit_heading, so last_marker, hyphen joining and duplicate
+        # suppression all apply.  Emitting inline here as well
+        # double-emitted the title.
+        #
+        # The same merge applies when the title is a different size (Oracle
+        # FCCS chapters 10+ put the number and title in separate blocks at
+        # 30pt/24pt): the label's size carries the chapter level, the title's
+        # size is used for subsequent wrapped lines.  A title larger than the
+        # label, or more than _MAX_LABEL_TITLE_GAP below it, is not a
+        # continuation.
+        _start_pdf_heading(
+            acc,
+            [label_text, line_text],
+            max_size,
+            level_size=label_size,
+            is_label=False,
+        )
+    else:
+        # The following heading is not this label's title (it is larger, or
+        # too far below): emit the held label standalone and start the new
+        # heading.
+        _emit_pending_label(
+            pending_label, size_to_level, output_lines, emitted_headings, last_marker
+        )
+        _start_pdf_heading(acc, [line_text], max_size, is_label=is_bare_label)
+
+
+def _flush_pdf_heading(
+    acc: _PdfHeadingAccumulator,
+    pending_label: tuple[int, str, float] | None,
+    size_to_level: dict[float, int],
+    output_lines: list[str],
+    emitted_headings: list[tuple[int, str, float]],
+    last_marker: list[str | None],
+    *,
+    hold_label: bool = False,
+) -> tuple[int, str, float] | None:
+    """Emit and reset the pending heading accumulator.
+
+    With *hold_label*, a bare label is stored in *pending_label* (document
+    scope) instead of being emitted, so the next block's title can merge with
+    it.
+    """
+    if acc.parts:
+        heading_size = acc.level_size if acc.level_size is not None else acc.size
+        if (
+            acc.is_label
+            and len(acc.parts) == 1
+            and hold_label
+            and pending_label is None
+        ):
+            text = " ".join(acc.parts)
+            level = size_to_level.get(heading_size, 2)
+            pending_label = (level, text, acc.size)
+        else:
+            _emit_heading(
+                acc.parts,
+                heading_size,
+                size_to_level,
+                output_lines,
+                emitted_headings,
+                last_marker,
+            )
+    acc.parts = []
+    acc.size = None
+    acc.level_size = None
+    acc.is_label = False
+    return pending_label
+
+
+def _append_pdf_heading_line(
+    acc: _PdfHeadingAccumulator,
+    pending_label: tuple[int, str, float] | None,
+    line_text: str,
+    max_size: float,
+    is_bare_label: bool,
+    size_to_level: dict[float, int],
+    output_lines: list[str],
+    emitted_headings: list[tuple[int, str, float]],
+    last_marker: list[str | None],
+) -> tuple[int, str, float] | None:
+    if not acc.parts:
+        if pending_label is not None:
+            _apply_pending_label(
+                acc,
+                pending_label,
+                line_text,
+                max_size,
+                is_bare_label,
+                size_to_level,
+                output_lines,
+                emitted_headings,
+                last_marker,
+            )
+            return None
+        _start_pdf_heading(acc, [line_text], max_size, is_label=is_bare_label)
+        return pending_label
+
+    if (
+        acc.is_label
+        and max_size != acc.size
+        and not is_bare_label
+        and max_size <= acc.size
+        and acc.size - max_size <= _MAX_LABEL_TITLE_GAP
+    ):
+        # Case (b): bare label followed by the title at a different size —
+        # merge, keep the label's level. Adopt the title's size for the
+        # running accumulator so subsequent lines (e.g. the wrapped tail of a
+        # long title) accumulate via case (a) instead of being flushed as a
+        # new heading. acc.level_size still holds the label's size, so the
+        # emitted heading keeps the chapter's level.
+        acc.parts.append(line_text)
+        acc.is_label = False
+        acc.size = max_size
+        return pending_label
+
+    if max_size == acc.size and not (acc.is_label and is_bare_label):
+        # Case (a): wrapped title, same size — accumulate. The label-on-label
+        # guard only applies when the accumulator IS a bare label: two bare
+        # labels in a row are separate headings and must not stitch. A normal
+        # wrapped heading whose tail happens to look like a label ("Chapter"
+        # + "5") is still one heading, so requiring ``not is_bare_label`` here
+        # split it (found in adversarial review).
+        acc.parts.append(line_text)
+        acc.is_label = False
+        return pending_label
+
+    # Genuinely different heading (or a new bare label): flush and start new.
+    pending_label = _flush_pdf_heading(
+        acc, pending_label, size_to_level, output_lines, emitted_headings, last_marker
+    )
+    _start_pdf_heading(acc, [line_text], max_size, is_label=is_bare_label)
+    return pending_label
+
+
+def _stitch_pdf_block(
+    block,
+    pending_label: tuple[int, str, float] | None,
+    size_to_level: dict[float, int],
+    output_lines: list[str],
+    emitted_headings: list[tuple[int, str, float]],
+) -> tuple[int, str, float] | None:
+    """Stitch the lines of one PDF block and emit its headings/body lines."""
+    acc = _PdfHeadingAccumulator()
+    # Track the last emitted marker for duplicate suppression
+    # (output_lines[-1] is always blank after heading emission).
+    last_marker: list[str | None] = [None]
+    for line in block.get("lines", []):
+        spans = [s for s in line.get("spans", []) if s["text"].strip()]
+        if not spans:
+            continue
+
+        max_size = max(round(s["size"], 1) for s in spans)
+        line_text = "".join(s["text"] for s in spans).strip()
+        if not line_text:
+            continue
+
+        if max_size in size_to_level:
+            is_bare_label = bool(_BARE_SECTION_LABEL.match(line_text))
+            pending_label = _append_pdf_heading_line(
+                acc,
+                pending_label,
+                line_text,
+                max_size,
+                is_bare_label,
+                size_to_level,
+                output_lines,
+                emitted_headings,
+                last_marker,
+            )
+        else:
+            # Body-sized line.  A held label is standalone, so emit it first,
+            # then flush any running heading.
+            if pending_label is not None:
+                _emit_pending_label(
+                    pending_label,
+                    size_to_level,
+                    output_lines,
+                    emitted_headings,
+                    last_marker,
+                )
+                pending_label = None
+            pending_label = _flush_pdf_heading(
+                acc,
+                pending_label,
+                size_to_level,
+                output_lines,
+                emitted_headings,
+                last_marker,
+            )
+            output_lines.append(_escape_heading_marks(line_text))
+
+    # End of block: hold a bare label so the next block can merge its title,
+    # and flush any complete heading.
+    return _flush_pdf_heading(
+        acc,
+        pending_label,
+        size_to_level,
+        output_lines,
+        emitted_headings,
+        last_marker,
+        hold_label=True,
+    )
+
+
+def _stitch_pdf_headings(
+    doc,
+    size_to_level: dict[float, int],
+) -> tuple[list[str], list[tuple[int, str, float]]]:
+    """Phase 2: emit markdown lines and heading records for every PDF page.
+
+    Heading line-wrap stitching:
+    Oracle PDFs wrap long titles across 2+ physical lines.  pymupdf groups the
+    lines of a wrapped heading into a single *block* (with type=0) containing
+    multiple *line* entries at the same heading font size.  We exploit this
+    block structure: within a block we collect consecutive heading-sized lines
+    and join them into ONE logical heading before emitting.  This is more
+    reliable than size+punctuation heuristics because the block boundary is a
+    structural signal from the PDF layout engine, not an inference.
+
+    Measurement on 4 real Oracle FCCS PDFs (2026-09-22):
+      - 0 blocks mix heading-sized lines with body-sized lines
+        (heading and body are always in separate blocks)
+      - cross-block heading-size adjacency is extremely rare
+        (1 case in 200 pages, TOC numbers in separate blocks)
+    So stitching is confined to lines *within* a single block.
+    """
+    output_lines: list[str] = []
+    emitted_headings: list[tuple[int, str, float]] = []  # (level, text, size)
+    # A bare section label is held until the following block, where it may be
+    # merged with its title.  Document scope, so the label survives both block
+    # and page boundaries.
+    pending_label: tuple[int, str, float] | None = None
+    for page in doc:
+        page_dict = page.get_text("dict")
+        for block in page_dict.get("blocks", []):
+            if block.get("type", 0) != 0:
+                continue
+            pending_label = _stitch_pdf_block(
+                block,
+                pending_label,
+                size_to_level,
+                output_lines,
+                emitted_headings,
+            )
+
+        # A label held at the bottom of a page is not a continuation of
+        # anything on the next page: a footer or page number must not bind to
+        # the next page's first heading.  Emit it standalone before the page
+        # break.
+        if pending_label is not None:
+            _emit_pending_label(
+                pending_label,
+                size_to_level,
+                output_lines,
+                emitted_headings,
+                [None],
+            )
+            pending_label = None
+        output_lines.append("")  # page break separator
+
+    return output_lines, emitted_headings
 
 
 def _validate_heading_tree(
