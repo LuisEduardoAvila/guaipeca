@@ -903,6 +903,9 @@ class GuaipecaMCPServer:
                         f"got {len(corpora)}"
                     )
                 hybrid = arguments.get("hybrid")
+                hybrid, error = self._typed_argument("hybrid", hybrid, "boolean", allow_none=True)
+                if error is not None:
+                    return error
                 return_mode = arguments.get("return_mode", "chunks")
                 if return_mode not in ("chunks", "documents", "auto"):
                     return self._error_result(
@@ -913,6 +916,11 @@ class GuaipecaMCPServer:
                 section_mode = arguments.get("section_mode", False)
                 section_filter = arguments.get("section_filter")
                 max_distance = arguments.get("max_distance")
+                max_distance, error = self._typed_argument(
+                    "max_distance", max_distance, "number", allow_none=True
+                )
+                if error is not None:
+                    return error
                 result = self.searcher.search(
                     query, top_k=top_k, corpora=corpora, hybrid=hybrid,
                     return_mode=return_mode, max_chars=max_chars,
@@ -1012,6 +1020,9 @@ class GuaipecaMCPServer:
             elif tool_name == "uploads_prune":
                 corpus = arguments.get("corpus", "")
                 apply = arguments.get("apply", False)
+                apply, error = self._typed_argument("apply", apply, "boolean")
+                if error is not None:
+                    return error
                 result = prune_orphans(self.config, corpus, apply=apply)
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
@@ -1026,10 +1037,9 @@ class GuaipecaMCPServer:
                 # truthy and would write a manifest the caller asked only to
                 # preview. adopt_uploads enforces the same rule for callers
                 # that bypass this adapter.
-                if not isinstance(apply, bool):
-                    return self._error_result(
-                        f"apply must be a boolean, got {type(apply).__name__}"
-                    )
+                apply, error = self._typed_argument("apply", apply, "boolean")
+                if error is not None:
+                    return error
                 result = adopt_uploads(self.config, corpus, source, apply=apply)
                 if result.get("error"):
                     return self._error_result(_client_error_message(result["error"]))
@@ -1066,6 +1076,39 @@ class GuaipecaMCPServer:
                 {"type": "text", "text": message},
             ],
         }
+
+    @staticmethod
+    def _typed_argument(name: str, value: Any, kind: str, *, allow_none: bool = False):
+        """Validate and coerce a typed MCP argument.
+
+        ``kind`` is ``"boolean"`` or ``"number"``. Returns ``(cleaned, None)`` on
+        success, or ``(None, error_result)`` when the value is the wrong type.
+        The error names the argument and the type received, so a client gets a
+        clear message instead of a Python ``TypeError`` or a wrong boolean.
+
+        The MCP SDK does not validate arguments against ``inputSchema``
+        (see ``mcp_server.py:1024-1028``), so this guard belongs in the adapter.
+        """
+        if value is None:
+            if allow_none:
+                return None, None
+            return None, GuaipecaMCPServer._error_result(
+                f"{name} must be a {kind}, got {type(value).__name__}"
+            )
+        if kind == "boolean":
+            if not isinstance(value, bool):
+                return None, GuaipecaMCPServer._error_result(
+                    f"{name} must be a boolean, got {type(value).__name__}"
+                )
+            return value, None
+        if kind == "number":
+            # ``bool`` is a subclass of ``int``; reject it explicitly.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return None, GuaipecaMCPServer._error_result(
+                    f"{name} must be a number, got {type(value).__name__}"
+                )
+            return value, None
+        raise ValueError(f"unknown argument kind {kind!r}")
 
     @classmethod
     def _refusal_result(cls, payload: dict) -> dict:
