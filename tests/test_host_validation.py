@@ -1265,10 +1265,22 @@ def test_config_type_errors_refuses_percent_host(tmp_path, host):
     assert host in str(excinfo.value)
 
 
+def test_config_type_errors_allows_zone_scoped_server_host_for_stdio(tmp_path):
+    """transport: stdio never binds server.host, so it stays loadable (#227)."""
+    path = tmp_path / "zone-stdio-host.yaml"
+    path.write_text(
+        "server:\n  transport: stdio\n  host: 'fe80::1%lo'\n  auth_token: tok\n"
+    )
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
+    assert config.type_errors() == []
+
+
 def test_config_type_errors_refuses_zone_scoped_ui_host(tmp_path):
-    """ui.host is the UI's bind address and gets the same refusal (#227)."""
+    """ui.host always binds, so stdio does not exempt it (#227)."""
     path = tmp_path / "zone-ui-host.yaml"
-    path.write_text("ui:\n  host: 'fe80::1%lo'\n  port: 8091\n")
+    path.write_text(
+        "server:\n  transport: stdio\nui:\n  host: 'fe80::1%lo'\n  port: 8091\n"
+    )
     config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
 
     errors = config.type_errors()
@@ -1319,6 +1331,7 @@ def test_build_app_refuses_zone_scoped_host_override():
     with pytest.raises(ValueError) as excinfo:
         build_app(config, _Stub(config), host="fe80::1%lo")
     message = str(excinfo.value)
+    assert "host=" in message
     assert "server.host" in message
     assert "server.allowed_hosts" in message
 

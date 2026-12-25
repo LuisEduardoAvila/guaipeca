@@ -272,7 +272,12 @@ class UiConfig:
     allowed_hosts: list[str] | None = None
 
 
-def _zone_scoped_host_error(host: str, key: str = "server.host") -> str:
+def _zone_scoped_host_error(
+    host: str,
+    key: str = "server.host",
+    *,
+    allowed_hosts_key: str | None = None,
+) -> str:
     """Refusal for a bind host carrying a ``%`` suffix (issue #227).
 
     Any ``%`` is treated as an IPv6 zone id, not a host name: a zone is
@@ -280,14 +285,16 @@ def _zone_scoped_host_error(host: str, key: str = "server.host") -> str:
     the only honest answer. The repair names a zone-less bind the kernel
     accepts (a link-local literal without a zone fails with EINVAL) and the
     ``<section>.allowed_hosts`` entry for the Host form. Shared with
-    ``build_app`` and the UI so direct callers get the loader's message.
+    ``build_app``, ``serve`` and the UI so direct callers get the loader's
+    message.
     """
-    section = key.split(".", 1)[0]
+    if allowed_hosts_key is None:
+        allowed_hosts_key = f"{key.split('.', 1)[0]}.allowed_hosts"
     return (
         f"{key} must not carry an IPv6 zone id; got: {host!r}. "
         "Bind a reachable zone-less address (e.g. '::' with authentication "
         "configured, or a global address) and list the Host clients actually "
-        f"send, e.g. '[fe80::1]' and '[fe80::1]:*', in {section}.allowed_hosts."
+        f"send, e.g. '[fe80::1]' and '[fe80::1]:*', in {allowed_hosts_key}."
     )
 
 
@@ -725,8 +732,9 @@ class GuaipecaConfig:
         # never passes through this method (issue #135).
         if not isinstance(self.server.host, str):
             errors.append(f"server.host must be a string, got: {type(self.server.host).__name__}")
-        elif "%" in self.server.host:
-            # #227: any '%' is treated as a zone id, not a host name.
+        elif "%" in self.server.host and self.server.transport != "stdio":
+            # #227: any '%' is treated as a zone id, not a host name. transport:
+            # stdio never binds server.host (host-gate-scope), so it is exempt.
             errors.append(_zone_scoped_host_error(self.server.host))
         errors.extend(_auth_token_errors(self.server.auth_token, "server.auth_token"))
         body_ok = (

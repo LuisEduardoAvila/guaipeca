@@ -1445,6 +1445,15 @@ def build_app(
             f"Set server.host to a string in the config."
         )
     if "%" in bind_host:
+        from_arg = host is not None and bind_host is host
+        if from_arg:
+            raise ValueError(
+                _zone_scoped_host_error(
+                    bind_host,
+                    "host= (overriding server.host)",
+                    allowed_hosts_key="server.allowed_hosts",
+                )
+            )
         raise ValueError(_zone_scoped_host_error(bind_host))
 
     # Announce only if nobody has yet: cmd_serve checks before constructing the
@@ -1688,8 +1697,18 @@ def serve(
     """
     import uvicorn
 
-    actual_port = _pick_port(host, port)
     try:
+        if isinstance(host, str) and "%" in host:
+            config_host = getattr(getattr(config, "server", None), "host", None)
+            key = "server.host" if config_host == host else "host= (overriding server.host)"
+            raise ValueError(
+                _zone_scoped_host_error(
+                    host,
+                    key,
+                    allowed_hosts_key="server.allowed_hosts",
+                )
+            )
+        actual_port = _pick_port(host, port)
         app = build_app(config, server_instance, host=host, port=actual_port)
     except ValueError as exc:
         # #74: build_app validates the configuration (a '*' in

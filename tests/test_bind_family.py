@@ -616,11 +616,32 @@ def test_serve_refuses_an_unauthenticated_wildcard_bind(monkeypatch, capsys):
     assert "Error: refusing to serve an unauthenticated public bind" in capsys.readouterr().err
 
 
+def test_serve_refuses_zone_scoped_host_before_probe(monkeypatch, capsys):
+    """serve() refuses a zone host before _pick_port, so unowned hosts cannot
+    raise an OSError traceback first (#227)."""
+    config = _stub_config(auth_token="tok", host="127.0.0.1")
+
+    def _probe_must_not_run(*args, **kwargs):
+        raise AssertionError("_pick_port ran before the zone-scoped host refusal")
+
+    monkeypatch.setattr(http_module, "_pick_port", _probe_must_not_run)
+    with pytest.raises(SystemExit) as excinfo:
+        serve(config, _Stub(config), "fe80::1%lo", 18090)
+
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error:")
+    assert "host=" in err
+    assert "server.host" in err
+    assert "server.allowed_hosts" in err
+    assert "Traceback (most recent call last)" not in err
+
+
 def test_serve_refuses_zone_scoped_host_with_one_error_line(tmp_path):
     """serve() turns the zone-scoped host refusal into one Error: line (#227).
 
-    The probe is stubbed because this host may not own fe80::1 on lo; the
-    build_app refusal is the behaviour under test. Run in a child with
+    No probe stub: an unowned zone-scoped host must exit 1 with one line
+    rather than raising OSError from _pick_port. Run in a child with
     PYTHONPATH=src to match the operator's path.
     """
     path = tmp_path / "zone-host.yaml"
@@ -633,7 +654,6 @@ class _Stub:
     pass
 
 config = GuaipecaConfig.from_yaml({str(path)!r}, apply_env_token=False, validate_types=False)
-http._pick_port = lambda host, port: port
 http.serve(config, _Stub(), "fe80::1%lo", 18090)
 """
     env = dict(os.environ)
