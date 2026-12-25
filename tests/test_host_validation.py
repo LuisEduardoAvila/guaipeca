@@ -1452,3 +1452,48 @@ def test_zone_scoped_host_refusal_adds_no_encoding_and_keeps_inert_patterns():
     patterns = _allowed_host_patterns("fe80::1%lo", None, None, None)
     assert "[fe80::1%lo]" in patterns
     assert "[fe80::1%lo]:*" in patterns
+
+
+# ---------------------------------------------------------------------------
+# #136: sanitise and rate-limit the SDK's raw Host log
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("control", ["\x1b", "\x07", "\x7f"])
+@pytest.mark.parametrize("path", ["/health", "/mcp"])
+def test_host_control_bytes_are_escaped_in_logs(caplog, control, path):
+    """Rejected control bytes never reach a log record raw; both routes are covered."""
+    host = f"evil{control}]0;pwned.example"
+    with _client(host="127.0.0.1") as client, caplog.at_level(
+        logging.WARNING, logger="mcp.server.transport_security"
+    ):
+        response = client.request("GET", path, headers={"Host": host})
+
+    assert response.status_code == 421
+    records = [r for r in caplog.records if r.name == "mcp.server.transport_security"]
+    assert records, "the rejected Host produced no log record"
+    assert f"\\x{ord(control):02x}" in records[0].getMessage()
+    for record in records:
+        message = record.getMessage()
+        assert not any(
+            ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in message
+        ), repr(message)
+
+
+def test_repeated_invalid_host_warnings_are_rate_limited(caplog):
+    """Rotating invalid Hosts cannot emit one WARNING per request."""
+    with _client(host="127.0.0.1") as client, caplog.at_level(
+        logging.WARNING, logger="mcp.server.transport_security"
+    ):
+        for index in range(25):
+            response = client.get(
+                "/health", headers={"Host": f"evil{index}.example"}
+            )
+            assert response.status_code == 421
+
+    warnings = [
+        r
+        for r in caplog.records
+        if r.name == "mcp.server.transport_security" and r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1, [r.getMessage() for r in warnings]

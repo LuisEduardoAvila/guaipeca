@@ -54,6 +54,8 @@ import logging
 import mimetypes
 import socket
 import sys
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -96,6 +98,76 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+_TRANSPORT_SECURITY_LOGGER = "mcp.server.transport_security"
+_HOST_WARNING_INTERVAL_SECONDS = 60.0
+
+
+def _escape_control_bytes(text: str) -> str:
+    """Render C0/DEL/C1 controls as ``\\xNN`` so log output stays inert."""
+    return "".join(
+        f"\\x{ord(char):02x}"
+        if ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F
+        else char
+        for char in text
+    )
+
+
+class _TransportLogFilter(logging.Filter):
+    """Sanitise and rate-limit the SDK's transport-security warnings.
+
+    The SDK logs the raw Host/Origin value on every rejection, before auth.
+    Escape the final formatted message so no handler or formatter can emit
+    terminal control bytes, then allow one WARNING per category per interval
+    so rotating invalid Hosts cannot flood the log.
+    """
+
+    def __init__(self, interval: float = _HOST_WARNING_INTERVAL_SECONDS) -> None:
+        super().__init__()
+        self._interval = interval
+        self._last_emitted: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._last_emitted.clear()
+
+    @staticmethod
+    def _category(message: str) -> str:
+        if message.startswith("Invalid Host header"):
+            return "invalid-host"
+        if message.startswith("Invalid Origin header"):
+            return "invalid-origin"
+        if message.startswith("Missing Host header"):
+            return "missing-host"
+        return "other"
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = _escape_control_bytes(record.getMessage())
+        record.msg = message
+        record.args = ()
+        if record.levelno < logging.WARNING:
+            return True
+        category = self._category(message)
+        now = time.monotonic()
+        with self._lock:
+            last = self._last_emitted.get(category)
+            if last is not None and now - last < self._interval:
+                return False
+            self._last_emitted[category] = now
+        return True
+
+
+_TRANSPORT_LOG_FILTER = _TransportLogFilter()
+
+
+def _install_transport_log_filter() -> None:
+    sdk_logger = logging.getLogger(_TRANSPORT_SECURITY_LOGGER)
+    if _TRANSPORT_LOG_FILTER not in sdk_logger.filters:
+        sdk_logger.addFilter(_TRANSPORT_LOG_FILTER)
+
+
+_install_transport_log_filter()
 
 # Default request-body cap, mirrors config.ServerConfig.max_body_size (70MB).
 # Used only when a duck-typed config omits the attribute.
@@ -966,6 +1038,9 @@ class _HostMiddleware:
     def __init__(self, app: Any, security: TransportSecuritySettings) -> None:
         self.app = app
         self.security = security
+        # A fresh app starts with a fresh warning window instead of inheriting
+        # throttle state from an earlier app built in the same process.
+        _TRANSPORT_LOG_FILTER.reset()
         # The matcher is a private SDK method. Check before binding, the
         # _lowlevel_server pattern: an SDK rename must fail loudly at build
         # time, not silently reopen the custom routes.
