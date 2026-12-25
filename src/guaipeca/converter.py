@@ -469,6 +469,11 @@ class _PdfHeadingAccumulator:
 
     parts: list[str] = field(default_factory=list)
     size: float | None = None
+    # Size used to map the logical heading to a markdown level.
+    # Normally equal to size, but when a bare chapter label is merged with a
+    # differently-sized title (case b), the label's size is retained here so
+    # the chapter keeps its level (H2) instead of being demoted to the title's
+    # level (H3).  That keeps the chunker's H2 section boundaries intact.
     level_size: float | None = None
     is_label: bool = False
 
