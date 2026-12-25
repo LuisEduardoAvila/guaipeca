@@ -1556,16 +1556,17 @@ def test_building_an_app_clears_the_warning_window():
     owns the property on its own rather than riding on another test's order:
     delete the reset and this test goes red when run alone.
 
-    What the build buys is stated by ``reachability`` ``G3``: a build starts
-    clean, and because the window is a module-level singleton a later build
-    clears an earlier app's window too -- it does not isolate two apps. The
-    second half is asserted as far as it is observable from here: B's build
-    drops A's entry, and A's next request *re-arms* the window (suppressed
-    immediately after). Whether that later emission is attributed to A is not
-    observable -- the 421 is byte-identical to the SDK's on ``/mcp``, and this
-    wrapper writes no log of its own -- so the test does not claim it. The
-    window is restored in ``finally`` so a failure cannot leave the shared
-    singleton armed for later tests.
+    What the build buys here is the first half only: a build starts clean, so
+    an app whose first request follows its own build warns again. The window
+    is a module-level singleton, so a later build also clears an earlier app's
+    window and does not isolate the two -- that is how the code behaves
+    (``reachability`` ``G3``); this test records it as a limit rather than
+    asserting it. From the request path it is not observable: the second app's
+    first warning arms the shared window again, so the first app's next
+    rejected Host is suppressed and emits nothing, and a request that emits
+    nothing looks the same whether the window was cleared or not, so no
+    assertion here could fail. The window is restored in ``finally`` so a
+    failure cannot leave the shared singleton armed for later tests.
     """
     sdk_logger = logging.getLogger("mcp.server.transport_security")
     emitted = io.StringIO()
@@ -1587,8 +1588,8 @@ def test_building_an_app_clears_the_warning_window():
             assert client_a.get("/health", headers={"Host": "evil2.example"}).status_code == 421
             assert emitted.getvalue() == "", "the throttle did not suppress the second warning"
 
-            # Clause 1: a second app built in the same process starts clean --
-            # its first rejected Host is logged although the window was armed.
+            # A second app built in the same process starts clean -- its
+            # first rejected Host is logged although the window was armed.
             app_b = _HostMiddleware(_health_only_app(), _security_settings("127.0.0.1", None))
             emitted.truncate(0)
             emitted.seek(0)
@@ -1598,18 +1599,6 @@ def test_building_an_app_clears_the_warning_window():
                     "the build did not clear the window: the new app's first "
                     "warning was throttled away"
                 )
-
-            # Clause 2: the reset is process-wide, not per-app -- A, still
-            # alive, is no longer suppressed by anything its own window held.
-            emitted.truncate(0)
-            emitted.seek(0)
-            assert client_a.get("/health", headers={"Host": "evil4.example"}).status_code == 421
-            # The request went through the shared filter and re-armed it, so
-            # the suppression A2 saw is gone: the next rejection is dropped.
-            emitted.truncate(0)
-            emitted.seek(0)
-            assert client_a.get("/health", headers={"Host": "evil5.example"}).status_code == 421
-            assert emitted.getvalue() == "", "A's window was not reset by B's build"
     finally:
         sdk_logger.removeHandler(handler)
         sdk_logger.setLevel(previous_level)
