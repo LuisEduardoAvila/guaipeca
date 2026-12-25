@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib.abc
+import io
 import ipaddress
 import logging
 import re
 import socket
 import sys
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -45,12 +47,15 @@ import guaipeca.mcp_sdk.http as http_module
 from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
+    _TRANSPORT_LOG_FILTER,
     _allowed_host_patterns,
+    _escape_control_bytes,
     _host_authority,
     _HostMiddleware,
     _interface_host_candidates,
     _is_wildcard_bind,
     _security_settings,
+    _TransportLogFilter,
     _validate_allowed_hosts,
     build_app,
 )
@@ -1452,3 +1457,149 @@ def test_zone_scoped_host_refusal_adds_no_encoding_and_keeps_inert_patterns():
     patterns = _allowed_host_patterns("fe80::1%lo", None, None, None)
     assert "[fe80::1%lo]" in patterns
     assert "[fe80::1%lo]:*" in patterns
+
+
+# ---------------------------------------------------------------------------
+# #136: sanitise and rate-limit the SDK's raw Host log
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("control", ["\x1b", "\x07", "\x7f"])
+@pytest.mark.parametrize("path", ["/health", "/mcp"])
+def test_host_control_bytes_are_escaped_in_logs(caplog, control, path):
+    """Rejected control bytes never reach a log record raw; both routes are covered."""
+    host = f"evil{control}]0;pwned.example"
+    with _client(host="127.0.0.1") as client, caplog.at_level(
+        logging.WARNING, logger="mcp.server.transport_security"
+    ):
+        response = client.request("GET", path, headers={"Host": host})
+
+    assert response.status_code == 421
+    records = [r for r in caplog.records if r.name == "mcp.server.transport_security"]
+    assert records, "the rejected Host produced no log record"
+    assert f"\\x{ord(control):02x}" in records[0].getMessage()
+    for record in records:
+        message = record.getMessage()
+        assert not any(
+            ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in message
+        ), repr(message)
+
+
+def test_repeated_invalid_host_warnings_are_rate_limited(caplog):
+    """Rotating invalid Hosts cannot emit one WARNING per request."""
+    with _client(host="127.0.0.1") as client, caplog.at_level(
+        logging.WARNING, logger="mcp.server.transport_security"
+    ):
+        for index in range(25):
+            response = client.get(
+                "/health", headers={"Host": f"evil{index}.example"}
+            )
+            assert response.status_code == 421
+
+    warnings = [
+        r
+        for r in caplog.records
+        if r.name == "mcp.server.transport_security" and r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1, [r.getMessage() for r in warnings]
+
+
+def test_escape_control_bytes_covers_c1_not_only_c0_and_del():
+    """The C1 range escapes too; httpx cannot send it, so only a unit test reaches it.
+
+    Starlette decodes header bytes as latin-1, so wire bytes 0x80-0x9F (0x9B is
+    CSI, the same terminal-escape family as ESC) arrive as U+0080-U+009F and
+    must be escaped; a dropped or narrowed C1 clause would be invisible to the
+    HTTP tests (httpx refuses non-ASCII header values).
+    """
+    assert _escape_control_bytes("e\x9b\x1b") == "e\\x9b\\x1b"
+    # The boundaries: 0x7F and 0x9F escape, 0x20 and 0xA0 pass through.
+    assert _escape_control_bytes("\x1f\x7f\x9f") == "\\x1f\\x7f\\x9f"
+    assert _escape_control_bytes(" \xa0~") == " \xa0~"
+
+
+def test_transport_log_filter_reopens_after_the_window():
+    """The throttle suppresses within a window but never permanently silences.
+
+    Without the re-emission, a long-running server goes dark after the first
+    warning per category — the kill-switch regression no HTTP test can see.
+    """
+    filter = _TransportLogFilter(interval=0.05)
+
+    def record(message):
+        return logging.LogRecord(
+            "mcp.server.transport_security", logging.WARNING, "t", 1, message, (), None
+        )
+
+    # Suppression and reopen for the categories the SDK emits.
+    for message in (
+        "Invalid Host header: a",
+        "Invalid Origin header: b",
+        "Missing Host header in request",
+        "something else",
+    ):
+        assert filter.filter(record(message)) is True, message
+        assert filter.filter(record(message)) is False, message
+        time.sleep(0.06)
+        assert filter.filter(record(message)) is True, message
+
+
+def test_building_an_app_clears_the_warning_window():
+    """A build clears the process-global window, so a fresh app warns again.
+
+    ``_HostMiddleware.__init__`` calls ``_TRANSPORT_LOG_FILTER.reset()``
+    (``http.py:1043``), and the window it clears is a module-level singleton
+    shared by every app in the process. Without that reset an app built while
+    an earlier warning is still inside the 60 s window inherits the throttled
+    state and stays silent; with it, the new app's first rejected Host is
+    logged. Observed at the stream handler an operator actually reads, so this
+    owns the property on its own rather than riding on another test's order:
+    delete the reset and this test goes red when run alone.
+
+    What the build buys here is the first half only: a build starts clean, so
+    an app whose first request follows its own build warns again. The window
+    is a module-level singleton, so a later build also clears an earlier app's
+    window and does not isolate the two -- that is how the code behaves
+    (``reachability`` ``G3``); this test records it as a limit rather than
+    asserting it. From the request path it is not observable: the second app's
+    first warning arms the shared window again, so the first app's next
+    rejected Host is suppressed and emits nothing, and a request that emits
+    nothing looks the same whether the window was cleared or not, so no
+    assertion here could fail. The window is restored in ``finally`` so a
+    failure cannot leave the shared singleton armed for later tests.
+    """
+    sdk_logger = logging.getLogger("mcp.server.transport_security")
+    emitted = io.StringIO()
+    handler = logging.StreamHandler(emitted)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    previous_level = sdk_logger.level
+    sdk_logger.addHandler(handler)
+    sdk_logger.setLevel(logging.WARNING)
+    try:
+        # One app, two rejected Hosts, no build between them: the second is
+        # inside the window and therefore swallowed.
+        app_a = _HostMiddleware(_health_only_app(), _security_settings("127.0.0.1", None))
+        _TRANSPORT_LOG_FILTER.reset()
+        with TestClient(app_a, base_url="http://127.0.0.1:8090") as client_a:
+            assert client_a.get("/health", headers={"Host": "evil1.example"}).status_code == 421
+            assert emitted.getvalue(), "the first rejected Host was not logged"
+            emitted.truncate(0)
+            emitted.seek(0)
+            assert client_a.get("/health", headers={"Host": "evil2.example"}).status_code == 421
+            assert emitted.getvalue() == "", "the throttle did not suppress the second warning"
+
+            # A second app built in the same process starts clean -- its
+            # first rejected Host is logged although the window was armed.
+            app_b = _HostMiddleware(_health_only_app(), _security_settings("127.0.0.1", None))
+            emitted.truncate(0)
+            emitted.seek(0)
+            with TestClient(app_b, base_url="http://127.0.0.1:8090") as client_b:
+                assert client_b.get("/health", headers={"Host": "evil3.example"}).status_code == 421
+                assert "evil3.example" in emitted.getvalue(), (
+                    "the build did not clear the window: the new app's first "
+                    "warning was throttled away"
+                )
+    finally:
+        sdk_logger.removeHandler(handler)
+        sdk_logger.setLevel(previous_level)
+        _TRANSPORT_LOG_FILTER.reset()
