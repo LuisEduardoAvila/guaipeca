@@ -272,19 +272,22 @@ class UiConfig:
     allowed_hosts: list[str] | None = None
 
 
-def _zone_scoped_host_error(host: str) -> str:
-    """Refusal for ``server.host`` carrying a ``%`` suffix (issue #227).
+def _zone_scoped_host_error(host: str, key: str = "server.host") -> str:
+    """Refusal for a bind host carrying a ``%`` suffix (issue #227).
 
     Any ``%`` is treated as an IPv6 zone id, not a host name: a zone is
     bind-side information and never appears in a Host header, so refusing is
-    the only honest answer. Shared with ``build_app`` so a direct caller gets
-    the same message as the loader.
+    the only honest answer. The repair names a zone-less bind the kernel
+    accepts (a link-local literal without a zone fails with EINVAL) and the
+    ``<section>.allowed_hosts`` entry for the Host form. Shared with
+    ``build_app`` and the UI so direct callers get the loader's message.
     """
+    section = key.split(".", 1)[0]
     return (
-        f"server.host must not carry an IPv6 zone id; got: {host!r}. "
-        "Bind the address without the zone (e.g. fe80::1) and list the Host "
-        "clients actually send, e.g. '[fe80::1]' and '[fe80::1]:*', in "
-        "server.allowed_hosts."
+        f"{key} must not carry an IPv6 zone id; got: {host!r}. "
+        "Bind a reachable zone-less address (e.g. '::' with authentication "
+        "configured, or a global address) and list the Host clients actually "
+        f"send, e.g. '[fe80::1]' and '[fe80::1]:*', in {section}.allowed_hosts."
     )
 
 
@@ -772,6 +775,8 @@ class GuaipecaConfig:
         # server.transport, so its fields are checked here like the server's.
         if not isinstance(self.ui.host, str):
             errors.append(f"ui.host must be a string, got: {type(self.ui.host).__name__}")
+        elif "%" in self.ui.host:
+            errors.append(_zone_scoped_host_error(self.ui.host, "ui.host"))
         if (not isinstance(self.ui.port, int) or isinstance(self.ui.port, bool)
                 or self.ui.port < 1 or self.ui.port > 65535):
             errors.append(f"ui.port must be an integer 1-65535, got: {self.ui.port!r}")

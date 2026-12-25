@@ -1254,11 +1254,51 @@ def test_config_type_errors_refuses_percent_host(tmp_path, host):
     assert host in message
     assert "server.allowed_hosts" in message
     assert "[fe80::1]" in message or "[fe80::1]:*" in message
+    # A zone-less link-local bind fails with EINVAL on Linux; suggest a
+    # zone-less address the kernel accepts (e.g. :: with auth) instead.
+    assert "(e.g. fe80::1)" not in message
+    assert "'::'" in message
 
     with pytest.raises(ValueError) as excinfo:
         GuaipecaConfig.from_yaml(str(path), apply_env_token=False)
     assert "server.host" in str(excinfo.value)
     assert host in str(excinfo.value)
+
+
+def test_config_type_errors_refuses_zone_scoped_ui_host(tmp_path):
+    """ui.host is the UI's bind address and gets the same refusal (#227)."""
+    path = tmp_path / "zone-ui-host.yaml"
+    path.write_text("ui:\n  host: 'fe80::1%lo'\n  port: 8091\n")
+    config = GuaipecaConfig.from_yaml(str(path), apply_env_token=False, validate_types=False)
+
+    errors = config.type_errors()
+    assert errors
+    message = "\n".join(errors)
+    assert "ui.host" in message
+    assert "fe80::1%lo" in message
+    assert "ui.allowed_hosts" in message
+    assert "server.allowed_hosts" not in message
+    assert "[fe80::1]" in message or "[fe80::1]:*" in message
+
+
+def test_ui_app_and_run_refuse_zone_scoped_host(monkeypatch):
+    """UI direct callers get the same refusal before building or serving."""
+    import uvicorn
+
+    from guaipeca.ui.app import create_app, run_ui
+
+    config = GuaipecaConfig()
+    config.ui.host = "fe80::1%lo"
+    with pytest.raises(ValueError) as excinfo:
+        create_app(config, state=object(), token=None, host="fe80::1%lo")
+    assert "ui.host" in str(excinfo.value)
+    assert "ui.allowed_hosts" in str(excinfo.value)
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("uvicorn ran"))
+    with pytest.raises(ValueError) as excinfo:
+        run_ui(config, host="fe80::1%lo")
+    assert "ui.host" in str(excinfo.value)
+    assert "ui.allowed_hosts" in str(excinfo.value)
 
 
 def test_build_app_refuses_zone_scoped_server_host():
