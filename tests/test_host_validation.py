@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.abc
+import io
 import ipaddress
 import logging
 import re
@@ -46,6 +47,7 @@ import guaipeca.mcp_sdk.http as http_module
 from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
     _LOOPBACK_HOST_PATTERNS,
+    _TRANSPORT_LOG_FILTER,
     _allowed_host_patterns,
     _escape_control_bytes,
     _host_authority,
@@ -1540,3 +1542,75 @@ def test_transport_log_filter_reopens_after_the_window():
         assert filter.filter(record(message)) is False, message
         time.sleep(0.06)
         assert filter.filter(record(message)) is True, message
+
+
+def test_building_an_app_clears_the_warning_window():
+    """A build clears the process-global window, so a fresh app warns again.
+
+    ``_HostMiddleware.__init__`` calls ``_TRANSPORT_LOG_FILTER.reset()``
+    (``http.py:1043``), and the window it clears is a module-level singleton
+    shared by every app in the process. Without that reset an app built while
+    an earlier warning is still inside the 60 s window inherits the throttled
+    state and stays silent; with it, the new app's first rejected Host is
+    logged. Observed at the stream handler an operator actually reads, so this
+    owns the property on its own rather than riding on another test's order:
+    delete the reset and this test goes red when run alone.
+
+    What the build buys is stated by ``reachability`` ``G3``: a build starts
+    clean, and because the window is a module-level singleton a later build
+    clears an earlier app's window too -- it does not isolate two apps. The
+    second half is asserted as far as it is observable from here: B's build
+    drops A's entry, and A's next request *re-arms* the window (suppressed
+    immediately after). Whether that later emission is attributed to A is not
+    observable -- the 421 is byte-identical to the SDK's on ``/mcp``, and this
+    wrapper writes no log of its own -- so the test does not claim it. The
+    window is restored in ``finally`` so a failure cannot leave the shared
+    singleton armed for later tests.
+    """
+    sdk_logger = logging.getLogger("mcp.server.transport_security")
+    emitted = io.StringIO()
+    handler = logging.StreamHandler(emitted)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    previous_level = sdk_logger.level
+    sdk_logger.addHandler(handler)
+    sdk_logger.setLevel(logging.WARNING)
+    try:
+        # One app, two rejected Hosts, no build between them: the second is
+        # inside the window and therefore swallowed.
+        app_a = _HostMiddleware(_health_only_app(), _security_settings("127.0.0.1", None))
+        _TRANSPORT_LOG_FILTER.reset()
+        with TestClient(app_a, base_url="http://127.0.0.1:8090") as client_a:
+            assert client_a.get("/health", headers={"Host": "evil1.example"}).status_code == 421
+            assert emitted.getvalue(), "the first rejected Host was not logged"
+            emitted.truncate(0)
+            emitted.seek(0)
+            assert client_a.get("/health", headers={"Host": "evil2.example"}).status_code == 421
+            assert emitted.getvalue() == "", "the throttle did not suppress the second warning"
+
+            # Clause 1: a second app built in the same process starts clean --
+            # its first rejected Host is logged although the window was armed.
+            app_b = _HostMiddleware(_health_only_app(), _security_settings("127.0.0.1", None))
+            emitted.truncate(0)
+            emitted.seek(0)
+            with TestClient(app_b, base_url="http://127.0.0.1:8090") as client_b:
+                assert client_b.get("/health", headers={"Host": "evil3.example"}).status_code == 421
+                assert "evil3.example" in emitted.getvalue(), (
+                    "the build did not clear the window: the new app's first "
+                    "warning was throttled away"
+                )
+
+            # Clause 2: the reset is process-wide, not per-app -- A, still
+            # alive, is no longer suppressed by anything its own window held.
+            emitted.truncate(0)
+            emitted.seek(0)
+            assert client_a.get("/health", headers={"Host": "evil4.example"}).status_code == 421
+            # The request went through the shared filter and re-armed it, so
+            # the suppression A2 saw is gone: the next rejection is dropped.
+            emitted.truncate(0)
+            emitted.seek(0)
+            assert client_a.get("/health", headers={"Host": "evil5.example"}).status_code == 421
+            assert emitted.getvalue() == "", "A's window was not reset by B's build"
+    finally:
+        sdk_logger.removeHandler(handler)
+        sdk_logger.setLevel(previous_level)
+        _TRANSPORT_LOG_FILTER.reset()
