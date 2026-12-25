@@ -22,6 +22,7 @@ from guaipeca.config import (
     GuaipecaConfig, CorpusConfig, ChunkingConfig, IndexingConfig,
     SearchConfig,
 )
+from guaipeca.search import Searcher
 
 
 # ===========================================================================
@@ -370,3 +371,172 @@ class TestMaxCharsConfig:
         config_path.write_text(yaml.dump(config_data))
         with pytest.raises(ValueError, match="max_chars"):
             GuaipecaConfig.from_yaml(str(config_path))
+
+
+# ===========================================================================
+# 7. `#` in a source path (guaipeca#237)
+# ===========================================================================
+
+HASH_DOC_BODY = "# My Doc\n\n## Section\n\nThe kumquat protocol runs over UDP.\n"
+
+
+@pytest.fixture(scope="module")
+def hash_path_corpus(tmp_path_factory, embedder, converter):
+    """Corpus holding a ``my#doc.md`` subject and an ordinary ``plain.md`` control.
+
+    A ``#`` in a file name is legal POSIX and the index records the path
+    verbatim; the defect pinned here is in document-mode collapsing, so the
+    fixture only has to get such a file indexed.
+    """
+    corpus_dir = tmp_path_factory.mktemp("hash-in-path") / "corpus"
+    corpus_dir.mkdir()
+    (corpus_dir / "my#doc.md").write_text(HASH_DOC_BODY, encoding="utf-8")
+    (corpus_dir / "plain.md").write_text(HASH_DOC_BODY, encoding="utf-8")
+
+    config = GuaipecaConfig(
+        corpora=[
+            CorpusConfig(
+                name="hashes",
+                path=str(corpus_dir),
+                topic="test",
+                extensions=[".md"],
+            )
+        ],
+        indexing=IndexingConfig(
+            data_dir=str(tmp_path_factory.mktemp("hash-in-path-data"))
+        ),
+    )
+    searcher = Searcher(config=config, embedding_service=embedder, converter=converter)
+    stats = searcher.index_corpus(corpus_name="hashes")
+    assert "error" not in stats, stats
+    assert stats["errors"] == [], stats
+    assert stats["files_indexed"] == 2, stats
+    return searcher, corpus_dir
+
+
+class TestHashInSourcePath:
+    """document/auto output keeps documents whose path contains ``#`` (guaipeca#237).
+
+    Every expected count is derived from the same run's chunk results, so a
+    fixture whose heading structure changes cannot silently make these tests
+    stale. ``r["source_path"]`` is the field under test; ``location`` is not
+    read anywhere here (it is a display string).
+    """
+
+    QUERY = "kumquat protocol"
+    TOP_K = 20
+
+    def _subject(self, corpus_dir) -> str:
+        return str(corpus_dir / "my#doc.md")
+
+    def _control(self, corpus_dir) -> str:
+        return str(corpus_dir / "plain.md")
+
+    def _chunk_hits(self, searcher, source_path: str) -> list[dict]:
+        result = searcher.search(self.QUERY, top_k=self.TOP_K, return_mode="chunks")
+        assert "error" not in result, result
+        return [r for r in result["results"] if r["source_path"] == source_path]
+
+    def _doc_result(self, searcher) -> dict:
+        result = searcher.search(self.QUERY, top_k=self.TOP_K, return_mode="documents")
+        assert "error" not in result, result
+        return result
+
+    def _doc_rows(self, searcher, source_path: str) -> list[dict]:
+        return [
+            r for r in self._doc_result(searcher)["results"]
+            if r["source_path"] == source_path
+        ]
+
+    def _auto_size(self, searcher) -> int:
+        chunk_result = searcher.search(
+            self.QUERY, top_k=self.TOP_K, return_mode="chunks"
+        )
+        assert "error" not in chunk_result, chunk_result
+        size = searcher._estimate_chunks_size(chunk_result["results"])
+        assert size > 1, f"corpus chunk text too small to straddle: {size}"
+        return size
+
+    def test_hash_document_row_present(self, hash_path_corpus):
+        """A document whose path contains `#` gets one document row, counted."""
+        searcher, corpus_dir = hash_path_corpus
+        subject = self._subject(corpus_dir)
+        result = self._doc_result(searcher)
+
+        assert result["return_mode"] == "documents"
+        subject_rows = [r for r in result["results"] if r["source_path"] == subject]
+        assert len(subject_rows) == 1, (
+            f"expected exactly one document row for {subject!r}, got "
+            f"{[r['source_path'] for r in result['results']]}"
+        )
+        assert result["total"] == len(result["results"])
+        assert result["total"] >= 2, result
+
+    def test_hash_matched_chunks_equals_same_run_chunk_hits(self, hash_path_corpus):
+        """`#` plus a heading groups under one key, not split and not merged."""
+        searcher, corpus_dir = hash_path_corpus
+        subject = self._subject(corpus_dir)
+
+        chunk_hits = self._chunk_hits(searcher, subject)
+        assert chunk_hits, f"fixture produced no chunk hits for {subject!r}"
+
+        subject_rows = self._doc_rows(searcher, subject)
+        assert len(subject_rows) == 1, (
+            f"expected exactly one document row for {subject!r}, got "
+            f"{[r['source_path'] for r in self._doc_result(searcher)['results']]}"
+        )
+        assert subject_rows[0]["matched_chunks"] == len(chunk_hits), (
+            f"matched_chunks {subject_rows[0]['matched_chunks']} != same-run "
+            f"chunk hits {len(chunk_hits)}"
+        )
+
+    def test_control_document_row_unchanged(self, hash_path_corpus):
+        """A `#`-free document keeps its source_path, score and matched_chunks."""
+        searcher, corpus_dir = hash_path_corpus
+        control = self._control(corpus_dir)
+
+        chunk_hits = self._chunk_hits(searcher, control)
+        assert chunk_hits, f"fixture produced no chunk hits for {control!r}"
+
+        control_rows = self._doc_rows(searcher, control)
+        assert len(control_rows) == 1, (
+            f"expected exactly one document row for {control!r}, got "
+            f"{[r['source_path'] for r in self._doc_result(searcher)['results']]}"
+        )
+        assert control_rows[0]["matched_chunks"] == len(chunk_hits)
+        assert control_rows[0]["score"] == max(r["score"] for r in chunk_hits)
+
+    def test_auto_above_and_below_threshold_keeps_hash_document(
+        self, hash_path_corpus
+    ):
+        """`auto` stays in chunks just above the size and collapses just below."""
+        searcher, corpus_dir = hash_path_corpus
+        subject = self._subject(corpus_dir)
+        size = self._auto_size(searcher)
+
+        above = searcher.search(
+            self.QUERY, top_k=self.TOP_K, return_mode="auto", max_chars=size + 1
+        )
+        assert "error" not in above, above
+        assert above["return_mode"] == "chunks"
+        assert [r["source_path"] for r in above["results"]].count(subject) >= 1
+
+        below = searcher.search(
+            self.QUERY, top_k=self.TOP_K, return_mode="auto", max_chars=size - 1
+        )
+        assert "error" not in below, below
+        assert below["return_mode"] == "documents"
+        assert [r["source_path"] for r in below["results"]].count(subject) == 1
+
+    def test_auto_at_threshold_collapses(self, hash_path_corpus):
+        """Sizes equal to `max_chars` collapse (the predicate is a strict `<`)."""
+        searcher, corpus_dir = hash_path_corpus
+        subject = self._subject(corpus_dir)
+        size = self._auto_size(searcher)
+
+        at = searcher.search(
+            self.QUERY, top_k=self.TOP_K, return_mode="auto", max_chars=size
+        )
+        assert "error" not in at, at
+        assert at["return_mode"] == "documents"
+        assert [r["source_path"] for r in at["results"]].count(subject) == 1
