@@ -69,6 +69,13 @@ STAGING_PREFIX = ".tmp-gen-"
 
 POINTER_FILENAME = "current.json"
 
+# The target registry (guaipeca#259) lives beside the pointer, at corpus
+# directory level, because a minted target id outlives every generation and the
+# folder a build replaces cannot hold it. The name must not be one of the
+# generation artefacts and must not match GEN_DIR_RE, so list_generations and
+# the "no flat artefact" layout test both ignore it.
+REGISTRY_FILENAME = "target_registry.json"
+
 
 class GenerationUnstable(RuntimeError):
     """No index generation held still long enough to be served consistently.
@@ -82,6 +89,11 @@ class GenerationUnstable(RuntimeError):
 def pointer_path(corpus_dir: str | os.PathLike) -> Path:
     """Path of the pointer file for *corpus_dir*."""
     return Path(corpus_dir) / POINTER_FILENAME
+
+
+def registry_path(corpus_dir: str | os.PathLike) -> Path:
+    """Path of the corpus-level target registry for *corpus_dir*."""
+    return Path(corpus_dir) / REGISTRY_FILENAME
 
 
 def gen_dir_name() -> str:

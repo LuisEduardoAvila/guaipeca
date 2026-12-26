@@ -108,6 +108,43 @@ def _make_section_id(source_path: str, heading_path: list[str]) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+def extract_section_bodies(markdown_text: str) -> list[tuple[str, str]]:
+    """Return ``(heading, body)`` for every unique ``##`` heading in a document.
+
+    ``body`` is the section's text with the ``##`` heading line excluded (and
+    the trailing/leading whitespace stripped), which is the basis the design
+    note names for proving two renamed sections are the same content: the
+    chunker's stored section text *starts* with the heading line, so a
+    full-text comparison would always differ after a rename.
+
+    A heading that repeats inside the document is omitted entirely — the note
+    mints no section target for either occurrence (``note:191-203``).
+    """
+    lines = markdown_text.split("\n")
+    headings: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        match = re.match(r"^##\s+(.+)$", line)
+        if match:
+            headings.append((index, match.group(1).strip()))
+
+    counts: dict[str, int] = {}
+    for _, heading in headings:
+        counts[heading] = counts.get(heading, 0) + 1
+
+    sections: list[tuple[str, str]] = []
+    for line_index, heading in headings:
+        if counts[heading] > 1:
+            continue
+        end = len(lines)
+        for cursor in range(line_index + 1, len(lines)):
+            if re.match(r"^#{1,2}\s", lines[cursor]):
+                end = cursor
+                break
+        body = "\n".join(lines[line_index + 1:end]).strip()
+        sections.append((heading, body))
+    return sections
+
+
 def chunk_text(
     text: str,
     source_path: str,
