@@ -1715,6 +1715,10 @@ class CorpusIndex:
         handle_by_path = registry.apply_scan(scan_hashes)
         previous_records = self._load_document_records()
         records: dict[str, dict] = {}
+        # Paths whose conversion and embedding finished this run. Only these
+        # advance the registry's recorded sha256, so a failed file stays
+        # ``stale`` and keeps serving its previous text (guaipeca#259, F-2).
+        indexed_hashes: dict[str, str] = {}
 
         new_embeddings: list[np.ndarray] = []
 
@@ -1739,9 +1743,12 @@ class CorpusIndex:
             if not force and self.indexing.incremental and \
                     self._file_hashes.get(file_path) == file_hash:
                 files_skipped += 1
-                if not self._carry_forward_record(
+                carried = self._carry_forward_record(
                     records, previous_records, handle, file_path, file_hash
-                ):
+                )
+                if carried:
+                    registry.clear_backfill_failure(handle)
+                else:
                     # The generation holds no record for this document: it was
                     # built before document records existed (guaipeca#259,
                     # R2#4). The file is unchanged, so its chunks and vectors
@@ -1750,9 +1757,17 @@ class CorpusIndex:
                     # joined back into a byte-identical conversion - and count
                     # the chunks this generation already holds. A later run
                     # carries the record forward like any other.
-                    self._backfill_skipped_record(
-                        records, handle, file_path, file_hash, registry, errors
-                    )
+                    known_failure = registry.backfill_failure(handle, file_hash)
+                    if known_failure is not None:
+                        # This content already failed the one-time backfill, so
+                        # converting it again buys nothing while the bytes are
+                        # unchanged. Report the same error and keep waiting for
+                        # the file to change (guaipeca#259, F-11).
+                        errors.append({"file": file_path, "error": known_failure})
+                    else:
+                        self._backfill_skipped_record(
+                            records, handle, file_path, file_hash, registry, errors
+                        )
                 continue
 
             # The file is being (re)indexed. If it was already indexed with a
@@ -1770,6 +1785,7 @@ class CorpusIndex:
             except Exception as e:
                 errors.append({"file": file_path, "error": str(e)})
                 logger.error(f"Failed to convert {file_path}: {e}")
+                self._carry_forward_failed_record(records, previous_records, handle)
                 continue
 
             # Chunk (pass overlap from config)
@@ -1785,6 +1801,7 @@ class CorpusIndex:
             except Exception as e:
                 errors.append({"file": file_path, "error": str(e)})
                 logger.error(f"Failed to chunk {file_path}: {e}")
+                self._carry_forward_failed_record(records, previous_records, handle)
                 continue
 
             # Chunk-metadata producer (guaipeca#259, R3). The write happens here,
@@ -1811,6 +1828,7 @@ class CorpusIndex:
             except Exception as e:
                 errors.append({"file": file_path, "error": str(e)})
                 logger.error(f"Failed to embed {file_path}: {e}")
+                self._carry_forward_failed_record(records, previous_records, handle)
                 continue
 
             # Document record (guaipeca#259, R2). The converted text is stored
@@ -1821,9 +1839,11 @@ class CorpusIndex:
                 handle, file_path, file_hash, md_text, len(file_chunks), registry
             )
             registry.set_sections(handle, extract_section_bodies(md_text))
+            registry.clear_backfill_failure(handle)
 
             # Update hash (reuse cached hash from earlier)
             self._file_hashes[file_path] = file_hash
+            indexed_hashes[file_path] = file_hash
             if pending_change:
                 changed_files.add(file_path)
             files_indexed += 1
@@ -1867,6 +1887,46 @@ class CorpusIndex:
         # Build BM25 index from all current chunks (full rebuild — cheap)
         self._build_bm25_index(self._chunks)
 
+        # Commit the successful half of the scan, then write the registry
+        # *before* the publish: the ids are durable before they go live
+        # (guaipeca#259, F-4). A write failure refuses the publish, so a live
+        # generation never names ids the corpus-level registry does not hold,
+        # and the run reports a retryable failure instead of success. The
+        # registry is still corpus level and outside the generation, so a
+        # replacement never rolls it back (R1#9).
+        registry.commit_indexed(indexed_hashes)
+        try:
+            registry.save(self.index_dir, CorpusIndex._atomic_write_json)
+        except OSError as e:
+            # Nothing is published. The in-memory build describes a generation
+            # that does not exist, so drop it and let the next call reload the
+            # live one. (A publish that fails after this point leaves the
+            # registry one scan ahead of the live generation; that state is
+            # reported to the caller rather than hidden, and the next run
+            # reconciles it.)
+            self._loaded = False
+            live = self.generation_dir
+            logger.error(
+                "Refusing to publish '%s': the target registry at %s could not "
+                "be written: %s",
+                self.corpus.name, layout.registry_path(self.index_dir), e,
+            )
+            return {
+                "corpus": self.corpus.name,
+                "error": (
+                    "refusing to publish: the target registry at "
+                    f"{layout.registry_path(self.index_dir)} could not be "
+                    f"written ({e}). Nothing was published; fix the write "
+                    "and re-run."
+                ),
+                "refused_reason": "registry_write_failed",
+                "generation": None,
+                "published": False,
+                "previous_generation": (
+                    live.name if live is not None else None
+                ),
+            }
+
         # Save: assemble a complete new generation in a staging folder and
         # publish it with one pointer replace.
         self._document_records = records
@@ -1876,10 +1936,6 @@ class CorpusIndex:
                 previous_generation.name if previous_generation is not None else None
             )
         )
-
-        # The registry is corpus level, outside the generation, so it is written
-        # after the publish and never rolled back by it (guaipeca#259, R1#9).
-        registry.save(self.index_dir, CorpusIndex._atomic_write_json)
 
         duration_ms = int((time.time() - start) * 1000)
         stats = {
@@ -2329,6 +2385,22 @@ class CorpusIndex:
         records[handle] = record
         return True
 
+    def _carry_forward_failed_record(self, records: dict, previous: dict,
+                                     handle: str) -> None:
+        """Keep a failed document's previous record in the new generation.
+
+        A file whose conversion, chunking or embedding fails keeps its previous
+        chunks (issue #62), so its record must describe those same chunks or
+        the generation would serve text it cannot explain. The record is copied
+        unchanged, including its own sha256 and ``indexed_at``: the registry
+        holds the previous hash too (this run never committed one for the path),
+        so ``document_state`` derives ``stale`` against the file on disk and the
+        read returns the text it actually serves (guaipeca#259, F-2).
+        """
+        prior = previous.get(handle)
+        if prior is not None and handle not in records:
+            records[handle] = dict(prior)
+
     def _document_record(self, handle: str, file_path: str, file_hash: str,
                          md_text: str, chunk_count: int,
                          registry: targets.TargetRegistry) -> dict:
@@ -2361,13 +2433,16 @@ class CorpusIndex:
         cost is one conversion per previously indexed document, once - after
         this run the record exists and later runs carry it forward. A document
         that cannot be read keeps no record and reports the error, exactly as a
-        converted document does.
+        converted document does, and the failure is remembered against the
+        content it failed for: the skip branch consults it and converts again
+        only once the file changes (F-11).
         """
         try:
             md_text = self.converter.convert(file_path)
         except Exception as e:
             errors.append({"file": file_path, "error": str(e)})
             logger.error(f"Failed to convert {file_path}: {e}")
+            registry.note_backfill_failure(handle, file_hash, str(e))
             return
         chunk_count = sum(
             1 for chunk in self._chunks if chunk.source_path == file_path
@@ -2376,6 +2451,7 @@ class CorpusIndex:
             handle, file_path, file_hash, md_text, chunk_count, registry
         )
         registry.set_sections(handle, extract_section_bodies(md_text))
+        registry.clear_backfill_failure(handle)
 
     def _chunk_metadata(self, handle: str, source_path: str) -> dict:
         """Build one document's chunk metadata through the producer seam.
@@ -2393,6 +2469,29 @@ class CorpusIndex:
 
     def _load_registry(self) -> targets.TargetRegistry:
         return targets.TargetRegistry.load(self.index_dir)
+
+    def _local_document_handle(self, target_id: str) -> str:
+        """The handle of a document target id that belongs to this corpus.
+
+        One accept/refuse rule shared by the readers that take a document
+        target. ``resolve_target`` already refuses an id whose corpus segment
+        is not this corpus; the two record readers used to accept such an id
+        and then re-format it with this corpus's name, answering about a
+        document the caller did not name (guaipeca#259, F-5).
+        """
+        parsed = tid.parse_target_id(target_id)
+        if isinstance(parsed, tid.CodecRefusal):
+            raise targets.TargetError(parsed.code, parsed.message)
+        if parsed.kind != "document":
+            raise targets.TargetError(
+                "invalid_argument", "a document target is required"
+            )
+        if parsed.corpus != self.corpus.name:
+            raise targets.TargetError(
+                "target_not_found",
+                f"corpus {parsed.corpus!r} is not {self.corpus.name!r}",
+            )
+        return parsed.handle
 
     @staticmethod
     def _resolution(corpus: str, kind: str, handle: str, state: str,
@@ -2429,6 +2528,23 @@ class CorpusIndex:
         registry = self._load_registry()
         generation = layout.read_pointer(self.index_dir)
         corpus_name = self.corpus.name
+        records = self._load_document_records()
+
+        def state_of(handle: str) -> str:
+            """The state resolution reports for one document handle.
+
+            ``missing`` is the note's state for an id with "no live backing in
+            the current index", and the note folds "no record exists" into it
+            deliberately, with the same remedy either way (``note:363-368``).
+            A registry entry can outlive the generation that held its record,
+            so resolution must not report ``live`` for one while
+            ``read_document_record`` refuses it: the two surfaces answer with
+            ``missing`` and ``target_not_found`` respectively, which is the
+            note's own pairing (guaipeca#259, F-6).
+            """
+            if handle not in records:
+                return "missing"
+            return targets.document_state(registry, handle)
 
         if descriptor is not None:
             parsed = tid.parse_descriptor(descriptor)
@@ -2454,10 +2570,7 @@ class CorpusIndex:
                     )
                 section, _via = canonical
                 owner = registry.section_document(section)
-                state = (
-                    targets.document_state(registry, owner)
-                    if owner is not None else "missing"
-                )
+                state = state_of(owner) if owner is not None else "missing"
                 return self._resolution(
                     corpus_name, "section", section, state,
                     "descriptor", generation,
@@ -2468,7 +2581,7 @@ class CorpusIndex:
                     "target_not_found",
                     f"no document is recorded at {parsed.path!r}",
                 )
-            state = targets.document_state(registry, owner)
+            state = state_of(owner)
             return self._resolution(
                 corpus_name, "document", owner, state, "descriptor", generation
             )
@@ -2482,6 +2595,16 @@ class CorpusIndex:
                 f"corpus {parsed.corpus!r} is not {corpus_name!r}",
             )
         if parsed.kind == "corpus":
+            # The grammar fixes a corpus target's handle to the corpus name
+            # (``note:153``), so ``gpc://alpha/corpus/beta`` names nothing.
+            # The codec decodes the handle without comparing it; comparing it
+            # here keeps that string from resolving as alpha's own id (F-8).
+            if parsed.handle != corpus_name:
+                raise targets.TargetError(
+                    "invalid_argument",
+                    "a corpus target's handle must be the corpus name: "
+                    f"{target_id!r}",
+                )
             return self._resolution(
                 corpus_name, "corpus", parsed.handle, "live", "id", generation
             )
@@ -2492,7 +2615,7 @@ class CorpusIndex:
                     corpus_name, "document", parsed.handle, "missing",
                     "id", generation,
                 )
-            state = targets.document_state(registry, parsed.handle)
+            state = state_of(parsed.handle)
             # ``id`` unless the registry carried this handle forward through a
             # move on the last scan, in which case the hop is reported.
             via = entry.get("last_matched_via", "id")
@@ -2507,10 +2630,7 @@ class CorpusIndex:
             )
         section, via = canonical
         owner = registry.section_document(section)
-        state = (
-            targets.document_state(registry, owner)
-            if owner is not None else "missing"
-        )
+        state = state_of(owner) if owner is not None else "missing"
         return self._resolution(
             corpus_name, "section", section, state, via, generation
         )
@@ -2524,29 +2644,26 @@ class CorpusIndex:
         read when no reindex has happened yet (R2#1). Once a run has recorded
         the state ``missing``, the read fails ``target_not_found`` (R1#7b).
         """
-        parsed = tid.parse_target_id(target_id)
-        if isinstance(parsed, tid.CodecRefusal):
-            raise targets.TargetError(parsed.code, parsed.message)
-        if parsed.kind != "document":
-            raise targets.TargetError(
-                "invalid_argument", "a document target is required"
-            )
+        handle = self._local_document_handle(target_id)
         registry = self._load_registry()
-        entry = registry.document(parsed.handle)
-        if entry is None or entry.get("state") == "missing":
-            raise targets.TargetError(
-                "target_not_found", f"no document record for {target_id}"
-            )
-        record = self._load_document_records().get(parsed.handle)
+        entry = registry.document(handle)
+        record = None
+        if entry is not None and entry.get("state") != "missing":
+            record = self._load_document_records().get(handle)
         if record is None:
+            # One code for both cases on purpose: the note folds "no record
+            # exists" and "the source is absent" into ``missing``, because a
+            # caller cannot tell them apart by the id and the action is the
+            # same (``note:363-368``). ``resolve_target`` reports ``missing``
+            # for the same id at the same moment (guaipeca#259, F-6).
             raise targets.TargetError(
                 "target_not_found", f"no document record for {target_id}"
             )
         return {
             "target_id": tid.format_target_id(
-                "document", self.corpus.name, parsed.handle
+                "document", self.corpus.name, handle
             ),
-            "handle": parsed.handle,
+            "handle": handle,
             "source_path": record.get("source_path"),
             "aliases": list(record.get("aliases", [])),
             "sha256": record.get("sha256"),
@@ -2561,14 +2678,8 @@ class CorpusIndex:
 
     def document_sections(self, target_id: str) -> list[dict]:
         """The current ``##`` section targets of one document, in document order."""
-        parsed = tid.parse_target_id(target_id)
-        if isinstance(parsed, tid.CodecRefusal):
-            raise targets.TargetError(parsed.code, parsed.message)
-        if parsed.kind != "document":
-            raise targets.TargetError(
-                "invalid_argument", "a document target is required"
-            )
-        entry = self._load_registry().document(parsed.handle)
+        handle = self._local_document_handle(target_id)
+        entry = self._load_registry().document(handle)
         if entry is None:
             raise targets.TargetError(
                 "target_not_found", f"no document target {target_id}"

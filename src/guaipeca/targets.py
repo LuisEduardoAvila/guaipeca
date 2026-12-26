@@ -117,10 +117,6 @@ class TargetRegistry:
     # ---- read helpers --------------------------------------------------
 
     @property
-    def data(self) -> dict:
-        return self._data
-
-    @property
     def documents(self) -> dict:
         return self._data["documents"]
 
@@ -144,7 +140,17 @@ class TargetRegistry:
         Returns ``(canonical_handle, resolved_via)`` where ``resolved_via`` is
         ``"id"`` for a current handle and ``"alias"`` when at least one hop was
         taken, or ``None`` when the handle has no current section target.
+
+        A **current holder wins before any alias hop**. Sections are derived
+        from ``(document handle, heading)``, so a recycled heading re-mints the
+        handle an old alias points away from; following the alias first would
+        return a different section under a current id, which the note forbids
+        (``note:355-359``). The write-time prune in :meth:`set_sections` keeps
+        such an edge out of the store, and this guard keeps a stored one from
+        shadowing the holder.
         """
+        if self.section_document(section_handle) is not None:
+            return section_handle, "id"
         target = section_handle
         via = "id"
         seen = set()
@@ -192,10 +198,13 @@ class TargetRegistry:
                 # Matched by its own recorded path: the handle is the caller's
                 # id, not an aliased one.
                 entry["last_matched_via"] = "id"
-                new_hash = scan[recorded_path]
-                if new_hash != entry.get("sha256"):
-                    entry["sha256"] = new_hash
-                    entry["updated_at"] = now
+                # The new sha256 is *not* stored here. The scan runs before the
+                # per-file loop, so writing it now would mark a file indexed
+                # that a later conversion or embedding failure skips: the
+                # document would turn ``stale`` -> ``live`` while the previous
+                # version's record and chunks are still what the generation
+                # serves (guaipeca#259, F-2). ``commit_indexed`` records the
+                # hash for the paths this run actually finished.
                 paths[recorded_path] = handle
 
         vacant = [
@@ -270,6 +279,59 @@ class TargetRegistry:
 
         return assigned
 
+    def commit_indexed(self, hashes: dict[str, str]) -> None:
+        """Record the sha256 of the paths this run finished indexing.
+
+        The success half of :meth:`apply_scan`'s same-path rule. A path this
+        run scanned but did not finish keeps its previous hash, so
+        :func:`document_state` still derives ``stale`` for it and its previous
+        record keeps serving its previous text (guaipeca#259, F-2).
+        """
+        now = int(time.time())
+        for path, digest in hashes.items():
+            handle = self._data["paths"].get(path)
+            entry = self._data["documents"].get(handle) if handle is not None else None
+            if entry is None:
+                continue
+            entry["sha256"] = digest
+            entry["state"] = _STATE_LIVE
+            entry["updated_at"] = now
+
+    # ---- record backfill bookkeeping -----------------------------------
+    #
+    # A document indexed before document records existed gets its record by
+    # converting the source once outside the normal per-file pass. When that
+    # conversion fails the file is unchanged, so the next incremental run takes
+    # the same skip branch and would convert it again forever. The entry keeps
+    # the failure, keyed to the content it failed for, so the retry happens
+    # when the file changes (or on ``--force``, which never takes the skip
+    # branch) and not on every run (guaipeca#259, F-11).
+
+    def backfill_failure(self, handle: str, file_hash: str) -> str | None:
+        """The recorded backfill error for this content, if the last try failed."""
+        entry = self.document(handle)
+        failure = (entry or {}).get("backfill_failure")
+        if not isinstance(failure, dict) or failure.get("sha256") != file_hash:
+            return None
+        return failure.get("error") or "conversion failed"
+
+    def note_backfill_failure(self, handle: str, file_hash: str, error: str) -> None:
+        """Remember a failed one-time record backfill for this content."""
+        entry = self.document(handle)
+        if entry is None:
+            return
+        entry["backfill_failure"] = {
+            "sha256": file_hash,
+            "error": error,
+            "at": int(time.time()),
+        }
+
+    def clear_backfill_failure(self, handle: str) -> None:
+        """Forget a backfill failure: the record now exists."""
+        entry = self.document(handle)
+        if entry is not None:
+            entry.pop("backfill_failure", None)
+
     def set_sections(self, handle: str, sections: list[tuple[str, str]]) -> None:
         """Replace one document's section targets.
 
@@ -309,6 +371,15 @@ class TargetRegistry:
         ]
 
         still_used = {info["handle"] for info in new_sections.values()}
+
+        # An alias whose *source* is a current section handle is dead by
+        # construction: a current holder answers before any hop
+        # (``canonical_section``), so the edge could only shadow it. Dropping
+        # it here keeps the stored table honest and stops the rename-undo
+        # sequence from leaving a two-way cycle at rest (guaipeca#259, F-1).
+        for current_handle in still_used:
+            self._data["section_aliases"].pop(current_handle, None)
+
         used_retired: set[str] = set()
         for info in minted:
             candidates = [

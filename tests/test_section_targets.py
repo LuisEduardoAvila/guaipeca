@@ -80,6 +80,23 @@ def doc_target(index: CorpusIndex, path) -> str:
     return tid.format_target_id("document", index.corpus.name, handle)
 
 
+def section_aliases(index: CorpusIndex) -> dict[str, str]:
+    import json
+
+    return json.loads(
+        layout.registry_path(index.index_dir).read_text(encoding="utf-8")
+    )["section_aliases"]
+
+
+def set_section_aliases(index: CorpusIndex, aliases: dict[str, str]) -> None:
+    import json
+
+    path = layout.registry_path(index.index_dir)
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    registry["section_aliases"] = aliases
+    path.write_text(json.dumps(registry), encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # The formula
 # ---------------------------------------------------------------------------
@@ -207,4 +224,121 @@ def test_a_duplicate_heading_yields_no_section_target(tmp_path):
         index.resolve_target(
             descriptor=f"alpha:{tmp_path / 'docs' / 'report.md'}#{would_be}"
         )
+    assert excinfo.value.code == "target_not_found"
+
+
+# ---------------------------------------------------------------------------
+# F-1 — a recycled heading must not be shadowed by a stale alias
+# ---------------------------------------------------------------------------
+
+
+def test_a_re_minted_heading_does_not_shadow_through_a_stale_alias(tmp_path):
+    """``## Budget`` -> ``## Spending`` -> a NEW ``## Budget`` (F-1, R1#5).
+
+    The second rename aliases the old Budget handle to Spending because the
+    body is unchanged.  When the heading ``## Budget`` comes back as a
+    *different* section, the formula re-mints the original string, so the id a
+    caller stored for Budget names a current section target again.  Resolving
+    it must answer with that current Budget section - ``state: live``,
+    ``resolved_via: "id"`` - and never with Spending, whose alias hop is dead.
+    """
+    index = build(tmp_path, "# Report\n\n## Budget\n\none thousand\n")
+    index.index()
+    docs = tmp_path / "docs"
+    target = doc_target(index, docs / "report.md")
+    old_budget = sections(index, target)["Budget"]
+
+    (docs / "report.md").write_text(
+        "# Report\n\n## Spending\n\none thousand\n", encoding="utf-8"
+    )
+    index.index()
+    spending = sections(index, target)["Spending"]
+    # The rename was body-preserving, so the old id follows it - correctly.
+    assert index.resolve_target(old_budget)["target_id"] == spending
+
+    (docs / "report.md").write_text(
+        "# Report\n\n## Spending\n\none thousand\n\n## Budget\n\na new body\n",
+        encoding="utf-8",
+    )
+    index.index()
+    current = sections(index, target)
+    assert current["Budget"] == old_budget  # the formula re-mints the string
+    assert current["Spending"] == spending
+
+    resolved = index.resolve_target(old_budget)
+    assert resolved["state"] == "live"
+    assert resolved["resolved_via"] == "id"
+    assert resolved["target_id"] == old_budget
+    assert resolved["target_id"] != spending
+
+
+def test_an_alias_cycle_reports_missing_not_live(tmp_path):
+    """A cyclic alias edge never answers live, and never lands on another section.
+
+    adjudicate §3.4 case b: ``## Budget`` -> ``## Finances`` -> ``## Budget``
+    with the same body.  The rename back is a body-preserving rename of
+    Finances, so ``sec-Finances -> sec-Budget`` is a legitimate alias; the
+    reverse edge - whose source is a current handle again - is dead by
+    construction and must not be stored, or the two-way cycle makes the
+    current Budget id report ``missing``.
+
+    A cycle that still exists at rest (a hand-edited registry) must not answer
+    ``live`` either: an id with no current holder reports ``missing`` and its
+    descriptor ``target_not_found`` - never a hop to the third, live section.
+    """
+    index = build(
+        tmp_path,
+        "# Report\n\n## Budget\n\none thousand\n\n## Travel\n\ntwo thousand\n",
+    )
+    index.index()
+    docs = tmp_path / "docs"
+    target = doc_target(index, docs / "report.md")
+    initial = sections(index, target)
+    budget, travel = initial["Budget"], initial["Travel"]
+
+    (docs / "report.md").write_text(
+        "# Report\n\n## Finances\n\none thousand\n\n## Travel\n\ntwo thousand\n",
+        encoding="utf-8",
+    )
+    index.index()
+    finances = sections(index, target)["Finances"]
+    assert index.resolve_target(budget)["target_id"] == finances
+
+    (docs / "report.md").write_text(
+        "# Report\n\n## Budget\n\none thousand\n\n## Travel\n\ntwo thousand\n",
+        encoding="utf-8",
+    )
+    index.index()
+    back = sections(index, target)
+    assert back["Budget"] == budget
+    assert back["Travel"] == travel
+
+    budget_handle = budget.rsplit("/", 1)[1]
+    finances_handle = finances.rsplit("/", 1)[1]
+    aliases = section_aliases(index)
+    assert aliases.get(finances_handle) == budget_handle
+    assert budget_handle not in aliases  # no edge from a current handle
+    assert aliases.get(finances_handle) != finances_handle
+
+    resolved = index.resolve_target(budget)
+    assert resolved["state"] == "live"
+    assert resolved["resolved_via"] == "id"
+    assert resolved["target_id"] == budget
+
+    # A cycle at rest, between two handles that are not current sections.
+    set_section_aliases(
+        index,
+        {
+            "sec-00000000000000aa": "sec-00000000000000bb",
+            "sec-00000000000000bb": "sec-00000000000000aa",
+        },
+    )
+    dangling = tid.format_target_id("section", "alpha", "sec-00000000000000aa")
+    resolved = index.resolve_target(dangling)
+    assert resolved["state"] == "missing"
+    assert resolved["target_id"] == dangling
+    assert resolved["target_id"] != travel
+    fragment = dangling.rsplit("/", 1)[1][4:]
+    with pytest.raises(TargetError) as excinfo:
+        index.resolve_target(descriptor=f"alpha:{docs / 'report.md'}#{fragment}")
     assert excinfo.value.code == "target_not_found"

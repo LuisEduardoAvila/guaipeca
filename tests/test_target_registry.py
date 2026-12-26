@@ -279,3 +279,104 @@ def test_resolving_a_corpus_target(tmp_path):
     assert resolved["kind"] == "corpus"
     assert resolved["state"] == "live"
     assert resolved["target_id"] == "gpc://alpha/corpus/alpha"
+
+
+# ---------------------------------------------------------------------------
+# F-4 — the registry is durable before a generation goes live
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_registry_write_refuses_the_publish(tmp_path, monkeypatch):
+    """A registry that cannot be written is not left behind a live generation (F-4)."""
+    index = make_index(tmp_path)
+    index.index()
+    generation_before = layout.read_pointer(index.index_dir)
+    registry_before = layout.registry_path(index.index_dir).read_text(
+        encoding="utf-8"
+    )
+    registry_path = layout.registry_path(index.index_dir)
+    original = CorpusIndex._atomic_write_json
+
+    def failing(path, data):
+        if Path(path) == registry_path:
+            raise OSError(28, "No space left on device")
+        return original(path, data)
+
+    monkeypatch.setattr(CorpusIndex, "_atomic_write_json", staticmethod(failing))
+    stats = index.index(force=True)
+
+    assert stats["published"] is False
+    assert stats["refused_reason"] == "registry_write_failed"
+    assert stats["generation"] is None
+    assert layout.read_pointer(index.index_dir) == generation_before
+    assert registry_path.read_text(encoding="utf-8") == registry_before
+
+
+def test_the_registry_is_written_before_the_generation_is_published(
+    tmp_path, monkeypatch
+):
+    """One recovery story: the ids are durable before they go live (F-4)."""
+    index = make_index(tmp_path)
+    order: list[str] = []
+    original_write = CorpusIndex._atomic_write_json
+    original_publish = CorpusIndex._build_and_publish
+    registry_path = layout.registry_path(index.index_dir)
+
+    def recording_write(path, data):
+        if Path(path) == registry_path:
+            order.append("registry")
+        return original_write(path, data)
+
+    def recording_publish(self, previous=None):
+        order.append("publish")
+        return original_publish(self, previous)
+
+    monkeypatch.setattr(
+        CorpusIndex, "_atomic_write_json", staticmethod(recording_write)
+    )
+    monkeypatch.setattr(CorpusIndex, "_build_and_publish", recording_publish)
+
+    assert index.index()["published"] is True
+    assert "registry" in order and "publish" in order
+    assert order.index("registry") < order.index("publish")
+
+
+# ---------------------------------------------------------------------------
+# F-5 — one accept/refuse rule for a target id's corpus segment
+# ---------------------------------------------------------------------------
+
+
+def test_a_document_record_read_refuses_a_foreign_corpus_id(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+
+    with pytest.raises(TargetError) as excinfo:
+        index.read_document_record(document_id(handle, corpus="beta"))
+    assert excinfo.value.code == "target_not_found"
+
+
+def test_document_sections_refuses_a_foreign_corpus_id(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+
+    with pytest.raises(TargetError) as excinfo:
+        index.document_sections(document_id(handle, corpus="beta"))
+    assert excinfo.value.code == "target_not_found"
+
+
+# ---------------------------------------------------------------------------
+# F-8 — a corpus id's handle is the corpus name
+# ---------------------------------------------------------------------------
+
+
+def test_a_corpus_id_whose_handle_is_not_the_corpus_name_is_refused(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+
+    with pytest.raises(TargetError) as excinfo:
+        index.resolve_target("gpc://alpha/corpus/beta")
+    assert excinfo.value.code == "invalid_argument"
+
+    assert index.resolve_target("gpc://alpha/corpus/alpha")["state"] == "live"

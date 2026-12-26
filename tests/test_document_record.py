@@ -258,3 +258,132 @@ def test_searcher_get_document_still_returns_none_when_the_file_is_gone(tmp_path
 
     (docs / "a.md").unlink()
     assert searcher.get_document("alpha", str(docs / "a.md")) is None
+
+
+# ---------------------------------------------------------------------------
+# F-2 — a failed re-index must not advance the document to ``live``
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_conversion_after_an_edit_stays_stale_and_serves_the_old_text(
+    tmp_path,
+):
+    """The scan hash is committed only for a file the run finished (F-2).
+
+    The scan pre-pass runs before the per-file loop, so writing the new sha256
+    there would mark a file indexed that the loop then skips on a conversion
+    failure: the document would turn ``stale`` -> ``live`` while the previous
+    version's chunks and record are what the generation still serves.
+    """
+    index, docs, converter = build(
+        tmp_path, {"a.md": REPORT, "b.md": "# B\n\ncompanion\n"}
+    )
+    index.index()
+    handle = handle_for(index, docs / "a.md")
+    old_record = index.read_document_record(doc_id(index, handle))
+    old_sha = registry(index)["documents"][handle]["sha256"]
+
+    (docs / "a.md").write_text(REPORT + "\n## Extra\n\nmore\n", encoding="utf-8")
+    converter.fail = True
+    stats = index.index()
+    assert any(error["file"] == str(docs / "a.md") for error in stats["errors"])
+
+    # The hash the registry holds is still the one it last indexed, so the
+    # document is stale, not live, and the served text is the previous version.
+    assert registry(index)["documents"][handle]["sha256"] == old_sha
+    assert index.resolve_target(doc_id(index, handle))["state"] == "stale"
+    read = index.read_document_record(doc_id(index, handle))
+    assert read["text"] == old_record["text"]
+    assert read["sha256"] == old_sha
+
+    # A successful run catches up: the same id is live again with the new text.
+    converter.fail = False
+    assert index.index()["published"] is True
+    assert index.resolve_target(doc_id(index, handle))["state"] == "live"
+    assert index.read_document_record(doc_id(index, handle))["text"] != read["text"]
+
+
+# ---------------------------------------------------------------------------
+# F-6 — resolution and the record read agree on an id with no record
+# ---------------------------------------------------------------------------
+
+
+def test_a_live_entry_with_no_record_is_missing_not_live(tmp_path):
+    """``live`` in the registry with no record in the live generation (F-6).
+
+    The note folds "no record exists" into ``missing`` and says so
+    deliberately (``note:363-368``), so resolution must not report ``live``
+    for the same id ``read_document_record`` refuses. The state is produced by
+    a registry/generation divergence, simulated here by dropping the record.
+    """
+    index, docs, _ = build(tmp_path, {"a.md": REPORT})
+    index.index()
+    handle = handle_for(index, docs / "a.md")
+    assert index.resolve_target(doc_id(index, handle))["state"] == "live"
+
+    record_path = record_file(index)
+    stored = json.loads(record_path.read_text(encoding="utf-8"))
+    stored.pop(handle)
+    record_path.write_text(json.dumps(stored), encoding="utf-8")
+
+    assert registry(index)["documents"][handle]["state"] == "live"
+    resolved = index.resolve_target(doc_id(index, handle))
+    assert resolved["state"] == "missing"
+    assert resolved["target_id"] == doc_id(index, handle)
+    with pytest.raises(TargetError) as excinfo:
+        index.read_document_record(doc_id(index, handle))
+    assert excinfo.value.code == "target_not_found"
+
+
+# ---------------------------------------------------------------------------
+# F-11 — the one-time record backfill is attempted once per content
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_backfill_is_attempted_once_for_unchanged_content(tmp_path):
+    """An unconvertible file is not re-converted on every incremental run (F-11).
+
+    The backfill exists because a generation built before records existed holds
+    hashes but no records. When its conversion fails the file is unchanged, so
+    the next run takes the same skip branch; the failure is remembered against
+    the content it failed for, so the retry waits for the file to change.
+    """
+    index, docs, converter = build(
+        tmp_path, {"a.md": REPORT, "b.md": "# B\n\ncompanion\n"}
+    )
+    index.index()
+    handle = handle_for(index, docs / "a.md")
+
+    record_path = record_file(index)
+    stored = json.loads(record_path.read_text(encoding="utf-8"))
+    stored.pop(handle)
+    record_path.write_text(json.dumps(stored), encoding="utf-8")
+
+    calls: list[str] = []
+    real_convert = converter.convert
+
+    def counting_convert(path):
+        calls.append(str(path))
+        return real_convert(path)
+
+    converter.convert = counting_convert
+    converter.fail = True
+
+    first = index.index()
+    assert calls == [str(docs / "a.md")]
+    assert any(error["file"] == str(docs / "a.md") for error in first["errors"])
+    assert registry(index)["documents"][handle]["backfill_failure"]["sha256"]
+
+    second = index.index()
+    assert calls == [str(docs / "a.md")], "unchanged content must not be retried"
+    assert any(error["file"] == str(docs / "a.md") for error in second["errors"])
+
+    # Changing the file makes it a normal re-index, which succeeds and clears
+    # the remembered failure.
+    converter.fail = False
+    (docs / "a.md").write_text(REPORT + "\n\nchanged\n", encoding="utf-8")
+    assert index.index()["published"] is True
+    assert "backfill_failure" not in registry(index)["documents"][handle]
+    assert index.read_document_record(doc_id(index, handle))["text"].endswith(
+        "changed\n"
+    )
