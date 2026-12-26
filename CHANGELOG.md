@@ -18,6 +18,16 @@ Notable changes to Guaipeca. Format loosely follows
   `#` return the same rows, scores and `matched_chunks` as before, and a chunk
   whose file no longer exists is still dropped. No output field, `return_mode`
   value or `location` format changed.
+
+- **`delete_upload` reports a manifest write failure instead of only logging
+  it.** When the manifest rewrite after deleting a file raises `OSError`, the
+  file is already gone but the entry survives, and the caller used to be told
+  `"deleted": True` with no warning. The result now also carries
+  `"manifest_updated": False`, so the caller can act (`uploads_prune`, or
+  re-upload and delete again); the delete itself is not made transactional and
+  the ordering of unlink and manifest write is unchanged. A second delete of the
+  same name cannot clear the stale entry — it returns `File not found` before the
+  manifest is read.
 - **Startup survives a broken `psutil` import, and the wildcard-bind warning
   names the escape hatch that works.** A `psutil` import that failed with
   anything other than `ImportError` propagated out of `build_app` and aborted
