@@ -382,15 +382,19 @@ HASH_DOC_BODY = "# My Doc\n\n## Section\n\nThe kumquat protocol runs over UDP.\n
 
 @pytest.fixture(scope="module")
 def hash_path_corpus(tmp_path_factory, embedder, converter):
-    """Corpus holding a ``my#doc.md`` subject and an ordinary ``plain.md`` control.
+    """Corpus with ``#`` in both basename and directory, plus a plain control.
 
     A ``#`` in a file name is legal POSIX and the index records the path
     verbatim; the defect pinned here is in document-mode collapsing, so the
-    fixture only has to get such a file indexed.
+    fixture only has to get such files indexed.
     """
     corpus_dir = tmp_path_factory.mktemp("hash-in-path") / "corpus"
     corpus_dir.mkdir()
     (corpus_dir / "my#doc.md").write_text(HASH_DOC_BODY, encoding="utf-8")
+    (corpus_dir / "dir#with#hash").mkdir()
+    (corpus_dir / "dir#with#hash" / "inner.md").write_text(
+        HASH_DOC_BODY, encoding="utf-8"
+    )
     (corpus_dir / "plain.md").write_text(HASH_DOC_BODY, encoding="utf-8")
 
     config = GuaipecaConfig(
@@ -410,7 +414,7 @@ def hash_path_corpus(tmp_path_factory, embedder, converter):
     stats = searcher.index_corpus(corpus_name="hashes")
     assert "error" not in stats, stats
     assert stats["errors"] == [], stats
-    assert stats["files_indexed"] == 2, stats
+    assert stats["files_indexed"] == 3, stats
     return searcher, corpus_dir
 
 
@@ -428,6 +432,9 @@ class TestHashInSourcePath:
 
     def _subject(self, corpus_dir) -> str:
         return str(corpus_dir / "my#doc.md")
+
+    def _dir_subject(self, corpus_dir) -> str:
+        return str(corpus_dir / "dir#with#hash" / "inner.md")
 
     def _control(self, corpus_dir) -> str:
         return str(corpus_dir / "plain.md")
@@ -471,6 +478,32 @@ class TestHashInSourcePath:
         )
         assert result["total"] == len(result["results"])
         assert result["total"] >= 2, result
+
+    def test_hash_directory_document_row_present(self, hash_path_corpus):
+        """A `#` in a directory component yields one exact-path document row."""
+        searcher, corpus_dir = hash_path_corpus
+        subject = self._dir_subject(corpus_dir)
+        result = self._doc_result(searcher)
+
+        subject_rows = [r for r in result["results"] if r["source_path"] == subject]
+        assert len(subject_rows) == 1, (
+            f"expected exactly one document row for {subject!r}, got "
+            f"{[r['source_path'] for r in result['results']]}"
+        )
+        assert result["total"] == len(result["results"])
+        assert result["total"] >= 3, result
+
+    def test_hash_chunks_envelope_and_source_paths(self, hash_path_corpus):
+        """The chunks envelope is complete and every `#` path is present."""
+        searcher, corpus_dir = hash_path_corpus
+        result = searcher.search(self.QUERY, top_k=self.TOP_K, return_mode="chunks")
+
+        assert "error" not in result, result
+        assert result["return_mode"] == "chunks"
+        assert result["total"] == len(result["results"]), result
+        source_paths = {r["source_path"] for r in result["results"]}
+        assert self._subject(corpus_dir) in source_paths, source_paths
+        assert self._dir_subject(corpus_dir) in source_paths, source_paths
 
     def test_hash_matched_chunks_equals_same_run_chunk_hits(self, hash_path_corpus):
         """`#` plus a heading groups under one key, not split and not merged."""
