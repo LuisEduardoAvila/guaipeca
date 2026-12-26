@@ -379,7 +379,7 @@ TOOLS = [
             "index_refused, and 'guaipeca index <corpus>' removes the stale "
             "chunks. If the file is deleted but the manifest update fails, "
             "the result carries manifest_updated: false with deleted: true; "
-            "run uploads_prune to clear the stale entry."
+            "run uploads_prune with apply=true to clear the stale entry."
         ),
         "inputSchema": {
             "type": "object",

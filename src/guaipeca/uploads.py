@@ -539,7 +539,8 @@ def delete_upload(
         Result dict describing the deletion and optional index stats, or an
         ``{"error": ...}`` dict. When the file is deleted but the manifest
         write fails, the result carries ``"manifest_updated": False`` with
-        ``"deleted": True``; run ``uploads_prune`` to clear the stale entry.
+        ``"deleted": True``; run ``uploads_prune`` with ``apply=true`` to clear
+        the stale entry.
     """
     if corpus_name not in config.upload.allow:
         return {"error": f"Corpus '{corpus_name}' does not accept uploads (delete not allowed)"}
@@ -647,21 +648,13 @@ def delete_upload(
         if manifest_updated:
             # The write already committed; a lock-release failure must not
             # report the manifest as stale.
-            logger.error(
-                _escape_control_bytes(
-                    f"Failed to release upload manifest lock after deleting "
-                    f"{file_path}: {e}"
-                )
-            )
+            message = f"Failed to release upload manifest lock after deleting {file_path}: {e}"
         else:
             # The file is already gone; a stale entry is visible via
             # manifest_status and removable via prune_orphans. Tell the caller
             # so it is not handed a clean delete the manifest did not complete.
-            logger.error(
-                _escape_control_bytes(
-                    f"Failed to update upload manifest after deleting {file_path}: {e}"
-                )
-            )
+            message = f"Failed to update upload manifest after deleting {file_path}: {e}"
+        logger.error(_escape_control_bytes(message))
 
     result = {
         "corpus": corpus_name,
