@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
-from . import layout, services, targets
+from . import domains, layout, services, targets
 from . import target_id as tid
 from .chunking import Chunk, chunk_file, extract_section_bodies
 from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
@@ -2219,6 +2219,10 @@ class CorpusIndex:
                 "char_count": chunk.char_count,
                 "heading_path": chunk.heading_path,
                 "section_id": chunk.section_id,
+                # The stored chunk metadata, as the producer wrote it
+                # (guaipeca#257): the owning document handle plus, when the
+                # document is classified, its inherited domain entries.
+                "metadata": dict(chunk.metadata),
             }
 
     def search_section(
@@ -2769,7 +2773,7 @@ class CorpusIndex:
             raise targets.TargetError(
                 "target_not_found", f"no document record for {target_id}"
             )
-        return {
+        record_dict = {
             "target_id": tid.format_target_id(
                 "document", self.corpus.name, handle
             ),
@@ -2785,6 +2789,23 @@ class CorpusIndex:
             "generation": layout.read_pointer(self.index_dir),
             "corpus": self.corpus.name,
         }
+        # §7.2's three-way rule (guaipeca#257, T6): a stored list is returned as
+        # stored (an empty one included); a document with no stored list under
+        # an active taxonomy is *reported* with the reserved default entry, which
+        # is a report rather than a claim, so it carries no timestamp (§7.3);
+        # and with no taxonomy active the key is absent, which is exactly #259's
+        # twelve-key answer.
+        stored = record.get("domains")
+        if isinstance(stored, list):
+            record_dict["domains"] = list(stored)
+        elif self.domain_taxonomy_version is not None:
+            record_dict["domains"] = [
+                {
+                    "id": f"dom:unknown@{self.domain_taxonomy_version}",
+                    "provenance": domains.PROVENANCE_DEFAULT,
+                }
+            ]
+        return record_dict
 
     def document_sections(self, target_id: str) -> list[dict]:
         """The current ``##`` section targets of one document, in document order."""

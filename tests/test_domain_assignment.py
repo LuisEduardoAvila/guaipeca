@@ -452,3 +452,140 @@ def test_an_unclassified_document_with_a_taxonomy_gets_no_domains_key(tmp_path):
     # The fingerprint is written because a provider is installed (T7); the
     # assignment itself is absent, which is what keeps b.md unclassified.
     assert "assignment_fingerprint" in record
+
+
+# ---------------------------------------------------------------------------
+# T6 — the two readers. Criterion 3's "retrievable" half, through existing
+# calls: `read_document_record(<document target>)` and `get_chunk(<chunk id>)`.
+# No tool is added (D2, len(TOOLS) == 13).
+# ---------------------------------------------------------------------------
+
+
+def doc_target(index, docs: Path, filename: str) -> str:
+    handle = registry(index)["paths"][str(docs / filename)]
+    return f"gpc://{index.corpus.name}/document/{handle}"
+
+
+def chunk_id_for(index, filename: str) -> str:
+    record = next(
+        record
+        for record in metadata_records(index)
+        if record["source_path"].endswith(filename)
+    )
+    return str(record["id"])
+
+
+def test_the_record_reader_returns_the_stored_list(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"),
+             ["dom:finance@1", "dom:ops.procurement@1"])
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    read = index.read_document_record(doc_target(index, tmp_path / "docs", "a.md"))
+    assert read["domains"] == record_of(index, tmp_path / "docs", "a.md")["domains"]
+    assert [entry["id"] for entry in read["domains"]] == [
+        "dom:finance@1",
+        "dom:ops.procurement@1",
+    ]
+    assert [entry["provenance"] for entry in read["domains"]] == [
+        "authored",
+        "authored",
+    ]
+
+
+def test_the_record_reader_returns_an_empty_stored_list_as_empty(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), [])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    read = index.read_document_record(doc_target(index, tmp_path / "docs", "a.md"))
+    assert read["domains"] == []
+
+
+def test_the_record_reader_reports_the_default_for_an_unclassified_document(
+    tmp_path,
+):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    read = index.read_document_record(doc_target(index, tmp_path / "docs", "b.md"))
+    assert read["domains"] == [
+        {"id": "dom:unknown@1", "provenance": "default"}
+    ]
+
+
+def test_the_record_reader_with_no_taxonomy_returns_the_twelve_keys(tmp_path):
+    searcher = deployment(tmp_path, {"a.md": REPORT})
+    (tmp_path / "domains.yaml").unlink()
+    searcher = Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    assert index.domain_taxonomy_version is None
+
+    read = index.read_document_record(doc_target(index, tmp_path / "docs", "a.md"))
+    assert "domains" not in read
+    assert sorted(read) == [
+        "aliases",
+        "char_count",
+        "chunk_count",
+        "corpus",
+        "generation",
+        "handle",
+        "indexed_at",
+        "sha256",
+        "source_path",
+        "state",
+        "target_id",
+        "text",
+    ]
+
+
+def test_get_chunk_returns_the_inherited_metadata(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    read = index.get_chunk(chunk_id_for(index, "a.md"))
+    assert read is not None
+    assert read["metadata"]["domains"][0]["provenance"] == "inherited"
+    assert read["metadata"]["domains"][0]["id"] == "dom:finance@1"
+    assert read["metadata"][DOC_HANDLE_KEY] == (
+        registry(index)["paths"][str(tmp_path / "docs" / "a.md")]
+    )
+
+
+def test_get_chunk_on_an_unclassified_document_is_just_the_handle(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    read = index.get_chunk(chunk_id_for(index, "b.md"))
+    assert read is not None
+    assert read["metadata"] == {
+        DOC_HANDLE_KEY: registry(index)["paths"][str(tmp_path / "docs" / "b.md")]
+    }
