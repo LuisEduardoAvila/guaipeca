@@ -53,11 +53,10 @@ class Searcher:
         self.corpora: dict[str, CorpusIndex] = {}
         # Per-corpus index-time domain assignment (guaipeca#257). The taxonomy
         # is deployment-level, the overrides are per corpus. A broken deployment
-        # file refuses that corpus's *index run* and is kept here for it to
-        # report; the read routes stay up, because a broken deployment file is
-        # not a query error.
+        # file is recorded on the corpus itself, whose build then refuses to run;
+        # every read route stays up, because a broken deployment file is not a
+        # query error.
         self._domain_assigners: dict[str, object] = {}
-        self._domain_errors: dict[str, str] = {}
         for corpus_cfg in config.corpora:
             self.corpora[corpus_cfg.name] = CorpusIndex(
                 corpus=corpus_cfg,
@@ -1127,11 +1126,14 @@ class Searcher:
                     self.config.config_path, index.index_dir
                 )
             except DomainConfigError as e:
-                logger.error(f"Domain metadata is off for corpus '{name}': {e}")
-                self._domain_errors[name] = str(e)
+                if index.domain_config_error != str(e):
+                    logger.error(
+                        f"Domain metadata is off for corpus '{name}': {e}"
+                    )
+                index.domain_config_error = str(e)
                 assigner = None
             else:
-                self._domain_errors.pop(name, None)
+                index.domain_config_error = None
             if assigner is None:
                 index.chunk_metadata_provider = None
                 index.domain_taxonomy_version = None
@@ -1159,36 +1161,15 @@ class Searcher:
         if corpus_name == "all":
             all_stats = []
             for name, corpus_idx in self.corpora.items():
-                refused = self._domain_errors.get(name)
-                if refused is not None:
-                    all_stats.append(self._domain_refusal(name, refused))
-                    continue
                 all_stats.append(corpus_idx.index(force=force))
                 self._report_domain_coverage(name)
             return {"corpora": all_stats}
         else:
             if corpus_name not in self.corpora:
                 return {"error": f"corpus not found: {corpus_name}"}
-            refused = self._domain_errors.get(corpus_name)
-            if refused is not None:
-                return self._domain_refusal(corpus_name, refused)
             stats = self.corpora[corpus_name].index(force=force)
             self._report_domain_coverage(corpus_name)
             return stats
-
-    @staticmethod
-    def _domain_refusal(corpus_name: str, message: str) -> dict:
-        """The result for a corpus whose deployment domain file is broken.
-
-        Nothing was published and no document was touched: the files are read
-        before the per-file loop, so the refusal costs no work and leaves the
-        live generation exactly as it was.
-        """
-        return {
-            "corpus": corpus_name,
-            "published": False,
-            "error": f"domain configuration refused: {message}",
-        }
 
     def _report_domain_coverage(self, corpus_name: str) -> None:
         """Name override paths that classified nothing in the run just finished."""

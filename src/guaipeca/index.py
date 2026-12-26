@@ -292,6 +292,11 @@ class CorpusIndex:
         # Readers use it to report the §7.2 ``default`` list for a document that
         # carries no stored assignment; None keeps today's record shape.
         self.domain_taxonomy_version: int | None = None
+        # A broken deployment domain file, as reported by whoever built this
+        # index (guaipeca#257). A build refuses to run while it is set: the
+        # files are read before the per-file loop, and a run without them would
+        # publish a generation whose records silently lost their assignments.
+        self.domain_config_error: str | None = None
 
         # Thread safety: read-write lock for concurrent search / exclusive indexing
         self._rwlock = _ReadWriteLock()
@@ -1518,6 +1523,18 @@ class CorpusIndex:
         Returns:
             Stats dict: files_indexed, chunks_created, files_skipped, errors, duration_ms
         """
+        if self.domain_config_error is not None:
+            # Nothing was published and no document was touched: the deployment
+            # files are read before the per-file loop, so this costs no work and
+            # leaves the live generation exactly as it was (guaipeca#257).
+            return {
+                "corpus": self.corpus.name,
+                "published": False,
+                "error": (
+                    "domain configuration refused: "
+                    f"{self.domain_config_error}"
+                ),
+            }
         # Acquire file lock to prevent concurrent indexing of the same corpus.
         # Taken BEFORE a generation name exists: two builders would otherwise
         # be free to pick the same name on a coarse clock, and an abandoned
