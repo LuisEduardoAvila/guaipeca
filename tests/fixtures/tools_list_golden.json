@@ -201,7 +201,7 @@
       "name": "get_toc"
     },
     {
-      "description": "Delete a file from a corpus that accepts uploads. Only corpora configured in upload.allow can have files deleted, and only files the server uploaded itself (tracked in the upload manifest) may be deleted. A file whose content was edited outside the API is refused as drift. The reindex after deletion is refused (indexing is CLI-only); the result reports index_refused, and 'guaipeca index <corpus>' removes the stale chunks.",
+      "description": "Delete a file from a corpus that accepts uploads. Only corpora configured in upload.allow can have files deleted, and only files the server uploaded itself (tracked in the upload manifest) may be deleted. A file whose content was edited outside the API is refused as drift. The reindex after deletion is refused (indexing is CLI-only); the result reports index_refused, and 'guaipeca index <corpus>' removes the stale chunks. If the file is deleted but the manifest update fails, the result carries manifest_updated: false with deleted: true; run uploads_prune with apply=true to clear the stale entry.",
       "inputSchema": {
         "properties": {
           "corpus": {

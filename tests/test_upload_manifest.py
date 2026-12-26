@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 
 from guaipeca.config import CorpusConfig, GuaipecaConfig, UploadConfig
 from guaipeca.uploads import (
@@ -384,6 +385,33 @@ def test_delete_upload_clean_delete_has_no_failure_key(tmp_path):
     assert result.get("deleted") is True
     assert "manifest_updated" not in result
     assert "note.md" not in _read_manifest(tmp_path)
+
+
+def test_delete_upload_lock_release_failure_after_write_is_not_a_write_failure(
+    tmp_path, monkeypatch
+):
+    """A lock-release OSError after a committed write must not set the flag.
+
+    The manifest write succeeded before lock.__exit__ raised; reporting
+    manifest_updated: False would falsely claim the entry is stale.
+    """
+    import guaipeca.uploads as up
+
+    config = _config(tmp_path)
+    save_upload(config, "uploads", "victim.md", b"a", do_index=False)
+
+    @contextmanager
+    def fail_on_release(_corpus_path):
+        yield
+        raise OSError("lock release failed")
+
+    monkeypatch.setattr(up, "_manifest_lock", fail_on_release)
+
+    result = delete_upload(config, "uploads", "victim.md", do_index=False)
+
+    assert result.get("deleted") is True
+    assert "manifest_updated" not in result
+    assert "victim.md" not in _read_manifest(tmp_path)
 
 
 def test_delete_upload_manifest_status_after_failed_write(tmp_path, monkeypatch):
