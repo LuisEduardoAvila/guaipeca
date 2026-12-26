@@ -390,3 +390,60 @@ def test_containment_rejects_prefix_sharing_paths(tmp_path):
             "error": "Invalid filename (path traversal detected)"
         }
         assert target.read_bytes() == body
+
+
+# --------------------------------------------------------------------------
+# guaipeca#236 — uploads_prune applies are type-checked at the MCP boundary
+# --------------------------------------------------------------------------
+
+
+def _mcp_server(config):
+    from guaipeca.mcp_server import GuaipecaMCPServer
+
+    server = object.__new__(GuaipecaMCPServer)
+    server.config = config
+    return server
+
+
+def test_mcp_uploads_prune_apply_false_string_leaves_manifest_bytes(tmp_path):
+    """``apply="false"`` must be rejected and leave uploaded.json byte-identical.
+
+    Regression for guaipeca#236 finding 1: the non-empty string "false" used to
+    be truthy, so the manifest was rewritten although the caller asked to
+    preview only.
+    """
+    config = _config(tmp_path)
+    save_upload(config, "uploads", "gone.md", b"a", do_index=False)
+    (tmp_path / "gone.md").unlink()
+    before = (tmp_path / MANIFEST).read_bytes()
+
+    server = _mcp_server(config)
+    result = server._handle_tool_call(
+        {
+            "name": "uploads_prune",
+            "arguments": {"corpus": "uploads", "apply": "false"},
+        }
+    )
+
+    assert result.get("isError") is True
+    assert "apply" in result["content"][0]["text"]
+    # Manifest bytes must be untouched: a dry run, not a silent write.
+    assert (tmp_path / MANIFEST).read_bytes() == before
+
+
+def test_mcp_uploads_prune_apply_true_still_prunes(tmp_path):
+    """A real boolean apply still removes the stale manifest entry."""
+    config = _config(tmp_path)
+    save_upload(config, "uploads", "gone.md", b"a", do_index=False)
+    (tmp_path / "gone.md").unlink()
+
+    server = _mcp_server(config)
+    result = server._handle_tool_call(
+        {
+            "name": "uploads_prune",
+            "arguments": {"corpus": "uploads", "apply": True},
+        }
+    )
+
+    assert not result.get("isError"), result
+    assert "gone.md" not in _read_manifest(tmp_path)

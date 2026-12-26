@@ -217,3 +217,121 @@ class TestIndexToolRefuses:
         assert "guaipeca index" in result["content"][0]["text"]
         # The refusal happens at the tool boundary: nothing is built.
         assert searcher.index_calls == []
+
+
+# --------------------------------------------------------------------------
+# guaipeca#236 — typed MCP arguments are validated before they are used
+# --------------------------------------------------------------------------
+
+class TestStrictArgumentTypes:
+    """The SDK does not validate against inputSchema, so the adapter must.
+
+    A client sending ``"false"`` instead of ``false``, or ``"0.5"`` instead of
+    ``0.5``, must get a clear error naming the argument and the type received,
+    not a silent wrong boolean or a leaked ``TypeError``.
+    """
+
+    def test_uploads_prune_apply_string_is_rejected(self):
+        server = _server()
+        result = server._handle_tool_call(
+            {"name": "uploads_prune", "arguments": {"corpus": "c", "apply": "false"}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "apply" in text
+        assert "str" in text
+
+    def test_uploads_prune_apply_int_is_rejected(self):
+        server = _server()
+        result = server._handle_tool_call(
+            {"name": "uploads_prune", "arguments": {"corpus": "c", "apply": 0}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "apply" in text
+        assert "int" in text
+
+    def test_uploads_prune_apply_none_is_rejected(self):
+        server = _server()
+        result = server._handle_tool_call(
+            {"name": "uploads_prune", "arguments": {"corpus": "c", "apply": None}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "apply" in text
+        assert "NoneType" in text
+
+    def test_uploads_prune_apply_bool_still_passes_the_guard(self):
+        """A real boolean apply is not rejected for its type.
+
+        (Whether prune itself runs depends on a real config; the point here is
+        the type guard passes a bool through.)
+        """
+        server = _server()
+        result = server._handle_tool_call(
+            {"name": "uploads_prune", "arguments": {"corpus": "c", "apply": True}}
+        )
+        text = result.get("content", [{}])[0].get("text", "")
+        assert "apply must be a boolean" not in text
+
+    def test_search_hybrid_string_is_rejected(self):
+        server = _server(_real_search_searcher())
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "hybrid": "false"}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "hybrid" in text
+        assert "str" in text
+
+    def test_search_hybrid_bool_still_works(self):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "hybrid": False}}
+        )
+        assert searcher.calls[0]["hybrid"] is False
+
+    def test_search_hybrid_true_bool_still_works(self):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "hybrid": True}}
+        )
+        assert searcher.calls[0]["hybrid"] is True
+
+    def test_search_max_distance_string_is_rejected(self):
+        server = _server(_real_search_searcher())
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "max_distance": "0.5"}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "max_distance" in text
+        assert "str" in text
+        # The client-visible text must not leak the operand-type TypeError.
+        assert "unsupported operand type" not in text
+
+    def test_search_max_distance_float_still_works(self):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "max_distance": 0.5}}
+        )
+        assert searcher.calls[0]["max_distance"] == 0.5
+
+    def test_search_max_distance_int_still_works(self):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "max_distance": 1}}
+        )
+        assert searcher.calls[0]["max_distance"] == 1
+
+    def test_search_max_distance_none_is_default(self):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "max_distance": None}}
+        )
+        assert searcher.calls[0]["max_distance"] is None

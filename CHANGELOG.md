@@ -55,6 +55,17 @@ Notable changes to Guaipeca. Format loosely follows
   entry "Wildcard bind no longer loopback-only" was published before a `::`
   bind could start at all; its `::` clause holds from this release.
 
+- **MCP typed arguments are checked at the adapter boundary.** `apply`
+  (`uploads_prune` and `uploads_adopt`), `hybrid` and `max_distance` (`search`)
+  are typed in the schema but the MCP SDK does not validate against
+  `inputSchema`, so a client sending `"false"` instead of `false` or `"0.5"`
+  instead of `0.5` got a silent wrong boolean or a leaked `TypeError`. Each is
+  now validated by one shared helper: a non-boolean apply or hybrid, or a
+  non-numeric max_distance, returns `isError` with a message naming the
+  argument and the type received. `uploads_adopt`'s inline guard moves onto
+  the same helper; its message and result shape are unchanged. `top_k` and the
+  `uploads.py` core guard are untouched.
+
 ## [0.7.0] — 2026-12-19
 
 ### Migration note
