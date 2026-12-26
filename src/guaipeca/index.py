@@ -288,6 +288,10 @@ class CorpusIndex:
         # Left None, the producer writes only the owning document handle, so
         # every chunk is attributable without any payload configured.
         self.chunk_metadata_provider = None
+        # The active taxonomy's version, when one is deployed (guaipeca#257).
+        # Readers use it to report the §7.2 ``default`` list for a document that
+        # carries no stored assignment; None keeps today's record shape.
+        self.domain_taxonomy_version: int | None = None
 
         # Thread safety: read-write lock for concurrent search / exclusive indexing
         self._rwlock = _ReadWriteLock()

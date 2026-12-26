@@ -1,7 +1,7 @@
 """Index-time domain metadata: taxonomy, overrides and the payload contract.
 
 This module implements ``docs/domain-target-model-design.md`` §7 for
-guaipeca#257. It owns three things and nothing else:
+guaipeca#257. It owns four things and nothing else:
 
 * the identifier codec (:func:`parse_domain_id`) — grammar §7.1, a value-based
   refusal in the convention :mod:`guaipeca.target_id` already sets;
@@ -11,7 +11,9 @@ guaipeca#257. It owns three things and nothing else:
 * the per-corpus override parser and merger (:func:`load_overrides`,
   :func:`merge_assignments`, :func:`chunk_view`) plus the payload contract as
   predicates (:func:`validate_payload`) — §7.4's authored-first, dedupe, 8-cap,
-  deterministic tie-break, and §7.2/§7.3 as checks a test can call.
+  deterministic tie-break, and §7.2/§7.3 as checks a test can call;
+* the producer seam's implementation, :class:`DomainAssigner`, built by
+  :func:`load_assigner` from those two files.
 
 The taxonomy instance is deployment data (ruling D3): the repository ships
 fixtures, not a domain list. A taxonomy lives beside the active config file
@@ -23,8 +25,12 @@ deployment file refuses the index run and never becomes a per-document failure.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,6 +38,8 @@ from typing import Any
 import yaml
 
 from .target_id import INVALID_ARGUMENT, CodecRefusal
+
+logger = logging.getLogger(__name__)
 
 TAXONOMY_FILENAME = "domains.yaml"
 OVERRIDE_FILENAME = "domains.override.yaml"
@@ -493,3 +501,146 @@ def validate_payload(entries: Any) -> list[str]:
             last_inferred_confidence = float(confidence)
 
     return violations
+
+
+def _stamped_entries(
+    ids: list[str], taxonomy: Taxonomy, assigned_at_unix: int
+) -> list[dict]:
+    """The authored entries for one document's override list, in file order."""
+    return [
+        {
+            "id": domain_id,
+            "provenance": PROVENANCE_AUTHORED,
+            "confidence": None,
+            "taxonomy_version": taxonomy.version,
+            "assigned_at_unix": assigned_at_unix,
+        }
+        for domain_id in ids
+    ]
+
+
+class DomainAssigner:
+    """The producer seam's domain implementation (§7.4), one per corpus.
+
+    ``__call__(handle, source_path)`` returns ``{"domains": [...]}`` for a
+    document the override file names, and ``None`` for every other document —
+    no stored list, which the reader reports as ``default`` (§7.2). It never
+    raises: a provider that raises aborts the entire ``index()`` call, so a
+    document that cannot be classified returns nothing and the run publishes
+    the rest.
+    """
+
+    def __init__(self, taxonomy: Taxonomy, overrides: Overrides):
+        self.taxonomy = taxonomy
+        self.overrides = overrides
+        self._seen: set[str] = set()
+
+    @property
+    def taxonomy_version(self) -> int:
+        return self.taxonomy.version
+
+    def authored_ids(self, source_path: str) -> list[str] | None:
+        entry = self.overrides.documents.get(source_path)
+        if entry is None:
+            return None
+        return list(entry["domains"])
+
+    def __call__(self, handle: str, source_path: str) -> dict | None:
+        try:
+            return self._payload(source_path)
+        except Exception as e:
+            # Deliberately blind: the seam must not abort index().
+            logger.warning(
+                f"Cannot classify {source_path} for domains: {e}; "
+                "leaving the document unclassified"
+            )
+            return None
+
+    def _payload(self, source_path: str) -> dict | None:
+        authored_ids = self.authored_ids(source_path)
+        if authored_ids is None:
+            # No override entry: no stored list at all. An empty authored list
+            # is a different fact and still produces a payload.
+            self._seen.add(source_path)
+            return None
+        self._seen.add(source_path)
+        stamped = int(time.time())
+        authored = _stamped_entries(authored_ids, self.taxonomy, stamped)
+        return {"domains": merge_assignments(authored, [])}
+
+    def fingerprint(self, source_path: str) -> str:
+        """A digest of *this document's assignment inputs* (§7.4, T7).
+
+        ``(taxonomy_version, override entry or null)`` — ids are in it because
+        any change that can alter a stored id must reclassify; labels are not,
+        so a label typo fix does not reindex a corpus. ``json.dumps`` with sorted
+        keys keeps the digest stable across machines and dict ordering.
+        """
+        entry = self.overrides.documents.get(source_path)
+        canonical = json.dumps(
+            [self.taxonomy.version, entry],
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def report_unmatched(self) -> None:
+        """Warn about override paths no document matched since the last call.
+
+        A relative/absolute mismatch is a no-match by design (keys are compared
+        verbatim to the scanned path), so the warning is the only way to see a
+        typo: it names the entries that classified nothing in the run that just
+        finished. Called per corpus after its index run.
+        """
+        unmatched = sorted(set(self.overrides.documents) - self._seen)
+        if unmatched:
+            logger.warning(
+                "domains.override.yaml names %d path(s) no indexed document "
+                "matched (paths are compared to the scanned path verbatim): %s",
+                len(unmatched),
+                ", ".join(unmatched),
+            )
+        self._seen.clear()
+
+
+def load_assigner(
+    config_path: str | os.PathLike | None, corpus_dir: str | os.PathLike
+) -> DomainAssigner | None:
+    """Build the corpus's assigner, or ``None`` when the feature is off.
+
+    The taxonomy is discovered by convention next to the *active config file*
+    (one active version, §7.5; copies per corpus would let corpora drift onto
+    different versions). ``config_path`` is ``None`` for a programmatically
+    constructed config, which gets the feature off with no file reads at all.
+
+    Raises :class:`DomainConfigError` when the taxonomy is present and invalid,
+    or when an override file exists without a taxonomy (its membership cannot
+    be checked). The caller reports that refusal on the index path and keeps
+    every read route working: a broken deployment file is not a query error.
+    """
+    corpus_dir = Path(corpus_dir)
+    override_path = corpus_dir / OVERRIDE_FILENAME
+    if config_path is None:
+        if override_path.exists():
+            raise DomainConfigError(
+                override_path,
+                "an override file needs an active taxonomy: " + TAXONOMY_FILENAME
+                + " was not found (no config file to resolve it beside)",
+            )
+        return None
+    taxonomy_path = Path(config_path).resolve().parent / TAXONOMY_FILENAME
+    if not taxonomy_path.exists():
+        if override_path.exists():
+            raise DomainConfigError(
+                override_path,
+                "an override file needs an active taxonomy: "
+                f"{taxonomy_path} does not exist",
+            )
+        return None
+    taxonomy = load_taxonomy(taxonomy_path)
+    if override_path.exists():
+        overrides = load_overrides(override_path, taxonomy)
+    else:
+        overrides = Overrides(version=taxonomy.version, documents={})
+    return DomainAssigner(taxonomy, overrides)
