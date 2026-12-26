@@ -537,7 +537,9 @@ def delete_upload(
 
     Returns:
         Result dict describing the deletion and optional index stats, or an
-        ``{"error": ...}`` dict.
+        ``{"error": ...}`` dict. When the file is deleted but the manifest
+        write fails, the result carries ``"manifest_updated": False`` with
+        ``"deleted": True``; run ``uploads_prune`` to clear the stale entry.
     """
     if corpus_name not in config.upload.allow:
         return {"error": f"Corpus '{corpus_name}' does not accept uploads (delete not allowed)"}
@@ -634,20 +636,32 @@ def delete_upload(
     # re-uploaded (delete-then-upload cycle) without replace permission.
     # Re-read under the lock so a concurrent upload's entry survives this
     # write.
-    manifest_updated = True
+    manifest_updated = False
     try:
         with _manifest_lock(corpus_path):
             fresh = _read_manifest(corpus_path)
             fresh.pop(filename, None)
             _write_manifest(corpus_path, fresh)
+            manifest_updated = True
     except OSError as e:
-        # The file is already gone; a stale entry is visible via
-        # manifest_status and removable via prune_orphans. Tell the caller so
-        # it is not handed a clean delete the manifest did not complete.
-        logger.error(
-            _escape_control_bytes(f"Failed to update upload manifest after deleting {file_path}: {e}")
-        )
-        manifest_updated = False
+        if manifest_updated:
+            # The write already committed; a lock-release failure must not
+            # report the manifest as stale.
+            logger.error(
+                _escape_control_bytes(
+                    f"Failed to release upload manifest lock after deleting "
+                    f"{file_path}: {e}"
+                )
+            )
+        else:
+            # The file is already gone; a stale entry is visible via
+            # manifest_status and removable via prune_orphans. Tell the caller
+            # so it is not handed a clean delete the manifest did not complete.
+            logger.error(
+                _escape_control_bytes(
+                    f"Failed to update upload manifest after deleting {file_path}: {e}"
+                )
+            )
 
     result = {
         "corpus": corpus_name,

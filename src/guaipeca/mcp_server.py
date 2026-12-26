@@ -377,7 +377,9 @@ TOOLS = [
             "the API is refused as drift. The reindex after deletion is "
             "refused (indexing is CLI-only); the result reports "
             "index_refused, and 'guaipeca index <corpus>' removes the stale "
-            "chunks."
+            "chunks. If the file is deleted but the manifest update fails, "
+            "the result carries manifest_updated: false with deleted: true; "
+            "run uploads_prune to clear the stale entry."
         ),
         "inputSchema": {
             "type": "object",
