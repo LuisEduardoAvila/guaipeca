@@ -1849,7 +1849,10 @@ class CorpusIndex:
             # in the chunk-construction path, never in the loader: every chunk
             # carries its owning document handle, and #257's payload (supplied
             # through ``chunk_metadata_provider``) rides in the same dict opaque.
-            chunk_metadata = self._chunk_metadata(handle, file_path)
+            # One provider call per document feeds both sinks: the chunk
+            # projection here and the document record below.
+            payload = self._domain_payload(handle, file_path)
+            chunk_metadata = self._chunk_metadata(payload, handle)
             for chunk in file_chunks:
                 chunk.metadata = dict(chunk_metadata)
 
@@ -1877,7 +1880,9 @@ class CorpusIndex:
             # source. A zero-chunk document gets a record too, which a per-chunk
             # payload dict could not represent.
             records[handle] = self._document_record(
-                handle, file_path, file_hash, md_text, len(file_chunks), registry
+                handle, file_path, file_hash, md_text, len(file_chunks), registry,
+                domains=self._domains_of(payload),
+                assignment_fingerprint=self._assignment_fingerprint(file_path),
             )
             registry.set_sections(handle, extract_section_bodies(md_text))
             registry.clear_backfill_failure(handle)
@@ -2449,9 +2454,17 @@ class CorpusIndex:
 
     def _document_record(self, handle: str, file_path: str, file_hash: str,
                          md_text: str, chunk_count: int,
-                         registry: targets.TargetRegistry) -> dict:
-        """Assemble one document's record for the generation being built."""
-        return {
+                         registry: targets.TargetRegistry,
+                         *, domains: list[dict] | None = None,
+                         assignment_fingerprint: str | None = None) -> dict:
+        """Assemble one document's record for the generation being built.
+
+        ``domains`` is written only when the document has an assignment, so a
+        document with none keeps exactly the nine keys it had before #257
+        (premises §4.1). ``assignment_fingerprint`` is internal to the skip
+        branch (T7) and is never returned by a reader.
+        """
+        record = {
             "handle": handle,
             "source_path": file_path,
             "aliases": list(
@@ -2464,6 +2477,11 @@ class CorpusIndex:
             "state": "live",
             "indexed_at": int(time.time()),
         }
+        if domains is not None:
+            record["domains"] = domains
+        if assignment_fingerprint is not None:
+            record["assignment_fingerprint"] = assignment_fingerprint
+        return record
 
     def _backfill_skipped_record(self, records: dict, handle: str, file_path: str,
                                  file_hash: str,
@@ -2493,27 +2511,76 @@ class CorpusIndex:
         chunk_count = sum(
             1 for chunk in self._chunks if chunk.source_path == file_path
         )
+        # The payload is asked for here too: this record is the document's only
+        # place for it, and the conversion is already paid. The fingerprint is
+        # deliberately not written: the chunks this generation already holds
+        # predate the payload, so the next run must reclassify them (a missing
+        # fingerprint is not skippable, T7) rather than carry a record whose
+        # list no chunk carries.
+        payload = self._domain_payload(handle, file_path)
         records[handle] = self._document_record(
-            handle, file_path, file_hash, md_text, chunk_count, registry
+            handle, file_path, file_hash, md_text, chunk_count, registry,
+            domains=self._domains_of(payload),
         )
         registry.set_sections(handle, extract_section_bodies(md_text))
         registry.clear_backfill_failure(handle)
 
-    def _chunk_metadata(self, handle: str, source_path: str) -> dict:
-        """Build one document's chunk metadata through the producer seam.
+    def _domain_payload(self, handle: str, source_path: str) -> dict | None:
+        """The provider's payload for one document, or ``None``.
 
-        The only key this change defines is the owning document handle. A
-        provider (``chunk_metadata_provider``, #257's entry point) may add its
-        own payload; its keys and meaning stay opaque here and are copied
-        through unchanged.
+        One call per document, made here rather than inside
+        :meth:`_chunk_metadata`, so the same payload feeds the chunk projection
+        and the document record without asking a provider twice.
         """
         provider = self.chunk_metadata_provider
-        payload = provider(handle, source_path) if provider is not None else None
-        metadata = dict(payload or {})
-        # The owning handle is the producer's fact, not the payload's: the
-        # indexer minted it and the registry maps it to a path, so a provider
-        # that returns the key must not be able to attribute the chunks of one
-        # document to another (guaipeca#257, T3).
+        if provider is None:
+            return None
+        return provider(handle, source_path)
+
+    @staticmethod
+    def _domains_of(payload: dict | None) -> list[dict] | None:
+        """The document-level assignment in a payload, or ``None`` for none."""
+        if not payload:
+            return None
+        entries = payload.get("domains")
+        return entries if isinstance(entries, list) else None
+
+    def _assignment_fingerprint(self, source_path: str) -> str | None:
+        """The provider's digest of this document's assignment inputs, if any.
+
+        ``None`` for a provider that does not expose one (a plain callable), so
+        such a corpus keeps the pre-#257 record shape byte for byte.
+        """
+        fingerprint = getattr(self.chunk_metadata_provider, "fingerprint", None)
+        if fingerprint is None:
+            return None
+        try:
+            return fingerprint(source_path)
+        except Exception as e:
+            # Same reason as the provider itself: a raise here would abort the
+            # whole run. Without a digest the document is reclassified next run.
+            logger.warning(
+                f"Cannot fingerprint the assignment inputs of {source_path}: {e}"
+            )
+            return None
+
+    def _chunk_metadata(self, payload: dict | None, handle: str) -> dict:
+        """Build one document's chunk metadata from the producer's payload.
+
+        The owning document handle is the producer's fact, so it is forced after
+        the payload is copied (T3, guaipeca#257). Every key a provider supplies
+        is opaque here and copied through unchanged (#259's contract); a
+        provider that wants a different chunk-side view of its own payload —
+        #257's ``domains`` entries become ``inherited`` on a chunk — supplies a
+        ``chunk_metadata(payload, handle)`` method, which this method asks for.
+        """
+        projection = getattr(
+            self.chunk_metadata_provider, "chunk_metadata", None
+        )
+        if projection is not None and payload is not None:
+            metadata = dict(projection(payload, handle) or {})
+        else:
+            metadata = dict(payload or {})
         metadata[targets.DOC_HANDLE_KEY] = handle
         return metadata
 

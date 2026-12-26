@@ -137,6 +137,19 @@ def chunk_dicts(index, filename: str) -> list[dict]:
     ]
 
 
+def records(index) -> dict[str, dict]:
+    gen_dir = layout.live_generation_dir(index.index_dir)
+    assert gen_dir is not None
+    return json.loads(
+        (gen_dir / "document_records.json").read_text(encoding="utf-8")
+    )
+
+
+def record_of(index, docs: Path, filename: str) -> dict:
+    handle = registry(index)["paths"][str(docs / filename)]
+    return records(index)[handle]
+
+
 # ---------------------------------------------------------------------------
 # Assignment through the seam, one call per document, zero/one/multiple labels
 # ---------------------------------------------------------------------------
@@ -329,3 +342,113 @@ def test_a_broken_taxonomy_refuses_the_run_and_keeps_the_generation(tmp_path):
     # And the read route on that same deployment still answers.
     result = broken.search("intro", top_k=1)
     assert result["results"], result
+
+
+# ---------------------------------------------------------------------------
+# T5 — the document record carries the payload; the chunk carries the inherited
+# view; a zero-chunk document still has a place for its assignment (§7.6).
+# ---------------------------------------------------------------------------
+
+
+def test_the_document_record_carries_the_authored_list(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"),
+             ["dom:finance@1", "dom:ops.procurement@1"])
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    record = record_of(index, tmp_path / "docs", "a.md")
+    assert [entry["id"] for entry in record["domains"]] == [
+        "dom:finance@1",
+        "dom:ops.procurement@1",
+    ]
+    for entry in record["domains"]:
+        assert entry["provenance"] == "authored"
+        assert entry["confidence"] is None
+        assert "method" not in entry
+        assert entry["taxonomy_version"] == 1
+        assert isinstance(entry["assigned_at_unix"], int)
+
+
+def test_chunk_entries_are_the_document_s_entries_inherited(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    document_entries = record_of(index, tmp_path / "docs", "a.md")["domains"]
+    chunk_entries = chunk_dicts(index, "a.md")[0]["domains"]
+    assert len(chunk_entries) == len(document_entries) == 1
+
+    inherited_entry = chunk_entries[0]
+    document_entry = document_entries[0]
+    assert inherited_entry["provenance"] == "inherited"
+    assert inherited_entry["confidence"] is None
+    assert "method" not in inherited_entry
+    assert inherited_entry["id"] == document_entry["id"]
+    assert inherited_entry["taxonomy_version"] == document_entry["taxonomy_version"]
+    assert inherited_entry["assigned_at_unix"] == document_entry["assigned_at_unix"]
+
+
+def test_a_zero_chunk_document_still_gets_its_assignment_on_the_record(tmp_path):
+    """§7.6's "classified but has no chunks yet": the record is now that place."""
+    searcher = deployment(
+        tmp_path,
+        {"empty.md": ""},
+        overrides_for((str(tmp_path / "docs" / "empty.md"), ["dom:finance@1"])),
+    )
+    stats = searcher.index_corpus("alpha")
+
+    assert stats["published"] is True
+    index = searcher.corpora["alpha"]
+    record = record_of(index, tmp_path / "docs", "empty.md")
+    assert record["chunk_count"] == 0
+    assert [entry["id"] for entry in record["domains"]] == ["dom:finance@1"]
+
+
+def test_an_unassigned_document_record_keeps_the_nine_keys(tmp_path):
+    """No taxonomy deployed: the record is exactly what #259 wrote (C5)."""
+    searcher = deployment(tmp_path, {"a.md": REPORT})
+    (tmp_path / "domains.yaml").unlink()
+    searcher = Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    index = searcher.corpora["alpha"]
+    record = record_of(index, tmp_path / "docs", "a.md")
+    assert sorted(record) == [
+        "aliases",
+        "char_count",
+        "chunk_count",
+        "handle",
+        "indexed_at",
+        "sha256",
+        "source_path",
+        "state",
+        "text",
+    ]
+
+
+def test_an_unclassified_document_with_a_taxonomy_gets_no_domains_key(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    record = record_of(index, tmp_path / "docs", "b.md")
+    assert "domains" not in record
+    # The fingerprint is written because a provider is installed (T7); the
+    # assignment itself is absent, which is what keeps b.md unclassified.
+    assert "assignment_fingerprint" in record

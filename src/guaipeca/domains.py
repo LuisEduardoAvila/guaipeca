@@ -568,6 +568,20 @@ class DomainAssigner:
         authored = _stamped_entries(authored_ids, self.taxonomy, stamped)
         return {"domains": merge_assignments(authored, [])}
 
+    def chunk_metadata(self, payload: dict, handle: str) -> dict:
+        """The §7.6 chunk-side view of a document payload (the seam's hook).
+
+        The indexer copies a payload opaque unless the provider supplies this
+        method (guaipeca#259's contract). Here the document's entries become
+        ``inherited`` on every chunk it owns: same ids, no confidence, no method
+        (§7.6, §7.3).
+        """
+        metadata = dict(payload)
+        entries = metadata.get("domains")
+        if isinstance(entries, list):
+            metadata["domains"] = chunk_view(entries)
+        return metadata
+
     def fingerprint(self, source_path: str) -> str:
         """A digest of *this document's assignment inputs* (§7.4, T7).
 
