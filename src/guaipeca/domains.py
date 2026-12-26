@@ -1,26 +1,31 @@
-"""Index-time domain metadata: the taxonomy and its identifier codec.
+"""Index-time domain metadata: taxonomy, overrides and the payload contract.
 
-This module implements the taxonomy half of ``docs/domain-target-model-design.md``
-§7 for guaipeca#257:
+This module implements ``docs/domain-target-model-design.md`` §7 for
+guaipeca#257. It owns three things and nothing else:
 
 * the identifier codec (:func:`parse_domain_id`) — grammar §7.1, a value-based
   refusal in the convention :mod:`guaipeca.target_id` already sets;
 * the closed taxonomy loader (:func:`load_taxonomy`) — one active version,
   §7.5, refusing a file it cannot trust with a message that names the file and
-  the offending value.
+  the offending value;
+* the per-corpus override parser and merger (:func:`load_overrides`,
+  :func:`merge_assignments`, :func:`chunk_view`) plus the payload contract as
+  predicates (:func:`validate_payload`) — §7.4's authored-first, dedupe, 8-cap,
+  deterministic tie-break, and §7.2/§7.3 as checks a test can call.
 
 The taxonomy instance is deployment data (ruling D3): the repository ships
-fixtures, not a domain list. It lives beside the active config file
-(``domains.yaml``) and is read once, by the caller that builds the index, before
-the per-file loop: a broken deployment file refuses the index run and never
-becomes a per-document failure.
+fixtures, not a domain list. A taxonomy lives beside the active config file
+(``domains.yaml``); the overrides live in the corpus data dir
+(``domains.override.yaml``) beside ``target_registry.json``. Both are read once,
+by the caller that builds the index, before the per-file loop: a broken
+deployment file refuses the index run and never becomes a per-document failure.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +34,23 @@ import yaml
 from .target_id import INVALID_ARGUMENT, CodecRefusal
 
 TAXONOMY_FILENAME = "domains.yaml"
+OVERRIDE_FILENAME = "domains.override.yaml"
 
+# §7.2: an assignment list is ordered, at most 8 entries, duplicate-free, first
+# entry primary. The ceiling applies to the reported list; inferred entries past
+# it are dropped, authored input over it is refused (never truncated).
+MAX_ASSIGNMENTS = 8
+
+PROVENANCE_AUTHORED = "authored"
+PROVENANCE_INHERITED = "inherited"
+PROVENANCE_INFERRED = "inferred"
 PROVENANCE_DEFAULT = "default"
+
+_STORED_PROVENANCES = (
+    PROVENANCE_AUTHORED,
+    PROVENANCE_INHERITED,
+    PROVENANCE_INFERRED,
+)
 
 # §7.1 grammar: ``dom:<namespace>(.<segment>)*@<taxonomy_version>``, lowercase
 # ASCII, each segment ``[a-z0-9][a-z0-9-]*``. The version is part of the id, so
@@ -39,14 +59,26 @@ _DOMAIN_ID_RE = re.compile(
     r"^dom:([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*)@([1-9][0-9]*)$"
 )
 
+# Why codes: ``validate_payload`` returns a list of them, empty meaning valid,
+# so a test asserts one code instead of matching prose.
+ID_MISSING = "id_missing"
+PROVENANCE_INVALID = "provenance_invalid"
+DUPLICATE_ID = "duplicate_id"
+TOO_MANY_ENTRIES = "too_many_entries"
+CONFIDENCE_REQUIRES_INFERRED = "confidence_requires_inferred"
+METHOD_REQUIRED = "method_required"
+METHOD_FORBIDDEN = "method_forbidden"
+ORDERING = "ordering"
+TAXONOMY_VERSION_INVALID = "taxonomy_version_invalid"
+
 
 class DomainConfigError(ValueError):
     """A deployment file the loader refuses.
 
     Carries the file it came from and the offending value in the message, so
-    the index run's refusal names both (``<path>: <message>``). The path is the
-    deployment path, never a value read out of the file: a refusal is about this
-    file, not about a path the file names.
+    the index run's refusal names both (``<path>: <message>``). The path is a
+    resolved deployment path, never a value read out of the file: a refusal is
+    about this file, not about a path the file names.
     """
 
     def __init__(self, path: str | os.PathLike, message: str):
@@ -91,6 +123,15 @@ class Taxonomy:
         timestamps what was *written*; nothing was written for this document.
         """
         return [{"id": self.unknown_id, "provenance": PROVENANCE_DEFAULT}]
+
+
+@dataclass(frozen=True)
+class Overrides:
+    """A parsed override file: version plus the authored documents, file order."""
+
+    version: int
+    documents: dict[str, dict] = field(default_factory=dict)
+    source_path: Path | None = None
 
 
 def parse_domain_id(value: Any) -> DomainId | CodecRefusal:
@@ -189,7 +230,7 @@ def load_taxonomy(path: str | os.PathLike) -> Taxonomy:
     if not reserved_entries:
         raise DomainConfigError(
             path,
-            "exactly one domain must be reserved: true, none is; the reserved "
+            f"exactly one domain must be reserved: true, none is; the reserved "
             f"member is {expected_unknown!r}",
         )
     if len(reserved_entries) > 1:
@@ -232,3 +273,223 @@ def load_taxonomy(path: str | os.PathLike) -> Taxonomy:
         unknown_id=expected_unknown,
         source_path=path,
     )
+
+
+def load_overrides(path: str | os.PathLike, taxonomy: Taxonomy) -> Overrides:
+    """Load and validate the authored overrides, or raise :class:`DomainConfigError`."""
+    path = Path(path)
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as e:
+        raise DomainConfigError(path, f"cannot read the overrides: {e}") from e
+    except yaml.YAMLError as e:
+        raise DomainConfigError(
+            path, f"the override file is not valid YAML: {e}"
+        ) from e
+
+    if not isinstance(raw, dict):
+        raise DomainConfigError(path, "the override file must be a mapping")
+    # O1 — the file's version is the active taxonomy's version (§7.5): an id
+    # from another version is not a member of the active taxonomy.
+    version = raw.get("taxonomy_version")
+    if not _is_version(version):
+        raise DomainConfigError(
+            path,
+            "'taxonomy_version' must be an integer >= 1: "
+            f"{raw.get('taxonomy_version')!r}",
+        )
+    if version != taxonomy.version:
+        raise DomainConfigError(
+            path,
+            f"taxonomy_version {version} does not match the active taxonomy "
+            f"version {taxonomy.version} ({taxonomy.source_path})",
+        )
+
+    raw_documents = raw.get("documents", {})
+    # O2 — a mapping of non-empty string paths to mappings.
+    if not isinstance(raw_documents, dict):
+        raise DomainConfigError(path, "'documents' must be a mapping")
+    documents: dict[str, dict] = {}
+    for source_path, raw_entry in raw_documents.items():
+        if not isinstance(source_path, str) or not source_path:
+            raise DomainConfigError(
+                path, f"a document path must be a non-empty string: {source_path!r}"
+            )
+        if not isinstance(raw_entry, dict):
+            raise DomainConfigError(
+                path, f"a document entry must be a mapping: {source_path!r}"
+            )
+        # O6 — no unknown keys inside a document entry (typo safety).
+        unknown_keys = set(raw_entry) - {"domains", "clear_inferred"}
+        if unknown_keys:
+            named = ", ".join(sorted(unknown_keys))
+            raise DomainConfigError(
+                path, f"unknown key(s) {named} in the entry for {source_path!r}"
+            )
+        raw_ids = raw_entry.get("domains")
+        # O3 — a list of strings; empty is legal and means "none applies".
+        if not isinstance(raw_ids, list):
+            raise DomainConfigError(
+                path,
+                f"'domains' must be a list of domain ids for {source_path!r}: "
+                f"{raw_ids!r}",
+            )
+        authored: list[str] = []
+        for value in raw_ids:
+            # O4 — every id parses and is a member of the closed taxonomy.
+            parsed = parse_domain_id(value)
+            if isinstance(parsed, CodecRefusal):
+                raise DomainConfigError(path, parsed.message)
+            if value not in taxonomy.ids:
+                raise DomainConfigError(
+                    path,
+                    f"domain id {value!r} for {source_path!r} is not a member "
+                    "of the active taxonomy",
+                )
+            if value == taxonomy.unknown_id:
+                raise DomainConfigError(
+                    path,
+                    f"domain id {value!r} is the reserved default report, not "
+                    f"a stored classification: {source_path!r}",
+                )
+            # O5 — duplicate-free; authored input is never silently truncated.
+            if value in authored:
+                raise DomainConfigError(
+                    path,
+                    f"duplicate domain id {value!r} for {source_path!r}",
+                )
+            authored.append(value)
+        if len(authored) > MAX_ASSIGNMENTS:
+            raise DomainConfigError(
+                path,
+                f"{len(authored)} authored domain ids for {source_path!r} "
+                f"exceed the {MAX_ASSIGNMENTS}-entry ceiling; authored input is "
+                "refused, not truncated",
+            )
+        clear_inferred = raw_entry.get("clear_inferred", False)
+        if not isinstance(clear_inferred, bool):
+            raise DomainConfigError(
+                path, f"'clear_inferred' must be a boolean: {source_path!r}"
+            )
+        documents[source_path] = {
+            "domains": authored,
+            "clear_inferred": clear_inferred,
+        }
+
+    return Overrides(version=version, documents=documents, source_path=path)
+
+
+def merge_assignments(
+    authored: list[dict], inferred: list[dict]
+) -> list[dict]:
+    """The §7.4 reported list: authored in file order, then inferred.
+
+    Authored entries are never dropped or reordered — an authored claim outranks
+    an inference for the same id, so an inferred duplicate is discarded. Retained
+    inferred entries keep their own ``provenance`` and ``confidence``. The 8-cap
+    drops inferred entries only. Equal confidence breaks by id ascending (D6).
+    """
+    merged = [dict(entry) for entry in authored]
+    claimed = {entry.get("id") for entry in merged}
+    candidates = [
+        entry for entry in inferred if entry.get("id") not in claimed
+    ]
+    candidates.sort(
+        key=lambda entry: (
+            -float(entry.get("confidence") or 0.0),
+            str(entry.get("id") or ""),
+        )
+    )
+    for entry in candidates:
+        if len(merged) >= MAX_ASSIGNMENTS:
+            break
+        merged.append(dict(entry))
+        claimed.add(entry.get("id"))
+    return merged
+
+
+def chunk_view(entries: list[dict]) -> list[dict]:
+    """A document's entries as the chunk inherits them (§7.6).
+
+    ``provenance`` becomes ``inherited``, ``method`` is dropped and
+    ``confidence`` is forced to ``None`` — §7.3's rule then holds on the chunk
+    too. ``id``, ``taxonomy_version`` and ``assigned_at_unix`` are carried from
+    the document's entry, because the chunk makes no assignment of its own.
+    """
+    return [
+        {
+            "id": entry.get("id"),
+            "provenance": PROVENANCE_INHERITED,
+            "confidence": None,
+            "taxonomy_version": entry.get("taxonomy_version"),
+            "assigned_at_unix": entry.get("assigned_at_unix"),
+        }
+        for entry in entries
+    ]
+
+
+def validate_payload(entries: Any) -> list[str]:
+    """§7.2/§7.3 as predicates: the list of violations, empty meaning valid.
+
+    Called by tests, not by the indexer (production writes what the merger
+    built). One code per broken rule, so a test names the rule it checks.
+    """
+    violations: list[str] = []
+    if not isinstance(entries, list):
+        return ["not_a_list"]
+    if len(entries) > MAX_ASSIGNMENTS:
+        violations.append(TOO_MANY_ENTRIES)
+
+    seen: set[str] = set()
+    last_inferred_confidence: float | None = None
+    seen_non_authored = False
+    for entry in entries:
+        if not isinstance(entry, dict):
+            violations.append(ID_MISSING)
+            continue
+        domain_id = entry.get("id")
+        if not isinstance(domain_id, str) or not domain_id:
+            violations.append(ID_MISSING)
+            continue
+        if domain_id in seen:
+            violations.append(DUPLICATE_ID)
+            continue
+        seen.add(domain_id)
+
+        provenance = entry.get("provenance")
+        if provenance not in _STORED_PROVENANCES:
+            violations.append(PROVENANCE_INVALID)
+            continue
+
+        version = entry.get("taxonomy_version")
+        if not _is_version(version):
+            violations.append(TAXONOMY_VERSION_INVALID)
+
+        confidence = entry.get("confidence")
+        method = entry.get("method")
+        if provenance == PROVENANCE_INFERRED:
+            if confidence is None:
+                # §7.3 requires a confidence on an inference; a null one is
+                # indistinguishable from an authored entry's.
+                violations.append(CONFIDENCE_REQUIRES_INFERRED)
+            if not isinstance(method, str) or not method:
+                violations.append(METHOD_REQUIRED)
+        else:
+            if confidence is not None:
+                violations.append(CONFIDENCE_REQUIRES_INFERRED)
+            if method is not None:
+                violations.append(METHOD_FORBIDDEN)
+
+        # §7.4 order: authored entries first, then inferred by descending
+        # confidence. A stored list is reported in this order.
+        if provenance != PROVENANCE_AUTHORED:
+            seen_non_authored = True
+        elif seen_non_authored:
+            violations.append(ORDERING)
+        if provenance == PROVENANCE_INFERRED and confidence is not None:
+            if last_inferred_confidence is not None and \
+                    float(confidence) > last_inferred_confidence:
+                violations.append(ORDERING)
+            last_inferred_confidence = float(confidence)
+
+    return violations
