@@ -144,6 +144,27 @@ def test_a_stand_in_payload_round_trips_unchanged(tmp_path):
         assert record["metadata"] == payloads[record["source_path"]]
 
 
+def test_a_provider_cannot_reassign_the_owning_document_handle(tmp_path):
+    """The handle is the producer's fact, not the payload's (guaipeca#257, T3).
+
+    #259 used ``setdefault``, so a provider that returned
+    ``document_target_id`` overwrote the handle the registry minted for the
+    file and the chunk came back attributed to a document it does not belong
+    to.  A payload may add keys; it may not rename the owner.
+    """
+    index = build(tmp_path)
+    index.chunk_metadata_provider = lambda handle, path: {
+        DOC_HANDLE_KEY: "doc-0000000000000000"
+    }
+    index.index()
+
+    handles = registry(index)["paths"]
+    records = metadata_records(index)
+    assert records
+    for record in records:
+        assert record["metadata"][DOC_HANDLE_KEY] == handles[record["source_path"]]
+
+
 def test_the_producer_adds_the_handle_when_the_payload_omits_it(tmp_path):
     index = build(tmp_path)
     index.chunk_metadata_provider = lambda handle, path: {"sentinel": "x"}

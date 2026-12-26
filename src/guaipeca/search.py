@@ -11,6 +11,7 @@ import logging
 import os
 
 from .config import GuaipecaConfig
+from .domains import DomainConfigError, load_assigner, load_taxonomy, taxonomy_path_for
 from .embedding import EmbeddingService
 from .index import CorpusIndex
 
@@ -50,6 +51,12 @@ class Searcher:
 
         # Build corpus indexes
         self.corpora: dict[str, CorpusIndex] = {}
+        # Per-corpus index-time domain assignment (guaipeca#257). The taxonomy
+        # is deployment-level, the overrides are per corpus. A broken deployment
+        # file is recorded on the corpus itself, whose build then refuses to run;
+        # every read route stays up, because a broken deployment file is not a
+        # query error.
+        self._domain_assigners: dict[str, object] = {}
         for corpus_cfg in config.corpora:
             self.corpora[corpus_cfg.name] = CorpusIndex(
                 corpus=corpus_cfg,
@@ -58,6 +65,7 @@ class Searcher:
                 embedding_service=embedding_service,
                 converter=converter,
             )
+        self.refresh_domain_assigners()
 
     def search(
         self,
@@ -1101,6 +1109,62 @@ class Searcher:
         corpus_idx = self.corpora[corpus]
         return corpus_idx.get_toc_tree(source_path=document)
 
+    def refresh_domain_assigners(self) -> None:
+        """Re-read the deployment files and install one assigner per corpus.
+
+        Called at construction and again before every index run, because a
+        long-lived ``Searcher`` that indexes on demand — a test, an embedder, a
+        process that reuses one ``Searcher`` for several runs — would otherwise
+        compare a change detected by T7's fingerprint against a stale in-memory
+        override. Re-reading also lets a deployment file fixed since the last
+        run stop refusing the index without a restart. (The MCP server does not
+        index at all: its upload and delete run the file operation with
+        ``do_index=False``, so it is not a caller of this.)
+
+        The taxonomy is parsed **once per refresh** and the same object handed
+        to every corpus: §7.5 makes one version active at a time, so a second
+        read could only install a taxonomy the first corpus never saw
+        (adjudication F3). The per-corpus override files are still read once
+        each, because they are per-corpus data.
+        """
+        taxonomy = None
+        taxonomy_error: DomainConfigError | None = None
+        try:
+            taxonomy_path = taxonomy_path_for(self.config.config_path)
+            if taxonomy_path is not None and taxonomy_path.exists():
+                taxonomy = load_taxonomy(taxonomy_path)
+        except DomainConfigError as e:
+            taxonomy_error = e
+
+        for name, index in self.corpora.items():
+            error = taxonomy_error
+            assigner = None
+            if error is None:
+                try:
+                    assigner = load_assigner(
+                        self.config.config_path,
+                        index.index_dir,
+                        taxonomy=taxonomy,
+                    )
+                except DomainConfigError as e:
+                    error = e
+            if error is not None:
+                if index.domain_config_error != str(error):
+                    logger.error(
+                        f"Domain metadata is off for corpus '{name}': {error}"
+                    )
+                index.domain_config_error = str(error)
+            else:
+                index.domain_config_error = None
+            if assigner is None:
+                index.chunk_metadata_provider = None
+                index.domain_taxonomy_version = None
+                self._domain_assigners.pop(name, None)
+            else:
+                index.chunk_metadata_provider = assigner
+                index.domain_taxonomy_version = assigner.taxonomy_version
+                self._domain_assigners[name] = assigner
+
     def index_corpus(self, corpus_name: str = "all", force: bool = False) -> dict:
         """
         Index or re-index one or all corpora.
@@ -1112,16 +1176,35 @@ class Searcher:
         Returns:
             Stats dict or aggregated stats for "all".
         """
+        # The deployment files are re-read here, not only at construction: an
+        # override edited since this process started must be the one its
+        # reclassification is compared against (T7, D5).
+        self.refresh_domain_assigners()
         if corpus_name == "all":
             all_stats = []
-            for corpus_idx in self.corpora.values():
-                stats = corpus_idx.index(force=force)
-                all_stats.append(stats)
+            for name, corpus_idx in self.corpora.items():
+                all_stats.append(corpus_idx.index(force=force))
+                self._report_domain_coverage(name)
             return {"corpora": all_stats}
         else:
             if corpus_name not in self.corpora:
                 return {"error": f"corpus not found: {corpus_name}"}
-            return self.corpora[corpus_name].index(force=force)
+            stats = self.corpora[corpus_name].index(force=force)
+            self._report_domain_coverage(corpus_name)
+            return stats
+
+    def _report_domain_coverage(self, corpus_name: str) -> None:
+        """Name override paths the run that just finished did not scan."""
+        assigner = self._domain_assigners.get(corpus_name)
+        if assigner is None:
+            return
+        scanned = self.corpora[corpus_name].scanned_paths
+        if scanned is None:
+            # The run never reached its scan (a refused deployment file or
+            # lock): there is nothing to compare an override key against, and
+            # naming every key would be a false statement.
+            return
+        assigner.report_unmatched(scanned)
 
     def refresh_if_changed(self) -> bool:
         """Reload every corpus whose live generation moved since it loaded.

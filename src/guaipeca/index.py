@@ -19,6 +19,7 @@ Production safety features:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -33,7 +34,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
-from . import layout, services, targets
+from . import domains, layout, services, targets
 from . import target_id as tid
 from .chunking import Chunk, chunk_file, extract_section_bodies
 from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
@@ -288,6 +289,20 @@ class CorpusIndex:
         # Left None, the producer writes only the owning document handle, so
         # every chunk is attributable without any payload configured.
         self.chunk_metadata_provider = None
+        # The active taxonomy's version, when one is deployed (guaipeca#257).
+        # Readers use it to report the §7.2 ``default`` list for a document that
+        # carries no stored assignment; None keeps today's record shape.
+        self.domain_taxonomy_version: int | None = None
+        # A broken deployment domain file, as reported by whoever built this
+        # index (guaipeca#257). A build refuses to run while it is set: the
+        # files are read before the per-file loop, and a run without them would
+        # publish a generation whose records silently lost their assignments.
+        self.domain_config_error: str | None = None
+        # The paths the last ``index()`` run scanned, or ``None`` when it did
+        # not reach the scan (a refused deployment file or lock). The coverage
+        # warning compares override keys against this set, not against the
+        # documents the provider happened to be called for (adjudication F1).
+        self.scanned_paths: set[str] | None = None
 
         # Thread safety: read-write lock for concurrent search / exclusive indexing
         self._rwlock = _ReadWriteLock()
@@ -1514,6 +1529,29 @@ class CorpusIndex:
         Returns:
             Stats dict: files_indexed, chunks_created, files_skipped, errors, duration_ms
         """
+        # Cleared before any early return, so a refused run never leaves the
+        # previous run's scan behind for the coverage warning to compare against.
+        self.scanned_paths = None
+        if self.domain_config_error is not None:
+            # Nothing was published and no document was touched: the deployment
+            # files are read before the per-file loop, so this costs no work and
+            # leaves the live generation exactly as it was (guaipeca#257). The
+            # refusal carries the same shape as its siblings below, so a caller
+            # can tell "why nothing was published" from one key (F7).
+            live = self.generation_dir
+            return {
+                "corpus": self.corpus.name,
+                "published": False,
+                "error": (
+                    "domain configuration refused: "
+                    f"{self.domain_config_error}"
+                ),
+                "refused_reason": "domain_config",
+                "generation": None,
+                "previous_generation": (
+                    live.name if live is not None else None
+                ),
+            }
         # Acquire file lock to prevent concurrent indexing of the same corpus.
         # Taken BEFORE a generation name exists: two builders would otherwise
         # be free to pick the same name on a coarse clock, and an abandoned
@@ -1622,6 +1660,7 @@ class CorpusIndex:
             self._committed_signature = None
 
         files = self._scan_files()
+        self.scanned_paths = set(files)
 
         # Empty-scan guard (guaipeca#193, H2, widened by F7). A build that
         # would publish *zero chunks* is only benign when there is nothing to
@@ -1778,7 +1817,10 @@ class CorpusIndex:
 
             # Check if file changed (incremental)
             if not force and self.indexing.incremental and \
-                    self._file_hashes.get(file_path) == file_hash:
+                    self._file_hashes.get(file_path) == file_hash and \
+                    self._assignment_inputs_unchanged(
+                        previous_records, handle, file_path
+                    ):
                 files_skipped += 1
                 carried = self._carry_forward_record(
                     records, previous_records, handle, file_path, file_hash
@@ -1845,7 +1887,10 @@ class CorpusIndex:
             # in the chunk-construction path, never in the loader: every chunk
             # carries its owning document handle, and #257's payload (supplied
             # through ``chunk_metadata_provider``) rides in the same dict opaque.
-            chunk_metadata = self._chunk_metadata(handle, file_path)
+            # One provider call per document feeds both sinks: the chunk
+            # projection here and the document record below.
+            payload = self._domain_payload(handle, file_path)
+            chunk_metadata = self._chunk_metadata(payload, handle)
             for chunk in file_chunks:
                 chunk.metadata = dict(chunk_metadata)
 
@@ -1873,7 +1918,9 @@ class CorpusIndex:
             # source. A zero-chunk document gets a record too, which a per-chunk
             # payload dict could not represent.
             records[handle] = self._document_record(
-                handle, file_path, file_hash, md_text, len(file_chunks), registry
+                handle, file_path, file_hash, md_text, len(file_chunks), registry,
+                domains=self._domains_of(payload),
+                assignment_fingerprint=self._assignment_fingerprint(file_path),
             )
             registry.set_sections(handle, extract_section_bodies(md_text))
             registry.clear_backfill_failure(handle)
@@ -2210,6 +2257,13 @@ class CorpusIndex:
                 "char_count": chunk.char_count,
                 "heading_path": chunk.heading_path,
                 "section_id": chunk.section_id,
+                # The stored chunk metadata, as the producer wrote it
+                # (guaipeca#257): the owning document handle plus, when the
+                # document is classified, its inherited domain entries. A deep
+                # copy, because a payload's nested values are shared by every
+                # chunk of the document: a caller that mutates what it gets
+                # back must not reach the index's state (adjudication F5).
+                "metadata": copy.deepcopy(chunk.metadata),
             }
 
     def search_section(
@@ -2445,9 +2499,17 @@ class CorpusIndex:
 
     def _document_record(self, handle: str, file_path: str, file_hash: str,
                          md_text: str, chunk_count: int,
-                         registry: targets.TargetRegistry) -> dict:
-        """Assemble one document's record for the generation being built."""
-        return {
+                         registry: targets.TargetRegistry,
+                         *, domains: list[dict] | None = None,
+                         assignment_fingerprint: str | None = None) -> dict:
+        """Assemble one document's record for the generation being built.
+
+        ``domains`` is written only when the document has an assignment, so a
+        document with none keeps exactly the nine keys it had before #257
+        (premises §4.1). ``assignment_fingerprint`` is internal to the skip
+        branch (T7) and is never returned by a reader.
+        """
+        record = {
             "handle": handle,
             "source_path": file_path,
             "aliases": list(
@@ -2460,6 +2522,11 @@ class CorpusIndex:
             "state": "live",
             "indexed_at": int(time.time()),
         }
+        if domains is not None:
+            record["domains"] = domains
+        if assignment_fingerprint is not None:
+            record["assignment_fingerprint"] = assignment_fingerprint
+        return record
 
     def _backfill_skipped_record(self, records: dict, handle: str, file_path: str,
                                  file_hash: str,
@@ -2489,25 +2556,126 @@ class CorpusIndex:
         chunk_count = sum(
             1 for chunk in self._chunks if chunk.source_path == file_path
         )
+        # The payload is asked for here too: this record is the document's only
+        # place for it, and the conversion is already paid. The fingerprint is
+        # deliberately not written: the chunks this generation already holds
+        # predate the payload, so the next run must reclassify them (a missing
+        # fingerprint is not skippable, T7) rather than carry a record whose
+        # list no chunk carries.
+        payload = self._domain_payload(handle, file_path)
         records[handle] = self._document_record(
-            handle, file_path, file_hash, md_text, chunk_count, registry
+            handle, file_path, file_hash, md_text, chunk_count, registry,
+            domains=self._domains_of(payload),
         )
         registry.set_sections(handle, extract_section_bodies(md_text))
         registry.clear_backfill_failure(handle)
 
-    def _chunk_metadata(self, handle: str, source_path: str) -> dict:
-        """Build one document's chunk metadata through the producer seam.
+    def _domain_payload(self, handle: str, source_path: str) -> dict | None:
+        """The provider's payload for one document, or ``None``.
 
-        The only key this change defines is the owning document handle. A
-        provider (``chunk_metadata_provider``, #257's entry point) may add its
-        own payload; its keys and meaning stay opaque here and are copied
-        through unchanged.
+        One call per document, made here rather than inside
+        :meth:`_chunk_metadata`, so the same payload feeds the chunk projection
+        and the document record without asking a provider twice.
         """
         provider = self.chunk_metadata_provider
-        payload = provider(handle, source_path) if provider is not None else None
-        metadata = dict(payload or {})
-        metadata.setdefault(targets.DOC_HANDLE_KEY, handle)
+        if provider is None:
+            return None
+        return provider(handle, source_path)
+
+    @staticmethod
+    def _domains_of(payload: dict | None) -> list[dict] | None:
+        """The document-level assignment in a payload, or ``None`` for none."""
+        if not payload:
+            return None
+        entries = payload.get("domains")
+        return entries if isinstance(entries, list) else None
+
+    def _assignment_fingerprint(self, source_path: str) -> str | None:
+        """The provider's digest of this document's assignment inputs, if any.
+
+        ``None`` for a provider that does not expose one (a plain callable), so
+        such a corpus keeps the pre-#257 record shape byte for byte.
+        """
+        fingerprint = getattr(self.chunk_metadata_provider, "fingerprint", None)
+        if fingerprint is None:
+            return None
+        try:
+            return fingerprint(source_path)
+        except Exception as e:
+            # Same reason as the provider itself: a raise here would abort the
+            # whole run. Without a digest the document is reclassified next run.
+            logger.warning(
+                f"Cannot fingerprint the assignment inputs of {source_path}: {e}"
+            )
+            return None
+
+    def _chunk_metadata(self, payload: dict | None, handle: str) -> dict:
+        """Build one document's chunk metadata from the producer's payload.
+
+        The owning document handle is the producer's fact, so it is forced after
+        the payload is copied (T3, guaipeca#257). Every key a provider supplies
+        is opaque here and copied through unchanged (#259's contract); a
+        provider that wants a different chunk-side view of its own payload —
+        #257's ``domains`` entries become ``inherited`` on a chunk — supplies a
+        ``chunk_metadata(payload, handle)`` method, which this method asks for.
+
+        A hook that raises is contained the way the provider's own ``__call__``
+        is (adjudication F4): the run publishes, and this document's chunks get
+        **no payload** — the owning handle only — with a warning naming the
+        document, because a raise here would otherwise abort the whole
+        ``index()`` outside every per-file ``try``. The payload is deliberately
+        *not* the fallback: a chunk must never carry the document's ``authored``
+        claim (§7.6), and the document's own record still carries the payload.
+        """
+        projection = getattr(
+            self.chunk_metadata_provider, "chunk_metadata", None
+        )
+        if projection is not None and payload is not None:
+            try:
+                metadata = dict(projection(payload, handle) or {})
+            except Exception as e:
+                logger.warning(
+                    f"Cannot project the chunk metadata of {handle}: {e}; "
+                    "its chunks carry the owning handle only"
+                )
+                metadata = {}
+        else:
+            metadata = dict(payload or {})
+        metadata[targets.DOC_HANDLE_KEY] = handle
         return metadata
+
+    def _assignment_inputs_unchanged(self, previous: dict, handle: str,
+                                     file_path: str) -> bool:
+        """Whether this document's assignment inputs still match what it stored.
+
+        Content hash alone cannot see an override edit (premises §3.4), so an
+        authored change would be silently ignored on every run until the file
+        changed by other means. The comparison is the provider's digest of
+        ``(taxonomy_version, override entry)`` (T7, ruling D5: detect and
+        reclassify rather than require ``--force``).
+
+        ``True`` — today's behaviour exactly — when no provider is installed or
+        it exposes no digest. A record written before this key existed (or by
+        the backfill) has none: it is reclassified once, then converges.
+        """
+        fingerprint = getattr(self.chunk_metadata_provider, "fingerprint", None)
+        if fingerprint is None:
+            return True
+        prior = previous.get(handle)
+        if prior is None:
+            # No record at all: the backfill branch owns this document.
+            return True
+        stored = prior.get("assignment_fingerprint")
+        if stored is None:
+            return False
+        try:
+            expected = fingerprint(file_path)
+        except Exception as e:
+            logger.warning(
+                f"Cannot fingerprint the assignment inputs of {file_path}: {e}"
+            )
+            return False
+        return expected is not None and stored == expected
 
     def _load_registry(self) -> targets.TargetRegistry:
         return targets.TargetRegistry.load(self.index_dir)
@@ -2694,7 +2862,7 @@ class CorpusIndex:
             raise targets.TargetError(
                 "target_not_found", f"no document record for {target_id}"
             )
-        return {
+        record_dict = {
             "target_id": tid.format_target_id(
                 "document", self.corpus.name, handle
             ),
@@ -2710,6 +2878,23 @@ class CorpusIndex:
             "generation": layout.read_pointer(self.index_dir),
             "corpus": self.corpus.name,
         }
+        # §7.2's three-way rule (guaipeca#257, T6): a stored list is returned as
+        # stored (an empty one included); a document with no stored list under
+        # an active taxonomy is *reported* with the reserved default entry, which
+        # is a report rather than a claim, so it carries no timestamp (§7.3);
+        # and with no taxonomy active the key is absent, which is exactly #259's
+        # twelve-key answer.
+        stored = record.get("domains")
+        if isinstance(stored, list):
+            record_dict["domains"] = list(stored)
+        elif self.domain_taxonomy_version is not None:
+            record_dict["domains"] = [
+                {
+                    "id": f"dom:unknown@{self.domain_taxonomy_version}",
+                    "provenance": domains.PROVENANCE_DEFAULT,
+                }
+            ]
+        return record_dict
 
     def document_sections(self, target_id: str) -> list[dict]:
         """The current ``##`` section targets of one document, in document order."""
