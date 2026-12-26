@@ -1739,9 +1739,20 @@ class CorpusIndex:
             if not force and self.indexing.incremental and \
                     self._file_hashes.get(file_path) == file_hash:
                 files_skipped += 1
-                self._carry_forward_record(
+                if not self._carry_forward_record(
                     records, previous_records, handle, file_path, file_hash
-                )
+                ):
+                    # The generation holds no record for this document: it was
+                    # built before document records existed (guaipeca#259,
+                    # R2#4). The file is unchanged, so its chunks and vectors
+                    # stay; only the record is missing. Read the text from the
+                    # source and convert it once - the chunk texts cannot be
+                    # joined back into a byte-identical conversion - and count
+                    # the chunks this generation already holds. A later run
+                    # carries the record forward like any other.
+                    self._backfill_skipped_record(
+                        records, handle, file_path, file_hash, registry, errors
+                    )
                 continue
 
             # The file is being (re)indexed. If it was already indexed with a
@@ -1806,19 +1817,9 @@ class CorpusIndex:
             # as converted, so reading the document target never re-converts the
             # source. A zero-chunk document gets a record too, which a per-chunk
             # payload dict could not represent.
-            records[handle] = {
-                "handle": handle,
-                "source_path": file_path,
-                "aliases": list(
-                    (registry.document(handle) or {}).get("aliases", [])
-                ),
-                "sha256": file_hash,
-                "text": md_text,
-                "char_count": len(md_text),
-                "chunk_count": len(file_chunks),
-                "state": "live",
-                "indexed_at": int(time.time()),
-            }
+            records[handle] = self._document_record(
+                handle, file_path, file_hash, md_text, len(file_chunks), registry
+            )
             registry.set_sections(handle, extract_section_bodies(md_text))
 
             # Update hash (reuse cached hash from earlier)
@@ -2310,20 +2311,71 @@ class CorpusIndex:
         return data if isinstance(data, dict) else {}
 
     def _carry_forward_record(self, records: dict, previous: dict, handle: str,
-                              file_path: str, file_hash: str) -> None:
+                              file_path: str, file_hash: str) -> bool:
         """Carry an unchanged document's record into the new generation.
 
         An incremental run skips the file before conversion, so its stored text
-        can only come from the record the previous generation wrote.
+        can only come from the record the previous generation wrote. Returns
+        ``False`` when there is no such record - a generation built before
+        document records existed - so the caller backfills it from the source.
         """
         prior = previous.get(handle)
         if prior is None:
-            return
+            return False
         record = dict(prior)
         record["source_path"] = file_path
         record["sha256"] = file_hash
         record["state"] = "live"
         records[handle] = record
+        return True
+
+    def _document_record(self, handle: str, file_path: str, file_hash: str,
+                         md_text: str, chunk_count: int,
+                         registry: targets.TargetRegistry) -> dict:
+        """Assemble one document's record for the generation being built."""
+        return {
+            "handle": handle,
+            "source_path": file_path,
+            "aliases": list(
+                (registry.document(handle) or {}).get("aliases", [])
+            ),
+            "sha256": file_hash,
+            "text": md_text,
+            "char_count": len(md_text),
+            "chunk_count": chunk_count,
+            "state": "live",
+            "indexed_at": int(time.time()),
+        }
+
+    def _backfill_skipped_record(self, records: dict, handle: str, file_path: str,
+                                 file_hash: str,
+                                 registry: targets.TargetRegistry,
+                                 errors: list[dict]) -> None:
+        """Give a skipped document the record its generation never had.
+
+        Called only when the previous generation holds no record for the handle,
+        which is the upgrade from an index built before records existed
+        (guaipeca#259, R2#4). Converting the source is the only way to obtain
+        the stored text byte-identically: chunk texts exclude the heading line
+        and are trimmed, so joining them does not reproduce the conversion. The
+        cost is one conversion per previously indexed document, once - after
+        this run the record exists and later runs carry it forward. A document
+        that cannot be read keeps no record and reports the error, exactly as a
+        converted document does.
+        """
+        try:
+            md_text = self.converter.convert(file_path)
+        except Exception as e:
+            errors.append({"file": file_path, "error": str(e)})
+            logger.error(f"Failed to convert {file_path}: {e}")
+            return
+        chunk_count = sum(
+            1 for chunk in self._chunks if chunk.source_path == file_path
+        )
+        records[handle] = self._document_record(
+            handle, file_path, file_hash, md_text, chunk_count, registry
+        )
+        registry.set_sections(handle, extract_section_bodies(md_text))
 
     def _chunk_metadata(self, handle: str, source_path: str) -> dict:
         """Build one document's chunk metadata through the producer seam.
