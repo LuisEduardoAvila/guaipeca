@@ -31,7 +31,12 @@ from guaipeca.config import (
     GuaipecaConfig,
     IndexingConfig,
 )
-from guaipeca.domains import DomainConfigError, load_assigner
+from guaipeca.domains import (
+    DomainConfigError,
+    load_assigner,
+    merge_assignments,
+    validate_payload,
+)
 from guaipeca.search import Searcher
 from guaipeca.targets import DOC_HANDLE_KEY
 
@@ -592,3 +597,184 @@ def test_get_chunk_on_an_unclassified_document_is_just_the_handle(tmp_path):
     assert read["metadata"] == {
         DOC_HANDLE_KEY: registry(index)["paths"][str(tmp_path / "docs" / "b.md")]
     }
+
+
+# ---------------------------------------------------------------------------
+# T8 — cross-cutting invariants. C5 (no taxonomy, unchanged), C7 (no
+# query-time classification), and C6's five named cases, one test each.
+# ---------------------------------------------------------------------------
+
+
+def test_c5_a_corpus_with_no_taxonomy_is_unchanged(tmp_path):
+    """Criterion 5: existing documents without domain metadata work unchanged."""
+    searcher = deployment(tmp_path, {"a.md": REPORT, "b.md": PLAIN})
+    (tmp_path / "domains.yaml").unlink()
+    searcher = Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    index = searcher.corpora["alpha"]
+    handles = registry(index)["paths"]
+    for record in metadata_records(index):
+        assert record["metadata"] == {
+            DOC_HANDLE_KEY: handles[record["source_path"]]
+        }
+    for record in records(index).values():
+        assert "domains" not in record
+        assert "assignment_fingerprint" not in record
+
+
+def test_c7_query_time_makes_no_provider_calls_and_reads_the_payload(tmp_path):
+    """Criterion 7: usable by retrieval without reprocessing text at query time."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    calls: list[str] = []
+
+    def counting(handle, source_path):
+        calls.append(source_path)
+
+    index.chunk_metadata_provider = counting
+
+    hits = searcher.search("intro", top_k=1)["results"]
+    assert hits
+    chunk = index.get_chunk(chunk_id_for(index, "a.md"))
+    document = index.get_document_text(str(tmp_path / "docs" / "a.md"))
+
+    assert calls == []
+    assert document is not None
+    assert chunk["metadata"]["domains"][0]["id"] == "dom:finance@1"
+    assert chunk["metadata"]["domains"][0]["provenance"] == "inherited"
+
+
+def test_c6_mixed_domain_a_two_label_document(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"),
+             ["dom:finance@1", "dom:ops.procurement@1"])
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    index = searcher.corpora["alpha"]
+    read = index.read_document_record(doc_target(index, tmp_path / "docs", "a.md"))
+    assert [entry["id"] for entry in read["domains"]] == [
+        "dom:finance@1",
+        "dom:ops.procurement@1",
+    ]
+    assert validate_payload(read["domains"]) == []
+
+
+def test_c6_ambiguous_equal_confidence_is_ordered_by_id():
+    """Two candidates the classifier cannot separate: id ascending (D6)."""
+    candidates = [
+        {
+            "id": domain_id,
+            "provenance": "inferred",
+            "confidence": 0.5,
+            "method": "text-classifier-v0",
+            "taxonomy_version": 1,
+            "assigned_at_unix": 1,
+        }
+        for domain_id in ("dom:ops@1", "dom:finance@1")
+    ]
+    merged = merge_assignments([], candidates)
+
+    assert [entry["id"] for entry in merged] == ["dom:finance@1", "dom:ops@1"]
+    assert validate_payload(merged) == []
+
+
+def test_c6_unknown_document_reports_the_default_id(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    index = searcher.corpora["alpha"]
+    read = index.read_document_record(doc_target(index, tmp_path / "docs", "b.md"))
+    assert read["domains"] == [
+        {"id": "dom:unknown@1", "provenance": "default"}
+    ]
+
+
+def test_c6_explicit_label_end_to_end(tmp_path):
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    index = searcher.corpora["alpha"]
+    entry = record_of(index, tmp_path / "docs", "a.md")["domains"][0]
+    assert entry["provenance"] == "authored"
+    assert entry["id"] == "dom:finance@1"
+    assert validate_payload([entry]) == []
+
+
+def test_c6_inferred_label_through_the_seam(tmp_path):
+    """Ruling D1: v1 ships no classifier, so `inferred` is tested by injection.
+
+    The seam accepts an inferred-shaped payload, the record keeps its provenance
+    and confidence, §7.3's rules validate, and the chunk inherits the id without
+    the confidence — an inference can never be read as authoritative.
+
+    ``CorpusIndex.index()`` is called directly rather than through the
+    ``Searcher``: the searcher re-reads the deployment files before a run (T7)
+    and would replace the injected provider, which is the point of an injection
+    test.
+    """
+    searcher = deployment(tmp_path, {"a.md": REPORT})
+    (tmp_path / "domains.yaml").unlink()
+    searcher = Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    index = searcher.corpora["alpha"]
+    assert index.chunk_metadata_provider is None
+
+    class InferredProvider:
+        """An inferred label, injected the way a classifier would supply it."""
+
+        def __call__(self, handle, path):
+            return {
+                "domains": [
+                    {
+                        "id": "dom:finance.consolidation@1",
+                        "provenance": "inferred",
+                        "confidence": 0.72,
+                        "method": "text-classifier-v0",
+                        "taxonomy_version": 1,
+                        "assigned_at_unix": 1797632100,
+                    }
+                ]
+            }
+
+        def chunk_metadata(self, payload, handle):
+            view = dict(payload)
+            view["domains"] = domains.chunk_view(payload["domains"])
+            return view
+
+    index.chunk_metadata_provider = InferredProvider()
+    assert index.index()["published"] is True
+
+    entry = record_of(index, tmp_path / "docs", "a.md")["domains"][0]
+    assert entry["provenance"] == "inferred"
+    assert entry["confidence"] == 0.72
+    assert entry["method"] == "text-classifier-v0"
+    assert validate_payload(record_of(index, tmp_path / "docs", "a.md")["domains"]) == []
+
+    inherited_entry = chunk_dicts(index, "a.md")[0]["domains"][0]
+    assert inherited_entry["id"] == "dom:finance.consolidation@1"
+    assert inherited_entry["provenance"] == "inherited"
+    assert inherited_entry["confidence"] is None
+    assert "method" not in inherited_entry
