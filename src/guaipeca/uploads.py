@@ -34,6 +34,7 @@ from . import layout
 from .config import GuaipecaConfig
 from .file_lock import file_lock
 from .hashing import sha256_file
+from .logging_utils import _escape_control_bytes
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .search import Searcher
@@ -387,9 +388,11 @@ def save_upload(
             actual = sha256_file(dest)
             if actual != expected:
                 logger.warning(
-                    f"Upload of '{filename}' to corpus '{corpus_name}' overwrites a "
-                    f"drifted file (expected sha256 {expected}, found {actual}); "
-                    f"the file was modified outside the API"
+                    _escape_control_bytes(
+                        f"Upload of '{filename}' to corpus '{corpus_name}' overwrites a "
+                        f"drifted file (expected sha256 {expected}, found {actual}); "
+                        f"the file was modified outside the API"
+                    )
                 )
     elif dest.exists() and not config.upload.replace.get(corpus_name, False):
         return {
@@ -433,8 +436,10 @@ def save_upload(
                         os.umask(umask)
             else:
                 logger.debug(
-                    f"os.umask/os.fchmod unavailable on this platform; "
-                    f"'{filename}' keeps mkstemp's 0600 mode"
+                    _escape_control_bytes(
+                        f"os.umask/os.fchmod unavailable on this platform; "
+                        f"'{filename}' keeps mkstemp's 0600 mode"
+                    )
                 )
         # os.replace, not os.rename: on Windows os.rename raises
         # FileExistsError (WinError 183) when the destination exists.
@@ -448,7 +453,11 @@ def save_upload(
             pass
         return {"error": f"Failed to save file: {filename}"}
 
-    logger.info(f"Uploaded {filename} to corpus '{corpus_name}' ({len(content_bytes)} bytes)")
+    logger.info(
+        _escape_control_bytes(
+            f"Uploaded {filename} to corpus '{corpus_name}' ({len(content_bytes)} bytes)"
+        )
+    )
 
     # Record the upload in the manifest so later overwrites and deletions of
     # this name are recognized as server-managed. Re-read inside the lock:
@@ -612,10 +621,14 @@ def delete_upload(
         file_size = file_path.stat().st_size
         os.unlink(str(file_path))
     except OSError as e:
-        logger.error(f"Failed to delete {file_path}: {e}")
+        logger.error(_escape_control_bytes(f"Failed to delete {file_path}: {e}"))
         return {"error": f"Failed to delete file: {filename}"}
 
-    logger.info(f"Deleted {filename} from corpus '{corpus_name}' ({file_size} bytes)")
+    logger.info(
+        _escape_control_bytes(
+            f"Deleted {filename} from corpus '{corpus_name}' ({file_size} bytes)"
+        )
+    )
 
     # Free the name: remove the manifest entry so the filename can be
     # re-uploaded (delete-then-upload cycle) without replace permission.
@@ -631,7 +644,9 @@ def delete_upload(
         # The file is already gone; a stale entry is visible via
         # manifest_status and removable via prune_orphans. Tell the caller so
         # it is not handed a clean delete the manifest did not complete.
-        logger.error(f"Failed to update upload manifest after deleting {file_path}: {e}")
+        logger.error(
+            _escape_control_bytes(f"Failed to update upload manifest after deleting {file_path}: {e}")
+        )
         manifest_updated = False
 
     result = {
