@@ -283,6 +283,11 @@ class CorpusIndex:
         # building; written by ``_save`` inside the generation folder.  The
         # handle and its lifecycle live in the corpus-level registry instead.
         self._document_records: dict[str, dict] = {}
+        # The chunk-metadata producer's seam: #257 supplies a payload through
+        # this callable, which receives ``(document_handle, source_path)``.
+        # Left None, the producer writes only the owning document handle, so
+        # every chunk is attributable without any payload configured.
+        self.chunk_metadata_provider = None
 
         # Thread safety: read-write lock for concurrent search / exclusive indexing
         self._rwlock = _ReadWriteLock()
@@ -1771,6 +1776,14 @@ class CorpusIndex:
                 logger.error(f"Failed to chunk {file_path}: {e}")
                 continue
 
+            # Chunk-metadata producer (guaipeca#259, R3). The write happens here,
+            # in the chunk-construction path, never in the loader: every chunk
+            # carries its owning document handle, and #257's payload (supplied
+            # through ``chunk_metadata_provider``) rides in the same dict opaque.
+            chunk_metadata = self._chunk_metadata(handle, file_path)
+            for chunk in file_chunks:
+                chunk.metadata = dict(chunk_metadata)
+
             # Embed (with optional preprocessing for better semantic signal)
             try:
                 if getattr(self.embedder, 'preprocess', False):
@@ -2311,6 +2324,20 @@ class CorpusIndex:
         record["sha256"] = file_hash
         record["state"] = "live"
         records[handle] = record
+
+    def _chunk_metadata(self, handle: str, source_path: str) -> dict:
+        """Build one document's chunk metadata through the producer seam.
+
+        The only key this change defines is the owning document handle. A
+        provider (``chunk_metadata_provider``, #257's entry point) may add its
+        own payload; its keys and meaning stay opaque here and are copied
+        through unchanged.
+        """
+        provider = self.chunk_metadata_provider
+        payload = provider(handle, source_path) if provider is not None else None
+        metadata = dict(payload or {})
+        metadata.setdefault(targets.DOC_HANDLE_KEY, handle)
+        return metadata
 
     def _load_registry(self) -> targets.TargetRegistry:
         return targets.TargetRegistry.load(self.index_dir)
