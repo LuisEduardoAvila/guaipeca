@@ -152,7 +152,7 @@ a heading changes that section's ids. They are stable only *within* one index ge
 **No target registry exists today.** Until #257 adds it, no target id can be minted, and the
 only identifiers a client can carry between calls are `chunk_id`, `section_id` and
 `source_path` — all generation-scoped in the sense above. The proposal is stated here so
-that #259, which exists to carry identifiers between calls, is built on an id with a defined
+that #253, which exists to carry identifiers between calls, is built on an id with a defined
 lifetime rather than on a hash that a directory rename invalidates.
 
 `resolve_target` treats an alias hop as an explicit event: it reports `resolved_via: "alias"`
