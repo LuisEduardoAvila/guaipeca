@@ -335,3 +335,76 @@ class TestStrictArgumentTypes:
             {"name": "search", "arguments": {"query": "q", "max_distance": None}}
         )
         assert searcher.calls[0]["max_distance"] is None
+
+    @pytest.mark.parametrize("value", ["false", "0", {}, None])
+    def test_search_section_mode_non_boolean_is_rejected(self, value):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "section_mode": value}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "section_mode" in text
+        assert f"got {type(value).__name__}" in text
+        assert searcher.calls == []
+
+    @pytest.mark.parametrize("value", [5, ["a"], None])
+    def test_search_query_non_string_is_rejected(self, value):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": value}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "query" in text
+        assert f"got {type(value).__name__}" in text
+        assert "AttributeError" not in text
+        assert "has no attribute" not in text
+        assert searcher.calls == []
+
+    @pytest.mark.parametrize("value", ["8000", 1.5, True])
+    def test_search_max_chars_non_integer_is_rejected(self, value):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        result = server._handle_tool_call(
+            {
+                "name": "search",
+                "arguments": {
+                    "query": "q", "return_mode": "auto", "max_chars": value,
+                },
+            }
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "max_chars" in text
+        assert f"got {type(value).__name__}" in text
+        assert "TypeError" not in text
+        assert "unsupported operand type" not in text
+        assert searcher.calls == []
+
+    @pytest.mark.parametrize(
+        "section_mode,max_chars", [(False, 8000), (True, 8000), (False, None)]
+    )
+    def test_search_typed_arguments_still_pass_through(self, section_mode, max_chars):
+        searcher = _RecordingSearcher()
+        server = _server(searcher)
+        result = server._handle_tool_call(
+            {
+                "name": "search",
+                "arguments": {
+                    "query": "q", "section_mode": section_mode, "max_chars": max_chars,
+                },
+            }
+        )
+        assert not result.get("isError")
+        assert searcher.calls[0]["query"] == "q"
+        assert searcher.calls[0]["section_mode"] is section_mode
+        assert searcher.calls[0]["max_chars"] == max_chars
+
+    def test_search_missing_query_keeps_existing_error(self):
+        server = _server(_real_search_searcher())
+        result = server._handle_tool_call({"name": "search", "arguments": {}})
+        assert result.get("isError") is True
+        assert "query required" in result["content"][0]["text"]
