@@ -266,6 +266,41 @@ domains:
 
 
 # ---------------------------------------------------------------------------
+# F2 — the grammar ends at the id, not before a trailing newline.
+# ---------------------------------------------------------------------------
+
+
+def test_a_block_scalar_id_with_a_trailing_newline_is_refused(tmp_path):
+    """`$` accepts a final newline; a YAML block scalar would then store it.
+
+    Refused at the taxonomy layer, naming the taxonomy file and the value: the
+    misdiagnosis this prevents is the corpus's whole index run refusing while
+    blaming the override file for naming the true id (adjudication F2).
+    """
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - id: |
+      dom:finance@1
+    label: Finance
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+    )
+
+    with pytest.raises(DomainConfigError) as excinfo:
+        load_taxonomy(path)
+
+    assert excinfo.value.path == path
+    assert str(path) in str(excinfo.value)
+    assert "dom:finance@1" in str(excinfo.value)
+    assert "dom:<namespace>@<version>" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
 # The id codec — a refusal is a value, not a traceback (target_id's convention).
 # ---------------------------------------------------------------------------
 
@@ -289,6 +324,7 @@ def test_parse_accepts_the_grammar_and_exposes_namespace_and_version():
         "dom:.finance@1",
         "dom:finance..consolidation@1",
         "dom:finance@1 ",
+        "dom:finance@1\n",
         "dom:finance_x@1",
         "dom:Finance@1",
         "dom:finance@1@2",

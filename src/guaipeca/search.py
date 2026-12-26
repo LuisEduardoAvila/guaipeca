@@ -11,7 +11,7 @@ import logging
 import os
 
 from .config import GuaipecaConfig
-from .domains import DomainConfigError, load_assigner
+from .domains import DomainConfigError, load_assigner, load_taxonomy, taxonomy_path_for
 from .embedding import EmbeddingService
 from .index import CorpusIndex
 
@@ -1112,26 +1112,48 @@ class Searcher:
     def refresh_domain_assigners(self) -> None:
         """Re-read the deployment files and install one assigner per corpus.
 
-        Called at construction and again before every index run. Construction
-        alone would make an override edit invisible to a long-lived process: the
-        CLI builds a ``Searcher`` per command, but the MCP server keeps one and
-        reindexes on upload (``uploads.py``), so a change detected by T7's
-        fingerprint would be compared against a stale in-memory override. It
-        also lets a deployment file fixed since the last run stop refusing the
-        index without a restart.
+        Called at construction and again before every index run, because a
+        long-lived ``Searcher`` that indexes on demand — a test, an embedder, a
+        process that reuses one ``Searcher`` for several runs — would otherwise
+        compare a change detected by T7's fingerprint against a stale in-memory
+        override. Re-reading also lets a deployment file fixed since the last
+        run stop refusing the index without a restart. (The MCP server does not
+        index at all: its upload and delete run the file operation with
+        ``do_index=False``, so it is not a caller of this.)
+
+        The taxonomy is parsed **once per refresh** and the same object handed
+        to every corpus: §7.5 makes one version active at a time, so a second
+        read could only install a taxonomy the first corpus never saw
+        (adjudication F3). The per-corpus override files are still read once
+        each, because they are per-corpus data.
         """
+        taxonomy = None
+        taxonomy_error: DomainConfigError | None = None
+        try:
+            taxonomy_path = taxonomy_path_for(self.config.config_path)
+            if taxonomy_path is not None and taxonomy_path.exists():
+                taxonomy = load_taxonomy(taxonomy_path)
+        except DomainConfigError as e:
+            taxonomy_error = e
+
         for name, index in self.corpora.items():
-            try:
-                assigner = load_assigner(
-                    self.config.config_path, index.index_dir
-                )
-            except DomainConfigError as e:
-                if index.domain_config_error != str(e):
-                    logger.error(
-                        f"Domain metadata is off for corpus '{name}': {e}"
+            error = taxonomy_error
+            assigner = None
+            if error is None:
+                try:
+                    assigner = load_assigner(
+                        self.config.config_path,
+                        index.index_dir,
+                        taxonomy=taxonomy,
                     )
-                index.domain_config_error = str(e)
-                assigner = None
+                except DomainConfigError as e:
+                    error = e
+            if error is not None:
+                if index.domain_config_error != str(error):
+                    logger.error(
+                        f"Domain metadata is off for corpus '{name}': {error}"
+                    )
+                index.domain_config_error = str(error)
             else:
                 index.domain_config_error = None
             if assigner is None:
@@ -1172,10 +1194,17 @@ class Searcher:
             return stats
 
     def _report_domain_coverage(self, corpus_name: str) -> None:
-        """Name override paths that classified nothing in the run just finished."""
+        """Name override paths the run that just finished did not scan."""
         assigner = self._domain_assigners.get(corpus_name)
-        if assigner is not None:
-            assigner.report_unmatched()
+        if assigner is None:
+            return
+        scanned = self.corpora[corpus_name].scanned_paths
+        if scanned is None:
+            # The run never reached its scan (a refused deployment file or
+            # lock): there is nothing to compare an override key against, and
+            # naming every key would be a false statement.
+            return
+        assigner.report_unmatched(scanned)
 
     def refresh_if_changed(self) -> bool:
         """Reload every corpus whose live generation moved since it loaded.

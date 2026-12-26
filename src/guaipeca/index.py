@@ -19,6 +19,7 @@ Production safety features:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -297,6 +298,11 @@ class CorpusIndex:
         # files are read before the per-file loop, and a run without them would
         # publish a generation whose records silently lost their assignments.
         self.domain_config_error: str | None = None
+        # The paths the last ``index()`` run scanned, or ``None`` when it did
+        # not reach the scan (a refused deployment file or lock). The coverage
+        # warning compares override keys against this set, not against the
+        # documents the provider happened to be called for (adjudication F1).
+        self.scanned_paths: set[str] | None = None
 
         # Thread safety: read-write lock for concurrent search / exclusive indexing
         self._rwlock = _ReadWriteLock()
@@ -1523,16 +1529,27 @@ class CorpusIndex:
         Returns:
             Stats dict: files_indexed, chunks_created, files_skipped, errors, duration_ms
         """
+        # Cleared before any early return, so a refused run never leaves the
+        # previous run's scan behind for the coverage warning to compare against.
+        self.scanned_paths = None
         if self.domain_config_error is not None:
             # Nothing was published and no document was touched: the deployment
             # files are read before the per-file loop, so this costs no work and
-            # leaves the live generation exactly as it was (guaipeca#257).
+            # leaves the live generation exactly as it was (guaipeca#257). The
+            # refusal carries the same shape as its siblings below, so a caller
+            # can tell "why nothing was published" from one key (F7).
+            live = self.generation_dir
             return {
                 "corpus": self.corpus.name,
                 "published": False,
                 "error": (
                     "domain configuration refused: "
                     f"{self.domain_config_error}"
+                ),
+                "refused_reason": "domain_config",
+                "generation": None,
+                "previous_generation": (
+                    live.name if live is not None else None
                 ),
             }
         # Acquire file lock to prevent concurrent indexing of the same corpus.
@@ -1643,6 +1660,7 @@ class CorpusIndex:
             self._committed_signature = None
 
         files = self._scan_files()
+        self.scanned_paths = set(files)
 
         # Empty-scan guard (guaipeca#193, H2, widened by F7). A build that
         # would publish *zero chunks* is only benign when there is nothing to
@@ -2241,8 +2259,11 @@ class CorpusIndex:
                 "section_id": chunk.section_id,
                 # The stored chunk metadata, as the producer wrote it
                 # (guaipeca#257): the owning document handle plus, when the
-                # document is classified, its inherited domain entries.
-                "metadata": dict(chunk.metadata),
+                # document is classified, its inherited domain entries. A deep
+                # copy, because a payload's nested values are shared by every
+                # chunk of the document: a caller that mutates what it gets
+                # back must not reach the index's state (adjudication F5).
+                "metadata": copy.deepcopy(chunk.metadata),
             }
 
     def search_section(
@@ -2597,12 +2618,27 @@ class CorpusIndex:
         provider that wants a different chunk-side view of its own payload —
         #257's ``domains`` entries become ``inherited`` on a chunk — supplies a
         ``chunk_metadata(payload, handle)`` method, which this method asks for.
+
+        A hook that raises is contained the way the provider's own ``__call__``
+        is (adjudication F4): the run publishes, and this document's chunks get
+        **no payload** — the owning handle only — with a warning naming the
+        document, because a raise here would otherwise abort the whole
+        ``index()`` outside every per-file ``try``. The payload is deliberately
+        *not* the fallback: a chunk must never carry the document's ``authored``
+        claim (§7.6), and the document's own record still carries the payload.
         """
         projection = getattr(
             self.chunk_metadata_provider, "chunk_metadata", None
         )
         if projection is not None and payload is not None:
-            metadata = dict(projection(payload, handle) or {})
+            try:
+                metadata = dict(projection(payload, handle) or {})
+            except Exception as e:
+                logger.warning(
+                    f"Cannot project the chunk metadata of {handle}: {e}; "
+                    "its chunks carry the owning handle only"
+                )
+                metadata = {}
         else:
             metadata = dict(payload or {})
         metadata[targets.DOC_HANDLE_KEY] = handle

@@ -31,6 +31,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -63,8 +64,13 @@ _STORED_PROVENANCES = (
 # §7.1 grammar: ``dom:<namespace>(.<segment>)*@<taxonomy_version>``, lowercase
 # ASCII, each segment ``[a-z0-9][a-z0-9-]*``. The version is part of the id, so
 # ``dom:finance@1`` and ``dom:finance@2`` are different strings.
+#
+# Anchored with ``\Z``, not ``$``: ``$`` also matches before a final newline, so
+# a YAML block scalar (``id: |``) would smuggle an id outside the grammar into a
+# taxonomy that then refuses every override naming the true id (adjudication
+# F2).
 _DOMAIN_ID_RE = re.compile(
-    r"^dom:([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*)@([1-9][0-9]*)$"
+    r"^dom:([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*)@([1-9][0-9]*)\Z"
 )
 
 # Why codes: ``validate_payload`` returns a list of them, empty meaning valid,
@@ -78,6 +84,7 @@ METHOD_REQUIRED = "method_required"
 METHOD_FORBIDDEN = "method_forbidden"
 ORDERING = "ordering"
 TAXONOMY_VERSION_INVALID = "taxonomy_version_invalid"
+CONFIDENCE_INVALID = "confidence_invalid"
 
 
 class DomainConfigError(ValueError):
@@ -124,14 +131,6 @@ class Taxonomy:
     unknown_id: str
     source_path: Path
 
-    def unknown_report(self) -> list[dict]:
-        """The §7.2 ``default`` report: a report about a target, not a claim.
-
-        It carries no ``taxonomy_version``/``assigned_at_unix`` because §7.3
-        timestamps what was *written*; nothing was written for this document.
-        """
-        return [{"id": self.unknown_id, "provenance": PROVENANCE_DEFAULT}]
-
 
 @dataclass(frozen=True)
 class Overrides:
@@ -163,8 +162,22 @@ def _is_version(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
+def _is_confidence(value: Any) -> bool:
+    # §7.3 gives ``confidence`` as a number; ``bool`` is an ``int`` subclass and
+    # is not one. A validator must report the malformed value it exists to
+    # describe, never raise on it (adjudication I1).
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def load_taxonomy(path: str | os.PathLike) -> Taxonomy:
-    """Load and validate the active taxonomy, or raise :class:`DomainConfigError`."""
+    """Load and validate the active taxonomy, or raise :class:`DomainConfigError`.
+
+    The file is read as one plain read, with no atomicity of its own: keep it
+    quiescent while an index runs, and replace it atomically (write a new file,
+    then rename) — a valid prefix of a taxonomy is indistinguishable from a
+    completed write, so a half-written file that happens to parse would be
+    accepted.
+    """
     path = Path(path)
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -439,8 +452,28 @@ def chunk_view(entries: list[dict]) -> list[dict]:
 def validate_payload(entries: Any) -> list[str]:
     """§7.2/§7.3 as predicates: the list of violations, empty meaning valid.
 
-    Called by tests, not by the indexer (production writes what the merger
-    built). One code per broken rule, so a test names the rule it checks.
+    One code per broken rule, so a test names the rule it checks.
+
+    **The trust boundary this function sits on (adjudication F6, ruling D1).**
+    Nothing on the write path calls this: a provider payload is persisted as the
+    provider returned it. What *is* enforced in production is everything an
+    operator can get wrong, by the two loaders — §7.1's grammar, closed
+    membership and id-version equality, and §7.2's duplicate-free/8-entry rules
+    (``load_taxonomy`` R3/R4, ``load_overrides`` O3-O5, refused with the file
+    and the offending value named) — while provenance, ordering and §7.3's
+    confidence/method rules hold by construction because the only in-tree
+    producer is :class:`DomainAssigner`, whose entries come from
+    :func:`merge_assignments`. The seam itself enforces none of this: a payload
+    that violates §7.2/§7.3 reaches ``document_records.json`` unchanged.
+
+    That is acceptable only while ``DomainAssigner`` is the sole producer, which
+    is ruling D1's shape (an injected ``inferred`` list in tests, no shipped
+    classifier). **A future producer — a classifier, #252's discovery — must
+    not reach storage through this seam unvalidated:** either its entries must
+    pass this function (empty result) before they are returned, or the indexer
+    must gain a refusal and a per-document failure policy for a payload that
+    does not. Until then this is a test helper, deliberately, not an unenforced
+    promise.
     """
     violations: list[str] = []
     if not isinstance(entries, list):
@@ -480,6 +513,8 @@ def validate_payload(entries: Any) -> list[str]:
                 # §7.3 requires a confidence on an inference; a null one is
                 # indistinguishable from an authored entry's.
                 violations.append(CONFIDENCE_REQUIRES_INFERRED)
+            elif not _is_confidence(confidence):
+                violations.append(CONFIDENCE_INVALID)
             if not isinstance(method, str) or not method:
                 violations.append(METHOD_REQUIRED)
         else:
@@ -494,7 +529,7 @@ def validate_payload(entries: Any) -> list[str]:
             seen_non_authored = True
         elif seen_non_authored:
             violations.append(ORDERING)
-        if provenance == PROVENANCE_INFERRED and confidence is not None:
+        if provenance == PROVENANCE_INFERRED and _is_confidence(confidence):
             if last_inferred_confidence is not None and \
                     float(confidence) > last_inferred_confidence:
                 violations.append(ORDERING)
@@ -533,7 +568,6 @@ class DomainAssigner:
     def __init__(self, taxonomy: Taxonomy, overrides: Overrides):
         self.taxonomy = taxonomy
         self.overrides = overrides
-        self._seen: set[str] = set()
 
     @property
     def taxonomy_version(self) -> int:
@@ -561,9 +595,7 @@ class DomainAssigner:
         if authored_ids is None:
             # No override entry: no stored list at all. An empty authored list
             # is a different fact and still produces a payload.
-            self._seen.add(source_path)
             return None
-        self._seen.add(source_path)
         stamped = int(time.time())
         authored = _stamped_entries(authored_ids, self.taxonomy, stamped)
         return {"domains": merge_assignments(authored, [])}
@@ -599,27 +631,51 @@ class DomainAssigner:
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def report_unmatched(self) -> None:
-        """Warn about override paths no document matched since the last call.
+    def report_unmatched(self, scanned: Iterable[str]) -> None:
+        """Warn about override paths the run that just finished did not scan.
+
+        ``scanned`` is that run's scan — not "the documents the provider was
+        called for". A document the incremental branch skipped was scanned and
+        its override key matches it, so it must never be reported as unmatched
+        (adjudication F1); that comparison is what makes this warning honest on
+        a no-change reindex.
 
         A relative/absolute mismatch is a no-match by design (keys are compared
         verbatim to the scanned path), so the warning is the only way to see a
-        typo: it names the entries that classified nothing in the run that just
-        finished. Called per corpus after its index run.
+        typo: it names the entries that matched no scanned document — a typo, a
+        deleted file, or an entry in a corpus whose scan found nothing. Called
+        per corpus after its index run, with that run's scanned paths.
         """
-        unmatched = sorted(set(self.overrides.documents) - self._seen)
+        unmatched = sorted(set(self.overrides.documents) - set(scanned))
         if unmatched:
             logger.warning(
-                "domains.override.yaml names %d path(s) no indexed document "
+                "domains.override.yaml names %d path(s) no scanned document "
                 "matched (paths are compared to the scanned path verbatim): %s",
                 len(unmatched),
                 ", ".join(unmatched),
             )
-        self._seen.clear()
+
+
+def taxonomy_path_for(
+    config_path: str | os.PathLike | None,
+) -> Path | None:
+    """Where the deployment taxonomy lives: beside the active config file.
+
+    ``None`` for a programmatically constructed config, which has no file to
+    sit beside (ruling D3: the feature is off, with no file reads at all). The
+    path is returned whether or not it exists, so a caller can name the file it
+    looked for in a refusal.
+    """
+    if config_path is None:
+        return None
+    return Path(config_path).resolve().parent / TAXONOMY_FILENAME
 
 
 def load_assigner(
-    config_path: str | os.PathLike | None, corpus_dir: str | os.PathLike
+    config_path: str | os.PathLike | None,
+    corpus_dir: str | os.PathLike,
+    *,
+    taxonomy: Taxonomy | None = None,
 ) -> DomainAssigner | None:
     """Build the corpus's assigner, or ``None`` when the feature is off.
 
@@ -628,6 +684,11 @@ def load_assigner(
     different versions). ``config_path`` is ``None`` for a programmatically
     constructed config, which gets the feature off with no file reads at all.
 
+    ``taxonomy`` is an already-loaded taxonomy for a caller that serves several
+    corpora in one run: it is parsed once and handed to each, so one run cannot
+    classify two corpora under two reads of the same file (adjudication F3). It
+    is the parsed object, never a path; ``None`` means "load it here".
+
     Raises :class:`DomainConfigError` when the taxonomy is present and invalid,
     or when an override file exists without a taxonomy (its membership cannot
     be checked). The caller reports that refusal on the index path and keeps
@@ -635,24 +696,26 @@ def load_assigner(
     """
     corpus_dir = Path(corpus_dir)
     override_path = corpus_dir / OVERRIDE_FILENAME
-    if config_path is None:
-        if override_path.exists():
-            raise DomainConfigError(
-                override_path,
-                "an override file needs an active taxonomy: " + TAXONOMY_FILENAME
-                + " was not found (no config file to resolve it beside)",
-            )
-        return None
-    taxonomy_path = Path(config_path).resolve().parent / TAXONOMY_FILENAME
-    if not taxonomy_path.exists():
-        if override_path.exists():
-            raise DomainConfigError(
-                override_path,
-                "an override file needs an active taxonomy: "
-                f"{taxonomy_path} does not exist",
-            )
-        return None
-    taxonomy = load_taxonomy(taxonomy_path)
+    taxonomy_path = taxonomy_path_for(config_path)
+    if taxonomy is None:
+        if taxonomy_path is None:
+            if override_path.exists():
+                raise DomainConfigError(
+                    override_path,
+                    "an override file needs an active taxonomy: "
+                    + TAXONOMY_FILENAME
+                    + " was not found (no config file to resolve it beside)",
+                )
+            return None
+        if not taxonomy_path.exists():
+            if override_path.exists():
+                raise DomainConfigError(
+                    override_path,
+                    "an override file needs an active taxonomy: "
+                    f"{taxonomy_path} does not exist",
+                )
+            return None
+        taxonomy = load_taxonomy(taxonomy_path)
     if override_path.exists():
         overrides = load_overrides(override_path, taxonomy)
     else:

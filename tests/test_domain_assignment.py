@@ -19,6 +19,7 @@ added by T5/T6; this file grows with them.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -252,6 +253,71 @@ def test_an_override_for_an_unknown_path_is_a_no_match_not_a_failure(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# The coverage warning: "matched" means scanned, not "the provider was called"
+# ---------------------------------------------------------------------------
+
+
+def domain_warnings(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "guaipeca.domains"
+    ]
+
+
+def test_a_no_change_reindex_names_no_unmatched_override_path(tmp_path, caplog):
+    """F1: a skipped document was scanned and matched, so it is not a typo."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"), ["dom:finance@1"]),
+            (str(tmp_path / "docs" / "b.md"), ["dom:ops.procurement@1"]),
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="guaipeca.domains"):
+        stats = searcher.index_corpus("alpha")
+
+    assert stats["files_indexed"] == 0
+    assert stats["files_skipped"] == 2
+    assert domain_warnings(caplog) == []
+
+    # The mixed run was the worst shape: one document reindexed, its sibling
+    # skipped, both named by the override file. Still silent.
+    (tmp_path / "docs" / "a.md").write_text(REPORT + "\nmore\n", encoding="utf-8")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="guaipeca.domains"):
+        stats = searcher.index_corpus("alpha")
+
+    assert stats["files_indexed"] == 1
+    assert stats["files_skipped"] == 1
+    assert domain_warnings(caplog) == []
+
+
+def test_a_genuinely_wrong_override_path_still_warns(tmp_path, caplog):
+    """F1: the typo signal the warning exists for survives the fix."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"), ["dom:finance@1"]),
+            (str(tmp_path / "docs" / "typo.md"), ["dom:finance@1"]),
+        ),
+    )
+    with caplog.at_level(logging.WARNING, logger="guaipeca.domains"):
+        assert searcher.index_corpus("alpha")["published"] is True
+
+    messages = domain_warnings(caplog)
+    assert len(messages) == 1
+    assert "no scanned document matched" in messages[0]
+    assert "typo.md" in messages[0]
+    assert str(tmp_path / "docs" / "a.md") not in messages[0]
+
+
+# ---------------------------------------------------------------------------
 # The provider must not raise (requirement 8's guard)
 # ---------------------------------------------------------------------------
 
@@ -278,6 +344,58 @@ def test_a_raising_assigner_does_not_abort_the_index_run(tmp_path, monkeypatch):
     assert metadata_records(index)
     for record in metadata_records(index):
         assert "domains" not in record["metadata"]
+
+
+def test_a_raising_chunk_metadata_hook_does_not_abort_the_index_run(
+    tmp_path, caplog
+):
+    """F4: the projection hook is contained like ``__call__``.
+
+    A raise here used to abort the whole ``index()`` outside every per-file
+    ``try``. It now publishes, leaves the document's chunks without a payload
+    (the owning handle only) and reports the failure as a warning; the
+    document's own record still carries the payload.
+    """
+    searcher = deployment(tmp_path, {"a.md": REPORT})
+    (tmp_path / "domains.yaml").unlink()
+    searcher = Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    index = searcher.corpora["alpha"]
+
+    class RaisingHook:
+        def __call__(self, handle, path):
+            return {
+                "domains": [
+                    {
+                        "id": "dom:finance@1",
+                        "provenance": "authored",
+                        "confidence": None,
+                        "taxonomy_version": 1,
+                        "assigned_at_unix": 1797632100,
+                    }
+                ]
+            }
+
+        def chunk_metadata(self, payload, handle):
+            raise RuntimeError("the projection exploded")
+
+    index.chunk_metadata_provider = RaisingHook()
+
+    with caplog.at_level(logging.WARNING, logger="guaipeca.index"):
+        stats = index.index()
+
+    assert stats["published"] is True
+    assert stats["errors"] == []
+    handle = registry(index)["paths"][str(tmp_path / "docs" / "a.md")]
+    for metadata in chunk_dicts(index, "a.md"):
+        assert metadata == {DOC_HANDLE_KEY: handle}
+    record = record_of(index, tmp_path / "docs", "a.md")
+    assert [entry["id"] for entry in record["domains"]] == ["dom:finance@1"]
+    assert any(
+        "Cannot project the chunk metadata" in message.getMessage()
+        for message in caplog.records
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +461,19 @@ def test_a_broken_taxonomy_refuses_the_run_and_keeps_the_generation(tmp_path):
     assert "domain configuration refused" in stats["error"]
     assert "NOT-A-DOMAIN-ID" in stats["error"]
     assert str(tmp_path / "domains.yaml") in stats["error"]
+    # F7: the refusal carries the shape every other publish refusal carries, so
+    # "why nothing was published" is one key for a caller.
+    assert stats["refused_reason"] == "domain_config"
+    assert stats["generation"] is None
+    assert stats["previous_generation"] == live
+    assert set(stats) == {
+        "corpus",
+        "error",
+        "refused_reason",
+        "generation",
+        "published",
+        "previous_generation",
+    }
 
     # Nothing was published: the live pointer still names the first generation.
     assert layout.read_pointer(broken.corpora["alpha"].index_dir) == live
@@ -583,6 +714,34 @@ def test_get_chunk_returns_the_inherited_metadata(tmp_path):
     )
 
 
+def test_get_chunk_hands_out_a_copy_a_caller_cannot_write_back(tmp_path):
+    """F5: mutating the returned metadata must not reach the index's state."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"),
+             ["dom:finance@1", "dom:ops.procurement@1"])
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    chunk_id = chunk_id_for(index, "a.md")
+
+    returned = index.get_chunk(chunk_id)
+    returned["metadata"]["domains"].append({"id": "dom:injected@1"})
+    returned["metadata"]["domains"][0]["provenance"] = "authored"
+
+    # The nested list is shared by every chunk of the document, so a write-back
+    # would have been visible here (and to every later caller).
+    again = index.get_chunk(chunk_id)
+    assert [entry["id"] for entry in again["metadata"]["domains"]] == [
+        "dom:finance@1",
+        "dom:ops.procurement@1",
+    ]
+    assert again["metadata"]["domains"][0]["provenance"] == "inherited"
+
+
 def test_get_chunk_on_an_unclassified_document_is_just_the_handle(tmp_path):
     searcher = deployment(
         tmp_path,
@@ -778,3 +937,75 @@ def test_c6_inferred_label_through_the_seam(tmp_path):
     assert inherited_entry["provenance"] == "inherited"
     assert inherited_entry["confidence"] is None
     assert "method" not in inherited_entry
+
+
+# ---------------------------------------------------------------------------
+# F3 — one taxonomy parse per run, not one per corpus. §7.5: "One version is
+# active at a time — the one the index was built with."
+# ---------------------------------------------------------------------------
+
+
+def two_corpora(tmp_path) -> Searcher:
+    """A deployment with one taxonomy and two corpora, one override each."""
+    data_dir = tmp_path / "data"
+    corpora = []
+    for name, ids in (
+        ("alpha", ["dom:finance@1"]),
+        ("beta", ["dom:ops.procurement@1"]),
+    ):
+        docs = tmp_path / name
+        docs.mkdir()
+        (docs / "a.md").write_text(REPORT, encoding="utf-8")
+        corpus_dir = data_dir / "corpora" / name
+        corpus_dir.mkdir(parents=True)
+        (corpus_dir / domains.OVERRIDE_FILENAME).write_text(
+            overrides_for((str(docs / "a.md"), ids)), encoding="utf-8"
+        )
+        corpora.append(
+            CorpusConfig(name=name, path=str(docs), extensions=[".md"])
+        )
+
+    (tmp_path / "domains.yaml").write_text(TAXONOMY, encoding="utf-8")
+    (tmp_path / "guaipeca.yaml").write_text("corpora: []\n", encoding="utf-8")
+    config = GuaipecaConfig(
+        corpora=corpora,
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(data_dir)),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    return Searcher(
+        config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+
+
+def test_one_run_parses_the_deployment_taxonomy_once(tmp_path, monkeypatch):
+    """F3: one ``index all`` reads each deployment file exactly once."""
+    reads: list[str] = []
+    original = Path.read_text
+
+    def counting(self, *args, **kwargs):
+        reads.append(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+
+    searcher = two_corpora(tmp_path)
+    reads.clear()  # construction reads the files once; count the run alone
+
+    stats = searcher.index_corpus("all")
+
+    assert [corpus["published"] for corpus in stats["corpora"]] == [True, True]
+    assert reads.count(str(tmp_path / "domains.yaml")) == 1
+    for name in ("alpha", "beta"):
+        override = tmp_path / "data" / "corpora" / name
+        assert reads.count(
+            str(override / domains.OVERRIDE_FILENAME)
+        ) == 1
+
+    # Both corpora were classified under the same parsed taxonomy: one object,
+    # so one run cannot hold two contents of the same version.
+    alpha = searcher._domain_assigners["alpha"]
+    beta = searcher._domain_assigners["beta"]
+    assert alpha.taxonomy is beta.taxonomy
+    assert alpha.taxonomy_version == beta.taxonomy_version == 1
+    assert "dom:finance@1" in alpha.taxonomy.ids

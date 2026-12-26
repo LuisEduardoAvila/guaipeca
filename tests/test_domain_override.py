@@ -392,6 +392,23 @@ def test_validate_payload_refuses_an_inferred_entry_without_a_confidence():
     assert domains.CONFIDENCE_REQUIRES_INFERRED in validate_payload(entries)
 
 
+def test_validate_payload_refuses_a_non_numeric_confidence_instead_of_raising():
+    """I1: the validator reports the malformed value it exists to describe."""
+    entries = [
+        entry("dom:ops@1", provenance="inferred", confidence="high",
+              method="text-classifier-v0")
+    ]
+    assert domains.CONFIDENCE_INVALID in validate_payload(entries)
+
+
+def test_validate_payload_refuses_a_boolean_confidence():
+    entries = [
+        entry("dom:ops@1", provenance="inferred", confidence=True,
+              method="text-classifier-v0")
+    ]
+    assert domains.CONFIDENCE_INVALID in validate_payload(entries)
+
+
 # ---------------------------------------------------------------------------
 # chunk_view — §7.6's inheritance, as the chunk carries it.
 # ---------------------------------------------------------------------------
