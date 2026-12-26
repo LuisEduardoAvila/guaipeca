@@ -2506,7 +2506,11 @@ class CorpusIndex:
         provider = self.chunk_metadata_provider
         payload = provider(handle, source_path) if provider is not None else None
         metadata = dict(payload or {})
-        metadata.setdefault(targets.DOC_HANDLE_KEY, handle)
+        # The owning handle is the producer's fact, not the payload's: the
+        # indexer minted it and the registry maps it to a path, so a provider
+        # that returns the key must not be able to attribute the chunks of one
+        # document to another (guaipeca#257, T3).
+        metadata[targets.DOC_HANDLE_KEY] = handle
         return metadata
 
     def _load_registry(self) -> targets.TargetRegistry:
