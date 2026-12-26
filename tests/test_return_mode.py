@@ -464,10 +464,16 @@ class TestHashInSourcePath:
         assert size > 1, f"corpus chunk text too small to straddle: {size}"
         return size
 
-    def test_hash_document_row_present(self, hash_path_corpus):
+    @pytest.mark.parametrize(
+        "subject_rel,min_total",
+        [("my#doc.md", 2), ("dir#with#hash/inner.md", 3)],
+    )
+    def test_hash_document_row_present(
+        self, hash_path_corpus, subject_rel, min_total
+    ):
         """A document whose path contains `#` gets one document row, counted."""
         searcher, corpus_dir = hash_path_corpus
-        subject = self._subject(corpus_dir)
+        subject = str(corpus_dir / subject_rel)
         result = self._doc_result(searcher)
 
         assert result["return_mode"] == "documents"
@@ -477,21 +483,7 @@ class TestHashInSourcePath:
             f"{[r['source_path'] for r in result['results']]}"
         )
         assert result["total"] == len(result["results"])
-        assert result["total"] >= 2, result
-
-    def test_hash_directory_document_row_present(self, hash_path_corpus):
-        """A `#` in a directory component yields one exact-path document row."""
-        searcher, corpus_dir = hash_path_corpus
-        subject = self._dir_subject(corpus_dir)
-        result = self._doc_result(searcher)
-
-        subject_rows = [r for r in result["results"] if r["source_path"] == subject]
-        assert len(subject_rows) == 1, (
-            f"expected exactly one document row for {subject!r}, got "
-            f"{[r['source_path'] for r in result['results']]}"
-        )
-        assert result["total"] == len(result["results"])
-        assert result["total"] >= 3, result
+        assert result["total"] >= min_total, result
 
     def test_hash_chunks_envelope_and_source_paths(self, hash_path_corpus):
         """The chunks envelope is complete and every `#` path is present."""
