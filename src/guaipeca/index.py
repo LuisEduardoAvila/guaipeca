@@ -84,6 +84,7 @@ def _generation_paths(gen_dir: Path) -> dict[str, Path]:
         "faiss_backup": gen_dir / "faiss_index.fai.bak",
         "hashes": gen_dir / "file_hashes.json",
         "bm25": gen_dir / "bm25_index",
+        "records": gen_dir / "document_records.json",
     }
 
 
@@ -277,6 +278,11 @@ class CorpusIndex:
         # BM25 state
         self._bm25_retriever = None
         self._bm25_corpus_texts: list[str] = []
+
+        # Document records (guaipeca#259) for the generation this object is
+        # building; written by ``_save`` inside the generation folder.  The
+        # handle and its lifecycle live in the corpus-level registry instead.
+        self._document_records: dict[str, dict] = {}
 
         # Thread safety: read-write lock for concurrent search / exclusive indexing
         self._rwlock = _ReadWriteLock()
@@ -1271,7 +1277,13 @@ class CorpusIndex:
         # 3. Write BM25 index (best-effort)
         self._save_bm25()
 
-        # 4. Write metadata LAST (atomic)
+        # 4. Write document records (atomic). One record per document, carrying
+        # the converted text so a read does not re-convert (guaipeca#259).
+        self._atomic_write_json(
+            staging / "document_records.json", self._document_records
+        )
+
+        # 5. Write metadata LAST (atomic)
         self._atomic_write_json(
             staging / "metadata.json", [c.to_dict() for c in self._chunks]
         )
@@ -1696,6 +1708,8 @@ class CorpusIndex:
         scan_hashes = {file_path: sha256_file(file_path) for file_path in files}
         registry = targets.TargetRegistry.load(self.index_dir)
         handle_by_path = registry.apply_scan(scan_hashes)
+        previous_records = self._load_document_records()
+        records: dict[str, dict] = {}
 
         new_embeddings: list[np.ndarray] = []
 
@@ -1720,6 +1734,9 @@ class CorpusIndex:
             if not force and self.indexing.incremental and \
                     self._file_hashes.get(file_path) == file_hash:
                 files_skipped += 1
+                self._carry_forward_record(
+                    records, previous_records, handle, file_path, file_hash
+                )
                 continue
 
             # The file is being (re)indexed. If it was already indexed with a
@@ -1772,6 +1789,23 @@ class CorpusIndex:
                 logger.error(f"Failed to embed {file_path}: {e}")
                 continue
 
+            # Document record (guaipeca#259, R2). The converted text is stored
+            # as converted, so reading the document target never re-converts the
+            # source. A zero-chunk document gets a record too, which a per-chunk
+            # payload dict could not represent.
+            records[handle] = {
+                "handle": handle,
+                "source_path": file_path,
+                "aliases": list(
+                    (registry.document(handle) or {}).get("aliases", [])
+                ),
+                "sha256": file_hash,
+                "text": md_text,
+                "char_count": len(md_text),
+                "chunk_count": len(file_chunks),
+                "state": "live",
+                "indexed_at": int(time.time()),
+            }
             registry.set_sections(handle, extract_section_bodies(md_text))
 
             # Update hash (reuse cached hash from earlier)
@@ -1821,6 +1855,7 @@ class CorpusIndex:
 
         # Save: assemble a complete new generation in a staging folder and
         # publish it with one pointer replace.
+        self._document_records = records
         previous_generation = self.generation_dir
         generation = self._build_and_publish(
             previous=(
@@ -2244,6 +2279,39 @@ class CorpusIndex:
 
     # ---- target resolution (guaipeca#259) -----------------------------
 
+    def _load_document_records(self) -> dict[str, dict]:
+        """The live generation's document records, or ``{}`` when absent.
+
+        Generation-scoped on purpose: the record's converted text belongs to the
+        build that produced it, while the handle and its state are read from the
+        corpus-level registry (``body:146-147``).
+        """
+        gen_dir = self.generation_dir
+        if gen_dir is None:
+            return {}
+        path = _generation_paths(gen_dir)["records"]
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _carry_forward_record(self, records: dict, previous: dict, handle: str,
+                              file_path: str, file_hash: str) -> None:
+        """Carry an unchanged document's record into the new generation.
+
+        An incremental run skips the file before conversion, so its stored text
+        can only come from the record the previous generation wrote.
+        """
+        prior = previous.get(handle)
+        if prior is None:
+            return
+        record = dict(prior)
+        record["source_path"] = file_path
+        record["sha256"] = file_hash
+        record["state"] = "live"
+        records[handle] = record
+
     def _load_registry(self) -> targets.TargetRegistry:
         return targets.TargetRegistry.load(self.index_dir)
 
@@ -2367,6 +2435,50 @@ class CorpusIndex:
         return self._resolution(
             corpus_name, "section", section, state, via, generation
         )
+
+    def read_document_record(self, target_id: str) -> dict:
+        """Read a document target's stored record without converting the source.
+
+        The answer is what the last index run recorded: text, path, aliases,
+        sha256, chunk count and state. It performs no conversion and no
+        filesystem check, which is what lets a deleted-source document still be
+        read when no reindex has happened yet (R2#1). Once a run has recorded
+        the state ``missing``, the read fails ``target_not_found`` (R1#7b).
+        """
+        parsed = tid.parse_target_id(target_id)
+        if isinstance(parsed, tid.CodecRefusal):
+            raise targets.TargetError(parsed.code, parsed.message)
+        if parsed.kind != "document":
+            raise targets.TargetError(
+                "invalid_argument", "a document target is required"
+            )
+        registry = self._load_registry()
+        entry = registry.document(parsed.handle)
+        if entry is None or entry.get("state") == "missing":
+            raise targets.TargetError(
+                "target_not_found", f"no document record for {target_id}"
+            )
+        record = self._load_document_records().get(parsed.handle)
+        if record is None:
+            raise targets.TargetError(
+                "target_not_found", f"no document record for {target_id}"
+            )
+        return {
+            "target_id": tid.format_target_id(
+                "document", self.corpus.name, parsed.handle
+            ),
+            "handle": parsed.handle,
+            "source_path": record.get("source_path"),
+            "aliases": list(record.get("aliases", [])),
+            "sha256": record.get("sha256"),
+            "text": record.get("text", ""),
+            "char_count": record.get("char_count", 0),
+            "chunk_count": record.get("chunk_count", 0),
+            "state": entry.get("state", "live"),
+            "indexed_at": record.get("indexed_at", 0),
+            "generation": layout.read_pointer(self.index_dir),
+            "corpus": self.corpus.name,
+        }
 
     def document_sections(self, target_id: str) -> list[dict]:
         """The current ``##`` section targets of one document, in document order."""
