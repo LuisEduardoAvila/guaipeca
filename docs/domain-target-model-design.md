@@ -1,7 +1,9 @@
 # Design: domain, target and scope for agent navigation
 
 Status: **proposal — not implemented.** Issue: #251. Baseline: `main` @ `3c7c9f0`.
-Parent initiative: #250. Implementation is deferred to #257 and #252–#256.
+Parent initiative: #250. Implementation is deferred to #252–#257; the target registry and the
+target-id lifecycle are this contract's requirement and need an implementation issue that is
+not yet filed (§4, DQ2).
 
 > **Everything in this note that is not backed by a `file:line` describes a proposal.**
 > The tools, parameters, fields, files and identifiers introduced in §3.2 and §5–§10 do not
@@ -157,7 +159,8 @@ the rest into a query string, and a space is not a legal URI character.
 
 - A document handle is **minted**, not derived: 64 random bits assigned the first time a path
   is indexed, stored in a target registry beside the index.
-- The registry carries a handle forward across two events, and mints otherwise:
+- The registry carries a handle forward wherever it can prove the document is the same, and
+  mints otherwise:
   - **Move** — the old path is absent from the scan of the same corpus and its sha256 (the hash
     the indexer already keeps per file, `src/guaipeca/index.py:1705`, `:1764`) appears at
     exactly one new path. The id keeps working: the registry records an alias to the same
@@ -174,6 +177,14 @@ the rest into a query string, and a space is not a legal URI character.
     hash no longer matches — and so are two paths that already carried identical bytes before
     the registry existed. The registry never guesses that two different hashes are the same
     document.
+  - **Deletion** — the old path is absent from the scan and no path in the corpus carries its
+    sha256. This is the event that mints nothing and retires nothing: the record is kept and
+    the handle stays reserved, because a document that later reappears at the same path, or
+    with the same bytes at another path, is the same document and must not acquire a second
+    id. The target reports `missing` — record present, source absent (§4, DQ6) —
+    `resolve_target` reports that state, `get_target` fails with `target_not_found`, and the
+    same id is `live` again once an index run finds the path or the hash again. `delete` is an
+    existing tool (§11), so this is a routine case, not an error path.
 - A section handle is `sha256(<document handle> + ":" + <## heading>)[:16]`. Because the
   document handle replaces the path, a section target survives a **file move**. It does not
   survive a **heading rename**: the renamed section gets a new handle, and the registry
@@ -192,9 +203,15 @@ A descriptor is parsed from its delimiters, not from a character allowlist: the 
 text before the first `:` (a corpus name may not contain `:`, `config.py:104-111`), and a
 section fragment is present only when the suffix after the **last** `#` is a section id —
 `[0-9a-f]{16}` or `unstructured:[0-9a-f]{16}`. Otherwise the whole remainder is the path, so a
-`#` inside `source_path` is not a delimiter. A descriptor whose fragment names a section that
-has no section target (a duplicate `##` heading) is `target_not_found`, and the remedy is the
-document target it belongs to.
+`#` that is not followed by a section-id suffix to the end of the string is not a delimiter.
+The rule leaves one residual ambiguity it cannot remove: a `source_path` that itself ends in
+`#` plus exactly 16 hex characters is indistinguishable from a path plus a fragment, and
+parses as the latter. Nothing validates the characters of a path
+(`src/guaipeca/config.py:104-112` validates corpus names only), so such a path is admissible;
+a client that holds one addresses the document by target id rather than by descriptor. A
+descriptor whose fragment names a section that has no section target (a duplicate `##`
+heading) is `target_not_found`, and the remedy in that case is the document target it belongs
+to, not `list_targets` (§5.6).
 
 This is the direct answer to the obstacle in today's model: `section_id` and chunk `id` hash
 `source_path` — `section_id` with the `##` heading and no offset, chunk `id` with the heading
@@ -205,12 +222,19 @@ they do change on is location: moving a file to another directory changes every 
 contains, and renaming a heading changes that section's ids. They cannot express "the same
 section after a rename", which is the property #253 needs.
 
-**No target registry exists today.** Until #257 adds it, no target id can be minted, and the
+**No target registry exists today.** Until one is built, no target id can be minted, and the
 only identifiers a client can carry between calls are `chunk_id`, `section_id` and
 `source_path`. The first two are location-derived hashes and the third is a path locator: none
 of the three survives a move and none of them follows an edit. The proposal is stated here so
 that #253, which exists to carry identifiers between calls, is built on an id with a defined
 lifetime rather than on a hash that a directory rename invalidates.
+
+The registry and the id lifecycle above are **this contract's requirement, and no issue
+carries them yet**. #257 owns domain taxonomy, extraction, assignment at index time and the
+persistence of the assignment payload; it specifies no registry, no alias lifecycle and no
+document record. Building the registry therefore needs an implementation issue that is not yet
+filed, or #257 must be explicitly widened to include it — a decision for the maintainer, which
+this note does not make for them (DQ2 lists all three unowned pieces).
 
 `resolve_target` treats an alias hop as an explicit event: it reports `resolved_via: "alias"`
 and the id it returned, and it never performs a hop without saying so (§5).
@@ -240,12 +264,26 @@ Explicit today:
 | file content hash, per path | `src/guaipeca/index.py:1764` |
 | chunk metadata dict, persisted and empty | `src/guaipeca/chunking.py:30`, `:66` |
 
-Absent today, and therefore added by #257: domain assignments of any kind; a taxonomy and
-its version; provenance and confidence; documented overrides; a document-level record (only
-chunk records are persisted, `src/guaipeca/index.py:1275`); a target registry and target ids;
-`tags`; and any `collection` or `document group` level. The chunk metadata dict is the one
-place that already has a write path and a read path, and it is empty because nothing writes
-it (`src/guaipeca/index.py:1094` is the only `metadata=` site, and it is the loader).
+Absent today, and owned by #257: domain assignments of any kind; a taxonomy and its version;
+provenance and confidence; documented overrides; and the persistence of the assignment
+payload at index time.
+
+Absent today, and **not owned by any current issue** — the storage that payload needs, which
+is a prerequisite for the contract in §5 and §7:
+
+- a **document-level record** — only chunk records are persisted today
+  (`src/guaipeca/index.py:1275`), and document data is recomputed per read
+  (`src/guaipeca/index.py:2237-2256`);
+- a **chunk-metadata producer** — the dict at `src/guaipeca/chunking.py:30` is persisted and
+  read back, but `src/guaipeca/index.py:1094` is the only `metadata=` site and it is the
+  loader, so nothing writes it;
+- a **target registry with the target-id lifecycle** of §3.2 — mint, alias, stale and delete.
+
+#257 scopes extraction and persistence, not these three. Naming an issue that carries them
+would be a claim this note cannot support, so it records the gap instead: they need an
+implementation issue to be filed, and that issue must cover exactly those three
+responsibilities. Also absent, and left unproposed: `tags`, and any `collection` or
+`document group` level (§12 item 5).
 
 ### DQ3 — How are domains declared, associated with targets, updated, and surfaced?
 
@@ -319,7 +357,14 @@ exist is an **error**. Stale and missing are distinguished because the remedy di
   returning pre-edit content as though it were current is the second. Today the read-time
   stale filter drops chunks whose source no longer exists
   (`src/guaipeca/index.py:2003-2005`); that is a filter, not a target state.
-- `missing` — no record. `target_not_found`, and the remedy is `list_targets`.
+- `missing` — the id has no live backing in the current index: either no record exists for
+  it, or a record exists and its source is absent from the corpus scan (a deletion, or a
+  cross-corpus move that left the id in the source corpus — §3.2). `resolve_target` reports the
+  state as `missing`; `get_target` and `search` fail with `target_not_found`, and the remedy is
+  `list_targets` in the corpus that should hold the document. The wider definition is
+  deliberate: a caller cannot tell the two cases apart by the id alone, and the action is the
+  same either way. A deleted document's record survives, so its id is `live` again if the path
+  or the same bytes reappear (§3.2).
 - `ambiguous` — a descriptor matched more than one target. `target_ambiguous` with at most
   10 candidates, and the remedy is to re-issue the call with an id.
 
@@ -428,8 +473,9 @@ Output: `{"target_id": …, "kind": "document"|"section", "text": …, "char_cou
 A corpus target is `target_kind_unsupported`: the caller wants `search` or `get_document`.
 
 `text` never comes from re-reading the source file. Section text is the chunk text the index
-already stores; document text is the converted text held in the document record §7.6 adds,
-which is new storage #257 must write at index time. Today no document text is stored at all:
+already stores; document text is the converted text held in the document record §7.6 adds —
+new storage no current issue owns (DQ2), which has to be written at index time. Today no
+document text is stored at all:
 `get_document` re-converts from the source and fails when the file is gone
 (`src/guaipeca/index.py:2286-2294`), which is why the document record is named as a
 dependency rather than assumed.
@@ -456,9 +502,11 @@ all three:
 | section (`section_mode`) | `target_id` — the section target; `domains` — the section's assignments |
 
 `target_id` and `domains` are unconditional: every result carries both, whether or not
-`targets` or `domains` was supplied. Only `domain_match` is conditional. A section result for
-a section that has no section target because its `##` heading repeats (§3.2) carries the
-document target in `target_id`; `section_id` still identifies the grouping, as it does today.
+`targets` or `domains` was supplied. Only `domain_match` is conditional. A section result
+whose group has no section target carries the **document** target in `target_id`, for either
+reason it can have none: its `##` heading repeats within the document (§3.2), or it is the
+pseudo-section of a document with no `##` heading (§3), which is not a section target at all.
+`section_id` still identifies the grouping, as it does today.
 
 `domains` entries have the shape defined once in §7.3; the examples in §5.1–§5.3 elide
 `method`, `taxonomy_version` and `assigned_at_unix` for brevity.
@@ -500,7 +548,7 @@ New tools return a structured error object:
 
 | Code | Raised by | Meaning | Remedy |
 |---|---|---|---|
-| `target_not_found` | `resolve_target`, `get_target`, `search` | no target has that id or descriptor | `list_targets` |
+| `target_not_found` | `resolve_target`, `get_target`, `search` | no target has that id or descriptor; includes a descriptor whose fragment names a section with no section target (§3.2) | `list_targets`; for that section case, the document target it belongs to |
 | `target_stale` | `resolve_target` (as state), `get_target`, `search` | the source changed after the index was built | re-index, then retry; or `list_targets` |
 | `target_ambiguous` | `resolve_target`, `search` | a descriptor matched more than one target | re-issue with an id |
 | `target_kind_unsupported` | `get_target` | a corpus target was passed | `search` or `get_document` |
@@ -541,7 +589,8 @@ writes the result onto the document's record and, by inheritance, onto its chunk
 
 The persistence target is the existing metadata dict (`src/guaipeca/chunking.py:30`, persisted
 at `:66`, written at `src/guaipeca/index.py:1274-1276`), whose current value is `{}` for every
-chunk and which has no producer. **#257 adds the producer**; this note defines the payload.
+chunk and which has no producer. **#257 owns persisting the payload; the place it is written
+is the storage prerequisite DQ2 records**, and this note defines the payload.
 
 ### 7.1 Taxonomy and identifier format
 
@@ -650,12 +699,14 @@ document's list with `provenance: "inherited"`; a chunk-level assignment is allo
 document whose sections span different subjects, and it replaces the inherited list for that
 chunk.
 
-The storage asymmetry is the part #257 must build: only chunk records are persisted today
-(`src/guaipeca/index.py:1275`), and there is no document record — document data is recomputed
-per read (`src/guaipeca/index.py:2237-2256`). A document-level assignment therefore needs a
-document record or a registry entry to hang on; writing it into every chunk's dict works but
-duplicates it N times and gives no place to store "this document is classified but has no
-chunks yet". The registry proposed in §3.2 is that place.
+The storage asymmetry is the gap DQ2 records and no issue owns: only chunk records are
+persisted today (`src/guaipeca/index.py:1275`), and there is no document record — document
+data is recomputed per read (`src/guaipeca/index.py:2237-2256`). A document-level assignment
+therefore needs a document record or a registry entry to hang on; writing it into every
+chunk's dict works but duplicates it N times and gives no place to store "this document is
+classified but has no chunks yet". The registry proposed in §3.2 is that place. #257 persists
+the assignment payload; it does not specify the record that receives it, so that record is part
+of the unowned prerequisite DQ2 lists.
 
 A document record also gives `get_target` a place to read document text from (§5.4): the
 converted text is written there at index time, because today it exists only as a per-read
@@ -880,9 +931,11 @@ sections that define them cannot drift apart:
 
 What remains open, each with the input that settles it and who can supply it:
 
-1. **What is the maximum useful number of domains per document?** The note proposes 8 and a
-   primary-first order. Settled by measurement on the target corpora in #252, since the
-   ceiling only matters for filtering and display.
+1. **Is 8 the right ceiling for domains per document?** The ceiling is a rule, not a
+   proposal: at most 8 entries, ordered, first entry primary (§7.2, §7.4, DQ4), and it binds
+   until this question is settled. What is open is the constant, not the ordering rule.
+   Settled by measurement on the target corpora in #252, since the ceiling only matters for
+   filtering and display; a different measurement revises the number in §7.2, nothing else.
 2. **Is `dom:unknown@<version>` enough to represent "unclassified", or is a separate state
    needed?** The proposal reports a target with no stored list as the single `default` entry
    `dom:unknown@<version>`, and an authored empty list as an empty `domains` array (§7.2).
