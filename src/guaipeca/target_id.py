@@ -92,6 +92,8 @@ def mint_document_handle() -> str:
 
 def section_handle(document_handle: str, heading: str) -> str:
     """``sec-`` + ``sha256(<document handle> + ':' + <## heading>)[:16]``."""
+    # A recycled heading re-mints the same id, so a pre-recycle id can come to
+    # name the newer section: inherent to the formula R1#8 pins, not a defect.
     raw = f"{document_handle}:{heading}"
     return f"sec-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
 
@@ -162,6 +164,13 @@ def parse_target_id(value: str) -> TargetId | CodecRefusal:
 
     if kind == "corpus":
         handle = decode_corpus_segment(raw_handle)
+        if handle != corpus:
+            # The grammar fixes a corpus target's handle to the corpus name
+            # (``note:145-156``); ``gpc://alpha/corpus/beta`` names nothing.
+            return CodecRefusal(
+                INVALID_ARGUMENT,
+                f"a corpus target's handle must be the corpus name: {value!r}",
+            )
         return TargetId(kind=kind, corpus=corpus, handle=handle)
     if kind == "document":
         if not is_document_handle(raw_handle):

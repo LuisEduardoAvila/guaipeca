@@ -1712,8 +1712,45 @@ class CorpusIndex:
         # on its own, and the loop reuses the hashes instead of re-reading.
         scan_hashes = {file_path: sha256_file(file_path) for file_path in files}
         registry = targets.TargetRegistry.load(self.index_dir)
+        registry_degradation = registry.degradation
+        handles_before = len(registry.documents)
         handle_by_path = registry.apply_scan(scan_hashes)
         previous_records = self._load_document_records()
+        if (
+            registry_degradation is None
+            and previous_records
+            and not layout.registry_path(self.index_dir).exists()
+        ):
+            # A generation that still holds document records beside a registry
+            # that is gone has lost its ids: that is memory lost, not a fresh
+            # corpus (a pre-change generation has no records either). Say so
+            # (guaipeca#259, F-3).
+            registry_degradation = {
+                "reason": "missing",
+                "detail": (
+                    f"the live generation holds {len(previous_records)} document "
+                    "record(s) but the registry file is absent"
+                ),
+                "handles_recovered": 0,
+            }
+        if registry_degradation is not None:
+            # A degraded load re-mints ids. The build still publishes (a
+            # damaged sidecar must not stop a build), but the run says which
+            # ids changed and why; silence is the defect (guaipeca#259, F-3).
+            minted = len(registry.documents) - handles_before
+            registry_degradation = dict(
+                registry_degradation, handles_minted=minted
+            )
+            errors.append({
+                "file": str(layout.registry_path(self.index_dir)),
+                "error": (
+                    "target registry "
+                    f"{registry_degradation['reason']} "
+                    f"({registry_degradation['detail']}): {minted} document "
+                    "handle(s) re-minted, so an id stored for this corpus "
+                    "before the damage no longer resolves to the same document"
+                ),
+            })
         records: dict[str, dict] = {}
         # Paths whose conversion and embedding finished this run. Only these
         # advance the registry's recorded sha256, so a failed file stays
@@ -1925,6 +1962,7 @@ class CorpusIndex:
                 "previous_generation": (
                     live.name if live is not None else None
                 ),
+                "registry_degradation": registry_degradation,
             }
 
         # Save: assemble a complete new generation in a staging folder and
@@ -1951,6 +1989,10 @@ class CorpusIndex:
                 previous_generation.name if previous_generation is not None else None
             ),
             "refused_reason": None,
+            # ``None`` on a healthy run; otherwise names a degraded registry
+            # read (reason, detail, handles_recovered, handles_minted). The
+            # same event is in ``errors`` for the operator (F-3).
+            "registry_degradation": registry_degradation,
         }
         # The in-memory state now describes the generation we just published.
         self._loaded_generation = self.generation_dir
@@ -2595,16 +2637,9 @@ class CorpusIndex:
                 f"corpus {parsed.corpus!r} is not {corpus_name!r}",
             )
         if parsed.kind == "corpus":
-            # The grammar fixes a corpus target's handle to the corpus name
-            # (``note:153``), so ``gpc://alpha/corpus/beta`` names nothing.
-            # The codec decodes the handle without comparing it; comparing it
-            # here keeps that string from resolving as alpha's own id (F-8).
-            if parsed.handle != corpus_name:
-                raise targets.TargetError(
-                    "invalid_argument",
-                    "a corpus target's handle must be the corpus name: "
-                    f"{target_id!r}",
-                )
+            # The codec refuses a corpus id whose handle is not the corpus name
+            # (``note:153``), so ``gpc://alpha/corpus/beta`` never reaches here
+            # and ``parsed.handle`` is this corpus (F-8).
             return self._resolution(
                 corpus_name, "corpus", parsed.handle, "live", "id", generation
             )

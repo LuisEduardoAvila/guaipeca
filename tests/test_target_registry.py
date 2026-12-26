@@ -21,7 +21,7 @@ from guaipeca import layout
 from guaipeca import target_id as tid
 from guaipeca.config import ChunkingConfig, CorpusConfig, IndexingConfig
 from guaipeca.index import CorpusIndex
-from guaipeca.targets import TargetError
+from guaipeca.targets import TargetError, TargetRegistry
 
 
 class StubEmbedder:
@@ -380,3 +380,78 @@ def test_a_corpus_id_whose_handle_is_not_the_corpus_name_is_refused(tmp_path):
     assert excinfo.value.code == "invalid_argument"
 
     assert index.resolve_target("gpc://alpha/corpus/alpha")["state"] == "live"
+
+
+# ---------------------------------------------------------------------------
+# F-3 — a damaged registry degrades loudly: the build publishes and the run
+# says which ids it re-minted, and a file that can still be read keeps what
+# it holds instead of being thrown away
+# ---------------------------------------------------------------------------
+
+
+def test_a_malformed_registry_publishes_and_names_the_degradation(tmp_path):
+    index = make_index(
+        tmp_path, files={"a.md": "# A\n\none\n", "b.md": "# B\n\ntwo\n"}
+    )
+    index.index()
+    registry_path = layout.registry_path(index.index_dir)
+    registry_path.write_text("{not json", encoding="utf-8")
+
+    stats = index.index(force=True)
+
+    # A damaged sidecar does not stop a build (the backcompat test pins that).
+    assert stats["published"] is True
+    # But the run cannot be silent about the ids it re-minted.
+    degradation = stats["registry_degradation"]
+    assert degradation["reason"] == "malformed"
+    assert degradation["handles_recovered"] == 0
+    assert degradation["handles_minted"] == 2
+    assert any(
+        err["file"] == str(registry_path) and "re-minted" in err["error"]
+        for err in stats["errors"]
+    ), stats["errors"]
+    assert read_registry(index)["documents"]
+
+
+def test_a_damaged_registry_keeps_the_entries_it_could_read(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    kept_handle = "doc-0123456789abcdef"
+    layout.registry_path(data_dir).write_text(
+        json.dumps(
+            {
+                "version": 999,
+                "documents": {
+                    kept_handle: {
+                        "path": "/docs/a.md",
+                        "aliases": ["/docs/old.md"],
+                        "sha256": "0" * 64,
+                        "state": "live",
+                        "sections": {},
+                    },
+                    "doc-ffffffffffffffff": "not a mapping",
+                },
+                "paths": {"/docs/a.md": kept_handle},
+                "section_aliases": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    registry = TargetRegistry.load(data_dir)
+
+    assert registry.degradation["reason"] == "unsupported_version"
+    assert registry.degradation["handles_recovered"] == 1
+    assert registry.handle_for_path("/docs/a.md") == kept_handle
+    assert registry.document(kept_handle)["aliases"] == ["/docs/old.md"]
+    assert registry.document("doc-ffffffffffffffff") is None
+
+
+def test_a_registry_that_loads_whole_reports_no_degradation(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+
+    stats = index.index()
+
+    assert stats["registry_degradation"] is None
+    assert stats["errors"] == []

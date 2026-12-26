@@ -79,6 +79,20 @@ def test_corpus_id_round_trips_the_corpus_name_exactly(name):
     assert parsed.handle == name
 
 
+def test_a_corpus_id_whose_handle_is_not_the_corpus_name_is_refused():
+    """The grammar fixes a corpus target's handle to the corpus name (F-8)."""
+    result = tid.parse_target_id("gpc://alpha/corpus/beta")
+    assert isinstance(result, tid.CodecRefusal), result
+    assert result.code == tid.INVALID_ARGUMENT
+    assert result.message
+
+    # The comparison is on the decoded segment, so an escaped spelling of the
+    # corpus name is the corpus name.
+    parsed = tid.parse_target_id("gpc://alpha/corpus/%61lpha")
+    assert isinstance(parsed, tid.TargetId), parsed
+    assert parsed.handle == "alpha"
+
+
 def test_a_200_character_corpus_name_round_trips():
     name = "x" * 200
     parsed = tid.parse_target_id(tid.format_target_id("document", name, DOC_HANDLE))

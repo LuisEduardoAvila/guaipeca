@@ -19,7 +19,10 @@ registry inherits the same temp-file + ``os.replace`` + directory-fsync guarante
 generation artefacts, without a second publish primitive.
 
 Loading degrades: a missing file is a corpus that predates this change, and an unreadable
-one is left behind rather than raised, so an old index still loads (R2#4).
+one is left behind rather than raised, so an old index still loads (R2#4). The degradation
+keeps every entry it can still read and is recorded on the registry
+(:attr:`TargetRegistry.degradation`), because a build that re-mints ids without saying so
+is what a stored id cannot survive (guaipeca#259, F-3).
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ DOC_HANDLE_KEY = "document_target_id"
 _STATE_LIVE = "live"
 _STATE_MISSING = "missing"
 
+# The three maps a registry file holds. Anything else in the file is ignored.
+_SECTIONS = ("documents", "paths", "section_aliases")
+
 
 class TargetError(Exception):
     """A structured target failure.
@@ -68,22 +74,69 @@ def _empty_registry() -> dict:
     }
 
 
+def _clean_document(entry) -> dict | None:
+    """A document entry this build can use, or ``None`` if it cannot.
+
+    A document is only usable with a recorded path, and the two nested maps
+    (:meth:`TargetRegistry.section_document` and ``apply_scan``) assume list /
+    dict shapes. A hand-edited or newer-version file can violate either, and
+    those entries are dropped rather than crashing a read (guaipeca#259, F-3).
+    """
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+        return None
+    cleaned = dict(entry)
+    aliases = entry.get("aliases")
+    cleaned["aliases"] = (
+        [alias for alias in aliases if isinstance(alias, str)]
+        if isinstance(aliases, list) else []
+    )
+    sections = entry.get("sections")
+    cleaned["sections"] = {
+        heading: info
+        for heading, info in (sections.items() if isinstance(sections, dict) else ())
+        if isinstance(info, dict) and isinstance(info.get("handle"), str)
+    }
+    return cleaned
+
+
+def _string_map(section) -> dict:
+    """The ``str -> str`` half of a map section, dropping anything else."""
+    if not isinstance(section, dict):
+        return {}
+    return {
+        name: value
+        for name, value in section.items()
+        if isinstance(name, str) and isinstance(value, str)
+    }
+
+
 class TargetRegistry:
     """The persisted handle/alias/state store for one corpus."""
 
-    def __init__(self, data: dict | None = None):
+    def __init__(self, data: dict | None = None, degradation: dict | None = None):
         self._data = data if data is not None else _empty_registry()
+        # ``None`` for a registry that loaded whole (or a fresh corpus). A dict
+        # names what was wrong and how much survived; the caller must report it
+        # in the run's result, because a degraded load re-mints ids (F-3).
+        self.degradation = degradation
 
     # ---- load / save ---------------------------------------------------
 
     @classmethod
     def load(cls, corpus_dir: str | os.PathLike) -> TargetRegistry:
-        """Load the registry for *corpus_dir*, degrading to an empty one.
+        """Load the registry for *corpus_dir*, degrading loudly.
 
-        * no file — a fresh or pre-change corpus, silently empty;
-        * unreadable / not JSON / wrong shape / unknown version — logged and
-          treated as empty, because refusing to index because a sidecar is
-          damaged would trade a lost id for a stopped build.
+        * no file — a fresh or pre-change corpus, silently empty (R2#4);
+        * unreadable / not JSON — nothing is recoverable, so the registry is
+          empty and :attr:`degradation` says so. Refusing to index because a
+          sidecar is damaged would trade a lost id for a stopped build;
+        * wrong version or a map of the wrong shape — every entry that *is*
+          well formed is kept, so a damaged file costs only what it actually
+          lost, and :attr:`degradation` records the reason.
+
+        A degradation changes which ids a path gets, so the caller must put it
+        in the run's result: an operator has to be able to see that ids moved
+        (guaipeca#259, F-3).
         """
         path = layout.registry_path(corpus_dir)
         try:
@@ -91,24 +144,82 @@ class TargetRegistry:
         except FileNotFoundError:
             return cls()
         except OSError as e:
-            logger.warning("Ignoring unreadable target registry %s: %s", path, e)
-            return cls()
+            logger.warning("Unreadable target registry %s: %s", path, e)
+            return cls(degradation={
+                "reason": "unreadable",
+                "detail": str(e),
+                "handles_recovered": 0,
+            })
         try:
             data = json.loads(raw)
         except ValueError as e:
-            logger.warning("Ignoring malformed target registry %s: %s", path, e)
-            return cls()
+            logger.warning("Malformed target registry %s: %s", path, e)
+            return cls(degradation={
+                "reason": "malformed",
+                "detail": str(e),
+                "handles_recovered": 0,
+            })
+        if not isinstance(data, dict):
+            detail = f"root is {type(data).__name__}, not an object"
+            logger.warning("Malformed target registry %s: %s", path, detail)
+            return cls(degradation={
+                "reason": "malformed",
+                "detail": detail,
+                "handles_recovered": 0,
+            })
 
-        if not isinstance(data, dict) or data.get("version") != REGISTRY_VERSION:
-            logger.warning(
-                "Ignoring target registry %s: unsupported format %r",
-                path, data.get("version") if isinstance(data, dict) else type(data),
+        problems: list[str] = []
+        version = data.get("version")
+        if "version" not in data:
+            problems.append("no version field")
+        elif version != REGISTRY_VERSION:
+            problems.append(
+                f"unsupported version {version!r} (this build reads "
+                f"{REGISTRY_VERSION})"
             )
-            return cls()
-        for key in ("documents", "paths", "section_aliases"):
-            if not isinstance(data.get(key), dict):
-                data[key] = {}
-        return cls(data)
+        for key in _SECTIONS:
+            if key in data and not isinstance(data[key], dict):
+                problems.append(f"{key} is {type(data[key]).__name__}, not an object")
+
+        # Build the usable half once, and let an unusable document entry be a
+        # problem in its own right: a ``documents`` map of the right type can
+        # still hold an entry no read can survive.
+        kept = _empty_registry()
+        documents = data.get("documents")
+        if isinstance(documents, dict):
+            for handle, entry in documents.items():
+                cleaned = _clean_document(entry) if isinstance(handle, str) else None
+                if cleaned is None:
+                    problems.append(
+                        f"document entry {handle!r} is not a usable mapping"
+                    )
+                    continue
+                kept["documents"][handle] = cleaned
+        kept["paths"] = _string_map(data.get("paths"))
+        kept["section_aliases"] = _string_map(data.get("section_aliases"))
+
+        if not problems:
+            # Extra top-level keys are carried through, so a field this build
+            # does not know about cannot make the file look damaged.
+            for key in _SECTIONS:
+                data[key] = kept[key]
+            return cls(data)
+
+        reason = (
+            "unsupported_version"
+            if "version" in data and version != REGISTRY_VERSION
+            else "malformed"
+        )
+        detail = "; ".join(problems)
+        logger.warning(
+            "Degraded target registry %s: %s; recovered %d document(s)",
+            path, detail, len(kept["documents"]),
+        )
+        return cls(kept, degradation={
+            "reason": reason,
+            "detail": detail,
+            "handles_recovered": len(kept["documents"]),
+        })
 
     def save(self, corpus_dir: str | os.PathLike, writer) -> None:
         """Persist atomically through *writer* (a ``(path, data)`` callable)."""
