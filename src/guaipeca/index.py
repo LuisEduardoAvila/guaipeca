@@ -1782,7 +1782,10 @@ class CorpusIndex:
 
             # Check if file changed (incremental)
             if not force and self.indexing.incremental and \
-                    self._file_hashes.get(file_path) == file_hash:
+                    self._file_hashes.get(file_path) == file_hash and \
+                    self._assignment_inputs_unchanged(
+                        previous_records, handle, file_path
+                    ):
                 files_skipped += 1
                 carried = self._carry_forward_record(
                     records, previous_records, handle, file_path, file_hash
@@ -2587,6 +2590,39 @@ class CorpusIndex:
             metadata = dict(payload or {})
         metadata[targets.DOC_HANDLE_KEY] = handle
         return metadata
+
+    def _assignment_inputs_unchanged(self, previous: dict, handle: str,
+                                     file_path: str) -> bool:
+        """Whether this document's assignment inputs still match what it stored.
+
+        Content hash alone cannot see an override edit (premises §3.4), so an
+        authored change would be silently ignored on every run until the file
+        changed by other means. The comparison is the provider's digest of
+        ``(taxonomy_version, override entry)`` (T7, ruling D5: detect and
+        reclassify rather than require ``--force``).
+
+        ``True`` — today's behaviour exactly — when no provider is installed or
+        it exposes no digest. A record written before this key existed (or by
+        the backfill) has none: it is reclassified once, then converges.
+        """
+        fingerprint = getattr(self.chunk_metadata_provider, "fingerprint", None)
+        if fingerprint is None:
+            return True
+        prior = previous.get(handle)
+        if prior is None:
+            # No record at all: the backfill branch owns this document.
+            return True
+        stored = prior.get("assignment_fingerprint")
+        if stored is None:
+            return False
+        try:
+            expected = fingerprint(file_path)
+        except Exception as e:
+            logger.warning(
+                f"Cannot fingerprint the assignment inputs of {file_path}: {e}"
+            )
+            return False
+        return expected is not None and stored == expected
 
     def _load_registry(self) -> targets.TargetRegistry:
         return targets.TargetRegistry.load(self.index_dir)

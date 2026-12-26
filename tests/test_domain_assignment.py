@@ -205,24 +205,27 @@ def test_a_document_without_an_override_entry_gets_no_domains_key(tmp_path):
         }
 
 
-def test_the_assigner_is_asked_once_per_indexed_document(tmp_path):
+def test_the_assigner_is_asked_once_per_indexed_document(tmp_path, monkeypatch):
     searcher = deployment(
         tmp_path,
         {"a.md": REPORT, "b.md": PLAIN},
         overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
     )
-    index = searcher.corpora["alpha"]
-    assigner = index.chunk_metadata_provider
-    assert isinstance(assigner, domains.DomainAssigner)
+    assert isinstance(
+        searcher.corpora["alpha"].chunk_metadata_provider,
+        domains.DomainAssigner,
+    )
 
+    # The assigner is rebuilt before each run (T7), so the seam itself is
+    # counted rather than one instance of it.
     calls: list[str] = []
+    original = domains.DomainAssigner.__call__
 
-    def counting(handle, source_path):
+    def counting(self, handle, source_path):
         calls.append(source_path)
-        return assigner(handle, source_path)
+        return original(self, handle, source_path)
 
-    counting.fingerprint = assigner.fingerprint
-    index.chunk_metadata_provider = counting
+    monkeypatch.setattr(domains.DomainAssigner, "__call__", counting)
 
     stats = searcher.index_corpus("alpha")
 

@@ -59,26 +59,14 @@ class Searcher:
         self._domain_assigners: dict[str, object] = {}
         self._domain_errors: dict[str, str] = {}
         for corpus_cfg in config.corpora:
-            index = CorpusIndex(
+            self.corpora[corpus_cfg.name] = CorpusIndex(
                 corpus=corpus_cfg,
                 chunking=config.chunking,
                 indexing=config.indexing,
                 embedding_service=embedding_service,
                 converter=converter,
             )
-            try:
-                assigner = load_assigner(config.config_path, index.index_dir)
-            except DomainConfigError as e:
-                logger.error(
-                    f"Domain metadata is off for corpus '{corpus_cfg.name}': {e}"
-                )
-                self._domain_errors[corpus_cfg.name] = str(e)
-                assigner = None
-            if assigner is not None:
-                index.chunk_metadata_provider = assigner
-                index.domain_taxonomy_version = assigner.taxonomy_version
-                self._domain_assigners[corpus_cfg.name] = assigner
-            self.corpora[corpus_cfg.name] = index
+        self.refresh_domain_assigners()
 
     def search(
         self,
@@ -1122,6 +1110,37 @@ class Searcher:
         corpus_idx = self.corpora[corpus]
         return corpus_idx.get_toc_tree(source_path=document)
 
+    def refresh_domain_assigners(self) -> None:
+        """Re-read the deployment files and install one assigner per corpus.
+
+        Called at construction and again before every index run. Construction
+        alone would make an override edit invisible to a long-lived process: the
+        CLI builds a ``Searcher`` per command, but the MCP server keeps one and
+        reindexes on upload (``uploads.py``), so a change detected by T7's
+        fingerprint would be compared against a stale in-memory override. It
+        also lets a deployment file fixed since the last run stop refusing the
+        index without a restart.
+        """
+        for name, index in self.corpora.items():
+            try:
+                assigner = load_assigner(
+                    self.config.config_path, index.index_dir
+                )
+            except DomainConfigError as e:
+                logger.error(f"Domain metadata is off for corpus '{name}': {e}")
+                self._domain_errors[name] = str(e)
+                assigner = None
+            else:
+                self._domain_errors.pop(name, None)
+            if assigner is None:
+                index.chunk_metadata_provider = None
+                index.domain_taxonomy_version = None
+                self._domain_assigners.pop(name, None)
+            else:
+                index.chunk_metadata_provider = assigner
+                index.domain_taxonomy_version = assigner.taxonomy_version
+                self._domain_assigners[name] = assigner
+
     def index_corpus(self, corpus_name: str = "all", force: bool = False) -> dict:
         """
         Index or re-index one or all corpora.
@@ -1133,6 +1152,10 @@ class Searcher:
         Returns:
             Stats dict or aggregated stats for "all".
         """
+        # The deployment files are re-read here, not only at construction: an
+        # override edited since this process started must be the one its
+        # reclassification is compared against (T7, D5).
+        self.refresh_domain_assigners()
         if corpus_name == "all":
             all_stats = []
             for name, corpus_idx in self.corpora.items():
