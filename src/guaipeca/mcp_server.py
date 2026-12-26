@@ -1087,7 +1087,7 @@ class GuaipecaMCPServer:
         clear message instead of a Python ``TypeError`` or a wrong boolean.
 
         The MCP SDK does not validate arguments against ``inputSchema``
-        (see ``mcp_server.py:1024-1028``), so this guard belongs in the adapter.
+        (see ``mcp_server.py:491-493``), so this guard belongs in the adapter.
         """
         if value is None:
             if allow_none:

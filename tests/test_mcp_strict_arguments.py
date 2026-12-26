@@ -335,3 +335,49 @@ class TestStrictArgumentTypes:
             {"name": "search", "arguments": {"query": "q", "max_distance": None}}
         )
         assert searcher.calls[0]["max_distance"] is None
+
+    def test_search_max_distance_bool_is_rejected(self):
+        """A bool is an int subclass; it must not pass as a number."""
+        server = _server(_real_search_searcher())
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "max_distance": True}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "max_distance" in text
+        assert "bool" in text
+
+    def test_search_hybrid_int_is_rejected(self):
+        """An int must not pass as a boolean for hybrid."""
+        server = _server(_real_search_searcher())
+        result = server._handle_tool_call(
+            {"name": "search", "arguments": {"query": "q", "hybrid": 1}}
+        )
+        assert result.get("isError") is True
+        text = result["content"][0]["text"]
+        assert "hybrid" in text
+        assert "int" in text
+
+    def test_uploads_adopt_apply_false_string_is_rejected(self, monkeypatch):
+        """uploads_adopt's apply guard (now on the shared helper) rejects
+        non-boolean apply before the core is reached."""
+        from guaipeca import mcp_server
+
+        calls = []
+
+        def fake_adopt(*args, **kwargs):
+            calls.append((args, kwargs))
+            return {}
+
+        monkeypatch.setattr(mcp_server, "adopt_uploads", fake_adopt)
+        server = _server()
+        result = server._handle_tool_call(
+            {
+                "name": "uploads_adopt",
+                "arguments": {"corpus": "uploads", "source": "all", "apply": "false"},
+            }
+        )
+        assert result.get("isError") is True
+        assert "apply must be a boolean" in result["content"][0]["text"]
+        # The core must not be reached for a wrongly-typed apply.
+        assert calls == []
