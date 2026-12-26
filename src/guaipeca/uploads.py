@@ -621,6 +621,7 @@ def delete_upload(
     # re-uploaded (delete-then-upload cycle) without replace permission.
     # Re-read under the lock so a concurrent upload's entry survives this
     # write.
+    manifest_updated = True
     try:
         with _manifest_lock(corpus_path):
             fresh = _read_manifest(corpus_path)
@@ -628,8 +629,10 @@ def delete_upload(
             _write_manifest(corpus_path, fresh)
     except OSError as e:
         # The file is already gone; a stale entry is visible via
-        # manifest_status and removable via prune_orphans.
+        # manifest_status and removable via prune_orphans. Tell the caller so
+        # it is not handed a clean delete the manifest did not complete.
         logger.error(f"Failed to update upload manifest after deleting {file_path}: {e}")
+        manifest_updated = False
 
     result = {
         "corpus": corpus_name,
@@ -638,6 +641,8 @@ def delete_upload(
         "size_bytes": file_size,
         "deleted": True,
     }
+    if not manifest_updated:
+        result["manifest_updated"] = False
 
     if do_index and searcher is not None:
         index_result = searcher.index_corpus(corpus_name=corpus_name)

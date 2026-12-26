@@ -342,6 +342,75 @@ def test_prune_apply_removes_orphan_manifest_entries(tmp_path):
 
 
 # --------------------------------------------------------------------------
+# guaipeca#238 — delete_upload must report a manifest write failure
+# --------------------------------------------------------------------------
+
+
+def test_delete_upload_reports_manifest_write_failure(tmp_path, monkeypatch):
+    """A failed manifest write is signalled in the result, not only logged.
+
+    The file really was deleted, so deleted stays True; the manifest entry
+    survives and the caller must be told the manifest write did not complete.
+    """
+    import guaipeca.uploads as up
+
+    config = _config(tmp_path)
+    save_upload(config, "uploads", "victim.md", b"a", do_index=False)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(up, "_write_manifest", boom)
+
+    result = delete_upload(config, "uploads", "victim.md", do_index=False)
+
+    # The delete itself succeeded.
+    assert result.get("deleted") is True
+    assert result["filename"] == "victim.md"
+    # But the manifest write failed, and the result says so.
+    assert result.get("manifest_updated") is False
+    # The file is gone yet still listed: differs from a successful delete.
+    assert (tmp_path / "victim.md").exists() is False
+    assert "victim.md" in _read_manifest(tmp_path)
+
+
+def test_delete_upload_clean_delete_has_no_failure_key(tmp_path):
+    """A successful delete still reports deleted: True with no failure key."""
+    config = _config(tmp_path)
+    save_upload(config, "uploads", "note.md", b"a", do_index=False)
+
+    result = delete_upload(config, "uploads", "note.md", do_index=False)
+
+    assert result.get("deleted") is True
+    assert "manifest_updated" not in result
+    assert "note.md" not in _read_manifest(tmp_path)
+
+
+def test_delete_upload_manifest_status_after_failed_write(tmp_path, monkeypatch):
+    """After a failed manifest write, the deleted file is missing_files.
+
+    Pins the documented recovery path: manifest_status reports the stale entry
+    under missing_files and does not count it in tracked.
+    """
+    import guaipeca.uploads as up
+
+    config = _config(tmp_path)
+    save_upload(config, "uploads", "victim.md", b"a", do_index=False)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(up, "_write_manifest", boom)
+
+    delete_upload(config, "uploads", "victim.md", do_index=False)
+
+    status = manifest_status(config, "uploads")
+
+    assert "victim.md" in status["missing_files"]
+    assert status["tracked"] == 0
+
+
+# --------------------------------------------------------------------------
 # The manifest must not be listed as a corpus document
 # --------------------------------------------------------------------------
 
