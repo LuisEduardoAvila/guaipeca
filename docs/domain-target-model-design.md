@@ -102,16 +102,19 @@ corpus        (name)                         1 corpus  ->  0..n documents
 | corpus | 0..n corpora per deployment; one index each | `status`, `list_folders` | `gpc://<name>/corpus/<name>` |
 | document | 0..n per corpus | `list_documents`, `get_toc` | `gpc://<name>/document/doc-<16 hex>` |
 | section | 0..n per document — none when the document has no `##` heading | `get_toc` | `gpc://<name>/section/sec-<16 hex>`, only when the heading is unique (§3.2) |
-| chunk | 1..n per document — every document yields at least one chunk | `search`, `get_chunk` | `<corpus>:<chunk id>` (unchanged) |
+| chunk | 0..n per document — a document with content yields at least one chunk, a zero-byte file none | `search`, `get_chunk` | `<corpus>:<chunk id>` (unchanged) |
 
 Two cardinalities need stating because the chunker does not share the table's shape. Every
-document yields at least one chunk, including a document with no `##` heading: the chunker
-gives that document a single **pseudo-section**, whose `section_id` is `unstructured:<hash>`
-when there is no heading at all, or a hash derived from the `#` title when the document has a
-title only (`src/guaipeca/chunking.py:102-108`). A pseudo-section is not a section in the
-sense of §2 and is **not** a section target: like a duplicate-heading section (§3.2), it is
-reached through the document target. Sections per document are therefore `0..n`, and chunks
-per document are `1..n`.
+document that has content yields at least one chunk, including a document with no `##`
+heading: the chunker gives that document a single **pseudo-section**, whose `section_id` is
+`unstructured:<hash>` when there is no heading at all, or a hash derived from the `#` title
+when the document has a title only (`src/guaipeca/chunking.py:102-108`). A pseudo-section is
+not a section in the sense of §2 and is **not** a section target: like a duplicate-heading
+section (§3.2), it is reached through the document target. Sections per document are
+therefore `0..n`, and chunks per document are `0..n`: a zero-byte source file is scanned,
+indexed and hash-recorded with no text to chunk, so it appears in `list_documents` with
+`chunk_count: 0` and yields no section and no chunk (`src/guaipeca/index.py:1402-1445`,
+`:1701-1768`, `:2239-2266`).
 
 ### 3.1 The separation the issue asks for
 
