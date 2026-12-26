@@ -864,6 +864,10 @@ class GuaipecaMCPServer:
 
             if tool_name == "search":
                 query = arguments.get("query", "")
+                if not isinstance(query, str):
+                    return self._error_result(
+                        f"query must be a string, got {type(query).__name__}"
+                    )
                 top_k = arguments.get("top_k", 5)
                 if isinstance(top_k, bool) or not isinstance(top_k, (int, str)):
                     return self._error_result(
@@ -913,7 +917,18 @@ class GuaipecaMCPServer:
                         f"'auto', got {return_mode!r}"
                     )
                 max_chars = arguments.get("max_chars")
+                if max_chars is not None and (
+                    isinstance(max_chars, bool) or not isinstance(max_chars, int)
+                ):
+                    return self._error_result(
+                        f"max_chars must be an integer, got {type(max_chars).__name__}"
+                    )
                 section_mode = arguments.get("section_mode", False)
+                section_mode, error = self._typed_argument(
+                    "section_mode", section_mode, "boolean"
+                )
+                if error is not None:
+                    return error
                 section_filter = arguments.get("section_filter")
                 max_distance = arguments.get("max_distance")
                 max_distance, error = self._typed_argument(
