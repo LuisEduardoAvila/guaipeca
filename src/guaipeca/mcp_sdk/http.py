@@ -90,6 +90,7 @@ __all__ = [
     # Private by naming convention, listed here because the test suite imports
     # them directly to exercise the Bearer comparison in isolation (#43).
     "_check_bearer",
+    "_escape_control_bytes",
     "_interface_host_candidates",
     "_is_wildcard_bind",
     "_security_settings",
