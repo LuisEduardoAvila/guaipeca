@@ -1,0 +1,281 @@
+"""Corpus-level registry store and the resolution surface (guaipeca#259, T-2/T-3).
+
+Two pinning facts are asserted here rather than assumed:
+
+* the registry lives beside ``current.json``, never inside a ``gen-<id>`` folder,
+  and its name is read from the layout constant (not a literal);
+* resolution returns a state for a recorded-but-absent document and never a
+  successor id, while a malformed value and a descriptor naming a section with
+  no section target fail with distinct codes.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from guaipeca import layout
+from guaipeca import target_id as tid
+from guaipeca.config import ChunkingConfig, CorpusConfig, IndexingConfig
+from guaipeca.index import CorpusIndex
+from guaipeca.targets import TargetError
+
+
+class StubEmbedder:
+    dimensions = 8
+    model_name = "stub"
+    preprocess = False
+
+    def embed(self, texts):
+        return np.ones((len(texts), 8), dtype=np.float32)
+
+    def embed_query(self, text):
+        return np.ones(8, dtype=np.float32)
+
+    def clear_cache(self):
+        pass
+
+
+class StubConverter:
+    def convert(self, path):
+        return Path(path).read_text(encoding="utf-8")
+
+
+def make_index(tmp_path, name="alpha", files=None) -> CorpusIndex:
+    docs = tmp_path / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    for filename, text in (files or {"report.md": "# Report\n\nbody\n"}).items():
+        path = docs / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return CorpusIndex(
+        corpus=CorpusConfig(name=name, path=str(docs), extensions=[".md"]),
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        embedding_service=StubEmbedder(),
+        converter=StubConverter(),
+    )
+
+
+def read_registry(index: CorpusIndex) -> dict:
+    return json.loads(layout.registry_path(index.index_dir).read_text(encoding="utf-8"))
+
+
+def document_id(handle: str, corpus: str = "alpha") -> str:
+    return tid.format_target_id("document", corpus, handle)
+
+
+# ---------------------------------------------------------------------------
+# T-2 — the artefact lives at corpus level and is written with the primitive
+# ---------------------------------------------------------------------------
+
+
+def test_registry_is_at_corpus_level_and_in_no_generation(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+
+    registry = layout.registry_path(index.index_dir)
+    assert registry.is_file()
+    assert registry.name == layout.REGISTRY_FILENAME
+
+    generations = layout.list_generations(index.index_dir)
+    assert generations, "a published generation should exist"
+    for gen_dir in generations:
+        assert not (gen_dir / layout.REGISTRY_FILENAME).exists()
+
+
+def test_registry_name_is_not_a_generation_artefact(tmp_path):
+    forbidden = {"metadata.json", "faiss_index.fai", "file_hashes.json", "bm25_index"}
+    assert layout.REGISTRY_FILENAME not in forbidden
+    assert not layout.GEN_DIR_RE.match(layout.REGISTRY_FILENAME)
+    assert not layout.REGISTRY_FILENAME.startswith(layout.GEN_DIR_PREFIX)
+
+
+def test_registry_write_reuses_the_atomic_json_primitive(tmp_path, monkeypatch):
+    index = make_index(tmp_path)
+    written: list[Path] = []
+    original = CorpusIndex._atomic_write_json
+
+    def recording(path, data):
+        written.append(Path(path))
+        return original(path, data)
+
+    monkeypatch.setattr(CorpusIndex, "_atomic_write_json", staticmethod(recording))
+    index.index(force=True)
+
+    registry = layout.registry_path(index.index_dir)
+    assert registry in written
+    # And it is written nowhere inside a generation folder.
+    for path in written:
+        if path == registry:
+            continue
+        assert layout.REGISTRY_FILENAME not in path.name
+
+
+def test_a_fresh_corpus_with_no_registry_loads_and_writes(tmp_path):
+    index = make_index(tmp_path)
+    assert not layout.registry_path(index.index_dir).exists()
+
+    stats = index.index()
+    assert stats["published"] is True
+    assert layout.registry_path(index.index_dir).is_file()
+
+
+def test_a_corpus_with_a_generation_but_no_registry_degrades(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    layout.registry_path(index.index_dir).unlink()
+
+    # Loading is not an error: the corpus simply has no target memory yet.
+    assert index.list_documents()
+    resolved = index.resolve_target(document_id("doc-0123456789abcdef"))
+    assert resolved["state"] == "missing"
+
+    # And a reindex repopulates it rather than refusing.
+    stats = index.index(force=True)
+    assert stats["published"] is True
+    assert read_registry(index)["documents"]
+
+
+def test_the_registry_survives_a_generation_replacement(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    before = read_registry(index)
+    handle = next(iter(before["documents"]))
+    generations_before = {gen.name for gen in layout.list_generations(index.index_dir)}
+
+    index.index(force=True)
+
+    after = read_registry(index)
+    assert handle in after["documents"]
+    assert after["documents"][handle]["state"] == "live"
+    generations_after = {gen.name for gen in layout.list_generations(index.index_dir)}
+    assert generations_before != generations_after
+    for gen_dir in layout.list_generations(index.index_dir):
+        assert not (gen_dir / layout.REGISTRY_FILENAME).exists()
+
+
+# ---------------------------------------------------------------------------
+# T-3 — the resolution surface
+# ---------------------------------------------------------------------------
+
+
+def test_resolution_result_shape_and_no_successor(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+
+    resolved = index.resolve_target(document_id(handle))
+
+    assert set(resolved) == {
+        "target_id", "kind", "state", "resolved_via", "generation"
+    }
+    assert resolved["target_id"] == document_id(handle)
+    assert resolved["kind"] == "document"
+    assert resolved["state"] == "live"
+    assert resolved["resolved_via"] == "id"
+    assert resolved["generation"] == layout.read_pointer(index.index_dir)
+    assert not any("successor" in key or "replacement" in key for key in resolved)
+
+
+def test_resolution_by_descriptor_reports_descriptor(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+    source = read_registry(index)["documents"][handle]["path"]
+
+    resolved = index.resolve_target(descriptor=f"alpha:{source}")
+
+    assert resolved["kind"] == "document"
+    assert resolved["target_id"] == document_id(handle)
+    assert resolved["resolved_via"] == "descriptor"
+    assert resolved["state"] == "live"
+
+
+def test_resolution_by_id_reports_id(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+    assert index.resolve_target(document_id(handle))["resolved_via"] == "id"
+
+
+def test_a_registry_alias_is_reported_as_alias(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+
+    source = Path(read_registry(index)["documents"][handle]["path"])
+    moved = source.parent / "moved" / "report.md"
+    moved.parent.mkdir()
+    source.rename(moved)
+    index.index()
+
+    resolved = index.resolve_target(document_id(handle))
+    assert resolved["target_id"] == document_id(handle)
+    assert resolved["state"] == "live"
+    assert resolved["resolved_via"] == "alias"
+
+
+def test_an_unknown_id_is_a_missing_state_not_an_exception(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+
+    resolved = index.resolve_target(document_id("doc-fedcba9876543210"))
+    assert resolved["state"] == "missing"
+    assert resolved["target_id"] == document_id("doc-fedcba9876543210")
+    assert resolved["resolved_via"] == "id"
+
+
+def test_a_duplicate_heading_descriptor_fails_target_not_found(tmp_path):
+    text = "# Doc\n\n## Budget\n\none\n\n## Budget\n\ntwo\n"
+    index = make_index(tmp_path, files={"dup.md": text})
+    index.index()
+    handle = next(iter(read_registry(index)["documents"]))
+    source = read_registry(index)["documents"][handle]["path"]
+    wanted = tid.section_handle(handle, "Budget").split("-", 1)[1]
+
+    with pytest.raises(TargetError) as excinfo:
+        index.resolve_target(descriptor=f"alpha:{source}#{wanted}")
+    assert excinfo.value.code == "target_not_found"
+
+
+def test_a_malformed_value_is_invalid_argument(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+
+    with pytest.raises(TargetError) as excinfo:
+        index.resolve_target("gpc://alpha/document/not-a-handle")
+    assert excinfo.value.code == "invalid_argument"
+
+    with pytest.raises(TargetError) as excinfo:
+        index.resolve_target(descriptor="alpha:")
+    assert excinfo.value.code == "invalid_argument"
+
+
+def test_an_id_from_another_corpus_is_not_found(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    with pytest.raises(TargetError) as excinfo:
+        index.resolve_target(document_id("doc-0123456789abcdef", corpus="beta"))
+    assert excinfo.value.code == "target_not_found"
+
+
+def test_no_mcp_tool_was_added():
+    from guaipeca.mcp_server import TOOLS
+
+    assert len(TOOLS) == 13
+    names = {tool["name"] for tool in TOOLS}
+    assert "resolve_target" not in names
+    assert not any("resolve" in name for name in names)
+
+
+def test_resolving_a_corpus_target(tmp_path):
+    index = make_index(tmp_path)
+    index.index()
+    resolved = index.resolve_target(tid.format_target_id("corpus", "alpha"))
+    assert resolved["kind"] == "corpus"
+    assert resolved["state"] == "live"
+    assert resolved["target_id"] == "gpc://alpha/corpus/alpha"

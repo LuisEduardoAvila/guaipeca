@@ -33,8 +33,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # issue #32: annotation-only, must not cost an import
     import numpy as np
 
-from . import layout, services
-from .chunking import Chunk, chunk_file
+from . import layout, services, targets
+from . import target_id as tid
+from .chunking import Chunk, chunk_file, extract_section_bodies
 from .config import ChunkingConfig, CorpusConfig, IndexingConfig, corpus_name_problem
 from .converter import Converter
 from .embedding import EmbeddingService
@@ -1687,6 +1688,15 @@ class CorpusIndex:
             if hasattr(self.embedder, 'clear_cache'):
                 self.embedder.clear_cache()
 
+        # Target-registry work (guaipeca#259). The registry is corpus level and
+        # survives the generation, so ``force`` never resets it. Every scanned
+        # path is hashed up front: the move/copy rule compares the whole
+        # path -> sha256 set of one scan, which the per-file loop cannot answer
+        # on its own, and the loop reuses the hashes instead of re-reading.
+        scan_hashes = {file_path: sha256_file(file_path) for file_path in files}
+        registry = targets.TargetRegistry.load(self.index_dir)
+        handle_by_path = registry.apply_scan(scan_hashes)
+
         new_embeddings: list[np.ndarray] = []
 
         # Keep track of which files still exist (for cleanup)
@@ -1701,8 +1711,10 @@ class CorpusIndex:
         for file_path in files:
             current_files.add(file_path)
 
-            # Compute file hash once (used for both change detection and storage)
-            file_hash = sha256_file(file_path)
+            # Hash computed once in the scan pre-pass (used for both change
+            # detection and storage).
+            file_hash = scan_hashes[file_path]
+            handle = handle_by_path[file_path]
 
             # Check if file changed (incremental)
             if not force and self.indexing.incremental and \
@@ -1760,6 +1772,8 @@ class CorpusIndex:
                 logger.error(f"Failed to embed {file_path}: {e}")
                 continue
 
+            registry.set_sections(handle, extract_section_bodies(md_text))
+
             # Update hash (reuse cached hash from earlier)
             self._file_hashes[file_path] = file_hash
             if pending_change:
@@ -1813,6 +1827,10 @@ class CorpusIndex:
                 previous_generation.name if previous_generation is not None else None
             )
         )
+
+        # The registry is corpus level, outside the generation, so it is written
+        # after the publish and never rolled back by it (guaipeca#259, R1#9).
+        registry.save(self.index_dir, CorpusIndex._atomic_write_json)
 
         duration_ms = int((time.time() - start) * 1000)
         stats = {
@@ -2223,6 +2241,156 @@ class CorpusIndex:
             })
 
         return {"documents": docs, "total": len(docs)}
+
+    # ---- target resolution (guaipeca#259) -----------------------------
+
+    def _load_registry(self) -> targets.TargetRegistry:
+        return targets.TargetRegistry.load(self.index_dir)
+
+    @staticmethod
+    def _resolution(corpus: str, kind: str, handle: str, state: str,
+                    resolved_via: str, generation: str | None) -> dict:
+        return {
+            "target_id": tid.format_target_id(kind, corpus, handle),
+            "kind": kind,
+            "state": state,
+            "resolved_via": resolved_via,
+            "generation": generation,
+        }
+
+    def resolve_target(self, target_id: str | None = None, *,
+                       descriptor: str | None = None) -> dict:
+        """Resolve a target id or a descriptor against this corpus's registry.
+
+        Returns ``target_id`` (the canonical id — never a successor), ``kind``,
+        ``state`` (``live`` / ``stale`` / ``missing``), ``resolved_via``
+        (``id`` / ``alias`` / ``descriptor``) and ``generation``.
+
+        A recorded document whose source is absent resolves with state
+        ``missing`` and **returns**: the note assigns resolution a state for
+        that case (``note:187-188``, ``note:365-366``). Only a descriptor whose
+        section fragment names a section with no section target raises
+        ``target_not_found`` (``note:211-216``); a malformed value raises
+        ``invalid_argument`` (``note:561``). The registry read never touches a
+        caller-supplied path — only the recorded one, for the stale overlay.
+        """
+        if (target_id is None) == (descriptor is None):
+            raise targets.TargetError(
+                "invalid_argument",
+                "exactly one of target_id or descriptor must be supplied",
+            )
+        registry = self._load_registry()
+        generation = layout.read_pointer(self.index_dir)
+        corpus_name = self.corpus.name
+
+        if descriptor is not None:
+            parsed = tid.parse_descriptor(descriptor)
+            if isinstance(parsed, tid.CodecRefusal):
+                raise targets.TargetError(parsed.code, parsed.message)
+            if parsed.corpus != corpus_name:
+                raise targets.TargetError(
+                    "target_not_found",
+                    f"corpus {parsed.corpus!r} is not {corpus_name!r}",
+                )
+            if parsed.section_id is not None:
+                if parsed.section_id.startswith("unstructured:"):
+                    raise targets.TargetError(
+                        "target_not_found",
+                        "descriptor names a section with no section target",
+                    )
+                wanted = "sec-" + parsed.section_id
+                canonical = registry.canonical_section(wanted)
+                if canonical is None:
+                    raise targets.TargetError(
+                        "target_not_found",
+                        "descriptor names a section with no section target",
+                    )
+                section, _via = canonical
+                owner = registry.section_document(section)
+                state = (
+                    targets.document_state(registry, owner)
+                    if owner is not None else "missing"
+                )
+                return self._resolution(
+                    corpus_name, "section", section, state,
+                    "descriptor", generation,
+                )
+            owner = registry.handle_for_path(parsed.path)
+            if owner is None:
+                raise targets.TargetError(
+                    "target_not_found",
+                    f"no document is recorded at {parsed.path!r}",
+                )
+            state = targets.document_state(registry, owner)
+            return self._resolution(
+                corpus_name, "document", owner, state, "descriptor", generation
+            )
+
+        parsed = tid.parse_target_id(target_id)
+        if isinstance(parsed, tid.CodecRefusal):
+            raise targets.TargetError(parsed.code, parsed.message)
+        if parsed.corpus != corpus_name:
+            raise targets.TargetError(
+                "target_not_found",
+                f"corpus {parsed.corpus!r} is not {corpus_name!r}",
+            )
+        if parsed.kind == "corpus":
+            return self._resolution(
+                corpus_name, "corpus", parsed.handle, "live", "id", generation
+            )
+        if parsed.kind == "document":
+            entry = registry.document(parsed.handle)
+            if entry is None:
+                return self._resolution(
+                    corpus_name, "document", parsed.handle, "missing",
+                    "id", generation,
+                )
+            state = targets.document_state(registry, parsed.handle)
+            # ``id`` unless the registry carried this handle forward through a
+            # move on the last scan, in which case the hop is reported.
+            via = entry.get("last_matched_via", "id")
+            return self._resolution(
+                corpus_name, "document", parsed.handle, state, via, generation
+            )
+
+        canonical = registry.canonical_section(parsed.handle)
+        if canonical is None:
+            return self._resolution(
+                corpus_name, "section", parsed.handle, "missing", "id", generation
+            )
+        section, via = canonical
+        owner = registry.section_document(section)
+        state = (
+            targets.document_state(registry, owner)
+            if owner is not None else "missing"
+        )
+        return self._resolution(
+            corpus_name, "section", section, state, via, generation
+        )
+
+    def document_sections(self, target_id: str) -> list[dict]:
+        """The current ``##`` section targets of one document, in document order."""
+        parsed = tid.parse_target_id(target_id)
+        if isinstance(parsed, tid.CodecRefusal):
+            raise targets.TargetError(parsed.code, parsed.message)
+        if parsed.kind != "document":
+            raise targets.TargetError(
+                "invalid_argument", "a document target is required"
+            )
+        entry = self._load_registry().document(parsed.handle)
+        if entry is None:
+            raise targets.TargetError(
+                "target_not_found", f"no document target {target_id}"
+            )
+        return [
+            {
+                "heading": heading,
+                "target_id": tid.format_target_id(
+                    "section", self.corpus.name, info["handle"]
+                ),
+            }
+            for heading, info in entry.get("sections", {}).items()
+        ]
 
     def list_documents(self) -> list[dict]:
         """List all indexed documents in this corpus.
