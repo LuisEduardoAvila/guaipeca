@@ -70,6 +70,7 @@ from starlette.routing import Route
 
 from guaipeca import __version__, layout
 from guaipeca.config import _zone_scoped_host_error
+from guaipeca.logging_utils import _escape_control_bytes
 from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
 from guaipeca.uploads import _is_reserved_name
 
@@ -89,6 +90,7 @@ __all__ = [
     # Private by naming convention, listed here because the test suite imports
     # them directly to exercise the Bearer comparison in isolation (#43).
     "_check_bearer",
+    "_escape_control_bytes",
     "_interface_host_candidates",
     "_is_wildcard_bind",
     "_security_settings",
@@ -101,16 +103,6 @@ logger = logging.getLogger(__name__)
 
 _TRANSPORT_SECURITY_LOGGER = "mcp.server.transport_security"
 _HOST_WARNING_INTERVAL_SECONDS = 60.0
-
-
-def _escape_control_bytes(text: str) -> str:
-    """Render C0/DEL/C1 controls as ``\\xNN`` so log output stays inert."""
-    return "".join(
-        f"\\x{ord(char):02x}"
-        if ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F
-        else char
-        for char in text
-    )
 
 
 class _TransportLogFilter(logging.Filter):
