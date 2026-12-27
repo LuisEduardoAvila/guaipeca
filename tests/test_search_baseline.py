@@ -41,10 +41,17 @@ QUERIES = [
     "vendor onboarding procurement",
 ]
 
+# The twelve keys that must remain, unchanged (note §5.5:541-542). This set is
+# not "everything a row may carry": #253 adds exactly ADDED_ROW_KEYS below.
 SEARCH_ROW_KEYS = {
     "chunk_id", "summary", "location", "source_path", "filename", "corpus",
     "topic", "score", "raw_score", "distance", "heading_path", "section_id",
 }
+
+# §5.5:531 makes these unconditional on every result shape. Exactly these two:
+# `test_search_rows_gain_exactly_the_two_added_fields` asserts that a third
+# added key fails the same predicate, so this amendment keeps its teeth.
+ADDED_ROW_KEYS = {"target_id", "domains"}
 
 
 @pytest.fixture(scope="module")
@@ -113,13 +120,18 @@ def test_the_13_tool_objects_are_unchanged():
         assert live[name] == expected, name
 
 
-def test_search_rows_gain_no_field(tmp_path, monkeypatch, embedder):
-    """A call omitting the new listing inputs returns today's key set."""
+def test_search_rows_gain_exactly_the_two_added_fields(tmp_path, monkeypatch, embedder):
+    """A call omitting the new narrowing inputs carries the twelve old keys
+    plus exactly ``target_id`` and ``domains`` — no more, no fewer."""
     searcher = build_searcher(tmp_path, monkeypatch, embedder)
     # Dense-only, so the row is ``_result_dict``'s own key set: hybrid mode
     # legitimately adds ``rrf_score``, which predates this change.
     rows = searcher.search("retention", top_k=3, hybrid=False)["results"]
     assert rows
     for row in rows:
-        assert set(row) == SEARCH_ROW_KEYS, sorted(row)
+        assert set(row) == SEARCH_ROW_KEYS | ADDED_ROW_KEYS, sorted(row)
+        assert SEARCH_ROW_KEYS <= set(row)
+    # The amendment keeps teeth: a third added key fails the same predicate.
+    mutated = dict(rows[0], unexpected_field=None)
+    assert set(mutated) != SEARCH_ROW_KEYS | ADDED_ROW_KEYS
     print("search row keys:", sorted(set(rows[0])))

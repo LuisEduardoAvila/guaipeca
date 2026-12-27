@@ -1,0 +1,9 @@
+taxonomy_version: 1
+domains:
+  - id: dom:legal@1
+    label: Legal
+  - id: dom:finance@1
+    label: Finance
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true

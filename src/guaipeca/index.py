@@ -28,6 +28,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -792,7 +793,14 @@ class CorpusIndex:
             "section_id": chunk.section_id,
         }
 
-    def search_bm25(self, query: str, top_k: int = 5, *, snapshot=None) -> list[dict]:
+    def search_bm25(
+        self,
+        query: str,
+        top_k: int = 5,
+        *,
+        snapshot=None,
+        scope: Sequence[int] | None = None,
+    ) -> list[dict]:
         """BM25 keyword search on this corpus.
 
         Args:
@@ -801,6 +809,11 @@ class CorpusIndex:
             snapshot: Optional ``(chunks, faiss, bm25)`` trio pinned by a
                 multi-corpus request so the sparse half uses the same
                 generation as its dense half (Q3).
+            scope: Optional chunk positions to restrict the candidate set to
+                (guaipeca#253). ``None`` keeps today's global top-k window.
+                A scope is scored as a **subset**: no global window is
+                consulted, so a chunk outside ``top_k * 3`` is still reachable
+                (the starvation the post-filter shape could not avoid).
 
         Returns:
             List of result dicts with chunk data and score (same format as search()).
@@ -827,20 +840,64 @@ class CorpusIndex:
 
         try:
             query_tokens = bm25s.tokenize([query], show_progress=False)
-            fetch_k = min(top_k * 3, len(chunks_snapshot))
-            results, scores = retriever.retrieve(
-                query_tokens, k=fetch_k, show_progress=False
-            )
+            if scope is None:
+                fetch_k = min(top_k * 3, len(chunks_snapshot))
+                results, scores = retriever.retrieve(
+                    query_tokens, k=fetch_k, show_progress=False
+                )
+                # Map BM25 results to chunk dicts. bm25s returns 2D arrays.
+                candidates = list(zip(results[0], scores[0]))
+            else:
+                # The scoped path scores the subset and never calls the global
+                # window: ``retrieve(k=...)`` returns ``k`` rows regardless of
+                # the mask, so a mask applied after it would re-introduce the
+                # window that starves a target (premises §3, first limit).
+                # ``get_scores`` returns the vector; the walk below is ours.
+                import numpy as np
+
+                positions = sorted({int(p) for p in scope})
+                limit = min(len(chunks_snapshot), int(retriever.scores["num_docs"]))
+                positions = [p for p in positions if 0 <= p < limit]
+                if not positions:
+                    return []
+                mask = np.zeros(int(retriever.scores["num_docs"]), dtype=np.float32)
+                mask[positions] = 1.0
+                # The query must reach the retriever as **strings**, so it maps
+                # them through its own vocabulary: ``bm25s.tokenize([query])``
+                # builds a fresh vocabulary of its own, and the ids it hands
+                # back are meaningless here (measured: token id 0 of the query
+                # vocabulary scored an unrelated chunk at 1.22).  Strings keep
+                # duplicates and order, matching ``retrieve``'s own mapping.
+                id_to_token = {
+                    token_id: token
+                    for token, token_id in query_tokens.vocab.items()
+                }
+                query_strings = [
+                    id_to_token[i] for i in query_tokens.ids[0]
+                ]
+                all_scores = retriever.get_scores(
+                    query_strings, weight_mask=mask
+                )
+                # The list is a *ranking*: ``_rrf_fuse`` reads list position as
+                # rank (``enumerate(sparse_results)``), so corpus order would
+                # hand a scoped hybrid a rank unrelated to the scores
+                # (guaipeca#253, R3). Descending score it is, matching the
+                # unscoped path's order for the same documents. Ties break by
+                # ascending position, the same rule the scoped dense path uses
+                # (D7, ``np.argsort(..., kind="stable")``); the unscoped path's
+                # tie order comes from ``np.flip(np.argsort(...))`` over a
+                # partitioned subset, which is not a rule to reproduce, so this
+                # one is deterministic rather than identical.
+                candidates = sorted(
+                    ((p, float(all_scores[p])) for p in positions),
+                    key=lambda pair: (-pair[1], pair[0]),
+                )
         except Exception as e:
             logger.error(f"BM25 search failed for '{self.corpus.name}': {e}")
             return []
 
-        # Map BM25 results to chunk dicts
         out = []
-        result_indices = results[0]  # bm25s returns 2D array
-        result_scores = scores[0]
-
-        for idx, score in zip(result_indices, result_scores):
+        for idx, score in candidates:
             if idx < 0 or idx >= len(chunks_snapshot):
                 continue
 
@@ -2156,7 +2213,14 @@ class CorpusIndex:
                     staging.name, e,
                 )
 
-    def search(self, query_vector: np.ndarray, top_k: int = 5, *, snapshot=None) -> list[dict]:
+    def search(
+        self,
+        query_vector: np.ndarray,
+        top_k: int = 5,
+        *,
+        snapshot=None,
+        scope: Sequence[int] | None = None,
+    ) -> list[dict]:
         """
         Search this corpus index (dense/FAISS).
 
@@ -2166,6 +2230,13 @@ class CorpusIndex:
             snapshot: Optional ``(chunks, faiss, bm25)`` trio pinned by a
                 multi-corpus request so dense and BM25 halves come from one
                 generation (Q3).
+            scope: Optional chunk positions to restrict the candidate set to
+                (guaipeca#253). ``None`` keeps today's global top-k window,
+                byte for byte. With a scope, the candidates **are** the scope:
+                one vector is reconstructed per position, the whole set is
+                scored by the same inner product, and no global top-k is
+                consulted — so a chunk outside ``fetch_k`` is reachable.
+                Ties rank by ascending position (§2.4, D7).
 
         Returns:
             List of result dicts with chunk data and score.
@@ -2193,17 +2264,45 @@ class CorpusIndex:
             # caller applies a floor. Searcher raises when one is requested.
             self._check_dense_metric(faiss_index)
 
-            # Over-fetch to compensate for stale results that will be filtered out
-            fetch_k = min(top_k * 3, faiss_index.ntotal)
-
             # Deferred to first use (#32).
             import numpy as np
 
-            # Search FAISS while holding the read lock
-            scores, indices = faiss_index.search(
-                query_vector.reshape(1, -1).astype(np.float32),
-                fetch_k,
-            )
+            if scope is None:
+                # Over-fetch to compensate for stale results that will be
+                # filtered out.
+                fetch_k = min(top_k * 3, faiss_index.ntotal)
+                # Search FAISS while holding the read lock
+                scores, indices = faiss_index.search(
+                    query_vector.reshape(1, -1).astype(np.float32),
+                    fetch_k,
+                )
+            else:
+                # Candidate-set search over the scope, the shape
+                # ``search_section`` already ships: reconstruct one vector per
+                # position and score them all. No FAISS top-k is consulted.
+                positions = sorted({int(p) for p in scope})
+                limit = min(len(chunks_snapshot), faiss_index.ntotal)
+                positions = [p for p in positions if 0 <= p < limit]
+                if not positions:
+                    return []
+                vectors = np.zeros(
+                    (len(positions), self.embedder.dimensions), dtype=np.float32
+                )
+                for row, pos in enumerate(positions):
+                    faiss_index.reconstruct(pos, vectors[row])
+                # Dot product: the index is L2-normalised (same metric as
+                # ``IndexFlatIP.search``).
+                scoped_scores = (
+                    query_vector.reshape(1, -1).astype(np.float32) @ vectors.T
+                )[0]
+                # Stable, so equal scores keep ascending corpus order (D7).
+                order = np.argsort(-scoped_scores, kind="stable")
+                indices = np.array(
+                    [[positions[i] for i in order]], dtype=np.int64
+                )
+                scores = np.array(
+                    [[scoped_scores[i] for i in order]], dtype=np.float32
+                )
 
         results = []
         for score, idx in zip(scores[0], indices[0]):
@@ -2266,6 +2365,58 @@ class CorpusIndex:
                 "metadata": copy.deepcopy(chunk.metadata),
             }
 
+    def resolve_section_positions(
+        self,
+        section_filter: str,
+        chunks: Sequence[Chunk],
+        *,
+        section_to_positions: dict[str, list[int]] | None = None,
+    ) -> list[int]:
+        """Resolve a section id or heading-path prefix to chunk positions.
+
+        Extracted verbatim from :meth:`search_section` (guaipeca#253) so the
+        target-scope resolver can intersect a ``section_filter`` with a
+        ``targets`` selection without a second copy of this logic. The
+        behaviour is the one every existing caller already had: a direct
+        ``section_id`` match first, then a heading-path prefix/fuzzy fallback.
+
+        Args:
+            section_filter: Section id, or a heading (prefix) to match.
+            chunks: The pinned chunk list the positions index into.
+            section_to_positions: Pre-built ``section_id -> positions`` map for
+                ``chunks``; built here when omitted.
+
+        Returns:
+            Ascending chunk positions, empty when nothing matches.
+        """
+        if section_to_positions is None:
+            section_to_positions = {}
+            for pos, chunk in enumerate(chunks):
+                sid = chunk.section_id
+                if sid:
+                    section_to_positions.setdefault(sid, []).append(pos)
+
+        # Try direct section_id match first
+        positions = list(section_to_positions.get(section_filter, []))
+
+        # If no direct match, try heading_path prefix matching
+        if not positions:
+            filter_lower = section_filter.lower()
+            for s_positions in section_to_positions.values():
+                # Check if any chunk in this section has a heading_path that matches
+                for pos in s_positions:
+                    if pos < len(chunks):
+                        chunk = chunks[pos]
+                        if chunk.heading_path:
+                            # Check if any heading in the path equals the filter,
+                            # or if the joined path starts with the filter
+                            joined = " ".join(chunk.heading_path).lower()
+                            if (filter_lower in [h.lower() for h in chunk.heading_path]
+                                    or joined.startswith(filter_lower)):
+                                positions.extend(s_positions)
+                                break
+        return positions
+
     def search_section(
         self,
         query_vector: np.ndarray,
@@ -2275,8 +2426,7 @@ class CorpusIndex:
         require_floor: bool = False,
         snapshot=None,
     ) -> list[dict]:
-        """
-        Search within a specific section using brute-force cosine similarity.
+        """Search within a specific section using brute-force cosine similarity.
 
         Args:
             query_vector: Pre-embedded query vector (normalized).
@@ -2309,25 +2459,9 @@ class CorpusIndex:
         # Deferred to first use (#32).
         import numpy as np
 
-        # Try direct section_id match first
-        positions = section_to_positions.get(section_filter, [])
-
-        # If no direct match, try heading_path prefix matching
-        if not positions:
-            filter_lower = section_filter.lower()
-            for s_positions in section_to_positions.values():
-                # Check if any chunk in this section has a heading_path that matches
-                for pos in s_positions:
-                    if pos < len(chunks_snapshot):
-                        chunk = chunks_snapshot[pos]
-                        if chunk.heading_path:
-                            # Check if any heading in the path equals the filter,
-                            # or if the joined path starts with the filter
-                            joined = " ".join(chunk.heading_path).lower()
-                            if (filter_lower in [h.lower() for h in chunk.heading_path]
-                                    or joined.startswith(filter_lower)):
-                                positions.extend(s_positions)
-                                break
+        positions = self.resolve_section_positions(
+            section_filter, chunks_snapshot, section_to_positions=section_to_positions
+        )
 
         if not positions:
             return []  # Section not found
@@ -2445,14 +2579,19 @@ class CorpusIndex:
 
     # ---- target resolution (guaipeca#259) -----------------------------
 
-    def _load_document_records(self) -> dict[str, dict]:
-        """The live generation's document records, or ``{}`` when absent.
+    def _load_document_records(
+        self, gen_dir: Path | None = None
+    ) -> dict[str, dict]:
+        """The generation's document records, or ``{}`` when absent.
 
         Generation-scoped on purpose: the record's converted text belongs to the
         build that produced it, while the handle and its state are read from the
-        corpus-level registry (``body:146-147``).
+        corpus-level registry (``body:146-147``).  ``gen_dir`` defaults to the
+        live generation; a scoped search passes the generation its chunk
+        snapshot came from (guaipeca#253, F4).
         """
-        gen_dir = self.generation_dir
+        if gen_dir is None:
+            gen_dir = self.generation_dir
         if gen_dir is None:
             return {}
         path = _generation_paths(gen_dir)["records"]
@@ -2461,6 +2600,32 @@ class CorpusIndex:
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    def pinned_scope_snapshot(self) -> tuple[tuple, dict]:
+        """The loaded chunk snapshot and the target metadata of its generation.
+
+        A scoped search resolves chunk *positions*, which are only meaningful
+        inside one generation, so the registry and records it reads must belong
+        to the chunks it resolves (guaipeca#253, F4).  ``target_snapshot`` reads
+        the live pointer, which a rebuild can move ahead of the state this
+        reader serves; here the chunk trio and the generation are read in one
+        ``_reload_lock`` critical section, and the records come from *that*
+        generation rather than from the pointer.
+
+        Returns ``((chunks, faiss_index, bm25_retriever), metadata)``, where
+        ``metadata`` has ``target_snapshot``'s keys and ``generation`` names the
+        build the chunks came from.
+        """
+        with self._reload_lock:
+            snapshot = (self._chunks, self._faiss_index, self._bm25_retriever)
+            gen_dir = self._loaded_generation
+        registry = self._load_registry()
+        return snapshot, {
+            "generation": gen_dir.name if gen_dir is not None else None,
+            "registry": registry,
+            "documents": registry.documents,
+            "records": self._load_document_records(gen_dir),
+        }
 
     def target_snapshot(self) -> dict:
         """One read-only pass of the stores a target listing needs.

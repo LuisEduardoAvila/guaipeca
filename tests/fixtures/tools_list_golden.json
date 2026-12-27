@@ -55,6 +55,22 @@
             "description": "Number of results to return (default: 5).",
             "maximum": 200,
             "type": "integer"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "LIST of target ids (gpc://<corpus>/<kind>/<handle>) to restrict results to — ids, not descriptors. Get them from list_targets. Candidates are narrowed before ranking, so a target the unscoped top-k would miss is still found. Omit = no narrowing; an empty list selects nothing. At most 20 ids."
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "description": "LIST of domain ids to keep targets by, matched against the assignment stored at index time. Omit = no narrowing; an empty list selects nothing. At most 16 ids."
           }
         },
         "required": [
