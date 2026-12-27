@@ -45,8 +45,11 @@ trailing whitespace is stripped before matching, so `" Chapter 3 "` matches
 **ids** (`gpc://<corpus>/<kind>/<handle>`, at most 20) and `domains` takes domain
 ids (at most 16); neither takes descriptors. Both narrow the candidate set
 *before* ranking, so a target the unscoped top-k window would never reach is
-still found — and neither changes how a surviving candidate scores. Discover
-the ids with `list_targets` first:
+still found. Narrowing does not change a surviving candidate's **dense
+similarity** score, but in **hybrid** mode the fused `score` is min-max
+normalised within each narrowed set and includes a rank term, so narrowing
+can change a surviving row's fused score and its order. Discover the ids
+with `list_targets` first:
 
 ```
 list_targets(corpus="epm-docs", kind="document")
