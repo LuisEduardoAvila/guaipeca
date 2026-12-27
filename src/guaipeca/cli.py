@@ -187,6 +187,8 @@ SEARCH_PROP_TO_CLI_DEST = {
     "section_mode": "section_mode",
     "section_filter": "section_filter",
     "max_distance": "max_distance",
+    "targets": "targets",
+    "domains": "domains",
 }
 
 
@@ -461,6 +463,8 @@ def cmd_search(args):
         section_mode=args.section_mode,
         section_filter=args.section_filter,
         max_distance=args.max_distance,
+        targets=args.targets.split(",") if args.targets else None,
+        domains=args.domains.split(",") if args.domains else None,
     )
 
     if args.json:
@@ -1215,6 +1219,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Relevance floor for dense hits, as 1 - cosine similarity "
             "(omit to use config; lower = stricter)"
+        ),
+    )
+    p_search.add_argument(
+        "--targets",
+        default=None,
+        help=(
+            "Comma-separated target ids (gpc://<corpus>/<kind>/<handle>) to "
+            "restrict the candidate set to; omit for no narrowing"
+        ),
+    )
+    p_search.add_argument(
+        "--domains",
+        default=None,
+        help=(
+            "Comma-separated domain ids to keep targets by; omit for no "
+            "narrowing"
         ),
     )
     p_search.add_argument(
