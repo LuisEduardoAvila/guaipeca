@@ -10,6 +10,7 @@ at most one file per named document (the state hash).
 from __future__ import annotations
 
 import builtins
+import json
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,7 @@ from guaipeca.config import (
     GuaipecaConfig,
     IndexingConfig,
 )
+from guaipeca.converter import Converter
 from guaipeca.search import Searcher
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -366,3 +368,197 @@ def test_empty_lists_select_nothing_without_an_error(tmp_path):
         scopes, error = deployment.resolve(targets=targets, domains=domains)
         assert error is None
         assert scopes["alpha"].positions == ()
+
+
+# ---- T8: the row fields in all three shapes -----------------------------
+
+
+def _chunk_rows(deployment, **kwargs):
+    result = deployment.searcher.search(
+        "ledger", top_k=5, corpora=["alpha"], **kwargs
+    )
+    assert not result.get("error"), result
+    return result
+
+
+def test_chunk_rows_carry_the_two_fields_and_keep_the_twelve(tmp_path):
+    deployment = make_deployment(tmp_path)
+    result = _chunk_rows(deployment, hybrid=False)
+    assert result["results"]
+    for row in result["results"]:
+        assert {"target_id", "domains"} <= set(row)
+        assert len(row) == 14, sorted(row)
+        assert row["target_id"].startswith("gpc://alpha/document/doc-")
+
+
+def test_hybrid_chunk_rows_keep_rrf_and_gain_exactly_two_fields(tmp_path):
+    deployment = make_deployment(tmp_path)
+    result = _chunk_rows(deployment, hybrid=True)
+    assert result["results"]
+    for row in result["results"]:
+        assert {"target_id", "domains", "rrf_score"} <= set(row)
+        assert len(row) == 15, sorted(row)
+
+
+def test_document_rows_carry_the_documents_own_assignments(tmp_path):
+    deployment = make_deployment(tmp_path)
+    target = document_target(deployment, "a.md")
+    result = deployment.searcher.search(
+        "ledger", top_k=5, corpora=["alpha"], return_mode="documents"
+    )
+    assert not result.get("error"), result
+    row = next(r for r in result["results"] if r["source_path"].endswith("a.md"))
+    assert row["target_id"] == target
+    assert row["domains"] == [
+        {
+            "id": "dom:finance@1",
+            "provenance": "authored",
+            "confidence": None,
+            "taxonomy_version": 1,
+            "assigned_at_unix": row["domains"][0]["assigned_at_unix"],
+        }
+    ]
+
+
+def test_section_rows_use_the_section_target_or_the_document_target(tmp_path, monkeypatch, embedder):
+    monkeypatch.chdir(PROJECT_ROOT)
+    config = GuaipecaConfig(
+        corpora=[CorpusConfig(
+            name="sec", path="tests/fixtures/search-baseline-sectioned",
+            extensions=[".md"],
+        )],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    searcher = Searcher(config, embedding_service=embedder, converter=Converter())
+    searcher.index_corpus("sec")
+    result = searcher.search(
+        "audit", top_k=10, corpora=["sec"], section_mode=True
+    )
+    assert result["section_mode"] is True
+    by_heading = {row["heading"]: row for row in result["results"]}
+    assert by_heading["Audit pack"]["target_id"].startswith("gpc://sec/section/sec-")
+    assert by_heading["Actions"]["target_id"].startswith("gpc://sec/document/doc-")
+
+
+def test_domain_match_marks_only_an_inferred_only_match(tmp_path, monkeypatch):
+    deployment = make_deployment(tmp_path)
+    records_path = next((deployment.data_dir / "corpora" / "alpha").glob(
+        "gen-*/document_records.json"
+    ))
+    records = json.loads(records_path.read_text(encoding="utf-8"))
+    for record in records.values():
+        if not record.get("source_path", "").endswith("a.md"):
+            continue
+        entry = record["domains"][0]
+        entry["provenance"] = "inferred"
+        entry["method"] = "text-classifier-v0"
+        entry["confidence"] = 0.72
+    records_path.write_text(json.dumps(records), encoding="utf-8")
+
+    # A fresh searcher reads the edited records (a classifier's output landing
+    # after the run is exactly the shape an inferred entry has).
+    config = deployment.searcher.config
+    fresh = Searcher(
+        config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    result = fresh.search("ledger", top_k=5, corpora=["alpha"], domains=["dom:finance@1"])
+    assert not result.get("error"), result
+    rows = [row for row in result["results"] if row["source_path"].endswith("a.md")]
+    assert rows
+    for row in rows:
+        assert row["domain_match"] == "inferred"
+
+    # An unscoped call never carries the marker, however the document is
+    # classified: nothing was kept by a domain filter.
+    for row in fresh.search("ledger", top_k=5, corpora=["alpha"])["results"]:
+        assert "domain_match" not in row
+
+
+def test_an_authored_match_does_not_carry_the_marker(tmp_path):
+    deployment = make_deployment(tmp_path)
+    result = deployment.searcher.search(
+        "ledger", top_k=5, corpora=["alpha"], domains=["dom:finance@1"]
+    )
+    assert result["results"]
+    for row in result["results"]:
+        assert "domain_match" not in row
+
+
+def test_a_registry_less_chunk_keeps_the_key_with_a_null_target(tmp_path, monkeypatch):
+    """D1: a pre-#259 chunk, with no metadata handle and no registry entry."""
+    from guaipeca.chunking import Chunk
+    from guaipeca.search import Searcher, _RowFields
+    from guaipeca.targets import TargetRegistry
+
+    class NoRegistryCorpus:
+        def _load_registry(self):
+            return TargetRegistry()
+
+    searcher = Searcher.__new__(Searcher)
+    searcher.corpora = {"alpha": NoRegistryCorpus()}
+    searcher._domain_assigners = {}
+
+    chunk = Chunk(
+        id="0" * 16, heading="H", text="t",
+        source_path="docs/old.md", metadata={},
+    )
+    row = {"chunk_id": f"alpha:{chunk.id}", "corpus": "alpha",
+           "source_path": "docs/old.md"}
+    fields = _RowFields(searcher, ["alpha"], {"alpha": ([chunk], None, None)})
+    fields.decorate_chunks([row])
+    assert row["target_id"] is None
+    assert row["domains"] == []
+    assert set(row) == {"chunk_id", "corpus", "source_path", "target_id", "domains"}
+
+
+def test_the_three_classification_states_render_distinctly(tmp_path):
+    """D2: authored / explicit empty / no stored list (§7.2)."""
+    deployment = make_deployment(
+        tmp_path,
+        files={
+            "authored.md": "# A\n\nauthored body\n\n## One\n\none\n",
+            "empty.md": "# E\n\nempty body\n\n## Two\n\ntwo\n",
+            "unlisted.md": "# U\n\nunlisted body\n\n## Three\n\nthree\n",
+        },
+    )
+    corpus_dir = deployment.data_dir / "corpora" / "alpha"
+    corpus_dir.mkdir(parents=True, exist_ok=True)
+    (corpus_dir / "domains.override.yaml").write_text(
+        "taxonomy_version: 1\ndocuments:\n"
+        f'  "{deployment.docs / "authored.md"}":\n    domains: ["dom:finance@1"]\n'
+        f'  "{deployment.docs / "empty.md"}":\n    domains: []\n',
+        encoding="utf-8",
+    )
+    deployment.searcher.refresh_domain_assigners()
+    deployment.searcher.index_corpus("alpha", force=True)
+
+    def domains_for(filename):
+        rows = deployment.searcher.search(
+            "body", top_k=10, corpora=["alpha"], hybrid=False
+        )["results"]
+        row = next(r for r in rows if r["source_path"].endswith(filename))
+        return row["domains"]
+
+    authored = domains_for("authored.md")
+    assert [entry["id"] for entry in authored] == ["dom:finance@1"]
+    assert domains_for("empty.md") == []
+    unlisted = domains_for("unlisted.md")
+    assert [entry["id"] for entry in unlisted] == ["dom:unknown@1"]
+    assert unlisted[0]["provenance"] == "default"
+
+
+def test_chunks_mode_without_parameters_reads_no_metadata_store(tmp_path, monkeypatch):
+    deployment = make_deployment(tmp_path)
+    opened: list[str] = []
+    real_open = builtins.open
+
+    def counting_open(file, *args, **kwargs):
+        opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    deployment.searcher.search("ledger", top_k=5, corpora=["alpha"], hybrid=False)
+    assert [p for p in opened if "document_records.json" in p] == []
+    assert [p for p in opened if p.endswith("target_registry.json")] == []

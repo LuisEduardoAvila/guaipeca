@@ -53,6 +53,178 @@ class CorpusScope:
     inferred: frozenset[int] = frozenset()
 
 
+class _RowFields:
+    """§5.5's two unconditional row fields, plus the conditional match marker.
+
+    Chunks mode with neither new parameter reads **no** ``registry.json`` and
+    **no** ``document_records.json``: the owning handle and the inherited
+    assignments are already on every chunk's metadata, written by the index
+    producer (guaipeca#259).  The registry is read only for a chunk indexed
+    before that producer existed, and the records only for document rows
+    (whose ``domains`` are the document's own, with ``authored`` provenance).
+
+    ``target_id`` on a registry miss is ``None`` **with the key present** (D1):
+    §5.5 makes the field unconditional, so a row whose shape depended on the
+    index's provenance would break any consumer reading ``row["target_id"]``.
+    """
+
+    def __init__(self, searcher: Searcher, corpora, snapshots, scopes=None):
+        self.searcher = searcher
+        self.corpora = list(corpora)
+        self.snapshots = snapshots or {}
+        self.scopes = scopes or {}
+        # A caller that built a partial Searcher (a test double standing in for
+        # a corpus) has no assigners: no taxonomy is active, so a record with
+        # no stored list renders an empty array rather than the default report.
+        taxonomy = (
+            searcher._active_taxonomy()
+            if getattr(searcher, "_domain_assigners", None) else None
+        )
+        self.taxonomy_version = taxonomy.version if taxonomy is not None else None
+        self._chunk_lists: dict[str, list] = {}
+        self._by_id: dict[str, dict] = {}
+        self._pos_by_id: dict[str, dict] = {}
+        self._registries: dict[str, object] = {}
+        self._records: dict[str, dict] = {}
+
+    # ---- per-corpus state, loaded only when a shape needs it ------------
+
+    def _chunk_list(self, name: str) -> list:
+        if name not in self._chunk_lists:
+            snapshot = self.snapshots.get(name)
+            if snapshot is None:
+                index = self.searcher.corpora[name]
+                with index._rwlock.read_lock():
+                    index._load()
+                    snapshot = index._snapshot_state()
+            chunks = list(snapshot[0])
+            self._chunk_lists[name] = chunks
+            self._by_id[name] = {chunk.id: chunk for chunk in chunks}
+            self._pos_by_id[name] = {
+                chunk.id: pos for pos, chunk in enumerate(chunks)
+            }
+        return self._chunk_lists[name]
+
+    def _registry(self, name: str):
+        if name not in self._registries:
+            index = self.searcher.corpora.get(name)
+            loader = getattr(index, "_load_registry", None)
+            self._registries[name] = loader() if loader is not None else None
+        return self._registries[name]
+
+    def _record_map(self, name: str) -> dict:
+        if name not in self._records:
+            index = self.searcher.corpora.get(name)
+            loader = getattr(index, "_load_document_records", None)
+            self._records[name] = loader() if loader is not None else {}
+        return self._records[name]
+
+    def _handle_for_path(self, name: str, source_path: str) -> str | None:
+        registry = self._registry(name)
+        return registry.handle_for_path(source_path) if registry is not None else None
+
+    def _document_target(self, name: str, source_path: str) -> str | None:
+        handle = self._handle_for_path(name, source_path)
+        if handle is None:
+            return None
+        return tid.format_target_id("document", name, handle)
+
+    # ---- chunk rows ------------------------------------------------------
+
+    def decorate_chunks(self, rows: list[dict]) -> list[dict]:
+        for row in rows:
+            name = row.get("corpus", "")
+            chunk_id = row.get("chunk_id", "")
+            stable_id = chunk_id.split(":", 1)[1] if ":" in chunk_id else None
+            if name and name not in self._chunk_lists:
+                self._chunk_list(name)
+            chunk = self._by_id.get(name, {}).get(stable_id) if name else None
+            if chunk is None and name:
+                # Not from the pinned snapshot (should not happen): the keys
+                # are still unconditional, so state what is known.
+                row["target_id"] = self._document_target(
+                    name, row.get("source_path", "")
+                )
+                row["domains"] = discovery.row_domains(
+                    None, self.taxonomy_version
+                )
+                continue
+            if chunk is None:
+                continue
+
+            metadata = chunk.metadata or {}
+            handle = metadata.get(targets.DOC_HANDLE_KEY)
+            if handle is None:
+                # A corpus indexed before #259: the path-keyed lookup is the
+                # fallback, and it costs a registry read, not a scan.
+                handle = self._handle_for_path(name, chunk.source_path)
+            row["target_id"] = (
+                tid.format_target_id("document", name, handle)
+                if handle else None
+            )
+            # §7.2's three-way rule: a stored list (empty included) as stored,
+            # a missing one as the reserved `default` report when a taxonomy
+            # is active.  On a chunk the entries are the producer's projected
+            # (`inherited`) view, which is exactly what the note asks for.
+            row["domains"] = discovery.row_domains(metadata, self.taxonomy_version)
+
+            pos = self._pos_by_id.get(name, {}).get(stable_id)
+            scope = self.scopes.get(name)
+            if scope is not None and pos is not None and pos in scope.inferred:
+                row["domain_match"] = "inferred"
+        return rows
+
+    # ---- document rows ---------------------------------------------------
+
+    def decorate_documents(self, rows: list[dict]) -> list[dict]:
+        """The document's own assignments, with their authored provenance."""
+        for row in rows:
+            name = row.get("corpus", "")
+            source_path = row.get("source_path", "")
+            handle = self._handle_for_path(name, source_path) if name else None
+            if handle is None:
+                # Keep what the representative chunk row carried: a `None`
+                # target and its inherited list are the honest answer.
+                continue
+            row["target_id"] = tid.format_target_id("document", name, handle)
+            record = self._record_map(name).get(handle)
+            row["domains"] = discovery.row_domains(
+                record, self.taxonomy_version
+            )
+        return rows
+
+    # ---- section rows ----------------------------------------------------
+
+    def decorate_sections(self, rows: list[dict]) -> list[dict]:
+        """The section target where the heading is unique, else the document's."""
+        for row in rows:
+            name = row.get("corpus", "")
+            heading = row.get("heading", "")
+            handle = self._handle_for_path(
+                name, row.get("source_path", "")
+            ) if name else None
+            if handle is None:
+                row["target_id"] = None
+                continue
+            registry = self._registry(name)
+            entry = registry.document(handle) if registry is not None else None
+            section = (
+                entry.get("sections", {}).get(heading)
+                if entry is not None and heading else None
+            )
+            if section is not None:
+                row["target_id"] = tid.format_target_id(
+                    "section", name, section["handle"]
+                )
+            else:
+                # No section target: a repeated `##` heading, or the
+                # pseudo-section of an unstructured document (§3.2).
+                row["target_id"] = tid.format_target_id(
+                    "document", name, handle
+                )
+        return rows
+
+
 class Searcher:
     """Multi-corpus weighted search with optional hybrid BM25 fusion."""
 
@@ -402,6 +574,13 @@ class Searcher:
         # Trim to top_k
         final = all_results[:top_k]
 
+        # §5.5: `target_id` and `domains` are unconditional on every result
+        # shape.  Decorating the chunk rows here — before any shape is built
+        # from them — is what keeps the fields on the `documents`, `auto` and
+        # `section_mode` shapes without a second copy of the rule.
+        fields = _RowFields(self, search_corpora, snapshots, scopes)
+        fields.decorate_chunks(final)
+
         # An all-filtered search is an empty SUCCESS: nothing passed the floor,
         # so there is no least-bad chunk to fall back to. The envelope says the
         # floor was active and how many hits it removed, so an empty result can
@@ -427,11 +606,12 @@ class Searcher:
 
         # If section_mode is True, aggregate results by section (Phase 2)
         if section_mode:
-            return self._aggregate_sections(final, query, use_hybrid)
+            return self._aggregate_sections(final, query, use_hybrid, fields=fields)
 
         # Apply return_mode
         if return_mode == "documents":
             final = self._collapse_to_documents(final)
+            fields.decorate_documents(final)
             return {
                 "results": final,
                 "total": len(final),
@@ -453,6 +633,7 @@ class Searcher:
                 }
             else:
                 final = self._collapse_to_documents(final)
+                fields.decorate_documents(final)
                 return {
                     "results": final,
                     "total": len(final),
@@ -759,6 +940,13 @@ class Searcher:
                     "topic": chunk.get("topic", ""),
                     "score": chunk["score"],
                     "matched_chunks": 1,
+                    # The §5.5 fields the chunk row already carries; the
+                    # document's own assignments replace ``domains`` in
+                    # ``_RowFields.decorate_documents``, but a miss keeps
+                    # these rather than dropping the keys.
+                    "target_id": chunk.get("target_id"),
+                    "domains": chunk.get("domains", []),
+                    "domain_match": chunk.get("domain_match"),
                 }
             else:
                 # Update best score and count
@@ -781,7 +969,11 @@ class Searcher:
                 "text": text,
                 "char_count": len(text),
                 "matched_chunks": info["matched_chunks"],
+                "target_id": info["target_id"],
+                "domains": info["domains"],
             })
+            if info["domain_match"] is not None:
+                doc_results[-1]["domain_match"] = info["domain_match"]
 
         # Sort by score descending
         doc_results.sort(key=lambda r: r["score"], reverse=True)
@@ -1617,6 +1809,12 @@ class Searcher:
         all_results.sort(key=lambda r: r["score"], reverse=True)
         final = all_results[:top_k]
 
+        # The two new row fields are unconditional (§5.5:531), so this legacy
+        # path carries them too.  Its rows, order, scores, envelope keys, error
+        # strings and bypasses are otherwise unchanged; the parity test strips
+        # exactly these keys and requires zero other differences.
+        _RowFields(self, corpora, snapshots).decorate_chunks(final)
+
         if floor_active and not all_results:
             return {
                 "results": [],
@@ -1636,7 +1834,9 @@ class Searcher:
             "section_filter": section_filter,
         }
 
-    def _aggregate_sections(self, results: list[dict], query: str, hybrid: bool) -> dict:
+    def _aggregate_sections(
+        self, results: list[dict], query: str, hybrid: bool, fields=None
+    ) -> dict:
         """Aggregate search results by section, returning full section text (Phase 2).
 
         For each unique section in results, fetch all chunks in that section,
@@ -1688,7 +1888,19 @@ class Searcher:
                 "filename": r.get("filename", ""),
                 "score": r["score"],
                 "summary": heading or " ".join(full_text[:200].split()),
+                # The section's assignments are the representative chunk's;
+                # `target_id` is refined below to the section target when the
+                # heading has one (§5.5:532-536).
+                "target_id": r.get("target_id"),
+                "domains": r.get("domains", []),
+                **(
+                    {"domain_match": r["domain_match"]}
+                    if "domain_match" in r else {}
+                ),
             })
+
+        if fields is not None:
+            fields.decorate_sections(section_results)
 
         return {
             "results": section_results,
