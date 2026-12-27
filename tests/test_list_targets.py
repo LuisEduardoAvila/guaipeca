@@ -652,7 +652,7 @@ def test_cli_json_is_the_mcp_document(tmp_path, monkeypatch, capsys):
         assert json.loads(stdout) == body(call(server, **arguments))
 
 
-def test_cli_domain_is_repeatable_and_errors_go_to_stdout(
+def test_cli_domain_is_repeatable_and_refusals_go_to_stderr(
     tmp_path, monkeypatch, capsys
 ):
     searcher = taxonomy_deployment(tmp_path)
@@ -670,11 +670,14 @@ def test_cli_domain_is_repeatable_and_errors_go_to_stdout(
 
     with pytest.raises(SystemExit) as excinfo:
         cli.cmd_list_targets(parser.parse_args(["list-targets", "--limit", "0"]))
+    # docs/CLI.md:44-45: a refusal exits 1, writes to stderr and leaves stdout
+    # empty, so a pipe into jq sees nothing rather than an error document.
     captured = capsys.readouterr()
     assert excinfo.value.code == 1
-    assert captured.err == ""
-    assert json.loads(captured.out)["error"]["code"] == "invalid_argument"
-    print("exit", excinfo.value.code, "stdout", captured.out.strip())
+    assert captured.out == ""
+    assert captured.err.strip() != ""
+    assert "limit must be between 1 and 200, got 0" in captured.err
+    print("exit", excinfo.value.code, "stderr", captured.err.strip())
 
 
 # ---------------------------------------------------------------------------

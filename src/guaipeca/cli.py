@@ -712,10 +712,11 @@ def cmd_list_targets(args):
             min_score=args.min_score,
         )
     except DiscoveryError as exc:
-        # docs/CLI.md's contract for an error payload: the JSON document on
-        # stdout, nothing on stderr, exit 1 — the same body the MCP call returns.
-        _print_json(exc.payload())
-        sys.exit(1)
+        # docs/CLI.md:44-45's stream contract, through the same helper as every
+        # sibling verb: the message goes to stderr and stdout stays empty, so a
+        # pipe into jq sees nothing rather than an error document. The
+        # structured body remains the MCP side's contract.
+        _emit(exc.payload())
 
     if args.json:
         _print_json(result)
