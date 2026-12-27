@@ -26,6 +26,14 @@ from guaipeca.index import CorpusIndex
 from guaipeca.converter import Converter
 from guaipeca.embedding import EmbeddingService
 
+# The tools that existed before guaipeca#252. Its D1 added exactly one
+# (``list_targets``); a count-only assertion would accept a change of two.
+PRE_EXISTING_13 = frozenset({
+    "search", "get_chunk", "get_document", "list_documents", "index", "status",
+    "list_folders", "upload", "get_toc", "delete", "uploads_status",
+    "uploads_prune", "uploads_adopt",
+})
+
 
 # ===========================================================================
 # 1. get_document
@@ -856,6 +864,14 @@ class TestMCPToolDefinitions:
         assert "corpus" not in required
 
     def test_tool_count(self):
-        """Should now have 13 tools (10 original + uploads_status/uploads_prune/uploads_adopt)."""
+        """Fourteen tools: the ten originals, the three uploads tools and #252's."""
         from guaipeca.mcp_server import TOOLS
-        assert len(TOOLS) == 13, f"Expected 13 tools, got {len(TOOLS)}: {[t['name'] for t in TOOLS]}"
+        names = {tool["name"] for tool in TOOLS}
+        assert len(TOOLS) == 14, (
+            f"Expected 14 tools, got {len(TOOLS)}: {[t['name'] for t in TOOLS]}"
+        )
+        # The length alone would accept a list that changed by two. D1 authorised
+        # exactly one addition, so the set is what is asserted.
+        assert names == PRE_EXISTING_13 | {"list_targets"}, sorted(
+            names ^ (PRE_EXISTING_13 | {"list_targets"})
+        )

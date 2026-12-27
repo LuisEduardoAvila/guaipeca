@@ -23,6 +23,13 @@ from guaipeca.config import ChunkingConfig, CorpusConfig, IndexingConfig
 from guaipeca.index import CorpusIndex
 from guaipeca.targets import TargetError, TargetRegistry
 
+# The tools that existed before guaipeca#252 (D1 added ``list_targets`` only).
+PRE_EXISTING_13 = frozenset({
+    "search", "get_chunk", "get_document", "list_documents", "index", "status",
+    "list_folders", "upload", "get_toc", "delete", "uploads_status",
+    "uploads_prune", "uploads_adopt",
+})
+
 
 class StubEmbedder:
     dimensions = 8
@@ -264,10 +271,19 @@ def test_an_id_from_another_corpus_is_not_found(tmp_path):
 
 
 def test_no_mcp_tool_was_added():
+    """#252 added exactly ``list_targets``; nothing target-resolving did.
+
+    The intent this test was written for — no ``resolve_target`` tool — is
+    kept. The count is 14 now because D1 authorised that one addition, and the
+    set assertion is what makes a second addition fail.
+    """
     from guaipeca.mcp_server import TOOLS
 
-    assert len(TOOLS) == 13
+    assert len(TOOLS) == 14, (
+        f"Expected 14 tools, got {len(TOOLS)}: {[t['name'] for t in TOOLS]}"
+    )
     names = {tool["name"] for tool in TOOLS}
+    assert names == PRE_EXISTING_13 | {"list_targets"}
     assert "resolve_target" not in names
     assert not any("resolve" in name for name in names)
 
