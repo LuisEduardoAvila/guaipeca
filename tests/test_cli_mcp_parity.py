@@ -18,6 +18,25 @@ from guaipeca.cli import (
 )
 from guaipeca.mcp_server import TOOLS
 
+# The thirteen MCP tools that predate guaipeca#252. D1 added exactly one
+# (``list_targets``), so the map below is asserted as *this set plus one name*,
+# never as a bare length: a change of two must fail.
+FROZEN_13 = {
+    "search",
+    "get_chunk",
+    "get_document",
+    "list_documents",
+    "index",
+    "status",
+    "list_folders",
+    "upload",
+    "get_toc",
+    "delete",
+    "uploads_status",
+    "uploads_prune",
+    "uploads_adopt",
+}
+
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:
     for action in parser._actions:
@@ -62,6 +81,17 @@ def test_every_mapped_cli_command_is_registered():
     registered = _cli_commands()
     missing = {cmd for cmd in MCP_TOOL_TO_CLI.values() if cmd not in registered}
     assert not missing, f"Mapped CLI commands not registered as subparsers: {missing}"
+
+
+def test_the_map_is_the_frozen_13_plus_list_targets():
+    assert len(MCP_TOOL_TO_CLI) == 14
+    assert set(MCP_TOOL_TO_CLI) == FROZEN_13 | {"list_targets"}
+
+
+def test_the_parser_has_seventeen_commands():
+    commands = _cli_commands()
+    assert len(commands) == 17
+    assert "list-targets" in commands
 
 
 @pytest.mark.parametrize("cmd", sorted(set(MCP_TOOL_TO_CLI.values())))

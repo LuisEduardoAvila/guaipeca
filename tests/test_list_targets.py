@@ -580,3 +580,58 @@ def test_unknown_arguments_are_still_rejected(tmp_path):
     text = result["content"][0]["text"]
     assert "foobar" in text and "Unknown argument" in text
     print(text)
+
+
+# ---------------------------------------------------------------------------
+# T7 — the CLI verb mirrors every input and prints the same document
+# ---------------------------------------------------------------------------
+
+
+def cli_searcher(monkeypatch, searcher):
+    from guaipeca import cli
+
+    monkeypatch.setattr(cli, "_load_config", lambda *a, **k: object())
+    monkeypatch.setattr(
+        cli, "_create_services", lambda cfg: (None, None, searcher)
+    )
+    return cli
+
+
+def test_cli_json_is_the_mcp_document(tmp_path, monkeypatch, capsys):
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    server = make_server(searcher)
+    cli = cli_searcher(monkeypatch, searcher)
+
+    cases = [
+        (["list-targets", "--json"], {}),
+        (["list-targets", "--json", "--query", "anything"], {"query": "anything"}),
+    ]
+    for argv, arguments in cases:
+        cli.cmd_list_targets(cli.build_parser().parse_args(argv))
+        stdout = capsys.readouterr().out
+        assert json.loads(stdout) == body(call(server, **arguments))
+
+
+def test_cli_domain_is_repeatable_and_errors_go_to_stdout(
+    tmp_path, monkeypatch, capsys
+):
+    searcher = taxonomy_deployment(tmp_path)
+    cli = cli_searcher(monkeypatch, searcher)
+    parser = cli.build_parser()
+
+    args = parser.parse_args(
+        ["list-targets", "--domain", "dom:ops@1",
+         "--domain", "dom:ops@1", "--json"]
+    )
+    assert args.domains == ["dom:ops@1", "dom:ops@1"]
+    cli.cmd_list_targets(args)
+    stdout = capsys.readouterr().out
+    assert json.loads(stdout)["total"] == 2
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_list_targets(parser.parse_args(["list-targets", "--limit", "0"]))
+    captured = capsys.readouterr()
+    assert excinfo.value.code == 1
+    assert captured.err == ""
+    assert json.loads(captured.out)["error"]["code"] == "invalid_argument"
+    print("exit", excinfo.value.code, "stdout", captured.out.strip())

@@ -1,10 +1,10 @@
 """Malformed config is reported, not crashed, by every CLI entry point (#186).
 
 `guaipeca config validate` / `config get` / `serve` / `ui` already printed one
-``Error: could not load config: …`` line. The other thirteen subcommands and the
+``Error: could not load config: …`` line. The other fourteen subcommands and the
 ``--check-model`` flag fell through to a Python traceback, because only those
 four call sites had a handler around ``_load_config``. The fix puts one guard
-inside ``_load_config`` so all seventeen report the same way.
+inside ``_load_config`` so all eighteen report the same way.
 
 These tests go through ``subprocess`` on purpose. Six test modules
 (``test_cli_json_output``, ``test_cli_search_output``, ``test_cors_cluster``,
