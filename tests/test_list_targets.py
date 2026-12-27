@@ -285,3 +285,255 @@ def test_unranked_order_is_corpus_then_target_id(tmp_path):
              for row in payload["targets"]]
     assert order == sorted(order)
     assert [corpus for corpus, _ in order] == ["alpha", "beta"]
+
+
+# ---------------------------------------------------------------------------
+# T5 — the gates, through the MCP dispatcher, and the page
+# ---------------------------------------------------------------------------
+
+
+def make_server(searcher):
+    from guaipeca.mcp_server import GuaipecaMCPServer
+
+    server = GuaipecaMCPServer.__new__(GuaipecaMCPServer)
+    server.config = searcher.config
+    server.searcher = searcher
+    return server
+
+
+def call(server, **arguments):
+    return server._handle_tool_call(
+        {"name": "list_targets", "arguments": arguments}
+    )
+
+
+def body(result):
+    return json.loads(result["content"][0]["text"])
+
+
+def error_code(result):
+    assert result.get("isError") is True, result
+    return body(result)["error"]["code"]
+
+
+FIVE = {
+    f"doc{index}.md": f"# Doc {index}\n\nbody {index}\n" for index in range(5)
+}
+
+
+@pytest.mark.parametrize("limit", [0, 201, True, 3.5, "5"], ids=repr)
+def test_limit_gate_through_the_dispatcher(tmp_path, limit):
+    searcher, _ = deployment(tmp_path)
+    result = call(make_server(searcher), limit=limit)
+    print(limit, body(result))
+    assert error_code(result) == "invalid_argument"
+
+
+def test_include_stale_must_be_a_boolean(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    server = make_server(searcher)
+    result = call(server, include_stale="false")
+    print(body(result))
+    assert error_code(result) == "invalid_argument"
+
+
+def test_include_stale_admits_a_stale_row(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    (tmp_path / "alpha" / "docs" / "report.md").write_text(
+        "# Report\n\nedited after the run\n", encoding="utf-8"
+    )
+    default = searcher.list_targets()
+    assert all(row["state"] == "live" for row in default["targets"])
+    assert "report.md" not in " ".join(
+        row["descriptor"] for row in default["targets"]
+    )
+    widened = searcher.list_targets(include_stale=True)
+    stale = [
+        row for row in widened["targets"]
+        if row["descriptor"].endswith("report.md")
+    ]
+    assert stale and stale[0]["state"] == "stale"
+    print(default["total"], widened["total"], stale[0]["state"])
+
+
+def test_pages_concatenate_to_the_whole_list(tmp_path):
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    server = make_server(searcher)
+    whole = body(call(server, limit=200))
+    first = body(call(server, limit=2))
+    second = body(call(server, limit=2, cursor=first["next_cursor"]))
+    third = body(call(server, limit=2, cursor=second["next_cursor"]))
+    ids = [row["target_id"] for row in whole["targets"]]
+    paged = [
+        row["target_id"]
+        for payload in (first, second, third)
+        for row in payload["targets"]
+    ]
+    assert paged == ids
+    assert len(set(paged)) == len(paged) == 5
+    print(ids)
+    print([row["target_id"] for row in first["targets"]])
+    print([row["target_id"] for row in second["targets"]])
+
+
+def test_cursor_integrity(tmp_path):
+    from guaipeca import discovery
+
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    server = make_server(searcher)
+    good = body(call(server, limit=2))
+    assert good["next_cursor"] is not None
+
+    bad_version = (
+        __import__("base64")
+        .urlsafe_b64encode(json.dumps({"v": 2, "q": "x", "k": []}).encode())
+        .decode()
+        .rstrip("=")
+    )
+    # A cursor bound to a different filter tuple is refused even when it is
+    # otherwise well formed. Build one directly so the case is deterministic.
+    other_digest = discovery.cursor_digest(
+        corpus=None, kind="document", domains=(), include_stale=False,
+        query="other", min_score=None,
+    )
+    assert other_digest != discovery.cursor_digest(
+        corpus=None, kind="document", domains=(), include_stale=False,
+        query=None, min_score=None,
+    )
+
+    this_digest = discovery.cursor_digest(
+        corpus=None, kind="document", domains=(), include_stale=False,
+        query=None, min_score=None,
+    )
+    wrong_arity = (
+        __import__("base64")
+        .urlsafe_b64encode(
+            json.dumps(
+                {"v": 1, "q": this_digest, "k": [None, None]}
+            ).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+
+    cases = {
+        "not-base64": "not-base64",
+        "v2": bad_version,
+        "wrong-query": discovery.encode_cursor(
+            other_digest, None, None, "gpc://alpha/document/doc-0000000000000000"
+        ),
+        "wrong-arity": wrong_arity,
+    }
+    for name, cursor in cases.items():
+        result = call(server, limit=2, cursor=cursor)
+        print(name, body(result))
+        assert error_code(result) == "invalid_argument", name
+
+
+def test_min_score_is_the_callers_floor(tmp_path):
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    server = make_server(searcher)
+    above = body(call(server, query="anything", min_score=1e9))
+    assert above["total"] == 0
+    assert above["targets"] == []
+    assert above["match"]["no_match"] is True
+    assert "isError" not in call(server, query="anything", min_score=1e9)
+
+    below = body(call(server, query="anything", min_score=-1e9))
+    assert below["total"] == 5
+
+    missing_query = call(server, min_score=0.5)
+    print(above, below["total"], body(missing_query))
+    assert error_code(missing_query) == "invalid_argument"
+
+
+def test_corpus_and_kind_gates(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    server = make_server(searcher)
+    cases = [
+        call(server, kind="corpus", domains=["dom:ops@1"]),
+        call(server, kind="corpus", query="anything"),
+        call(server, corpus="nope"),
+        call(server, kind="sections"),
+    ]
+    for result in cases:
+        print(body(result))
+        assert error_code(result) == "invalid_argument"
+    assert "corpus not found: nope" in body(cases[2])["error"]["message"]
+
+
+def taxonomy_deployment(tmp_path):
+    """A corpus with an active taxonomy, assigning two of five documents."""
+    docs = tmp_path / "alpha" / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    for name, text in {
+        "one.md": "# One\n\nbody one\n",
+        "two.md": "# Two\n\nbody two\n",
+        "three.md": "# Three\n\nbody three\n",
+    }.items():
+        (docs / name).write_text(text, encoding="utf-8")
+    (tmp_path / "domains.yaml").write_text(
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:ops@1
+    label: Operations
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "guaipeca.yaml").write_text("corpora: []\n", encoding="utf-8")
+    override_dir = tmp_path / "data" / "corpora" / "alpha"
+    override_dir.mkdir(parents=True, exist_ok=True)
+    (override_dir / "domains.override.yaml").write_text(
+        f"""taxonomy_version: 1
+documents:
+  "{docs / 'one.md'}":
+    domains: ["dom:ops@1"]
+  "{docs / 'two.md'}":
+    domains: ["dom:ops@1"]
+""",
+        encoding="utf-8",
+    )
+    config = GuaipecaConfig(
+        corpora=[CorpusConfig(name="alpha", path=str(docs), extensions=[".md"])],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    searcher = Searcher(
+        config, embedding_service=StubEmbedder(), converter=CountingConverter()
+    )
+    searcher.index_corpus("alpha")
+    return searcher
+
+
+def test_domain_filter_gate_order(tmp_path):
+    searcher = taxonomy_deployment(tmp_path)
+    server = make_server(searcher)
+
+    malformed = call(server, domains=["Records retention"])
+    absent = call(server, domains=["dom:ops.records-retention@1"])
+    present = call(server, domains=["dom:ops@1"])
+    for result in (malformed, absent, present):
+        print(body(result))
+    assert error_code(malformed) == "invalid_argument"
+    assert error_code(absent) == "domain_unknown"
+    filtered = body(present)
+    assert filtered["total"] == 2
+    assert all(
+        any(entry["id"] == "dom:ops@1" for entry in row["domains"])
+        for row in filtered["targets"]
+    )
+
+
+def test_total_counts_before_the_page(tmp_path):
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    server = make_server(searcher)
+    paged = body(call(server, limit=2))
+    asserted = body(call(server, limit=200))
+    assert paged["total"] == 5
+    assert paged["total"] == len(asserted["targets"])
+    print(paged["total"], len(asserted["targets"]))
