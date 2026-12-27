@@ -511,25 +511,93 @@ def test_scoped_hybrid_returns_only_scope_rows_with_a_fused_score(isolation):
         assert "rrf_score" in row
 
 
+def _unscoped_ranks(isolation) -> tuple[dict[str, int], dict[str, int]]:
+    """0-based rank of every chunk in the unscoped dense and BM25 orderings.
+
+    Rank is taken from the full ordering (``top_k = len(chunks)``), so it does
+    not depend on the scope code under test: the starved chunk and the
+    dense-best are identified from the global baseline the fix must beat.
+    """
+    qvec = isolation.searcher.embedder.embed_query(QUERY)
+    dense = isolation.index.search(qvec, top_k=len(isolation.chunks))
+    lexical = isolation.index.search_bm25(QUERY, top_k=len(isolation.chunks))
+    return (
+        {row["chunk_id"]: rank for rank, row in enumerate(dense)},
+        {row["chunk_id"]: rank for rank, row in enumerate(lexical)},
+    )
+
+
 def test_scoped_hybrid_fuses_the_starved_lexical_hit(isolation):
     """T5 AC3's fused half: the BM25-starved target chunk carries an rrf_score.
 
-    Unscoped ``search_bm25(top_k=1)`` returns none of the target's chunks; the
-    scoped hybrid call returns one of them with a real fused (lexical +
-    dense) score, not the silent dense-only result the legacy path produces
-    when its window misses the section.
+    The starved chunk is b1's intro, named here by its measured global ranks:
+    BM25 44th of 54 (score 0.1284) and dense 44th of 54, so at the asserted
+    ``top_k=5`` neither unscoped window reaches it (``per_corpus_k`` is
+    ``top_k * 2`` = 10).  The fused set must still carry **that** chunk, with
+    a real fused (lexical + dense) score — the property a scope applied
+    before ranking buys and a post-filter cannot.
+
+    The assertion lives at ``top_k=5``, not 1: at ``top_k=1`` fusion trims to
+    the dense-best sibling and any in-scope row satisfies a generic check,
+    which is why ``test_scoped_hybrid_at_top_k_one_keeps_the_dense_best_row``
+    claims only what one row can show.
     """
     target = isolation.document_target("b1.md")
+    b1_ids = isolation.chunk_ids("b1.md")
+    dense_rank, bm25_rank = _unscoped_ranks(isolation)
+    starved = max(b1_ids, key=lambda cid: (bm25_rank[cid], dense_rank[cid]))
+    assert bm25_rank[starved] >= 10 and dense_rank[starved] >= 10, (
+        "the named chunk must sit outside both unscoped windows at top_k=5"
+    )
+
+    # The negative at the same depth: unscoped, neither half returns it.
+    unscoped = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], hybrid=True
+    )["results"]
+    assert starved not in {row["chunk_id"] for row in unscoped}
+    unscoped_lexical = isolation.index.search_bm25(QUERY, top_k=5)
+    assert starved not in {row["chunk_id"] for row in unscoped_lexical}
+
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target], hybrid=True
+    )
+    assert not result.get("error"), result
+    rows = {row["chunk_id"]: row for row in result["results"]}
+    assert starved in rows, (
+        "the scoped fused set dropped the chunk only the scoped halves reach"
+    )
+    assert rows[starved]["rrf_score"] > 0.0
+
+
+def test_scoped_hybrid_at_top_k_one_keeps_the_dense_best_row(isolation):
+    """At ``top_k=1`` the one fused row is b1's dense-best, and the starved
+    chunk is absent.
+
+    One row is all fusion returns at this depth, and it is the dense-best
+    "Scope of work" chunk (measured fused scores: 0.6228 against the starved
+    intro's 0.0228), so ``top_k=1`` cannot prove the lexical half reached the
+    fused set.  Both facts are stated so the depth keeps an honest claim;
+    the starvation claim itself is asserted at ``top_k=5`` above.
+    """
+    target = isolation.document_target("b1.md")
+    b1_ids = isolation.chunk_ids("b1.md")
+    dense_rank, bm25_rank = _unscoped_ranks(isolation)
+    dense_best = min(b1_ids, key=lambda cid: dense_rank[cid])
+    starved = max(b1_ids, key=lambda cid: (bm25_rank[cid], dense_rank[cid]))
+    assert dense_best != starved
+
     unscoped = isolation.index.search_bm25(QUERY, top_k=1)
-    assert not ({row["chunk_id"] for row in unscoped} & isolation.chunk_ids("b1.md"))
+    assert not ({row["chunk_id"] for row in unscoped} & b1_ids)
 
     result = isolation.searcher.search(
         QUERY, top_k=1, corpora=["iso"], targets=[target], hybrid=True
     )
     assert len(result["results"]) == 1
     row = result["results"][0]
-    assert row["chunk_id"] in isolation.chunk_ids("b1.md")
+    assert row["chunk_id"] == dense_best
+    assert row["location"].endswith("#Scope of work")
     assert row["rrf_score"] > 0.0
+    assert starved not in {r["chunk_id"] for r in result["results"]}
 
 
 # ---- T11: C2 (isolation) and C3 (cross-mode consistency) ----------------
