@@ -2462,6 +2462,24 @@ class CorpusIndex:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def target_snapshot(self) -> dict:
+        """One read-only pass of the stores a target listing needs.
+
+        The registry entry carries a document's path, state and section
+        handles; the generation's ``document_records.json`` carries the chunk
+        count, the index timestamp and the stored domain list.  A listing needs
+        both, together, once per corpus: converting or re-hashing a source here
+        would make a discovery call cost what an index run costs (guaipeca#252,
+        T1).  Nothing is written and nothing is converted.
+        """
+        registry = self._load_registry()
+        return {
+            "generation": layout.read_pointer(self.index_dir),
+            "registry": registry,
+            "documents": registry.documents,
+            "records": self._load_document_records(),
+        }
+
     def _carry_forward_record(self, records: dict, previous: dict, handle: str,
                               file_path: str, file_hash: str) -> bool:
         """Carry an unchanged document's record into the new generation.
