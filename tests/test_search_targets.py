@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from guaipeca import layout
 from guaipeca import target_id as tid
 from guaipeca.config import (
     ChunkingConfig,
@@ -306,6 +307,145 @@ def test_a_section_target_resolves_like_its_section_filter(tmp_path):
 # ---- T6 acceptance 4: union and dedupe ----------------------------------
 
 
+RENAME_DOC = (
+    "# Handbook\n\nintro text\n\n## Audit pack\n\naudit pack body detail\n"
+)
+
+
+def test_a_renamed_section_stays_live_and_searchable_through_the_alias(tmp_path):
+    """F1: the alias chain that keeps a renamed section addressable (§3.2).
+
+    ``resolve_target`` walks the chain; ``search`` asked only for a *current*
+    handle, so the same id was ``live`` in one tool and ``target_not_found`` in
+    the other — a renamed section silently became unreachable through search.
+    """
+    deployment = make_deployment(
+        tmp_path, files={"pack.md": RENAME_DOC}, overrides=False
+    )
+    index = deployment.searcher.corpora["alpha"]
+    registry = index.target_snapshot()["registry"]
+    old_handle = next(
+        info["handle"]
+        for entry in registry.documents.values()
+        for heading, info in entry.get("sections", {}).items()
+        if heading == "Audit pack"
+    )
+    old_target = tid.format_target_id("section", "alpha", old_handle)
+    assert index.resolve_target(old_target)["state"] == "live"
+
+    # Rename the heading and keep the body byte-identical: that is the proof
+    # the registry needs to alias the two section handles (targets.py:466-507).
+    (deployment.docs / "pack.md").write_text(
+        RENAME_DOC.replace("## Audit pack", "## Audit pack v2"),
+        encoding="utf-8",
+    )
+    renamed = Searcher(
+        deployment.searcher.config,
+        embedding_service=StubEmbedder(),
+        converter=StubConverter(),
+    )
+    renamed.index_corpus("alpha", force=True)
+    renamed_index = renamed.corpora["alpha"]
+    canonical = renamed_index.target_snapshot()["registry"].canonical_section(
+        old_handle
+    )
+    assert canonical is not None and canonical[1] == "alias"
+
+    resolved = renamed_index.resolve_target(old_target)
+    assert resolved["state"] == "live"
+    assert resolved["resolved_via"] == "alias"
+
+    through_alias = renamed.search(
+        "audit pack", top_k=5, corpora=["alpha"], targets=[old_target]
+    )
+    assert not through_alias.get("error"), through_alias
+    assert through_alias["results"]
+    direct = renamed.search(
+        "audit pack", top_k=5, corpora=["alpha"],
+        targets=[tid.format_target_id("section", "alpha", canonical[0])],
+    )
+    assert not direct.get("error"), direct
+    assert (
+        [row["chunk_id"] for row in through_alias["results"]]
+        == [row["chunk_id"] for row in direct["results"]]
+    )
+
+
+def test_an_unknown_section_filter_is_the_legacy_error_with_and_without_a_target(
+    tmp_path,
+):
+    """F2: a scope that names something nonexistent is an error (note:351-352).
+
+    Only a scope that *exists* and matches nothing is ``total: 0``. The scoped
+    path answered an empty success once a target was present, and stopped
+    echoing ``section_filter``; both are restored to the legacy envelope
+    (``search.py:1799-1807``), text-only.
+    """
+    deployment = make_deployment(tmp_path)
+    legacy = deployment.searcher.search(
+        "ledger", top_k=5, corpora=["alpha"], section_filter="no such section"
+    )
+    scoped = deployment.searcher.search(
+        "ledger", top_k=5, corpora=["alpha"],
+        section_filter="no such section",
+        targets=[document_target(deployment, "a.md")],
+    )
+    assert legacy["error"] == scoped["error"] == (
+        "section not found: no such section"
+    )
+    assert scoped["results"] == [] and scoped["total"] == 0
+    assert set(scoped) == set(legacy)
+    assert "error_code" not in scoped and "error_details" not in scoped
+
+
+def test_a_substring_heading_filter_selects_the_same_rows_on_both_paths(
+    tmp_path,
+):
+    """F2/U2: the legacy matcher is a substring match ('udit' -> 'Audit pack').
+
+    The scoped resolver required an equal heading or a prefix, so a filter the
+    legacy path accepts selected nothing there (measured: legacy 1 row, scoped
+    0). The scoped existence test now uses the legacy predicate verbatim.
+    """
+    deployment = make_deployment(
+        tmp_path,
+        files={
+            "a.md": (
+                "# Memo\n\nintro text\n\n## Audit pack\n\naudit pack detail\n"
+            ),
+            "b.md": B_DOC,
+        },
+        overrides=False,
+    )
+    legacy = deployment.searcher.search(
+        "audit pack", top_k=10, corpora=["alpha"], section_filter="udit"
+    )
+    scoped = deployment.searcher.search(
+        "audit pack", top_k=10, corpora=["alpha"],
+        section_filter="udit",
+        targets=[document_target(deployment, "a.md")],
+    )
+    assert not legacy.get("error"), legacy
+    assert not scoped.get("error"), scoped
+    assert legacy["results"] and scoped["results"]
+    assert sorted(row["chunk_id"] for row in scoped["results"]) == sorted(
+        row["chunk_id"] for row in legacy["results"]
+    )
+
+
+def test_a_section_that_exists_but_is_out_of_scope_is_an_empty_success(tmp_path):
+    """note:351: an existing section that the scope cannot reach is `total: 0`."""
+    deployment = make_deployment(tmp_path)
+    result = deployment.searcher.search(
+        "clause", top_k=5, corpora=["alpha"],
+        section_filter="Clause",
+        targets=[document_target(deployment, "a.md")],
+    )
+    assert not result.get("error"), result
+    assert result["total"] == 0 and result["results"] == []
+    assert result["section_filter"] == "Clause"
+
+
 def test_repeated_and_nested_targets_are_one_deduplicated_scope(tmp_path):
     deployment = make_deployment(tmp_path)
     target = document_target(deployment, "a.md")
@@ -400,6 +540,89 @@ def test_hybrid_chunk_rows_keep_rrf_and_gain_exactly_two_fields(tmp_path):
         assert len(row) == 15, sorted(row)
 
 
+def test_the_legacy_section_path_rows_carry_the_two_fields(tmp_path):
+    """F6: §5.5:531 is unconditional — the legacy path carries them too.
+
+    The parity matrix strips the two keys before comparing, so nothing asserted
+    they were there. Deleting ``search.py:1816`` (the decoration on this path)
+    must fail this test.
+    """
+    deployment = make_deployment(tmp_path)
+    index = deployment.searcher.corpora["alpha"]
+    with index._rwlock.read_lock():
+        index._load()
+        chunks = list(index._chunks)
+    section_id = next(
+        chunk.section_id for chunk in chunks
+        if chunk.source_path.endswith("a.md") and chunk.heading == "Ledger"
+    )
+    result = deployment.searcher.search(
+        "ledger", top_k=5, corpora=["alpha"],
+        section_filter=section_id, hybrid=False,
+    )
+    assert not result.get("error"), result
+    assert result["results"]
+    for row in result["results"]:
+        assert {"target_id", "domains"} <= set(row)
+        assert row["target_id"] is not None
+        assert row["target_id"].startswith("gpc://alpha/document/")
+
+
+def test_the_scope_metadata_is_pinned_to_the_chunk_snapshot_generation(tmp_path):
+    """F4/U5: the metadata the resolver reads belongs to the chunks it resolves.
+
+    A rebuild that lands on disk after this reader loaded must not move the
+    scope: the assignments a search is narrowed by are the ones the served
+    generation's chunks were indexed under. Asserted on the pin — the metadata
+    and the chunk list name one generation — not on a race.
+    """
+    deployment = make_deployment(tmp_path)
+    config = deployment.searcher.config
+    reader = Searcher(
+        config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    assert reader.search("ledger", top_k=5, corpora=["alpha"])["results"]
+    index = reader.corpora["alpha"]
+    loaded = index._loaded_generation
+    assert loaded is not None
+    corpus_dir = deployment.data_dir / "corpora" / "alpha"
+    assert layout.read_pointer(corpus_dir) == loaded.name
+
+    # A second generation: the same documents, assigned to a different domain.
+    (corpus_dir / "domains.override.yaml").write_text(
+        "taxonomy_version: 1\ndocuments:\n"
+        f'  "{deployment.docs / "a.md"}":\n    domains: ["dom:legal@1"]\n'
+        f'  "{deployment.docs / "b.md"}":\n    domains: ["dom:legal@1"]\n',
+        encoding="utf-8",
+    )
+    writer = Searcher(
+        config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    writer.index_corpus("alpha", force=True)
+    assert layout.read_pointer(corpus_dir) != loaded.name, (
+        "the live pointer must have moved past the reader's generation"
+    )
+
+    # The reader still serves gen1's chunks, so it must answer from gen1's
+    # records — which carry the finance assignment gen2 dropped.
+    pinned = reader.search(
+        "ledger", top_k=5, corpora=["alpha"], domains=["dom:finance@1"]
+    )
+    assert not pinned.get("error"), pinned
+    assert pinned["results"]
+
+    snapshot, metadata = index.pinned_scope_snapshot()
+    assert metadata["generation"] == loaded.name
+    assert [chunk.id for chunk in snapshot[0]] == [c.id for c in index._chunks]
+
+    # A reader of gen2 answers total: 0 for the same filter: the pin is what
+    # decided the two answers, not the query.
+    fresh = writer.search(
+        "ledger", top_k=5, corpora=["alpha"], domains=["dom:finance@1"]
+    )
+    assert fresh["results"] == [] and fresh["total"] == 0
+
+
 def test_document_rows_carry_the_documents_own_assignments(tmp_path):
     deployment = make_deployment(tmp_path)
     target = document_target(deployment, "a.md")
@@ -442,19 +665,32 @@ def test_section_rows_use_the_section_target_or_the_document_target(tmp_path, mo
     assert by_heading["Actions"]["target_id"].startswith("gpc://sec/document/doc-")
 
 
-def test_domain_match_marks_only_an_inferred_only_match(tmp_path, monkeypatch):
+def test_domain_match_marks_only_a_hit_kept_solely_by_an_inferred_assignment(
+    tmp_path, monkeypatch
+):
+    """F3: the marker names the hits **only** the domain leg could have kept.
+
+    It stands in for a producer guaipeca#257 has not shipped (D1): no classifier
+    writes ``inferred`` entries yet, so the record is fabricated here. What the
+    marker must never do is appear on a position a target already selected, or
+    on an ``inherited`` match — neither was kept by an inferred assignment.
+    """
     deployment = make_deployment(tmp_path)
     records_path = next((deployment.data_dir / "corpora" / "alpha").glob(
         "gen-*/document_records.json"
     ))
     records = json.loads(records_path.read_text(encoding="utf-8"))
     for record in records.values():
-        if not record.get("source_path", "").endswith("a.md"):
-            continue
-        entry = record["domains"][0]
-        entry["provenance"] = "inferred"
-        entry["method"] = "text-classifier-v0"
-        entry["confidence"] = 0.72
+        source = record.get("source_path", "")
+        if source.endswith("a.md"):
+            entry = record["domains"][0]
+            entry["provenance"] = "inferred"
+            entry["method"] = "text-classifier-v0"
+            entry["confidence"] = 0.72
+        elif source.endswith("b.md"):
+            # `inherited` is not `authored`, but it is not `inferred` either:
+            # an inherited hit was not kept by an inferred assignment.
+            record["domains"][0]["provenance"] = "inherited"
     records_path.write_text(json.dumps(records), encoding="utf-8")
 
     # A fresh searcher reads the edited records (a classifier's output landing
@@ -469,6 +705,28 @@ def test_domain_match_marks_only_an_inferred_only_match(tmp_path, monkeypatch):
     assert rows
     for row in rows:
         assert row["domain_match"] == "inferred"
+
+    # A target that already selects the document did not keep it *only* by the
+    # domain leg: the intersection is a target hit, so there is no marker.
+    target = document_target(deployment, "a.md")
+    both = fresh.search(
+        "ledger", top_k=5, corpora=["alpha"],
+        targets=[target], domains=["dom:finance@1"],
+    )
+    assert not both.get("error"), both
+    assert both["results"]
+    for row in both["results"]:
+        assert "domain_match" not in row, row
+
+    # An inherited match carries no marker either: the marker is for
+    # `inferred`, not for "not authored".
+    inherited = fresh.search(
+        "ledger", top_k=5, corpora=["alpha"], domains=["dom:legal@1"]
+    )
+    assert not inherited.get("error"), inherited
+    assert inherited["results"]
+    for row in inherited["results"]:
+        assert "domain_match" not in row, row
 
     # An unscoped call never carries the marker, however the document is
     # classified: nothing was kept by a domain filter.
