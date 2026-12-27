@@ -30,7 +30,8 @@ names (a bare string is treated as a one-element list); `return_mode` must be
 `chunks`, `documents` or `auto`; `section_filter` must be a non-empty string of
 at most 4096 characters — a non-string, empty, or all-whitespace value is
 rejected before any corpus is touched. Invalid values are rejected with an error
-naming the offending argument.
+naming the offending argument. `targets` and `domains` are lists of strings (a
+bare string is one element), capped at 20 and 16 entries before dedupe.
 
 **corpora semantics:** omit `corpora` to search every corpus; pass an explicit
 empty list `[]` to search *nothing* — an empty success (`total: 0`), not an
@@ -39,6 +40,51 @@ error and not a fallthrough to all corpora. Duplicate names are searched once
 `section_filter` is a section ID or heading prefix, not prose — leading and
 trailing whitespace is stripped before matching, so `" Chapter 3 "` matches
 `Chapter 3`.
+
+**targets and domains — narrowing before ranking.** `targets` takes target
+**ids** (`gpc://<corpus>/<kind>/<handle>`, at most 20) and `domains` takes domain
+ids (at most 16); neither takes descriptors. Both narrow the candidate set
+*before* ranking, so a target the unscoped top-k window would never reach is
+still found — and neither changes how a surviving candidate scores. Discover
+the ids with `list_targets` first:
+
+```
+list_targets(corpus="epm-docs", kind="document")
+search(query="consolidation close", corpora=["epm-docs"],
+       targets=["gpc://epm-docs/document/doc-3f9a1c07b2d4e685"])
+```
+
+- Omit a parameter to keep today's behaviour; pass an explicit `[]` to select
+  **nothing** (an empty success, `total: 0`). An empty list selects nothing on
+  `search`; on `list_targets` it means no filter — the two tools differ on that
+  one input, deliberately, because they are different tools.
+- `targets` and `domains` compose by intersection, and either composes with
+  `section_filter` (the section becomes an intersection of chunk positions).
+- A corpus-kind id (`gpc://epm-docs/corpus/epm-docs`) selects that whole corpus.
+- Every result row, in every return mode, carries `target_id` and `domains` —
+  whether or not either parameter was supplied. `target_id` is `null` (key
+  present) for a chunk whose document the index cannot resolve. A row kept
+  **only** by an inferred domain assignment additionally carries
+  `domain_match: "inferred"`; the key is absent otherwise.
+- Argument shape: a bare string is treated as a one-element list, a non-string
+  element is rejected with the argument and its index named, and the **raw**
+  list is capped at 20/16 before dedupe.
+
+**Errors from a scoped search.** The new failures keep the envelope and add
+`error_code` and `error_details`; over MCP the body is a JSON document and the
+result is an error. Legacy failures (an unknown corpus, an invalid
+`return_mode`) keep today's text-only error.
+
+| Code | When | Remedy |
+|---|---|---|
+| `invalid_argument` | a malformed id, a non-string element, or a list over 20/16 | fix the argument the message names |
+| `target_not_found` | a well-formed id that no target has | `list_targets`; for a section that has no target, use its document target |
+| `target_stale` | a named document's source changed after the index was built | re-index, then retry; or `list_targets` |
+| `domain_unknown` | a requested domain id is not in the active taxonomy (or none is active) | `list_targets` (its rows show ids and it accepts a `domains` filter), or the deployment's taxonomy file |
+| `scope_conflict` | `corpora` does not cover a target's corpus | drop one of the two |
+
+`search` does not produce `target_ambiguous`: `targets` takes ids, and an id
+denotes at most one target.
 
 **max_distance** sets a relevance floor for dense hits, so an off-topic query can return an
 empty result set instead of the least-bad chunk:
