@@ -557,9 +557,13 @@ TOOLS = [
                 "cursor": {
                     "type": "string",
                     "description": (
-                        "Opaque page position from a previous next_cursor. It is "
-                        "bound to the call's filters and query; limit may change "
-                        "between pages."
+                        "Opaque page position from a previous next_cursor. Its "
+                        "page size may change between pages; its filters, query "
+                        "and score floor may not, and neither may the data: a "
+                        "cursor taken before an index run or a taxonomy label "
+                        "edit is refused with 'invalid_argument'. A refused "
+                        "cursor no longer continues the same result set; "
+                        "re-issue the call."
                     ),
                 },
                 "query": {
