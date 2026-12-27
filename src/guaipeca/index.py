@@ -28,6 +28,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -2156,7 +2157,14 @@ class CorpusIndex:
                     staging.name, e,
                 )
 
-    def search(self, query_vector: np.ndarray, top_k: int = 5, *, snapshot=None) -> list[dict]:
+    def search(
+        self,
+        query_vector: np.ndarray,
+        top_k: int = 5,
+        *,
+        snapshot=None,
+        scope: Sequence[int] | None = None,
+    ) -> list[dict]:
         """
         Search this corpus index (dense/FAISS).
 
@@ -2166,6 +2174,13 @@ class CorpusIndex:
             snapshot: Optional ``(chunks, faiss, bm25)`` trio pinned by a
                 multi-corpus request so dense and BM25 halves come from one
                 generation (Q3).
+            scope: Optional chunk positions to restrict the candidate set to
+                (guaipeca#253). ``None`` keeps today's global top-k window,
+                byte for byte. With a scope, the candidates **are** the scope:
+                one vector is reconstructed per position, the whole set is
+                scored by the same inner product, and no global top-k is
+                consulted — so a chunk outside ``fetch_k`` is reachable.
+                Ties rank by ascending position (§2.4, D7).
 
         Returns:
             List of result dicts with chunk data and score.
@@ -2193,17 +2208,45 @@ class CorpusIndex:
             # caller applies a floor. Searcher raises when one is requested.
             self._check_dense_metric(faiss_index)
 
-            # Over-fetch to compensate for stale results that will be filtered out
-            fetch_k = min(top_k * 3, faiss_index.ntotal)
-
             # Deferred to first use (#32).
             import numpy as np
 
-            # Search FAISS while holding the read lock
-            scores, indices = faiss_index.search(
-                query_vector.reshape(1, -1).astype(np.float32),
-                fetch_k,
-            )
+            if scope is None:
+                # Over-fetch to compensate for stale results that will be
+                # filtered out.
+                fetch_k = min(top_k * 3, faiss_index.ntotal)
+                # Search FAISS while holding the read lock
+                scores, indices = faiss_index.search(
+                    query_vector.reshape(1, -1).astype(np.float32),
+                    fetch_k,
+                )
+            else:
+                # Candidate-set search over the scope, the shape
+                # ``search_section`` already ships: reconstruct one vector per
+                # position and score them all. No FAISS top-k is consulted.
+                positions = sorted({int(p) for p in scope})
+                limit = min(len(chunks_snapshot), faiss_index.ntotal)
+                positions = [p for p in positions if 0 <= p < limit]
+                if not positions:
+                    return []
+                vectors = np.zeros(
+                    (len(positions), self.embedder.dimensions), dtype=np.float32
+                )
+                for row, pos in enumerate(positions):
+                    faiss_index.reconstruct(pos, vectors[row])
+                # Dot product: the index is L2-normalised (same metric as
+                # ``IndexFlatIP.search``).
+                scoped_scores = (
+                    query_vector.reshape(1, -1).astype(np.float32) @ vectors.T
+                )[0]
+                # Stable, so equal scores keep ascending corpus order (D7).
+                order = np.argsort(-scoped_scores, kind="stable")
+                indices = np.array(
+                    [[positions[i] for i in order]], dtype=np.int64
+                )
+                scores = np.array(
+                    [[scoped_scores[i] for i in order]], dtype=np.float32
+                )
 
         results = []
         for score, idx in zip(scores[0], indices[0]):
@@ -2266,6 +2309,58 @@ class CorpusIndex:
                 "metadata": copy.deepcopy(chunk.metadata),
             }
 
+    def resolve_section_positions(
+        self,
+        section_filter: str,
+        chunks: Sequence[Chunk],
+        *,
+        section_to_positions: dict[str, list[int]] | None = None,
+    ) -> list[int]:
+        """Resolve a section id or heading-path prefix to chunk positions.
+
+        Extracted verbatim from :meth:`search_section` (guaipeca#253) so the
+        target-scope resolver can intersect a ``section_filter`` with a
+        ``targets`` selection without a second copy of this logic. The
+        behaviour is the one every existing caller already had: a direct
+        ``section_id`` match first, then a heading-path prefix/fuzzy fallback.
+
+        Args:
+            section_filter: Section id, or a heading (prefix) to match.
+            chunks: The pinned chunk list the positions index into.
+            section_to_positions: Pre-built ``section_id -> positions`` map for
+                ``chunks``; built here when omitted.
+
+        Returns:
+            Ascending chunk positions, empty when nothing matches.
+        """
+        if section_to_positions is None:
+            section_to_positions = {}
+            for pos, chunk in enumerate(chunks):
+                sid = chunk.section_id
+                if sid:
+                    section_to_positions.setdefault(sid, []).append(pos)
+
+        # Try direct section_id match first
+        positions = list(section_to_positions.get(section_filter, []))
+
+        # If no direct match, try heading_path prefix matching
+        if not positions:
+            filter_lower = section_filter.lower()
+            for s_positions in section_to_positions.values():
+                # Check if any chunk in this section has a heading_path that matches
+                for pos in s_positions:
+                    if pos < len(chunks):
+                        chunk = chunks[pos]
+                        if chunk.heading_path:
+                            # Check if any heading in the path equals the filter,
+                            # or if the joined path starts with the filter
+                            joined = " ".join(chunk.heading_path).lower()
+                            if (filter_lower in [h.lower() for h in chunk.heading_path]
+                                    or joined.startswith(filter_lower)):
+                                positions.extend(s_positions)
+                                break
+        return positions
+
     def search_section(
         self,
         query_vector: np.ndarray,
@@ -2275,8 +2370,7 @@ class CorpusIndex:
         require_floor: bool = False,
         snapshot=None,
     ) -> list[dict]:
-        """
-        Search within a specific section using brute-force cosine similarity.
+        """Search within a specific section using brute-force cosine similarity.
 
         Args:
             query_vector: Pre-embedded query vector (normalized).
@@ -2309,25 +2403,9 @@ class CorpusIndex:
         # Deferred to first use (#32).
         import numpy as np
 
-        # Try direct section_id match first
-        positions = section_to_positions.get(section_filter, [])
-
-        # If no direct match, try heading_path prefix matching
-        if not positions:
-            filter_lower = section_filter.lower()
-            for s_positions in section_to_positions.values():
-                # Check if any chunk in this section has a heading_path that matches
-                for pos in s_positions:
-                    if pos < len(chunks_snapshot):
-                        chunk = chunks_snapshot[pos]
-                        if chunk.heading_path:
-                            # Check if any heading in the path equals the filter,
-                            # or if the joined path starts with the filter
-                            joined = " ".join(chunk.heading_path).lower()
-                            if (filter_lower in [h.lower() for h in chunk.heading_path]
-                                    or joined.startswith(filter_lower)):
-                                positions.extend(s_positions)
-                                break
+        positions = self.resolve_section_positions(
+            section_filter, chunks_snapshot, section_to_positions=section_to_positions
+        )
 
         if not positions:
             return []  # Section not found
