@@ -10,12 +10,12 @@ while a post-filter at ``top_k=3`` sees only 9 of them.
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
 import pytest
 
+from guaipeca import target_id as tid
 from guaipeca.config import (
     ChunkingConfig,
     CorpusConfig,
@@ -59,10 +59,36 @@ class IsolationCorpus:
             f"iso:{self.chunks[pos].id}" for pos in self.positions(filename)
         }
 
+    def document_target(self, filename: str) -> str:
+        pos = self.positions(filename)[0]
+        handle = self.chunks[pos].metadata["document_target_id"]
+        return tid.format_target_id("document", "iso", handle)
+
 
 @pytest.fixture()
 def isolation(tmp_path, monkeypatch, embedder) -> IsolationCorpus:
+    """The 54-chunk corpus, indexed with an authored taxonomy assignment.
+
+    The override is generated into the index dir with **repo-relative** keys,
+    because the corpus path is relative and the scan records it verbatim: an
+    absolute key would name no document (measured).  Nothing absolute is
+    committed.
+    """
     monkeypatch.chdir(PROJECT_ROOT)
+    (tmp_path / "guaipeca.yaml").write_text("corpora: []\n", encoding="utf-8")
+    (tmp_path / "domains.yaml").write_text(
+        (PROJECT_ROOT / "tests" / "fixtures" / "scope-isolation-taxonomy.yaml")
+        .read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    corpus_dir = tmp_path / "data" / "corpora" / "iso"
+    corpus_dir.mkdir(parents=True)
+    (corpus_dir / "domains.override.yaml").write_text(
+        "taxonomy_version: 1\ndocuments:\n"
+        f'  "{ISOLATION_CORPUS}/b1.md":\n    domains: ["dom:finance@1"]\n'
+        f'  "{ISOLATION_CORPUS}/b2.md":\n    domains: ["dom:finance@1"]\n',
+        encoding="utf-8",
+    )
     config = GuaipecaConfig(
         corpora=[
             CorpusConfig(name="iso", path=ISOLATION_CORPUS, extensions=[".md"])
@@ -319,3 +345,184 @@ def test_a_genuinely_empty_in_scope_lexical_set_is_not_a_degrade(isolation):
     # The same query unscoped *does* have lexical matches somewhere: the
     # emptiness is the scope's, not the corpus's.
     assert isolation.index.search_bm25("turbine", top_k=5)
+
+
+# ---- T7: the shape — one copy of the tail -------------------------------
+
+
+def test_scoped_documents_mode_keeps_the_collapse(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target],
+        return_mode="documents",
+    )
+    assert not result.get("error"), result
+    assert result["return_mode"] == "documents"
+    assert result["results"]
+    for row in result["results"]:
+        assert {"text", "matched_chunks", "source_path"} <= set(row)
+        assert row["source_path"].endswith("b1.md")
+
+
+def test_scoped_auto_resolves_both_ways(isolation):
+    target = isolation.document_target("b1.md")
+    small = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target],
+        return_mode="auto", max_chars=1,
+    )
+    large = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target],
+        return_mode="auto", max_chars=1_000_000,
+    )
+    assert small["return_mode"] == "documents"
+    assert large["return_mode"] == "chunks"
+    assert {"text", "matched_chunks"} <= set(small["results"][0])
+    assert "chunk_id" in large["results"][0]
+
+
+def test_scoped_section_mode_still_groups(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target], section_mode=True
+    )
+    assert result["section_mode"] is True
+    assert result["results"]
+    for row in result["results"]:
+        assert {"section_id", "heading", "text", "chunk_count"} <= set(row)
+
+
+def test_scoped_dedup_sections_still_collapses(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=10, corpora=["iso"], targets=[target],
+        dedup_sections=True,
+    )
+    section_ids = [row["section_id"] for row in result["results"]]
+    assert len(section_ids) == len(set(section_ids))
+
+
+def test_scoped_floor_keeps_the_empty_success_envelope(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target],
+        hybrid=False, max_distance=0.0,
+    )
+    assert result["results"] == []
+    assert result["total"] == 0
+    assert result["max_distance_applied"] is True
+    assert result["filtered_by_distance"] > 0
+    assert "error" not in result
+
+
+def test_the_legacy_section_path_keeps_its_bypasses(tmp_path, monkeypatch, embedder):
+    """`section_filter` without the new parameters still enters the old method."""
+    monkeypatch.chdir(PROJECT_ROOT)
+    config = GuaipecaConfig(
+        corpora=[CorpusConfig(
+            name="sec", path="tests/fixtures/search-baseline-sectioned",
+            extensions=[".md"],
+        )],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    searcher = Searcher(config, embedding_service=embedder, converter=Converter())
+    searcher.index_corpus("sec")
+    section_id = next(
+        row["section_id"]
+        for row in searcher.search("audit pack", top_k=3, corpora=["sec"])["results"]
+        if row["heading_path"] and row["heading_path"][-1] == "Audit pack"
+    )
+
+    plain_docs = searcher.search("audit", top_k=3, corpora=["sec"], return_mode="documents")
+    sf_docs = searcher.search(
+        "audit", top_k=3, corpora=["sec"], return_mode="documents",
+        section_filter=section_id,
+    )
+    sf_section = searcher.search(
+        "audit", top_k=3, corpora=["sec"], section_mode=True,
+        section_filter=section_id,
+    )
+    assert set(plain_docs) == {"hybrid", "query", "results", "return_mode", "total"}
+    assert set(sf_docs) == {"hybrid", "query", "results", "section_filter", "total"}
+    assert set(sf_section) == {"hybrid", "query", "results", "section_filter", "total"}
+    assert "chunk_id" in sf_docs["results"][0]
+    assert "text" not in sf_docs["results"][0]
+
+
+def test_target_intersects_a_disjoint_section_filter_to_nothing(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target],
+        section_filter="Annex",
+    )
+    assert "error" not in result
+    assert result["total"] == 0
+    assert result["results"] == []
+
+
+def test_target_and_domains_intersect(isolation):
+    target = isolation.document_target("b1.md")
+    keep = isolation.searcher.search(
+        QUERY, top_k=10, corpora=["iso"], targets=[target],
+        domains=["dom:finance@1"],
+    )
+    drop = isolation.searcher.search(
+        QUERY, top_k=10, corpora=["iso"], targets=[target],
+        domains=["dom:legal@1"],
+    )
+    assert keep["results"]
+    assert {Path(row["source_path"]).name for row in keep["results"]} == {"b1.md"}
+    assert "error" not in drop
+    assert drop["total"] == 0
+
+
+def test_a_target_outside_corpora_is_refused_through_search(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["nonexistent"], targets=[target]
+    )
+    # The corpus name is checked first: "corpus not found" predates the design.
+    assert result["error"] == "corpus not found: nonexistent"
+    assert "error_code" not in result
+
+    # With a real corpus that does not hold the target's corpus:
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=["gpc://other/document/doc-0123456789abcdef"]
+    )
+    assert result["error_code"] == "scope_conflict"
+
+
+def test_scoped_hybrid_returns_only_scope_rows_with_a_fused_score(isolation):
+    target = isolation.document_target("b1.md")
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target], hybrid=True
+    )
+    assert result["hybrid"] is True
+    assert result["results"]
+    b1_ids = isolation.chunk_ids("b1.md")
+    for row in result["results"]:
+        assert row["chunk_id"] in b1_ids
+        assert row["source_path"].endswith("b1.md")
+        assert "rrf_score" in row
+
+
+def test_scoped_hybrid_fuses_the_starved_lexical_hit(isolation):
+    """T5 AC3's fused half: the BM25-starved target chunk carries an rrf_score.
+
+    Unscoped ``search_bm25(top_k=1)`` returns none of the target's chunks; the
+    scoped hybrid call returns one of them with a real fused (lexical +
+    dense) score, not the silent dense-only result the legacy path produces
+    when its window misses the section.
+    """
+    target = isolation.document_target("b1.md")
+    unscoped = isolation.index.search_bm25(QUERY, top_k=1)
+    assert not ({row["chunk_id"] for row in unscoped} & isolation.chunk_ids("b1.md"))
+
+    result = isolation.searcher.search(
+        QUERY, top_k=1, corpora=["iso"], targets=[target], hybrid=True
+    )
+    assert len(result["results"]) == 1
+    row = result["results"][0]
+    assert row["chunk_id"] in isolation.chunk_ids("b1.md")
+    assert row["rrf_score"] > 0.0

@@ -90,8 +90,8 @@ def _assert_same_value(cell_id: str, key: str, got, want) -> None:
 def _assert_row(cell_id: str, got: dict, want: dict) -> None:
     stripped = {k: v for k, v in got.items() if k not in ADDITIVE_ROW_KEYS}
     assert set(stripped) == set(want), (cell_id, sorted(stripped), sorted(want))
-    for key in want:
-        _assert_same_value(cell_id, key, stripped[key], want[key])
+    for key, expected in want.items():
+        _assert_same_value(cell_id, key, stripped[key], expected)
 
 
 def test_no_target_call_is_unchanged_on_every_cell(tmp_path, monkeypatch, embedder):

@@ -112,6 +112,8 @@ class Searcher:
         section_filter: str | None = None,
         dedup_sections: bool = False,
         max_distance: float | None = None,
+        targets: list[str] | None = None,
+        domains: list[str] | None = None,
     ) -> dict:
         """
         Search across corpora.
@@ -132,6 +134,15 @@ class Searcher:
                 None = use the corpus/search config value, if any. Dense hits are
                 filtered BEFORE RRF fusion so off-topic chunks cannot pollute the
                 per-set min-max normalisation. BM25-only hits are never filtered.
+            targets: Target ids (``gpc://<corpus>/<kind>/<handle>``) to restrict the
+                candidate set to. Omit = no target narrowing; an explicit ``[]``
+                selects nothing (an empty success, like ``corpora: []``).
+            domains: Domain ids to keep targets by, matched against the **stored**
+                assignment. Same empty-list rule as ``targets``.
+
+        The two narrowing inputs are applied *inside* retrieval (the dense and
+        lexical candidate sets are restricted before ranking), never as a
+        post-filter, and they do not change how a surviving candidate scores.
 
         Returns:
             Dict with results, total, query, return_mode. When a relevance floor was
@@ -272,8 +283,29 @@ class Searcher:
                     "error": missing_error,
                 }
 
-        # If section_filter is specified, use section-restricted search
-        if section_filter:
+        # Resolve a target/domain narrowing once, before retrieval. A scope is
+        # a per-corpus set of chunk positions from the same pinned snapshot the
+        # retrieval below scores (a position is only a position inside one
+        # generation), plus the "kept only by an inferred assignment" marker.
+        # No parameter = no resolution at all, which is what keeps an unscoped
+        # chunks search at zero registry reads.
+        scopes: dict[str, CorpusScope] | None = None
+        if targets is not None or domains is not None:
+            scopes, scope_error = self._resolve_scope(
+                query, targets, domains, search_corpora, snapshots,
+                section_filter=section_filter,
+            )
+            if scope_error is not None:
+                return scope_error
+
+        # If section_filter is specified, use section-restricted search. With
+        # a target/domain scope the filter is applied as an intersection of
+        # positions inside the shared pipeline instead, because the legacy
+        # method bypasses dedup_sections, section_mode, return_mode/max_chars
+        # and the return_mode envelope field (premises C9): routing a scoped
+        # call there would fail C1 the moment `return_mode="documents"` was
+        # used with a target.
+        if section_filter and scopes is None:
             return self._search_with_section_filter(
                 query, top_k=top_k,
                 corpora=search_corpora, hybrid=use_hybrid,
@@ -281,6 +313,11 @@ class Searcher:
                 max_distance=max_distance,
                 snapshots=snapshots,
             )
+
+        # The scope keyword is passed **only** when one was resolved: an
+        # unscoped call stays the existing call, argument for argument, which
+        # is what lets a test double and every current caller keep its shape.
+        scopes_by_name = scopes or {}
 
         # Embed query (always needed for dense search)
         query_vector = self.embedder.embed_query(query)
@@ -305,15 +342,21 @@ class Searcher:
                     corpus_idx._check_dense_metric(
                         snapshot[1], require_floor=True
                     )
+                narrowing = (
+                    {"scope": scopes_by_name[name].positions}
+                    if name in scopes_by_name else {}
+                )
                 dense_results = corpus_idx.search(
-                    query_vector, top_k=per_corpus_k, snapshot=snapshot
+                    query_vector, top_k=per_corpus_k, snapshot=snapshot,
+                    **narrowing,
                 )
                 if floor is not None:
                     floor_active = True
                     dense_results, dropped = self._filter_by_distance(dense_results, floor)
                     filtered_by_distance += dropped
                 sparse_results = corpus_idx.search_bm25(
-                    query, top_k=per_corpus_k, snapshot=snapshot
+                    query, top_k=per_corpus_k, snapshot=snapshot,
+                    **narrowing,
                 )
                 fused = self._rrf_fuse(
                     dense_results, sparse_results, top_k=per_corpus_k,
@@ -330,8 +373,13 @@ class Searcher:
                     corpus_idx._check_dense_metric(
                         snapshot[1], require_floor=True
                     )
+                narrowing = (
+                    {"scope": scopes_by_name[name].positions}
+                    if name in scopes_by_name else {}
+                )
                 results = corpus_idx.search(
-                    query_vector, top_k=per_corpus_k, snapshot=snapshot
+                    query_vector, top_k=per_corpus_k, snapshot=snapshot,
+                    **narrowing,
                 )
                 if floor is not None:
                     floor_active = True
@@ -1302,14 +1350,22 @@ class Searcher:
                 if registry is not None else {}
             )
 
-            selected: set[int] = set()
+            # The two narrowing inputs are separate selections that compose
+            # by **intersection** when both are given (§5.5: both narrow the
+            # same candidate set). ``None`` means "this input was omitted".
+            target_selected: set[int] | None = (
+                set() if target_ids is not None else None
+            )
+            domain_selected: set[int] | None = (
+                set() if domains is not None else None
+            )
             inferred: set[int] = set()
 
             for target, raw in corpus_targets:
                 if target.kind == "corpus":
                     # D5: a target id names whatever it names, and a corpus id
                     # is the whole corpus (nested ids are a redundant union).
-                    selected.update(range(len(chunks)))
+                    target_selected.update(range(len(chunks)))
                     continue
                 if target.kind == "document":
                     entry = registry.document(target.handle)
@@ -1344,7 +1400,7 @@ class Searcher:
                         state=state,
                     )
                 if target.kind == "document":
-                    selected.update(by_handle.get(document_handle, ()))
+                    target_selected.update(by_handle.get(document_handle, ()))
                 else:
                     heading = next(
                         (
@@ -1358,7 +1414,7 @@ class Searcher:
                     # enclosing `##` heading is that section's heading — the
                     # same group `section_filter="<section_id>"` resolves to.
                     if heading is not None:
-                        selected.update(
+                        target_selected.update(
                             pos
                             for pos in by_handle.get(document_handle, ())
                             if chunks[pos].heading_path
@@ -1387,13 +1443,32 @@ class Searcher:
                     positions = by_handle.get(handle)
                     if not positions:
                         continue
-                    selected.update(positions)
+                    domain_selected.update(positions)
                     if not any(
                         entry.get("provenance") == "authored"
                         for entry in matches
                     ):
                         # Kept only by inferred entries: the row says so.
                         inferred.update(positions)
+
+            if target_selected is not None and domain_selected is not None:
+                selected = target_selected & domain_selected
+            elif target_selected is not None:
+                selected = target_selected
+            else:
+                selected = domain_selected or set()
+
+            if section_filter is not None:
+                # Composition with the existing narrowing path: the scoped
+                # path applies a section filter as an intersection of
+                # positions, which is the same set `search_section` would
+                # have been given. An empty intersection is a success with
+                # `total: 0` (DQ6:351), not "section not found".
+                allowed = set(
+                    corpus_idx.resolve_section_positions(section_filter, chunks)
+                )
+                selected &= allowed
+                inferred &= allowed
 
             positions = tuple(sorted(selected))
             scopes[name] = CorpusScope(
