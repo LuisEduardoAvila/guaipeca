@@ -878,7 +878,20 @@ class CorpusIndex:
                 all_scores = retriever.get_scores(
                     query_strings, weight_mask=mask
                 )
-                candidates = [(p, float(all_scores[p])) for p in positions]
+                # The list is a *ranking*: ``_rrf_fuse`` reads list position as
+                # rank (``enumerate(sparse_results)``), so corpus order would
+                # hand a scoped hybrid a rank unrelated to the scores
+                # (guaipeca#253, R3). Descending score it is, matching the
+                # unscoped path's order for the same documents. Ties break by
+                # ascending position, the same rule the scoped dense path uses
+                # (D7, ``np.argsort(..., kind="stable")``); the unscoped path's
+                # tie order comes from ``np.flip(np.argsort(...))`` over a
+                # partitioned subset, which is not a rule to reproduce, so this
+                # one is deterministic rather than identical.
+                candidates = sorted(
+                    ((p, float(all_scores[p])) for p in positions),
+                    key=lambda pair: (-pair[1], pair[0]),
+                )
         except Exception as e:
             logger.error(f"BM25 search failed for '{self.corpus.name}': {e}")
             return []

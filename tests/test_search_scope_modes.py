@@ -277,6 +277,77 @@ def test_lexical_scope_scores_the_subset_and_masks_the_rest(isolation):
     assert not ({row["chunk_id"] for row in outside} & b1_ids)
 
 
+def test_lexical_scope_ranks_the_subset_by_score(isolation):
+    """R3: the scoped list is a ranking, so it is ordered by score.
+
+    ``_rrf_fuse`` reads list position as rank (``enumerate(sparse_results)``),
+    so a corpus-ordered list hands a scoped hybrid a rank unrelated to the
+    scores.  The fixture inverts the two orders: b1's two scored chunks sit at
+    corpus positions 0 and 1, and position 0 scores 0.1284 against position 1's
+    0.3475 — while unscoped the 0.3475 chunk ranks 41st and the 0.1284 chunk
+    43rd.  Corpus order and score order therefore disagree on the same two
+    documents, which is what makes the assertion falsifiable.
+    """
+    positions = isolation.positions("b1.md")
+    scoped = isolation.index.search_bm25(QUERY, top_k=10, scope=positions)
+    assert len(scoped) >= 2, "two scored chunks are needed to observe an order"
+    scores = [row["raw_score"] for row in scoped]
+    assert scores == sorted(scores, reverse=True), (
+        f"the scoped list is a ranking, not the scope's corpus order: {scores}"
+    )
+
+    # The order to match is the unscoped path's order for the same documents.
+    b1_ids = isolation.chunk_ids("b1.md")
+    unscoped = [
+        row["chunk_id"]
+        for row in isolation.index.search_bm25(
+            QUERY, top_k=len(isolation.chunks)
+        )
+        if row["chunk_id"] in b1_ids
+    ]
+    assert [row["chunk_id"] for row in scoped] == unscoped
+
+
+def test_scoped_hybrid_reads_the_sparse_rank_from_the_score(isolation):
+    """R3's hybrid consequence: the fused score uses a score-ordered rank.
+
+    Recomputed through the production fusion from the same two halves, with the
+    sparse half ordered by descending score, the fused ``rrf_score`` values must
+    equal the ones the scoped pipeline returns — at ``top_k=5`` both of b1's
+    chunks are fused, so a rank taken from corpus position instead of score is
+    visible as a difference rather than hidden by a trim.
+    """
+    target = isolation.document_target("b1.md")
+    positions = isolation.positions("b1.md")
+    qvec = isolation.searcher.embedder.embed_query(QUERY)
+
+    rows = {
+        row["chunk_id"]: row
+        for row in isolation.searcher.search(
+            QUERY, top_k=5, corpora=["iso"], targets=[target], hybrid=True
+        )["results"]
+    }
+    assert len(rows) >= 2, "both in-scope chunks must survive the fusion"
+
+    dense = isolation.index.search(qvec, top_k=10, scope=positions)
+    sparse = isolation.index.search_bm25(QUERY, top_k=10, scope=positions)
+    # Descending score, ties left in ascending corpus order (the scoped list's
+    # own order), which is the rank the sparse half must carry.
+    ranked_sparse = sorted(sparse, key=lambda row: row["raw_score"], reverse=True)
+    expected = {
+        row["chunk_id"]: row["rrf_score"]
+        for row in isolation.searcher._rrf_fuse(
+            dense, ranked_sparse, top_k=10,
+            corpus_weight=isolation.index.corpus.weight,
+        )
+    }
+    for chunk_id, row in rows.items():
+        assert row["rrf_score"] == pytest.approx(expected[chunk_id], abs=1e-9), (
+            "the fused score must read the sparse rank from the score, not from "
+            "the candidate list's corpus position"
+        )
+
+
 def test_lexical_scope_never_consults_the_global_window(isolation, monkeypatch):
     """A spy on ``retrieve`` records zero calls on the scoped path."""
     retriever = isolation.index._bm25_retriever
