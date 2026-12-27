@@ -1,0 +1,2039 @@
+{
+  "provenance": {
+    "base_commit": "e1e75f5be1becfd78239c6919b6343d8fffc20d3",
+    "cwd": "the repository root of the base revision (the parity test does monkeypatch.chdir(PROJECT_ROOT))",
+    "corpora": {
+      "alpha": "tests/fixtures/search-baseline-corpus",
+      "beta": "tests/fixtures/search-baseline-corpus-b",
+      "sec": "tests/fixtures/search-baseline-sectioned"
+    },
+    "embedder": "all-MiniLM-L6-v2/384",
+    "weights": "~/.guaipeca/models",
+    "capture": "TMPDIR=/tmp/plan-253 PYTHONPATH=/tmp/plan-253/base/src /home/vpsusr/.openclaw/workspace/repos/guaipeca/.venv/bin/python /tmp/plan-253/capture_matrix.py, cwd=/tmp/plan-253/base, IndexingConfig(data_dir=/tmp/plan-253/oracle-data), ChunkingConfig() defaults, fixtures copied in from feat/253-scoped-retrieval at e59124e",
+    "path_rule": "Chunk ids hash the source path STRING, so a cell is reproducible only when the corpus path is byte-identical to the repo-relative string recorded in 'corpora' AND cwd is the repository root. A run from another checkout is valid only because that relative string and the cwd rule are preserved, never because the absolute path matches."
+  },
+  "cells": [
+    {
+      "id": "defaults",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        },
+        {
+          "query": "quarterly consolidation close",
+          "envelope": {
+            "total": 6,
+            "query": "quarterly consolidation close",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.6973533630371094,
+              "distance": 0.3026466369628906,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2617236598792184,
+              "raw_score": 0.5716977119445801,
+              "distance": 0.4283022880554199,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.2617236598792184
+            },
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.13631483957400423,
+              "raw_score": 0.3364393413066864,
+              "distance": 0.6635606586933136,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.13631483957400423
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.1328625927042268,
+              "raw_score": 0.329669713973999,
+              "distance": 0.670330286026001,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.1328625927042268
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.06754421342349809,
+              "raw_score": 0.1951497495174408,
+              "distance": 0.8048502504825592,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.06754421342349809
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.07792249321937561,
+              "distance": 0.9220775067806244,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        },
+        {
+          "query": "vendor onboarding procurement",
+          "envelope": {
+            "total": 6,
+            "query": "vendor onboarding procurement",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7147560119628906,
+              "distance": 0.2852439880371094,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.10402062574551747,
+              "raw_score": 0.15195539593696594,
+              "distance": 0.8480446040630341,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.10402062574551747
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.08591581266550426,
+              "raw_score": 0.1348692923784256,
+              "distance": 0.8651307076215744,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.08591581266550426
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.08064046303778377,
+              "raw_score": 0.12173211574554443,
+              "distance": 0.8782678842544556,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.08064046303778377
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.061573225874664426,
+              "raw_score": 0.07306653261184692,
+              "distance": 0.9269334673881531,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.061573225874664426
+            },
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": -0.05775574594736099,
+              "distance": 1.057755745947361,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top_k=1",
+      "call": {
+        "kwargs": {
+          "top_k": 1,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 1,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top_k=3",
+      "call": {
+        "kwargs": {
+          "top_k": 3,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 3,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top_k=100",
+      "call": {
+        "kwargs": {
+          "top_k": 100,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hybrid=True",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "hybrid": true,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hybrid=False",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "hybrid": false,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": false,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.7047299146652222,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb"
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.5716639161109924,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb"
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.24657770991325378,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c"
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.23958292603492737,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8"
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.238679438829422,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f"
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.11216177046298981,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "max_distance=None",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "max_distance": null,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "max_distance=0.760417",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "max_distance": 0.760417,
+          "corpora": [
+            "alpha"
+          ]
+        },
+        "derivation": "1 - dense raw_score at 0-based rank 3 for query 1 on alpha (0.23958292603492737): keeps 3 of 6 dense hits"
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 3,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks",
+            "max_distance_applied": true,
+            "filtered_by_distance": 3
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.23544846691960652,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.23544846691960652
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.01111111111111111,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.01111111111111111
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "max_distance=0.0,hybrid=False",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "max_distance": 0.0,
+          "hybrid": false,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 0,
+            "query": "retention requirements for customer records",
+            "max_distance_applied": true,
+            "filtered_by_distance": 6
+          },
+          "rows": []
+        }
+      ]
+    },
+    {
+      "id": "return_mode=documents",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "return_mode": "documents",
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 3,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "documents"
+          },
+          "rows": [
+            {
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "text": "# Records retention\n\nCustomer records are retained for seven years after the account closes, and\ndestruction follows the retention schedule.\n\n## Retention schedule\n\nInvoices are kept for ten years and contracts for seven years.\n",
+              "char_count": 228,
+              "matched_chunks": 2
+            },
+            {
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "text": "# Quarterly close\n\nThe close checklist covers consolidation, intercompany elimination and the\naudit pack.\n\n## Consolidation\n\nFinancial consolidation runs in the reporting system.\n",
+              "char_count": 179,
+              "matched_chunks": 2
+            },
+            {
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "text": "# Vendor onboarding\n\nProcurement checks insurance and security before onboarding a vendor.\n\n## Renewal\n\nA vendor renewal repeats the same checks every year.\n",
+              "char_count": 157,
+              "matched_chunks": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "return_mode=auto->chunks",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "return_mode": "auto",
+          "max_chars": 1000000,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "return_mode=auto->documents",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "return_mode": "auto",
+          "max_chars": 1,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 3,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "documents"
+          },
+          "rows": [
+            {
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "text": "# Records retention\n\nCustomer records are retained for seven years after the account closes, and\ndestruction follows the retention schedule.\n\n## Retention schedule\n\nInvoices are kept for ten years and contracts for seven years.\n",
+              "char_count": 228,
+              "matched_chunks": 2
+            },
+            {
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "text": "# Quarterly close\n\nThe close checklist covers consolidation, intercompany elimination and the\naudit pack.\n\n## Consolidation\n\nFinancial consolidation runs in the reporting system.\n",
+              "char_count": 179,
+              "matched_chunks": 2
+            },
+            {
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "text": "# Vendor onboarding\n\nProcurement checks insurance and security before onboarding a vendor.\n\n## Renewal\n\nA vendor renewal repeats the same checks every year.\n",
+              "char_count": 157,
+              "matched_chunks": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "section_mode=True",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "section_mode": true,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "section_mode": true
+          },
+          "rows": [
+            {
+              "section_id": "aefecdab3a5cabdb",
+              "heading": "",
+              "heading_path": [
+                "Records retention"
+              ],
+              "text": "# Records retention\n\nCustomer records are retained for seven years after the account closes, and\ndestruction follows the retention schedule.",
+              "chunk_count": 1,
+              "corpus": "alpha",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "score": 0.6229508196721312,
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and destruction follows the retention schedule."
+            },
+            {
+              "section_id": "79929dc0536fb4cb",
+              "heading": "Retention schedule",
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "text": "## Retention schedule\n\nInvoices are kept for ten years and contracts for seven years.",
+              "chunk_count": 1,
+              "corpus": "alpha",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "score": 0.2552132040376833,
+              "summary": "Retention schedule"
+            },
+            {
+              "section_id": "fed9de74c782675c",
+              "heading": "",
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "text": "# Quarterly close\n\nThe close checklist covers consolidation, intercompany elimination and the\naudit pack.",
+              "chunk_count": 1,
+              "corpus": "alpha",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "score": 0.07916198800961192,
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the audit pack."
+            },
+            {
+              "section_id": "d478e89565837ba8",
+              "heading": "Consolidation",
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "text": "## Consolidation\n\nFinancial consolidation runs in the reporting system.",
+              "chunk_count": 1,
+              "corpus": "alpha",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "score": 0.07544712145973094,
+              "summary": "Consolidation"
+            },
+            {
+              "section_id": "78281411bd6aa72f",
+              "heading": "Renewal",
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "text": "## Renewal\n\nA vendor renewal repeats the same checks every year.",
+              "chunk_count": 1,
+              "corpus": "alpha",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "score": 0.0748214429599965,
+              "summary": "Renewal"
+            },
+            {
+              "section_id": "0f27d3638be818e7",
+              "heading": "",
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "text": "# Vendor onboarding\n\nProcurement checks insurance and security before onboarding a vendor.",
+              "chunk_count": 1,
+              "corpus": "alpha",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "score": 0.010606060606060605,
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dedup_sections=True",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "dedup_sections": true,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corpora=[alpha]",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "corpora": [
+            "alpha"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 6,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "alpha:3fae4dffb829820c",
+              "summary": "# Vendor onboarding Procurement checks insurance and security before onboarding a vendor.",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.010606060606060605,
+              "raw_score": 0.11216177046298981,
+              "distance": 0.8878382295370102,
+              "heading_path": [
+                "Vendor onboarding"
+              ],
+              "section_id": "0f27d3638be818e7",
+              "rrf_score": 0.010606060606060605
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corpora=[alpha,beta]",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "corpora": [
+            "alpha",
+            "beta"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 10,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "return_mode": "chunks"
+          },
+          "rows": [
+            {
+              "chunk_id": "alpha:328af33c515f73c3",
+              "summary": "# Records retention Customer records are retained for seven years after the account closes, and",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.7047299146652222,
+              "distance": 0.29527008533477783,
+              "heading_path": [
+                "Records retention"
+              ],
+              "section_id": "aefecdab3a5cabdb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "beta:ea1453a52677778e",
+              "summary": "Retention window",
+              "location": "tests/fixtures/search-baseline-corpus-b/audit.md#Retention window",
+              "source_path": "tests/fixtures/search-baseline-corpus-b/audit.md",
+              "filename": "audit.md",
+              "corpus": "beta",
+              "topic": "",
+              "score": 0.6229508196721312,
+              "raw_score": 0.48780757188796997,
+              "distance": 0.51219242811203,
+              "heading_path": [
+                "Audit trail",
+                "Retention window"
+              ],
+              "section_id": "5660fc1c469182bb",
+              "rrf_score": 0.6229508196721312
+            },
+            {
+              "chunk_id": "alpha:79e476546ff68b37",
+              "summary": "Retention schedule",
+              "location": "tests/fixtures/search-baseline-corpus/retention.md#Retention schedule",
+              "source_path": "tests/fixtures/search-baseline-corpus/retention.md",
+              "filename": "retention.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.2552132040376833,
+              "raw_score": 0.5716639161109924,
+              "distance": 0.42833608388900757,
+              "heading_path": [
+                "Records retention",
+                "Retention schedule"
+              ],
+              "section_id": "79929dc0536fb4cb",
+              "rrf_score": 0.2552132040376833
+            },
+            {
+              "chunk_id": "beta:41293d534b1e94ae",
+              "summary": "# Audit trail Every change to a financial record keeps its author, its timestamp and the before-and-after values for seven years.",
+              "location": "tests/fixtures/search-baseline-corpus-b/audit.md",
+              "source_path": "tests/fixtures/search-baseline-corpus-b/audit.md",
+              "filename": "audit.md",
+              "corpus": "beta",
+              "topic": "",
+              "score": 0.20062844685695028,
+              "raw_score": 0.30918240547180176,
+              "distance": 0.6908175945281982,
+              "heading_path": [
+                "Audit trail"
+              ],
+              "section_id": "412e9888db203716",
+              "rrf_score": 0.20062844685695028
+            },
+            {
+              "chunk_id": "beta:91366066722d3ce1",
+              "summary": "# Travel policy Book travel through the corporate tool so the fare and the hotel rate are recorded against the cost centre that pays for the trip.",
+              "location": "tests/fixtures/search-baseline-corpus-b/travel.md",
+              "source_path": "tests/fixtures/search-baseline-corpus-b/travel.md",
+              "filename": "travel.md",
+              "corpus": "beta",
+              "topic": "",
+              "score": 0.10839129641761519,
+              "raw_score": 0.16058683395385742,
+              "distance": 0.8394131660461426,
+              "heading_path": [
+                "Travel policy"
+              ],
+              "section_id": "fdfd79025f50d129",
+              "rrf_score": 0.10839129641761519
+            },
+            {
+              "chunk_id": "beta:47f6e80b9c46a0f5",
+              "summary": "Reimbursement",
+              "location": "tests/fixtures/search-baseline-corpus-b/travel.md#Reimbursement",
+              "source_path": "tests/fixtures/search-baseline-corpus-b/travel.md",
+              "filename": "travel.md",
+              "corpus": "beta",
+              "topic": "",
+              "score": 0.10131066272892256,
+              "raw_score": 0.14943784475326538,
+              "distance": 0.8505621552467346,
+              "heading_path": [
+                "Travel policy",
+                "Reimbursement"
+              ],
+              "section_id": "12dfa20ed37efa69",
+              "rrf_score": 0.10131066272892256
+            },
+            {
+              "chunk_id": "alpha:ade3097d28c2540d",
+              "summary": "# Quarterly close The close checklist covers consolidation, intercompany elimination and the",
+              "location": "tests/fixtures/search-baseline-corpus/close.md",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07916198800961192,
+              "raw_score": 0.24657770991325378,
+              "distance": 0.7534222900867462,
+              "heading_path": [
+                "Quarterly close"
+              ],
+              "section_id": "fed9de74c782675c",
+              "rrf_score": 0.07916198800961192
+            },
+            {
+              "chunk_id": "alpha:505ad10c482d088f",
+              "summary": "Consolidation",
+              "location": "tests/fixtures/search-baseline-corpus/close.md#Consolidation",
+              "source_path": "tests/fixtures/search-baseline-corpus/close.md",
+              "filename": "close.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.07544712145973094,
+              "raw_score": 0.23958292603492737,
+              "distance": 0.7604170739650726,
+              "heading_path": [
+                "Quarterly close",
+                "Consolidation"
+              ],
+              "section_id": "d478e89565837ba8",
+              "rrf_score": 0.07544712145973094
+            },
+            {
+              "chunk_id": "alpha:22d71f5986b50083",
+              "summary": "Renewal",
+              "location": "tests/fixtures/search-baseline-corpus/vendor.md#Renewal",
+              "source_path": "tests/fixtures/search-baseline-corpus/vendor.md",
+              "filename": "vendor.md",
+              "corpus": "alpha",
+              "topic": "",
+              "score": 0.0748214429599965,
+              "raw_score": 0.238679438829422,
+              "distance": 0.761320561170578,
+              "heading_path": [
+                "Vendor onboarding",
+                "Renewal"
+              ],
+              "section_id": "78281411bd6aa72f",
+              "rrf_score": 0.0748214429599965
+            },
+            {
+              "chunk_id": "beta:648c1ac94dab6772",
+              "summary": "Deductions",
+              "location": "tests/fixtures/search-baseline-corpus-b/payroll.md#Deductions",
+              "source_path": "tests/fixtures/search-baseline-corpus-b/payroll.md",
+              "filename": "payroll.md",
+              "corpus": "beta",
+              "topic": "",
+              "score": 0.05200876446409207,
+              "raw_score": 0.0701286643743515,
+              "distance": 0.9298713356256485,
+              "heading_path": [
+                "Payroll cycle",
+                "Deductions"
+              ],
+              "section_id": "aab254ba0be213be",
+              "rrf_score": 0.05200876446409207
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corpora=[unknown]",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "corpora": [
+            "unknown"
+          ]
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 0,
+            "query": "retention requirements for customer records",
+            "error": "corpus not found: unknown"
+          },
+          "rows": []
+        }
+      ]
+    },
+    {
+      "id": "section_filter=<section_id>",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "corpora": [
+            "sec"
+          ],
+          "section_filter": "8b28cdd1053c56fa"
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 1,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "section_filter": "8b28cdd1053c56fa"
+          },
+          "rows": [
+            {
+              "chunk_id": "sec:b8d232adc86e296d",
+              "summary": "Audit pack",
+              "location": "tests/fixtures/search-baseline-sectioned/unique.md#Audit pack",
+              "source_path": "tests/fixtures/search-baseline-sectioned/unique.md",
+              "filename": "unique.md",
+              "corpus": "sec",
+              "topic": "",
+              "score": 0.15112656354904175,
+              "raw_score": 0.15112656354904175,
+              "distance": 0.8488734364509583,
+              "heading_path": [
+                "Consolidation handbook",
+                "Audit pack"
+              ],
+              "section_id": "8b28cdd1053c56fa"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "section_filter=<heading prefix>",
+      "call": {
+        "kwargs": {
+          "top_k": 10,
+          "corpora": [
+            "sec"
+          ],
+          "section_filter": "Audit pack"
+        }
+      },
+      "calls": [
+        {
+          "query": "retention requirements for customer records",
+          "envelope": {
+            "total": 1,
+            "query": "retention requirements for customer records",
+            "hybrid": true,
+            "section_filter": "Audit pack"
+          },
+          "rows": [
+            {
+              "chunk_id": "sec:b8d232adc86e296d",
+              "summary": "Audit pack",
+              "location": "tests/fixtures/search-baseline-sectioned/unique.md#Audit pack",
+              "source_path": "tests/fixtures/search-baseline-sectioned/unique.md",
+              "filename": "unique.md",
+              "corpus": "sec",
+              "topic": "",
+              "score": 0.15112656354904175,
+              "raw_score": 0.15112656354904175,
+              "distance": 0.8488734364509583,
+              "heading_path": [
+                "Consolidation handbook",
+                "Audit pack"
+              ],
+              "section_id": "8b28cdd1053c56fa"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
