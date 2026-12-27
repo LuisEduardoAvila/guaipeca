@@ -41,7 +41,11 @@ from . import services
 from .config import GuaipecaConfig
 from .discovery import DiscoveryError
 from .embedding import EmbeddingService
-from .search import MAX_SECTION_FILTER_LENGTH
+from .search import (
+    MAX_SCOPE_DOMAINS,
+    MAX_SCOPE_TARGETS,
+    MAX_SECTION_FILTER_LENGTH,
+)
 from .uploads import (
     adopt_uploads,
     delete_upload,
@@ -198,6 +202,31 @@ TOOLS = [
                         "floor are dropped before fusion; a corpus's own setting "
                         "wins over this. Omit to use the config value (usually no "
                         "floor). Lower = stricter."
+                    ),
+                },
+                "targets": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": MAX_SCOPE_TARGETS,
+                    "description": (
+                        "LIST of target ids (gpc://<corpus>/<kind>/<handle>) to "
+                        "restrict results to — ids, not descriptors. Get them "
+                        "from list_targets. Candidates are narrowed before "
+                        "ranking, so a target the unscoped top-k would miss is "
+                        "still found. Omit = no narrowing; an empty list "
+                        "selects nothing. At most "
+                        f"{MAX_SCOPE_TARGETS} ids."
+                    ),
+                },
+                "domains": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": MAX_SCOPE_DOMAINS,
+                    "description": (
+                        "LIST of domain ids to keep targets by, matched against "
+                        "the assignment stored at index time. Omit = no "
+                        "narrowing; an empty list selects nothing. At most "
+                        f"{MAX_SCOPE_DOMAINS} ids."
                     ),
                 },
             },
@@ -1010,6 +1039,16 @@ class GuaipecaMCPServer:
                         f"corpora takes at most {_MAX_CORPORA} corpus names, "
                         f"got {len(corpora)}"
                     )
+                targets, error = self._scope_argument(
+                    "targets", arguments.get("targets"), MAX_SCOPE_TARGETS
+                )
+                if error is not None:
+                    return error
+                domains, error = self._scope_argument(
+                    "domains", arguments.get("domains"), MAX_SCOPE_DOMAINS
+                )
+                if error is not None:
+                    return error
                 hybrid = arguments.get("hybrid")
                 hybrid, error = self._typed_argument("hybrid", hybrid, "boolean", allow_none=True)
                 if error is not None:
@@ -1045,11 +1084,23 @@ class GuaipecaMCPServer:
                     return_mode=return_mode, max_chars=max_chars,
                     section_mode=section_mode, section_filter=section_filter,
                     max_distance=max_distance,
+                    targets=targets, domains=domains,
                 )
                 # search() reports validation failures as {"results": [], "error": ...}.
                 # Returning that as a success made a wrong corpus name look like a
                 # valid zero-hit search, which a client cannot distinguish.
                 if isinstance(result, dict) and result.get("error"):
+                    # A new refusal carries its code and details (§5.6): the
+                    # code must survive the adapter, so the body stays a JSON
+                    # document a client can parse. Legacy errors keep today's
+                    # text-only isError, byte for byte.
+                    if result.get("error_code"):
+                        # The message of a refusal is composed from the
+                        # caller's own values (the id or domain id it named),
+                        # never from a server path, so it is returned verbatim:
+                        # the path sanitiser would mask `gpc://corpus/...` as
+                        # `gpc: [path]` and hide what the caller must fix.
+                        return self._refusal_result(dict(result))
                     return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
@@ -1224,6 +1275,36 @@ class GuaipecaMCPServer:
                 {"type": "text", "text": message},
             ],
         }
+
+    def _scope_argument(self, name: str, value, cap: int):
+        """Validate one narrowing list from the tool arguments.
+
+        A bare string is one id (the ``corpora`` precedent); any other non-list
+        is refused; every element must be a string, and the refusal names the
+        argument and the index because the codec's own message for a non-string
+        is "target id is empty", which tells a caller nothing. The **raw** list
+        is capped before dedupe: ``[same id] * 21`` must be refused exactly as
+        21 distinct ids are.
+        """
+        if value is None:
+            return None, None
+        if isinstance(value, str):
+            value = [value]
+        elif not isinstance(value, list):
+            return None, self._error_result(
+                f"{name} must be a list of ids, got {value!r}"
+            )
+        for index, item in enumerate(value):
+            if not isinstance(item, str):
+                return None, self._error_result(
+                    f"{name}[{index}] must be a string, "
+                    f"got {type(item).__name__}"
+                )
+        if len(value) > cap:
+            return None, self._error_result(
+                f"{name} takes at most {cap} ids, got {len(value)}"
+            )
+        return value, None
 
     @staticmethod
     def _typed_argument(name: str, value: Any, kind: str, *, allow_none: bool = False):
