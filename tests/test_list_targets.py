@@ -478,6 +478,8 @@ taxonomy_version: 1
 domains:
   - id: dom:ops@1
     label: Operations
+  - id: dom:finance@1
+    label: Finance
   - id: dom:unknown@1
     label: Unclassified
     reserved: true
@@ -635,3 +637,300 @@ def test_cli_domain_is_repeatable_and_errors_go_to_stdout(
     assert captured.err == ""
     assert json.loads(captured.out)["error"]["code"] == "invalid_argument"
     print("exit", excinfo.value.code, "stdout", captured.out.strip())
+
+
+# ---------------------------------------------------------------------------
+# T11 — boundedness, stability, inspectability and the R5/R6 properties
+# ---------------------------------------------------------------------------
+
+
+def test_ranked_calls_are_byte_identical_and_survive_a_rebuild(tmp_path):
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    first = json.dumps(
+        searcher.list_targets(query="anything")["targets"], sort_keys=True
+    )
+    second = json.dumps(
+        searcher.list_targets(query="anything")["targets"], sort_keys=True
+    )
+    assert first == second
+    rebuilt = Searcher(
+        searcher.config,
+        embedding_service=StubEmbedder(),
+        converter=CountingConverter(),
+    )
+    assert json.dumps(
+        rebuilt.list_targets(query="anything")["targets"], sort_keys=True
+    ) == first
+
+
+def test_no_match_is_an_explicit_success(tmp_path):
+    searcher = taxonomy_deployment(tmp_path)
+    # dom:finance@1 is a member of the taxonomy and no document carries it.
+    server = make_server(searcher)
+    result = call(server, domains=["dom:finance@1"])
+    payload = body(result)
+    assert payload["total"] == 0
+    assert payload["targets"] == []
+    assert payload["match"]["no_match"] is True
+    assert "isError" not in result
+    print(payload)
+
+
+def test_the_row_key_set_is_exact_with_a_query(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    expected = {
+        "target_id", "kind", "descriptor", "state", "chunk_count",
+        "last_indexed", "domains", "score", "reasons",
+    }
+    for kind in ("document", "section"):
+        payload = searcher.list_targets(kind=kind, query="anything")
+        assert payload["targets"]
+        for row in payload["targets"]:
+            assert set(row) == expected, (kind, sorted(row))
+            assert "text" not in row and "chunk_ids" not in row
+
+
+def test_no_llm_or_http_client_in_the_new_code():
+    root = Path(__file__).resolve().parent.parent
+    text = (root / "src" / "guaipeca" / "discovery.py").read_text(
+        encoding="utf-8"
+    )
+    for name in ("openai", "anthropic", "requests", "httpx", "urllib"):
+        assert name not in text
+    import subprocess
+
+    diff = subprocess.run(
+        ["git", "diff", "--stat", "e51e91c", "--", "pyproject.toml"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert diff.stdout.strip() == ""
+
+
+def test_every_row_is_inspectable(tmp_path):
+    from guaipeca.target_id import parse_descriptor, parse_target_id
+
+    searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
+    payload = searcher.list_targets(limit=200)
+    for row in payload["targets"]:
+        target = parse_target_id(row["target_id"])
+        descriptor = parse_descriptor(row["descriptor"])
+        assert not hasattr(target, "code"), row
+        assert not hasattr(descriptor, "code"), row
+        assert target.corpus == descriptor.corpus
+    print(f"rows={len(payload['targets'])} all-round-trip")
+
+
+# ---------------------------------------------------------------------------
+# T12 — C5's four data shapes, one test per clause
+# ---------------------------------------------------------------------------
+
+
+def test_c5_multiple_corpora(tmp_path):
+    searcher, _ = deployment(
+        tmp_path,
+        corpora=[
+            ("alpha", {"a.md": "# A\n\nbody\n"}),
+            ("beta", {"b.md": "# B\n\nbody\n"}),
+        ],
+    )
+    payload = searcher.list_targets()
+    assert payload["total"] == 2
+    for row in payload["targets"]:
+        from guaipeca.target_id import parse_descriptor, parse_target_id
+
+        assert parse_target_id(row["target_id"]).corpus == (
+            parse_descriptor(row["descriptor"]).corpus
+        )
+    assert {row["descriptor"].split(":", 1)[0] for row in payload["targets"]} == {
+        "alpha", "beta",
+    }
+    print([row["target_id"] for row in payload["targets"]])
+
+
+def build_taxonomy_corpus(tmp_path, taxonomy, overrides, files):
+    docs = tmp_path / "alpha" / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (docs / name).write_text(text, encoding="utf-8")
+    (tmp_path / "domains.yaml").write_text(taxonomy, encoding="utf-8")
+    (tmp_path / "guaipeca.yaml").write_text("corpora: []\n", encoding="utf-8")
+    override_dir = tmp_path / "data" / "corpora" / "alpha"
+    override_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["taxonomy_version: 1", "documents:"]
+    for name, ids in overrides.items():
+        rendered = ", ".join(f'"{domain_id}"' for domain_id in ids)
+        lines.append(f'  "{docs / name}":')
+        lines.append(f"    domains: [{rendered}]")
+    (override_dir / "domains.override.yaml").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    config = GuaipecaConfig(
+        corpora=[CorpusConfig(name="alpha", path=str(docs), extensions=[".md"])],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    searcher = Searcher(
+        config, embedding_service=StubEmbedder(), converter=CountingConverter()
+    )
+    searcher.index_corpus("alpha")
+    return searcher
+
+
+THREE_DOMAINS = """
+taxonomy_version: 1
+domains:
+  - id: dom:ops@1
+    label: Operations
+  - id: dom:finance@1
+    label: Finance
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+"""
+
+
+def test_c5_overlapping_domains_keep_stored_order(tmp_path):
+    searcher = build_taxonomy_corpus(
+        tmp_path,
+        THREE_DOMAINS,
+        {
+            "both.md": ["dom:finance@1", "dom:ops@1"],
+            "ops.md": ["dom:ops@1"],
+            "finance.md": ["dom:finance@1"],
+        },
+        {
+            "both.md": "# Both\n\nbody\n",
+            "ops.md": "# Ops\n\nbody\n",
+            "finance.md": "# Finance\n\nbody\n",
+        },
+    )
+    payload = searcher.list_targets(domains=["dom:ops@1"])
+    assert payload["total"] == 2
+    by_name = {
+        Path(row["descriptor"].split(":", 1)[1]).name: row
+        for row in payload["targets"]
+    }
+    assert set(by_name) == {"both.md", "ops.md"}
+    assert [
+        entry["id"] for entry in by_name["both.md"]["domains"]
+    ] == ["dom:finance@1", "dom:ops@1"]
+    print(
+        {
+            name: [entry["id"] for entry in row["domains"]]
+            for name, row in by_name.items()
+        }
+    )
+
+
+def test_c5_missing_metadata_shapes(tmp_path):
+    searcher = build_taxonomy_corpus(
+        tmp_path,
+        THREE_DOMAINS,
+        {"stored.md": ["dom:ops@1"], "empty.md": []},
+        {
+            "stored.md": "# Stored\n\nbody\n",
+            "empty.md": "# Empty\n\nbody\n",
+            "bare.md": "# Bare\n\nbody\n",
+        },
+    )
+    payload = searcher.list_targets(limit=200)
+    rows = {
+        Path(row["descriptor"].split(":", 1)[1]).name: row
+        for row in payload["targets"]
+    }
+    assert [entry["id"] for entry in rows["stored.md"]["domains"]] == [
+        "dom:ops@1"
+    ]
+    assert rows["empty.md"]["domains"] == []
+    bare = rows["bare.md"]["domains"]
+    assert bare == [{"id": "dom:unknown@1", "provenance": "default"}]
+    print({name: row["domains"] for name, row in rows.items()})
+
+    # With no taxonomy active at all there is nothing to report: the default
+    # entry disappears. (A *stored* list is still returned as stored — P1 — so
+    # this half is a corpus whose records never carried one, which is what a
+    # deployment without a taxonomy produces.)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    searcher_plain, _ = deployment(
+        plain, corpora=[("alpha", {"bare.md": "# Bare\n\nbody\n"})]
+    )
+    bare_payload = searcher_plain.list_targets(limit=200)
+    assert bare_payload["taxonomy_version"] is None
+    assert len(bare_payload["targets"]) == 1
+    assert all(row["domains"] == [] for row in bare_payload["targets"])
+
+    # The stored rows keep their list when the taxonomy goes away, unchanged.
+    (tmp_path / "domains.yaml").unlink()
+    searcher.refresh_domain_assigners()
+    after = {
+        Path(row["descriptor"].split(":", 1)[1]).name: row
+        for row in searcher.list_targets(limit=200)["targets"]
+    }
+    assert [entry["id"] for entry in after["stored.md"]["domains"]] == [
+        "dom:ops@1"
+    ]
+    assert after["bare.md"]["domains"] == []
+
+
+def test_c5_stale_target_identifiers(tmp_path):
+    searcher = build_taxonomy_corpus(
+        tmp_path,
+        THREE_DOMAINS,
+        {"report.md": ["dom:ops@1"]},
+        {"report.md": "# Report\n\nintro\n\n## One\n\nbody one\n\n## Two\n\nbody two\n"},
+    )
+    index = searcher.corpora["alpha"]
+    before = searcher.list_targets()
+    target_id = before["targets"][0]["target_id"]
+    sections_before = len(index.document_sections(target_id))
+
+    source = tmp_path / "alpha" / "docs" / "report.md"
+    source.write_text(
+        "# Report\n\nedited\n\n## One\n\nbody one\n\n## Two\n\nbody two\n",
+        encoding="utf-8",
+    )
+
+    assert searcher.list_targets()["targets"] == []
+    widened = searcher.list_targets(include_stale=True)
+    assert widened["total"] == 1
+    assert widened["targets"][0]["state"] == "stale"
+    assert widened["targets"][0]["target_id"] == target_id
+    resolved = index.resolve_target(
+        descriptor=widened["targets"][0]["descriptor"]
+    )
+    assert resolved["state"] == "stale"
+    print("stale:", widened["targets"][0]["state"], resolved["state"])
+
+    searcher.index_corpus("alpha")
+    after = searcher.list_targets()
+    assert any(row["target_id"] == target_id for row in after["targets"])
+    assert index.resolve_target(target_id=target_id)["state"] == "live"
+    assert len(index.document_sections(target_id)) == sections_before
+    print("after reindex:", index.resolve_target(target_id=target_id)["state"],
+          len(index.document_sections(target_id)))
+
+
+def test_c5_a_foreign_corpus_id_never_appears(tmp_path):
+    from guaipeca.targets import TargetError
+
+    searcher, _ = deployment(
+        tmp_path,
+        corpora=[
+            ("alpha", {"a.md": "# A\n\nbody\n"}),
+            ("beta", {"b.md": "# B\n\nbody\n"}),
+        ],
+    )
+    beta_row = searcher.list_targets(corpus="beta")["targets"][0]
+    alpha_ids = {
+        row["target_id"] for row in searcher.list_targets(corpus="alpha")["targets"]
+    }
+    assert beta_row["target_id"] not in alpha_ids
+    with pytest.raises(TargetError) as excinfo:
+        searcher.corpora["alpha"].resolve_target(target_id=beta_row["target_id"])
+    assert excinfo.value.code == "target_not_found"
+    print(excinfo.value.message)
