@@ -83,12 +83,16 @@ def isolation(tmp_path, monkeypatch, embedder) -> IsolationCorpus:
     )
     corpus_dir = tmp_path / "data" / "corpora" / "iso"
     corpus_dir.mkdir(parents=True)
-    (corpus_dir / "domains.override.yaml").write_text(
-        "taxonomy_version: 1\ndocuments:\n"
-        f'  "{ISOLATION_CORPUS}/b1.md":\n    domains: ["dom:finance@1"]\n'
-        f'  "{ISOLATION_CORPUS}/b2.md":\n    domains: ["dom:finance@1"]\n',
-        encoding="utf-8",
+    entries = {f"{ISOLATION_CORPUS}/b{index}.md": "dom:finance@1" for index in (1, 2)}
+    entries.update({
+        f"{ISOLATION_CORPUS}/d{index:02d}.md": "dom:legal@1"
+        for index in range(1, 11)
+    })
+    override = "taxonomy_version: 1\ndocuments:\n" + "".join(
+        f'  "{path}":\n    domains: ["{domain_id}"]\n'
+        for path, domain_id in entries.items()
     )
+    (corpus_dir / "domains.override.yaml").write_text(override, encoding="utf-8")
     config = GuaipecaConfig(
         corpora=[
             CorpusConfig(name="iso", path=ISOLATION_CORPUS, extensions=[".md"])
@@ -526,3 +530,131 @@ def test_scoped_hybrid_fuses_the_starved_lexical_hit(isolation):
     row = result["results"][0]
     assert row["chunk_id"] in isolation.chunk_ids("b1.md")
     assert row["rrf_score"] > 0.0
+
+
+# ---- T11: C2 (isolation) and C3 (cross-mode consistency) ----------------
+
+
+def _target_b(isolation) -> str:
+    return isolation.document_target("b1.md")
+
+
+def test_the_fixture_still_isolates_before_anything_is_claimed(isolation):
+    """The precondition, asserted before the claim it licenses.
+
+    Unscoped at ``top_k=3`` must return no row of the target document, while
+    that document has a positive dense score and a positive BM25 score. If this
+    ever stops holding, the isolation test below proves nothing and this one
+    says so.
+    """
+    b_ids = isolation.chunk_ids("b1.md")
+    unscoped = isolation.searcher.search(
+        QUERY, top_k=3, corpora=["iso"], hybrid=False
+    )["results"]
+    assert not ({row["chunk_id"] for row in unscoped} & b_ids), (
+        "fixture no longer isolates: the unscoped top-3 already returns a "
+        "target chunk, so a post-filter would succeed by luck"
+    )
+    lexical = isolation.index.search_bm25(QUERY, top_k=3)
+    assert not ({row["chunk_id"] for row in lexical} & b_ids)
+
+    # ... and the target is nevertheless a real match in both halves.
+    with isolation.index._rwlock.read_lock():
+        isolation.index._load()
+        qvec = isolation.searcher.embedder.embed_query(QUERY)
+    dense_scores = {
+        row["chunk_id"]: row["raw_score"]
+        for row in isolation.index.search(qvec, top_k=len(isolation.chunks))
+    }
+    assert max(dense_scores[cid] for cid in b_ids) > 0.0
+    bm25_scores = {
+        row["chunk_id"]: row["raw_score"]
+        for row in isolation.index.search_bm25(
+            QUERY, top_k=len(isolation.chunks),
+            scope=isolation.positions("b1.md"),
+        )
+    }
+    assert bm25_scores and max(bm25_scores.values()) > 0.0
+
+
+def test_a_post_filter_at_any_pool_depth_would_return_nothing(isolation):
+    """The discriminator: the unscoped pool holds no target row at all."""
+    b_ids = isolation.chunk_ids("b1.md")
+    for pool in (3, 9):
+        rows = isolation.searcher.search(
+            QUERY, top_k=pool, corpora=["iso"], hybrid=False
+        )["results"]
+        assert not ({row["chunk_id"] for row in rows} & b_ids)
+
+
+def test_c2_scoped_search_returns_only_the_selected_target(isolation):
+    target = _target_b(isolation)
+    for hybrid in (False, True):
+        result = isolation.searcher.search(
+            QUERY, top_k=5, corpora=["iso"], targets=[target], hybrid=hybrid
+        )
+        assert not result.get("error"), result
+        assert result["results"], (hybrid, result)
+        assert {row["target_id"] for row in result["results"]} == {target}
+        for row in result["results"]:
+            assert row["source_path"].endswith("b1.md")
+
+
+def test_c2_documents_mode_returns_exactly_the_targets_documents(isolation):
+    target = _target_b(isolation)
+    result = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target],
+        return_mode="documents",
+    )
+    assert [Path(row["source_path"]).name for row in result["results"]] == ["b1.md"]
+    assert result["results"][0]["target_id"] == target
+
+
+def test_c3_lexical_scope_returns_what_the_global_window_cuts(isolation):
+    scoped = isolation.index.search_bm25(
+        QUERY, top_k=5, scope=isolation.positions("b1.md")
+    )
+    unscoped = isolation.index.search_bm25(QUERY, top_k=5)
+    assert {row["chunk_id"] for row in scoped} <= isolation.chunk_ids("b1.md")
+    assert scoped
+    assert not ({row["chunk_id"] for row in unscoped} & isolation.chunk_ids("b1.md"))
+
+
+def test_c3_the_same_target_chunk_survives_every_mode(isolation):
+    target = _target_b(isolation)
+    dense = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target], hybrid=False
+    )["results"]
+    fused = isolation.searcher.search(
+        QUERY, top_k=5, corpora=["iso"], targets=[target], hybrid=True
+    )["results"]
+    assert dense and fused
+    common = {row["chunk_id"] for row in dense} & {row["chunk_id"] for row in fused}
+    assert common, "the target chunk must survive both modes"
+    for row in fused:
+        assert "rrf_score" in row and row["rrf_score"] > 0.0
+
+
+def test_c3_domains_scope_returns_only_matching_documents(isolation):
+    result = isolation.searcher.search(
+        QUERY, top_k=10, corpora=["iso"], domains=["dom:finance@1"]
+    )
+    assert not result.get("error"), result
+    assert result["results"]
+    b1 = isolation.document_target("b1.md")
+    b2 = isolation.document_target("b2.md")
+    assert {row["target_id"] for row in result["results"]} <= {b1, b2}
+    # The fixture's assignments are authored, so no row claims an inference.
+    for row in result["results"]:
+        assert "domain_match" not in row
+
+    legal = isolation.searcher.search(
+        QUERY, top_k=10, corpora=["iso"], domains=["dom:legal@1"]
+    )
+    assert legal["results"]
+    assert not ({row["target_id"] for row in legal["results"]} & {b1, b2})
+
+    unknown = isolation.searcher.search(
+        QUERY, top_k=10, corpora=["iso"], domains=["dom:nope@1"]
+    )
+    assert unknown["error_code"] == "domain_unknown"
