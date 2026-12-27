@@ -1087,6 +1087,14 @@ class GuaipecaMCPServer:
                     query=arguments.get("query"),
                     min_score=arguments.get("min_score"),
                 )
+                if isinstance(result, dict) and result.get("error"):
+                    # The one failure the note keeps in its legacy shape: an
+                    # unknown corpus answers ``corpus not found: <name>`` with
+                    # no ``error_code`` (note §5.6, :587-589), exactly as
+                    # ``list_documents`` above does.
+                    return self._error_result(
+                        _client_error_message(result["error"])
+                    )
                 return self._result_to_mcp(result)
 
             elif tool_name == "index":

@@ -415,7 +415,7 @@ If no taxonomy is installed the call succeeds with `"taxonomy_version": null`,
 |---|---|---|---|
 | `corpus` | string | omit = all corpora | restrict to one corpus |
 | `kind` | enum `corpus`\|`document`\|`section` | `document` | the level to list |
-| `domains` | array of domain ids | omit = no domain filter | keep targets with a matching assignment |
+| `domains` | array of domain ids | omit = no domain filter | keep targets whose **stored** array holds a matching id; a `default` report selects nothing |
 | `include_stale` | boolean | `false` | also list targets whose state is `stale` **or** `missing` |
 | `limit` | integer 1–200 | `50` | page size |
 | `cursor` | string | omit = first page | opaque page cursor from `next_cursor` |
@@ -454,10 +454,10 @@ no label scores `0.0`, is returned, and `min_score` is the caller's own filter. 
 carries `chunk_count: null`, because a section's chunk count is not materialised without
 reading chunks, and `last_indexed` is its document record's value.
 
-The row's `domains` array is the stored record's array returned verbatim (§7.2); no `label` key
-is injected into it. A stored domain id that the active taxonomy does not hold is reported with
-its id and no label, and contributes nothing to the score — one stale assignment must not deny
-the page. `domain_unknown` stays reserved for a **requested** id (§5.6).
+The row's `domains` array is the stored record's array (§7.2) — or the reserved `default` report
+when none is stored; no `label` key is injected into it. A stored domain id the taxonomy does not
+hold is reported with its id and no label, and contributes nothing to the score — one stale
+assignment must not deny the page. `domain_unknown` stays reserved for a **requested** id (§5.6).
 
 The per-field map from these inputs and outputs to the line that authorises each
 (including the amendment rows for `query`, `min_score`, `score`, `reasons` and `match`) is

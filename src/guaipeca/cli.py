@@ -718,6 +718,12 @@ def cmd_list_targets(args):
         # structured body remains the MCP side's contract.
         _emit(exc.payload())
 
+    if result.get("error"):
+        # The legacy unknown-corpus shape is returned, not raised (note §5.6,
+        # :587-589); it is still an error payload, so it leaves through the
+        # same stderr-and-exit-1 path as a refusal.
+        _emit(result)
+
     if args.json:
         _print_json(result)
         return

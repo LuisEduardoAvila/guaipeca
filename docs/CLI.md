@@ -36,9 +36,10 @@ The CLI mirrors the MCP tools one-for-one, with one deliberate exception: `index
 refuses on the MCP side (indexing is CLI-only — run `guaipeca index <corpus>`);
 `serve`, `config`, and `ui` are CLI-only. The read/upload/delete commands
 (`get-chunk`, `get-document`,
-`list-documents`, `list-targets`, `list-folders`, `get-toc`, `upload`, `delete`) print the
+`list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
-commands — `search`, `status`, `index`, `uploads-status`, `uploads-prune`, and
+commands — `search`, `status`, `index`, `list-targets`, `uploads-status`,
+`uploads-prune`, and
 `uploads-adopt` — print human-readable text by
 default and accept `--json` to print the same JSON payload instead. On an
 error payload they exit 1, write to stderr, and leave stdout empty, so the

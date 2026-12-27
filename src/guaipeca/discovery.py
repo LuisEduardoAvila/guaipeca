@@ -37,7 +37,9 @@ class DiscoveryError(Exception):
     """A refusal with the note's structured-error body (§5.6).
 
     A value carrying a code, not a traceback: the MCP adapter turns it into an
-    ``isError`` envelope and the CLI prints the same JSON on stdout.
+    ``isError`` envelope whose text is that JSON body, and the CLI writes the
+    message to stderr and exits 1 with stdout empty — its successful output is
+    a text table unless ``--json`` asks for the JSON document (``docs/CLI.md``).
     """
 
     def __init__(self, code: str, message: str, **details):
@@ -186,11 +188,20 @@ def cursor_digest(
     include_stale: bool,
     query: str | None,
     min_score: float | None,
+    generations: dict[str, str | None],
+    taxonomy: tuple[int, tuple[tuple[str, str], ...]] | None,
 ) -> str:
-    """A digest of the filter tuple a cursor is bound to.
+    """A digest of the call **and the data** a cursor is bound to.
 
     The page size may change between pages; the filters, the query and the
-    floor may not, so those are the digest's inputs (``note:421``).
+    floor may not, so those are the digest's inputs (``note:421``).  The data
+    may not move either: a position is only a position in one result order, so
+    the digest also carries each corpus's index generation and the active
+    taxonomy's identity — its version and its ``(id, label)`` set, because a
+    label edit moves a score without an index run.  A cursor whose data moved
+    is refused by :func:`decode_cursor`, which never continues a different
+    result set.  For ``kind: corpus`` both are empty (``{}`` and ``None``):
+    those rows come from the configuration, not from an index run or a taxonomy.
     """
     canonical = json.dumps(
         {
@@ -200,6 +211,8 @@ def cursor_digest(
             "include_stale": include_stale,
             "query": query,
             "min_score": None if min_score is None else float(min_score).hex(),
+            "generations": generations,
+            "taxonomy": None if taxonomy is None else list(taxonomy),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -349,14 +362,20 @@ def cosine_reasons(query_vector, ids: tuple[str, ...], labels: dict[str, str],
 class Candidate:
     """One scorable row and the position keys ordering needs."""
 
-    __slots__ = ("bm25", "corpus", "reasons", "row", "score")
+    __slots__ = ("bm25", "corpus", "reasons", "row", "score", "stored_domains")
 
-    def __init__(self, row: dict, corpus: str):
+    def __init__(self, row: dict, corpus: str,
+                 stored_domains: list[dict] | None = None):
         self.row = row
         self.corpus = corpus
         self.score = 0.0
         self.reasons: list[dict] = []
         self.bm25 = 0.0
+        # The record's own array, or ``None`` when it has none.  The rendered
+        # row's array is not the same thing: for a record with no stored list
+        # it is the synthesized ``default`` report (``row_domains``), which a
+        # ``domains`` filter must not treat as an assignment (F2).
+        self.stored_domains = stored_domains
 
     def attach_reasons(self, score: float, reasons: list[dict]) -> None:
         self.score = score
@@ -395,8 +414,8 @@ def order(candidates: list[Candidate], *, query: str | None
 
     Without ``query`` the order is ``(corpus, target_id)``.  With it, the
     primary key is the score; BM25 is computed **only** for candidates that
-    share a score, so its cost does not grow with the corpus for the common
-    case (P4), and it never reorders a non-tied pair.
+    share a score, so it never reorders a non-tied pair.  Its cost is linear in
+    that group — which for a shared top label, or no taxonomy, is the corpus.
     """
     if query is None:
         return sorted(
@@ -457,8 +476,11 @@ def page(ordered: list[Candidate], *, digest: str, limit: int,
          cursor_key, ranked: bool):
     """Drop the rows at or before *cursor_key*, take *limit*, name the next.
 
-    The key is a position, not an offset: an index run between pages cannot
-    make a row repeat or vanish, because the position is total
+    The key is a position, not an offset, and a position only means something
+    inside one snapshot: ``digest`` carries the data identity the page was
+    read from, so continuing a page after an index run or a taxonomy edit is
+    refused rather than silently skipping a newly indexed row or repeating one
+    whose score moved.  Within one snapshot the order is total
     ``(score, bm25, target_id)`` and the id never changes.
     """
     start = 0

@@ -888,14 +888,17 @@ class Searcher:
                     f"corpus must be a string, got {type(corpus).__name__}",
                 )
             if corpus not in self.corpora:
-                raise discovery.DiscoveryError(
-                    "invalid_argument", f"corpus not found: {corpus}"
-                )
+                # The note's §5.6 sentence, kept exactly: an unknown corpus is
+                # the one failure that predates this design and keeps its
+                # legacy ``{"error": "corpus not found: <name>"}`` shape,
+                # with no ``error_code``
+                # (``docs/domain-target-model-design.md:587-589``).
+                return {"error": f"corpus not found: {corpus}"}
 
         taxonomy = self._active_taxonomy()
         taxonomy_version = taxonomy.version if taxonomy is not None else None
+        labels = labels_by_id(taxonomy)
         if filters.domains:
-            labels = labels_by_id(taxonomy)
             for domain_id in filters.domains:
                 if domain_id not in labels:
                     # A *requested* id that the active taxonomy does not hold is
@@ -907,6 +910,18 @@ class Searcher:
                     )
 
         names = [corpus] if corpus is not None else list(self.corpora)
+        if filters.kind == "corpus":
+            candidates = self._corpus_candidates(names)
+            generations: dict[str, str | None] = {}
+        else:
+            candidates, generations = self._target_candidates(
+                names, filters, taxonomy_version
+            )
+
+        # The digest carries the identity of the call **and** of the data the
+        # rows were read from: a position is only a position inside one result
+        # order, so an index run or a label edit between two pages refuses the
+        # cursor instead of skipping a new row or repeating a moved one (F1).
         digest = discovery.cursor_digest(
             corpus=corpus,
             kind=filters.kind,
@@ -914,6 +929,12 @@ class Searcher:
             include_stale=filters.include_stale,
             query=filters.query,
             min_score=filters.min_score,
+            generations=generations,
+            taxonomy=(
+                None
+                if taxonomy is None or filters.kind == "corpus"
+                else (taxonomy.version, tuple(sorted(labels.items())))
+            ),
         )
         ranked = filters.query is not None
         cursor_key = None
@@ -922,20 +943,18 @@ class Searcher:
                 filters.cursor, digest, ranked=ranked
             )
 
-        if filters.kind == "corpus":
-            candidates = self._corpus_candidates(names)
-        else:
-            candidates = self._target_candidates(
-                names, filters, taxonomy_version
-            )
-
         if filters.domains:
+            # The filter matches a **stored** assignment, never the rendered
+            # row: a record with no stored list carries the reserved
+            # ``default`` report, and a report is not an assignment (F2,
+            # ``note:418``, §7.2).
             wanted = set(filters.domains)
             candidates = [
                 candidate
                 for candidate in candidates
                 if wanted & {
-                    entry.get("id") for entry in candidate.row["domains"]
+                    entry.get("id")
+                    for entry in candidate.stored_domains or []
                 }
             ]
 
@@ -1028,11 +1047,18 @@ class Searcher:
     def _target_candidates(
         self, names: list[str], filters: discovery.Filters,
         taxonomy_version: int | None,
-    ) -> list[discovery.Candidate]:
-        """Document or section rows, from one snapshot per corpus."""
+    ) -> tuple[list[discovery.Candidate], dict[str, str | None]]:
+        """Document or section rows, from one snapshot per corpus.
+
+        Returns the candidates and, per corpus, the generation the snapshot was
+        read from — the data identity the page cursor is bound to (F1), and the
+        value ``target_snapshot`` already computes (F8).
+        """
         candidates = []
+        generations: dict[str, str | None] = {}
         for name in names:
             snapshot = self.corpora[name].target_snapshot()
+            generations[name] = snapshot["generation"]
             registry = snapshot["registry"]
             records = snapshot["records"]
             for handle, entry in snapshot["documents"].items():
@@ -1042,9 +1068,13 @@ class Searcher:
                 if not filters.include_stale and state != "live":
                     continue
                 record = records.get(handle)
-                stored_domains = discovery.row_domains(
-                    record, taxonomy_version
-                )
+                # What the record stores (``None`` when it stores nothing) and
+                # what the row renders are different facts: the rendered array
+                # synthesises the ``default`` report for a record with none, and
+                # the ``domains`` filter matches only the stored one (F2).
+                stored = record.get("domains") if isinstance(record, dict) else None
+                stored_list = stored if isinstance(stored, list) else None
+                rendered = discovery.row_domains(record, taxonomy_version)
                 path = entry.get("path", "")
                 if filters.kind == "document":
                     row = discovery.row(
@@ -1060,9 +1090,11 @@ class Searcher:
                         last_indexed=(
                             record.get("indexed_at") if record else None
                         ),
-                        domains_list=stored_domains,
+                        domains_list=rendered,
                     )
-                    candidates.append(discovery.Candidate(row, name))
+                    candidates.append(
+                        discovery.Candidate(row, name, stored_list)
+                    )
                     continue
                 for info in entry.get("sections", {}).values():
                     section_handle = info["handle"]
@@ -1079,10 +1111,12 @@ class Searcher:
                         last_indexed=(
                             record.get("indexed_at") if record else None
                         ),
-                        domains_list=list(stored_domains),
+                        domains_list=list(rendered),
                     )
-                    candidates.append(discovery.Candidate(row, name))
-        return candidates
+                    candidates.append(
+                        discovery.Candidate(row, name, stored_list)
+                    )
+        return candidates, generations
 
     def get_document(self, corpus: str, source_path: str) -> dict | None:
         """
