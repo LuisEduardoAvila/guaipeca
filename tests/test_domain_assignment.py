@@ -596,7 +596,8 @@ def test_an_unclassified_document_with_a_taxonomy_gets_no_domains_key(tmp_path):
 # ---------------------------------------------------------------------------
 # T6 — the two readers. Criterion 3's "retrievable" half, through existing
 # calls: `read_document_record(<document target>)` and `get_chunk(<chunk id>)`.
-# No tool is added (D2, len(TOOLS) == 13).
+# #252's D1 added exactly one tool (list_targets), so len(TOOLS) == 14;
+# no target-resolving tool is added (D2).
 # ---------------------------------------------------------------------------
 
 

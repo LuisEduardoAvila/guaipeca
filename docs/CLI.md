@@ -17,6 +17,7 @@ guaipeca status [--json]               # Show stats
 guaipeca get-chunk <chunk_id>          # Retrieve full chunk text
 guaipeca get-document --corpus C --path /abs/file.md   # Retrieve document text
 guaipeca list-documents [corpus]       # List indexed documents
+guaipeca list-targets [corpus] [--query Q] [--domain D] [--json]  # List target ids, optionally ranked
 guaipeca list-folders                  # List upload-enabled corpora
 guaipeca get-toc --corpus C [--document /abs/file.md]  # Table of contents
 guaipeca upload --corpus C <file>      # Upload a file and index it (empty or whitespace-only files are refused, exit 1)
@@ -37,7 +38,8 @@ refuses on the MCP side (indexing is CLI-only — run `guaipeca index <corpus>`)
 (`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
 same JSON payloads the MCP server returns by default. The most-scripted
-commands — `search`, `status`, `index`, `uploads-status`, `uploads-prune`, and
+commands — `search`, `status`, `index`, `list-targets`, `uploads-status`,
+`uploads-prune`, and
 `uploads-adopt` — print human-readable text by
 default and accept `--json` to print the same JSON payload instead. On an
 error payload they exit 1, write to stderr, and leave stdout empty, so the

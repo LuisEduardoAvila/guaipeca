@@ -1,0 +1,300 @@
+{
+  "ttlMs": 0,
+  "cacheScope": "private",
+  "tools": [
+    {
+      "name": "search",
+      "description": "Search indexed document corpora. Pass the scope as corpora=[\"name\"] (a LIST). Omitting corpora searches EVERY corpus, so scope explicitly when the user names one. Call status first if you do not know the corpus names. Returns results with chunk_id, summary, location, corpus, topic and score; follow up with get_chunk for full text.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query text."
+          },
+          "top_k": {
+            "type": "integer",
+            "description": "Number of results to return (default: 5).",
+            "default": 5,
+            "maximum": 200
+          },
+          "corpora": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "LIST of corpus names to search, e.g. [\"epm-docs\"]. Other tools take corpus=\"name\" (singular); this one is plural and takes an array. Omit to search all corpora."
+          },
+          "hybrid": {
+            "type": "boolean",
+            "description": "Override BM25+dense hybrid retrieval. Omit to use the deployment default from config (search.hybrid), which is what you almost always want."
+          },
+          "return_mode": {
+            "type": "string",
+            "description": "Result granularity: 'chunks' returns individual chunks (default), 'documents' returns full source documents deduplicated by path, 'auto' returns chunks if total size < max_chars threshold, otherwise documents.",
+            "default": "chunks",
+            "enum": [
+              "chunks",
+              "documents",
+              "auto"
+            ]
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "Threshold for auto return_mode (total result chars). Default: 8000.",
+            "default": 8000
+          },
+          "section_mode": {
+            "type": "boolean",
+            "description": "If true, group results by section and return full section text. Default: false.",
+            "default": false
+          },
+          "section_filter": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Restrict search to a section ID or heading path prefix, e.g. 'Chapter 3'. Restricts results whenever provided; with a filter set, section_mode is ignored and results are returned as chunks. A section ID or heading prefix, not prose: must be a non-empty string of at most 4096 characters. Empty or whitespace-only values are rejected, and leading or trailing whitespace is stripped before matching."
+          },
+          "max_distance": {
+            "type": "number",
+            "description": "Relevance floor for dense hits, expressed as 1 - cosine similarity (0 = identical, 2 = opposite). Hits below the floor are dropped before fusion; a corpus's own setting wins over this. Omit to use the config value (usually no floor). Lower = stricter."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "get_chunk",
+      "description": "Retrieve the full text of a specific chunk by its chunk_id. Use after search to get complete content.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "description": "Chunk ID from search results (format: corpus:stable_id)."
+          }
+        },
+        "required": [
+          "chunk_id"
+        ]
+      }
+    },
+    {
+      "name": "get_document",
+      "description": "Retrieve the full converted text (markdown) of a document by corpus name and source_path. Returns text content plus metadata (filename, file size, chunk count).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list), e.g. 'epm-docs'."
+          },
+          "source_path": {
+            "type": "string",
+            "description": "Absolute path to the source file (from list_documents or search results)."
+          }
+        },
+        "required": [
+          "corpus",
+          "source_path"
+        ]
+      }
+    },
+    {
+      "name": "list_documents",
+      "description": "List all indexed documents in a corpus (or all corpora if no corpus specified). Returns source_path, filename, chunk count, file size, and last_indexed timestamp for each document.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list). Omit to list every corpus."
+          }
+        }
+      }
+    },
+    {
+      "name": "index",
+      "description": "Refused: indexing is CLI-only. This tool returns an error that points at 'guaipeca index <corpus>' and never builds an index (guaipeca#193). The 'corpus' and 'force' arguments remain for compatibility but do not change that.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list), or 'all'.",
+            "default": "all"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Force re-index all files (ignore hash cache).",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "status",
+      "description": "List the configured corpora with chunk counts, indexed files, BM25 availability and the active relevance floor (max_distance). Call this first to learn valid corpus names before searching or scoping other tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "list_folders",
+      "description": "List corpora that accept file uploads via the upload tool. Returns corpus name, path, topic, and allowed extensions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "upload",
+      "description": "Upload a file to a corpus for conversion and indexing. The file content must be base64-encoded. Only corpora configured in upload.allow can receive files. Overwriting an existing filename is refused unless the server uploaded that file itself (it is tracked in the upload manifest) or the corpus sets upload.replace to true.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list); must be in upload.allow."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Filename including extension (e.g. 'report.pdf')."
+          },
+          "content": {
+            "type": "string",
+            "description": "Base64-encoded file content."
+          },
+          "index": {
+            "type": "boolean",
+            "description": "Compatibility flag; retained but the reindex is refused. Indexing is CLI-only: run 'guaipeca index <corpus>' after the upload.",
+            "default": true
+          }
+        },
+        "required": [
+          "corpus",
+          "filename",
+          "content"
+        ]
+      }
+    },
+    {
+      "name": "get_toc",
+      "description": "Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of documents with their top-level headings. Non-structured documents return a structured=false flag.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list)."
+          },
+          "document": {
+            "type": "string",
+            "description": "Optional: specific document source path to get ToC for. If omitted, lists all documents."
+          }
+        },
+        "required": [
+          "corpus"
+        ]
+      }
+    },
+    {
+      "name": "delete",
+      "description": "Delete a file from a corpus that accepts uploads. Only corpora configured in upload.allow can have files deleted, and only files the server uploaded itself (tracked in the upload manifest) may be deleted. A file whose content was edited outside the API is refused as drift. The reindex after deletion is refused (indexing is CLI-only); the result reports index_refused, and 'guaipeca index <corpus>' removes the stale chunks. If the file is deleted but the manifest update fails, the result carries manifest_updated: false with deleted: true; run uploads_prune with apply=true to clear the stale entry.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list); must be in upload.allow."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Filename including extension (e.g. 'report.pdf')."
+          },
+          "index": {
+            "type": "boolean",
+            "description": "Compatibility flag; retained but the reindex is refused. Indexing is CLI-only: run 'guaipeca index <corpus>' after deleting.",
+            "default": true
+          }
+        },
+        "required": [
+          "corpus",
+          "filename"
+        ]
+      }
+    },
+    {
+      "name": "uploads_status",
+      "description": "Show the upload-manifest state of a corpus: how many server-uploaded files are tracked, which tracked files drifted (edited outside the API), which files on disk were never uploaded through the server (orphans), and which manifest entries have no file left. Read-only; changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list); must be in upload.allow."
+          }
+        },
+        "required": [
+          "corpus"
+        ]
+      }
+    },
+    {
+      "name": "uploads_prune",
+      "description": "Remove stale upload-manifest entries (entries whose file no longer exists on disk). Never deletes files: orphan files on disk are left alone. Dry run by default - pass apply=true to actually rewrite the manifest.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list); must be in upload.allow."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "If true, remove the stale entries. Default: false (dry run).",
+            "default": false
+          }
+        },
+        "required": [
+          "corpus"
+        ]
+      }
+    },
+    {
+      "name": "uploads_adopt",
+      "description": "Adopt pre-existing corpus files into the upload manifest so they become server-managed: uploads-status stops reporting them as orphans, and upload-over/delete work without upload.replace. source='index' reuses the corpus's file_hashes.json (only files the indexer read; drifted files are reported, not adopted); source='all' hashes every allowed-extension file in the corpus directory and lists unindexed files. Dry run by default - pass apply=true to write the manifest. Existing entries are never overwritten.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Single corpus name (not a list); must be in upload.allow."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "index",
+              "all"
+            ],
+            "description": "'index' seeds from file_hashes.json and reuses its hashes; 'all' hashes every allowed file in the corpus dir."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "If true, write the adopted entries. Default: false (dry run).",
+            "default": false
+          }
+        },
+        "required": [
+          "corpus",
+          "source"
+        ]
+      }
+    }
+  ],
+  "resultType": "complete"
+}

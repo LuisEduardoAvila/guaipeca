@@ -102,7 +102,7 @@ kill "$PID"; wait "$PID" 2>/dev/null; echo "EXIT=$?"
 |---|---|
 | 1 | `ss` shows `LISTEN ... 127.0.0.1:8090`. `/tmp/p3-serve.log` may contain a one-time loopback-no-token notice (mcp_sdk/http.py `_announce_unauthenticated_loopback`) — expected, not a failure. |
 | 2 | HTTP `200`; body `{"status":"ok","server":"guaipeca","version":"<ver>"}` (mcp_sdk/http.py:878-884), where `<ver>` is the installed package version. Compare with `guaipeca --version` — they must be equal (the repo at v0.6.1 declares `0.6.1` in pyproject.toml). |
-| 3 | First line `streamable-http`; tool list contains `search`, `get_chunk`, `status`, etc. (13 tools). |
+| 3 | First line `streamable-http`; tool list contains `search`, `get_chunk`, `status`, `list_targets`, etc. (14 tools). |
 | 4a init | HTTP `200` and a `Mcp-Session-Id:` header present. |
 | 4a call | HTTP `200`; body is JSON-RPC with `"id":2` and `result.content[0].type == "text"`; parsing `content[0].text` as JSON yields the same object shape as `guaipeca search --json` (`query`, `results`, `total`) with `total >= 1`. |
 | 4b | `TOOLS:` includes `'search'`; `CONTENT:` contains a `chunk_id` or `results` text for the retention doc. |

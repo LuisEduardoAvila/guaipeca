@@ -9,6 +9,7 @@ Commands:
   guaipeca get-chunk <chunk_id>        Retrieve full chunk text
   guaipeca get-document --corpus C --path P   Retrieve full document text
   guaipeca list-documents [corpus]     List indexed documents
+  guaipeca list-targets [--query Q]    List target ids (optionally ranked)
   guaipeca list-folders                List upload-enabled corpora
   guaipeca get-toc --corpus C [--document P]  Show table of contents
   guaipeca upload --corpus C <file>    Upload a file for indexing
@@ -42,6 +43,7 @@ import yaml
 from . import __version__, config_cli
 from .config import GuaipecaConfig, _read_config_text
 from .config_editor import write_config_value
+from .discovery import DiscoveryError
 
 DEFAULT_CONFIG_PATHS = [
     "~/.guaipeca/guaipeca.yaml",
@@ -163,6 +165,7 @@ MCP_TOOL_TO_CLI = {
     "get_chunk": "get-chunk",
     "get_document": "get-document",
     "list_documents": "list-documents",
+    "list_targets": "list-targets",
     "list_folders": "list-folders",
     "get_toc": "get-toc",
     "upload": "upload",
@@ -691,6 +694,74 @@ def cmd_list_documents(args):
     _emit(searcher.list_documents(corpus=args.corpus))
 
 
+def cmd_list_targets(args):
+    """List target ids, optionally ranked (mirrors MCP list_targets)."""
+    config = _load_config(args.config)
+    _, _, searcher = _create_services(config)
+
+    corpus = args.corpus if args.corpus is not None else args.corpus_arg
+    try:
+        result = searcher.list_targets(
+            corpus=corpus,
+            kind=args.kind,
+            domains=args.domains,
+            include_stale=args.include_stale,
+            limit=args.limit,
+            cursor=args.cursor,
+            query=args.query,
+            min_score=args.min_score,
+        )
+    except DiscoveryError as exc:
+        # docs/CLI.md:44-45's stream contract, through the same helper as every
+        # sibling verb: the message goes to stderr and stdout stays empty, so a
+        # pipe into jq sees nothing rather than an error document. The
+        # structured body remains the MCP side's contract.
+        _emit(exc.payload())
+
+    if result.get("error"):
+        # The legacy unknown-corpus shape is returned, not raised (note §5.6,
+        # :587-589); it is still an error payload, so it leaves through the
+        # same stderr-and-exit-1 path as a refusal.
+        _emit(result)
+
+    if args.json:
+        _print_json(result)
+        return
+
+    print(f"\nTargets: {result['total']}")
+    if result["taxonomy_version"] is not None:
+        print(f"Taxonomy version: {result['taxonomy_version']}")
+    if args.query is not None:
+        match = result["match"]
+        if match["no_match"]:
+            print("No target matched the filters")
+        elif match["ambiguous"]:
+            print(
+                "Ambiguous: "
+                f"{len(match['candidates'])} candidates tie on the top score"
+            )
+    print()
+    for row in result["targets"]:
+        line = f"  [{row['kind']}] {row['target_id']}"
+        if "score" in row:
+            line += f"  score {row['score']:.4f}"
+        print(line)
+        print(f"     Descriptor: {row['descriptor']}")
+        print(f"     State: {row['state']}")
+        if row["domains"]:
+            labels = ", ".join(entry["id"] for entry in row["domains"])
+            print(f"     Domains: {labels}")
+        if row.get("reasons"):
+            for reason in row["reasons"]:
+                print(
+                    f"     Reason: {reason['label']} "
+                    f"({reason['score']:.4f})"
+                )
+        print()
+    if result["next_cursor"]:
+        print(f"Next cursor: {result['next_cursor']}")
+
+
 def cmd_list_folders(args):
     """List upload-enabled corpora (mirrors MCP list_folders)."""
     from .uploads import list_upload_folders
@@ -1191,6 +1262,62 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_list_docs.add_argument("corpus", nargs="?", default=None, help="Corpus name, or omit for all")
     p_list_docs.set_defaults(func=cmd_list_documents)
+
+    # list-targets
+    p_list_targets = subparsers.add_parser(
+        "list-targets",
+        help="List target ids, optionally ranked by a question",
+    )
+    p_list_targets.add_argument(
+        "corpus_arg",
+        nargs="?",
+        default=None,
+        metavar="corpus",
+        help="Corpus name, or omit for all (same as --corpus)",
+    )
+    p_list_targets.add_argument(
+        "--corpus", default=None, help="Corpus name, or omit for all"
+    )
+    p_list_targets.add_argument(
+        "--kind",
+        choices=["corpus", "document", "section"],
+        default="document",
+        help="Level to list (default: document)",
+    )
+    p_list_targets.add_argument(
+        "--domain",
+        action="append",
+        dest="domains",
+        default=None,
+        metavar="DOMAIN_ID",
+        help="Keep targets carrying this domain id (repeatable)",
+    )
+    p_list_targets.add_argument(
+        "--include-stale",
+        action="store_true",
+        dest="include_stale",
+        help="Also list targets whose state is stale or missing",
+    )
+    p_list_targets.add_argument(
+        "--limit", type=int, default=None, help="Page size, 1-200 (default: 50)"
+    )
+    p_list_targets.add_argument(
+        "--cursor", default=None, help="Opaque page position from next_cursor"
+    )
+    p_list_targets.add_argument(
+        "--query", default=None, help="Rank candidates by their domain labels"
+    )
+    p_list_targets.add_argument(
+        "--min-score",
+        type=float,
+        default=None,
+        dest="min_score",
+        help="Caller-supplied score floor (requires --query)",
+    )
+    p_list_targets.add_argument(
+        "--json", action="store_true", help="Print the result as JSON instead of text"
+    )
+    p_list_targets.set_defaults(func=cmd_list_targets)
 
     # list-folders
     p_list_folders = subparsers.add_parser(

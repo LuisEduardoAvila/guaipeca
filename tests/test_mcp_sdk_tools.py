@@ -27,6 +27,9 @@ from guaipeca.mcp_server import TOOLS, GuaipecaMCPServer
 
 PROJECT_ROOT = Path(__file__).parent.parent
 GOLDEN_PATH = PROJECT_ROOT / "tests" / "fixtures" / "tools_list_golden.json"
+GOLDEN_V13_PATH = (
+    PROJECT_ROOT / "tests" / "fixtures" / "tools_list_golden_v13.json"
+)
 
 
 # ---- Stub server instance ---------------------------------------------------
@@ -122,6 +125,26 @@ def test_sdk_tool_list_matches_golden():
             )
 
     assert not problems, "SDK tool list drifted from golden:\n\n" + "\n\n".join(problems)
+
+
+def test_the_list_is_the_v13_capture_plus_exactly_one_tool():
+    """C4 in its checkable form: the 13 old objects are untouched, one added.
+
+    ``tools_list_golden_v13.json`` was captured at e51e91c; comparing against
+    the live SDK output field-for-field is what "existing clients unaffected"
+    means for ``tools/list`` apart from the added entry.
+    """
+    server = build_server(server_instance=StubMCPServer())
+    actual = {t["name"]: t for t in _list_tools_payload(server)["tools"]}
+    captured = {
+        t["name"]: t
+        for t in json.loads(GOLDEN_V13_PATH.read_text(encoding="utf-8"))["tools"]
+    }
+    assert len(captured) == 13
+    assert set(actual) - set(captured) == {"list_targets"}
+    assert set(captured) - set(actual) == set()
+    for name, expected in captured.items():
+        assert actual[name] == expected, name
 
 
 def test_sdk_server_metadata():

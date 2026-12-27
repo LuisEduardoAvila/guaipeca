@@ -9,7 +9,7 @@ entry point; this page is the map for once you are past Quick Start.
 |---|---|
 | [`configuration.md`](configuration.md) | Transport selection (`stdio` / `http` / `both`), and `guaipeca config set` / `validate` / `get`. |
 | [`embedding-models.md`](embedding-models.md) | The full FastEmbed model catalogue, switching models, and per-use-case recommendations. |
-| [`MCP-TOOLS.md`](MCP-TOOLS.md) | Reference for all thirteen MCP tools, including `search` arguments and ToC-aware features. |
+| [`MCP-TOOLS.md`](MCP-TOOLS.md) | Reference for all fourteen MCP tools, including `search` arguments and ToC-aware features. |
 | [`CLI.md`](CLI.md) | The `guaipeca` command list and its output contract (JSON vs human text). |
 | [`browser-ui.md`](browser-ui.md) | The read-only browser UI: routes, token and sessions, network rule, index freshness. |
 | [`testing.md`](testing.md) | The pytest suite and the black-box user-test procedures, and which of each are automated. |

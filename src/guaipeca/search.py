@@ -10,8 +10,16 @@ from __future__ import annotations
 import logging
 import os
 
+from . import discovery, targets
+from . import target_id as tid
 from .config import GuaipecaConfig
-from .domains import DomainConfigError, load_assigner, load_taxonomy, taxonomy_path_for
+from .domains import (
+    DomainConfigError,
+    labels_by_id,
+    load_assigner,
+    load_taxonomy,
+    taxonomy_path_for,
+)
 from .embedding import EmbeddingService
 from .index import CorpusIndex
 
@@ -57,6 +65,10 @@ class Searcher:
         # every read route stays up, because a broken deployment file is not a
         # query error.
         self._domain_assigners: dict[str, object] = {}
+        # The active taxonomy's labels, embedded once per refresh (guaipeca#252,
+        # P8): ``(ids, id -> label, matrix)``.  Embedding a label per call, or a
+        # document per candidate, is the latency bug the ranking must not have.
+        self._label_index: tuple | None = None
         for corpus_cfg in config.corpora:
             self.corpora[corpus_cfg.name] = CorpusIndex(
                 corpus=corpus_cfg,
@@ -826,6 +838,286 @@ class Searcher:
             "total": len(documents),
         }
 
+    def list_targets(
+        self,
+        corpus: str | None = None,
+        kind: str | None = None,
+        domains: list[str] | None = None,
+        include_stale: bool | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        query: str | None = None,
+        min_score: float | None = None,
+    ) -> dict:
+        """List target ids and metadata, optionally ranked by a query.
+
+        The design note's §5.2 listing surface, extended with the optional
+        ``query``, ``min_score`` and page cursor (guaipeca#252, D1/D2).  One
+        registry read and one record read per corpus; no conversion; one
+        embedding of the query and one cached batch of the taxonomy's labels.
+
+        Args:
+            corpus: One corpus name, or None for every configured corpus.
+            kind: ``corpus``, ``document`` (default) or ``section``.
+            domains: Domain ids to keep targets by; a stored id the active
+                taxonomy does not hold is reported, a requested one that it
+                does not hold is ``domain_unknown``.
+            include_stale: Also list ``stale`` and ``missing`` targets.
+            limit: Page size, 1-200 (default 50).
+            cursor: Opaque position from a previous ``next_cursor``.
+            query: Rank candidates by fastembed cosine on their domain labels;
+                BM25 over the descriptor breaks a tie on the score.
+            min_score: Caller-supplied floor on the score; requires ``query``.
+
+        Returns:
+            ``{targets, total, next_cursor, taxonomy_version, match}``.
+        """
+        filters = discovery.parse_filters(
+            kind=kind,
+            limit=limit,
+            include_stale=include_stale,
+            domains=domains,
+            query=query,
+            min_score=min_score,
+            cursor=cursor,
+        )
+        if corpus is not None:
+            if not isinstance(corpus, str):
+                raise discovery.DiscoveryError(
+                    "invalid_argument",
+                    f"corpus must be a string, got {type(corpus).__name__}",
+                )
+            if corpus not in self.corpora:
+                # The note's §5.6 sentence, kept exactly: an unknown corpus is
+                # the one failure that predates this design and keeps its
+                # legacy ``{"error": "corpus not found: <name>"}`` shape,
+                # with no ``error_code``
+                # (``docs/domain-target-model-design.md:587-589``).
+                return {"error": f"corpus not found: {corpus}"}
+
+        taxonomy = self._active_taxonomy()
+        taxonomy_version = taxonomy.version if taxonomy is not None else None
+        labels = labels_by_id(taxonomy)
+        if filters.domains:
+            for domain_id in filters.domains:
+                if domain_id not in labels:
+                    # A *requested* id that the active taxonomy does not hold is
+                    # an error; a *stored* one is reported without a label (P2).
+                    raise discovery.DiscoveryError(
+                        "domain_unknown",
+                        f"domain id is not in the active taxonomy: {domain_id}",
+                        domain_id=domain_id,
+                    )
+
+        names = [corpus] if corpus is not None else list(self.corpora)
+        if filters.kind == "corpus":
+            candidates = self._corpus_candidates(names)
+            generations: dict[str, str | None] = {}
+        else:
+            candidates, generations = self._target_candidates(
+                names, filters, taxonomy_version
+            )
+
+        # The digest carries the identity of the call **and** of the data the
+        # rows were read from: a position is only a position inside one result
+        # order, so an index run or a label edit between two pages refuses the
+        # cursor instead of skipping a new row or repeating a moved one (F1).
+        digest = discovery.cursor_digest(
+            corpus=corpus,
+            kind=filters.kind,
+            domains=filters.domains,
+            include_stale=filters.include_stale,
+            query=filters.query,
+            min_score=filters.min_score,
+            generations=generations,
+            taxonomy=(
+                None
+                if taxonomy is None or filters.kind == "corpus"
+                else (taxonomy.version, tuple(sorted(labels.items())))
+            ),
+        )
+        ranked = filters.query is not None
+        cursor_key = None
+        if filters.cursor is not None:
+            cursor_key = discovery.decode_cursor(
+                filters.cursor, digest, ranked=ranked
+            )
+
+        if filters.domains:
+            # The filter matches a **stored** assignment, never the rendered
+            # row: a record with no stored list carries the reserved
+            # ``default`` report, and a report is not an assignment (F2,
+            # ``note:418``, §7.2).
+            wanted = set(filters.domains)
+            candidates = [
+                candidate
+                for candidate in candidates
+                if wanted & {
+                    entry.get("id")
+                    for entry in candidate.stored_domains or []
+                }
+            ]
+
+        if ranked:
+            ids, labels, matrix = self._label_vectors()
+            query_vector = self.embedder.embed_query(filters.query)
+            for candidate in candidates:
+                score, reasons = discovery.cosine_reasons(
+                    query_vector, ids, labels, matrix, candidate.row["domains"]
+                )
+                candidate.attach_reasons(score, reasons)
+                candidate.row["score"] = score
+                candidate.row["reasons"] = reasons
+
+        if filters.min_score is not None:
+            candidates = [
+                candidate for candidate in candidates
+                if candidate.score >= filters.min_score
+            ]
+
+        # ``total`` counts what the filters kept, before the page: a caller
+        # can page without re-deriving the size of its result set.
+        total = len(candidates)
+        ordered = discovery.order(candidates, query=filters.query)
+        match = discovery.ambiguity(ordered, query=filters.query)
+        match["no_match"] = total == 0
+
+        page_candidates, next_cursor = discovery.page(
+            ordered,
+            digest=digest,
+            limit=filters.limit,
+            cursor_key=cursor_key,
+            ranked=ranked,
+        )
+        return {
+            "targets": [dict(candidate.row) for candidate in page_candidates],
+            "total": total,
+            "next_cursor": next_cursor,
+            "taxonomy_version": taxonomy_version,
+            "match": match,
+        }
+
+    def _active_taxonomy(self):
+        """The taxonomy the assigners hold, or ``None`` when none is active.
+
+        One taxonomy per deployment (§7.5): every assigner holds the same
+        object, so the first is the answer.
+        """
+        for assigner in self._domain_assigners.values():
+            return assigner.taxonomy
+        return None
+
+    def _label_vectors(self):
+        """The label vocabulary and its matrix, embedded once per refresh.
+
+        ``(ids, id -> label, matrix)``; ``matrix`` is ``None`` when no taxonomy
+        is active.  Cached on the searcher, not on the embedder's own TTL cache,
+        so the per-call cost stays one query embed regardless of how many
+        labels the taxonomy holds.
+        """
+        if self._label_index is None:
+            taxonomy = self._active_taxonomy()
+            labels = labels_by_id(taxonomy)
+            ids = tuple(labels)
+            matrix = (
+                self.embedder.embed([labels[domain_id] for domain_id in ids])
+                if ids
+                else None
+            )
+            self._label_index = (ids, labels, matrix)
+        return self._label_index
+
+    def _corpus_candidates(self, names: list[str]) -> list[discovery.Candidate]:
+        """``kind: corpus`` rows, from ``Searcher.corpora`` and no registry."""
+        candidates = []
+        for name in names:
+            stats = self.corpora[name].stats
+            row = discovery.row(
+                target_id=tid.format_target_id("corpus", name),
+                kind="corpus",
+                descriptor=name,
+                state="live",
+                chunk_count=stats.get("total_chunks", 0),
+                last_indexed=None,
+                domains_list=[],
+            )
+            candidates.append(discovery.Candidate(row, name))
+        return candidates
+
+    def _target_candidates(
+        self, names: list[str], filters: discovery.Filters,
+        taxonomy_version: int | None,
+    ) -> tuple[list[discovery.Candidate], dict[str, str | None]]:
+        """Document or section rows, from one snapshot per corpus.
+
+        Returns the candidates and, per corpus, the generation the snapshot was
+        read from — the data identity the page cursor is bound to (F1), and the
+        value ``target_snapshot`` already computes (F8).
+        """
+        candidates = []
+        generations: dict[str, str | None] = {}
+        for name in names:
+            snapshot = self.corpora[name].target_snapshot()
+            generations[name] = snapshot["generation"]
+            registry = snapshot["registry"]
+            records = snapshot["records"]
+            for handle, entry in snapshot["documents"].items():
+                # The overlay is derived once per document; a section row
+                # inherits its document's state rather than re-hashing.
+                state = targets.document_state(registry, handle)
+                if not filters.include_stale and state != "live":
+                    continue
+                record = records.get(handle)
+                # What the record stores (``None`` when it stores nothing) and
+                # what the row renders are different facts: the rendered array
+                # synthesises the ``default`` report for a record with none, and
+                # the ``domains`` filter matches only the stored one (F2).
+                stored = record.get("domains") if isinstance(record, dict) else None
+                stored_list = stored if isinstance(stored, list) else None
+                rendered = discovery.row_domains(record, taxonomy_version)
+                path = entry.get("path", "")
+                if filters.kind == "document":
+                    row = discovery.row(
+                        target_id=tid.format_target_id(
+                            "document", name, handle
+                        ),
+                        kind="document",
+                        descriptor=f"{name}:{path}",
+                        state=state,
+                        chunk_count=(
+                            record.get("chunk_count", 0) if record else 0
+                        ),
+                        last_indexed=(
+                            record.get("indexed_at") if record else None
+                        ),
+                        domains_list=rendered,
+                    )
+                    candidates.append(
+                        discovery.Candidate(row, name, stored_list)
+                    )
+                    continue
+                for info in entry.get("sections", {}).values():
+                    section_handle = info["handle"]
+                    row = discovery.row(
+                        target_id=tid.format_target_id(
+                            "section", name, section_handle
+                        ),
+                        kind="section",
+                        descriptor=(
+                            f"{name}:{path}#{section_handle[4:]}"
+                        ),
+                        state=state,
+                        chunk_count=None,
+                        last_indexed=(
+                            record.get("indexed_at") if record else None
+                        ),
+                        domains_list=list(rendered),
+                    )
+                    candidates.append(
+                        discovery.Candidate(row, name, stored_list)
+                    )
+        return candidates, generations
+
     def get_document(self, corpus: str, source_path: str) -> dict | None:
         """
         Get full converted text of a document by corpus and source_path.
@@ -1164,6 +1456,10 @@ class Searcher:
                 index.chunk_metadata_provider = assigner
                 index.domain_taxonomy_version = assigner.taxonomy_version
                 self._domain_assigners[name] = assigner
+
+        # A taxonomy edit (or its arrival) invalidates the cached label
+        # vectors; the next ranked listing re-embeds the new label set once.
+        self._label_index = None
 
     def index_corpus(self, corpus_name: str = "all", force: bool = False) -> dict:
         """

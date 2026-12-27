@@ -1,10 +1,11 @@
 """MCP server for Guaipeca.
 
-Exposes thirteen tools via Model Context Protocol:
+Exposes fourteen tools via Model Context Protocol:
 - search: semantic search across corpora (returns summary + location)
 - get_chunk: retrieve full chunk text by chunk_id
 - get_document: retrieve full document text by corpus and source_path
 - list_documents: list all indexed documents in a corpus
+- list_targets: list target ids, optionally ranked by a question
 - index: refuses; indexing is CLI-only (guaipeca index <corpus>)
 - status: get corpus statistics
 - list_folders: list corpora that accept file uploads
@@ -38,6 +39,7 @@ from typing import Any
 
 from . import services
 from .config import GuaipecaConfig
+from .discovery import DiscoveryError
 from .embedding import EmbeddingService
 from .search import MAX_SECTION_FILTER_LENGTH
 from .uploads import (
@@ -488,6 +490,103 @@ TOOLS = [
             "required": ["corpus", "source"],
         },
     },
+    {
+        "name": "list_targets",
+        "description": (
+            "List target ids and their metadata: the document and section "
+            "boundaries a client can pass to other calls, plus the corpora. "
+            "Read-only. Returns target_id, kind, descriptor, state, "
+            "chunk_count, last_indexed and the stored domains array; omitting "
+            "corpus lists every configured corpus. Pass query to rank the "
+            "candidates by their domain labels: each row then carries score and "
+            "reasons, and match reports ambiguity or an empty result explicitly "
+            "instead of picking a target. A target's domains array is the "
+            "stored classification, returned as stored; a stored domain id the "
+            "active taxonomy no longer holds is reported without a label. Use "
+            "the descriptor with list_documents/get_document, and the target_id "
+            "with resolve_target-shaped consumers. An unknown corpus or an "
+            "out-of-range limit is an error; a filter that matches nothing is a "
+            "success with total 0."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "corpus": {
+                    "type": "string",
+                    "description": (
+                        "Restrict the listing to one corpus name (not a list). "
+                        "Omit to list every configured corpus."
+                    ),
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["corpus", "document", "section"],
+                    "default": "document",
+                    "description": (
+                        "The level to list: 'corpus', 'document' (default) or "
+                        "'section'. Assignments are per document and section, so "
+                        "a domains or query input is rejected for kind 'corpus'."
+                    ),
+                },
+                "domains": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 16,
+                    "description": (
+                        "Keep only targets whose stored domains array holds one "
+                        "of these ids. Each id must be in the active taxonomy; an "
+                        "id that is not is 'domain_unknown'. A malformed id is "
+                        "'invalid_argument'."
+                    ),
+                },
+                "include_stale": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Also list targets whose state is 'stale' or 'missing'. "
+                        "Default: false (live targets only)."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "default": 50,
+                    "description": "Page size, 1-200. Default: 50.",
+                },
+                "cursor": {
+                    "type": "string",
+                    "description": (
+                        "Opaque page position from a previous next_cursor. Its "
+                        "page size may change between pages; its filters, query "
+                        "and score floor may not, and neither may the data: a "
+                        "cursor taken before an index run or a taxonomy label "
+                        "edit is refused with 'invalid_argument'. A refused "
+                        "cursor no longer continues the same result set; "
+                        "re-issue the call."
+                    ),
+                },
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Rank candidates by fastembed cosine between the question "
+                        "and each candidate's domain labels. A tie on the score is "
+                        "ordered by BM25 over the descriptor, then by target_id. "
+                        "Without query the rows are unranked and carry no score."
+                    ),
+                },
+                "min_score": {
+                    "type": "number",
+                    "description": (
+                        "Optional caller-supplied score floor; requires query. "
+                        "There is no internal floor: omitting this keeps every "
+                        "candidate, including score 0.0."
+                    ),
+                },
+            },
+            "required": [],
+        },
+    },
 ]
 
 # Upper bound on a search's corpora list. Mirrors the maxItems in the search
@@ -500,7 +599,10 @@ _MAX_CORPORA = 20
 # (upload/delete) and the uploads-* manifest tools are excluded: they are not
 # index reads, and the manifest does not live in a generation.
 _FRESHNESS_TOOLS = frozenset(
-    {"search", "get_chunk", "get_document", "list_documents", "get_toc", "status"}
+    {
+        "search", "get_chunk", "get_document", "list_documents",
+        "list_targets", "get_toc", "status",
+    }
 )
 
 
@@ -975,6 +1077,30 @@ class GuaipecaMCPServer:
                     return self._error_result(_client_error_message(result["error"]))
                 return self._result_to_mcp(result)
 
+            elif tool_name == "list_targets":
+                # Every gate lives in ``Searcher.list_targets`` (through
+                # ``discovery.parse_filters``): the CLI reaches the same code,
+                # and a refusal has to mean the same thing on both surfaces.
+                result = self.searcher.list_targets(
+                    corpus=arguments.get("corpus"),
+                    kind=arguments.get("kind"),
+                    domains=arguments.get("domains"),
+                    include_stale=arguments.get("include_stale"),
+                    limit=arguments.get("limit"),
+                    cursor=arguments.get("cursor"),
+                    query=arguments.get("query"),
+                    min_score=arguments.get("min_score"),
+                )
+                if isinstance(result, dict) and result.get("error"):
+                    # The one failure the note keeps in its legacy shape: an
+                    # unknown corpus answers ``corpus not found: <name>`` with
+                    # no ``error_code`` (note §5.6, :587-589), exactly as
+                    # ``list_documents`` above does.
+                    return self._error_result(
+                        _client_error_message(result["error"])
+                    )
+                return self._result_to_mcp(result)
+
             elif tool_name == "index":
                 # Always refuse: the reindex is the CLI's act (Q1). The payload
                 # carries an ``error`` key (so a client that parses the JSON
@@ -1064,6 +1190,11 @@ class GuaipecaMCPServer:
 
             else:
                 return self._error_result(f"Unknown tool: {tool_name}")
+        except DiscoveryError as exc:
+            # The note's §5.6 structured error: a JSON body that parses to
+            # ``{"error": {"code": ...}}`` and ``isError`` so the protocol
+            # sees a failed call too.
+            return self._refusal_result(exc.payload())
         except Exception as exc:
             # The searcher and the upload adapters raise freely; a raw exception
             # would leak filesystem paths and internals to the client.

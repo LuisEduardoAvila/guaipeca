@@ -1,0 +1,98 @@
+{
+  "retention requirements for customer records": [
+    {
+      "chunk_id": "alpha:328af33c515f73c3",
+      "score": 0.6229508196721312,
+      "source_path": "tests/fixtures/search-baseline-corpus/retention.md"
+    },
+    {
+      "chunk_id": "alpha:79e476546ff68b37",
+      "score": 0.2552132040376833,
+      "source_path": "tests/fixtures/search-baseline-corpus/retention.md"
+    },
+    {
+      "chunk_id": "alpha:ade3097d28c2540d",
+      "score": 0.07916198800961192,
+      "source_path": "tests/fixtures/search-baseline-corpus/close.md"
+    },
+    {
+      "chunk_id": "alpha:505ad10c482d088f",
+      "score": 0.07544712145973094,
+      "source_path": "tests/fixtures/search-baseline-corpus/close.md"
+    },
+    {
+      "chunk_id": "alpha:22d71f5986b50083",
+      "score": 0.0748214429599965,
+      "source_path": "tests/fixtures/search-baseline-corpus/vendor.md"
+    },
+    {
+      "chunk_id": "alpha:3fae4dffb829820c",
+      "score": 0.010606060606060605,
+      "source_path": "tests/fixtures/search-baseline-corpus/vendor.md"
+    }
+  ],
+  "quarterly consolidation close": [
+    {
+      "chunk_id": "alpha:ade3097d28c2540d",
+      "score": 0.6229508196721312,
+      "source_path": "tests/fixtures/search-baseline-corpus/close.md"
+    },
+    {
+      "chunk_id": "alpha:505ad10c482d088f",
+      "score": 0.2617236598792184,
+      "source_path": "tests/fixtures/search-baseline-corpus/close.md"
+    },
+    {
+      "chunk_id": "alpha:328af33c515f73c3",
+      "score": 0.13631483957400423,
+      "source_path": "tests/fixtures/search-baseline-corpus/retention.md"
+    },
+    {
+      "chunk_id": "alpha:79e476546ff68b37",
+      "score": 0.1328625927042268,
+      "source_path": "tests/fixtures/search-baseline-corpus/retention.md"
+    },
+    {
+      "chunk_id": "alpha:22d71f5986b50083",
+      "score": 0.06754421342349809,
+      "source_path": "tests/fixtures/search-baseline-corpus/vendor.md"
+    },
+    {
+      "chunk_id": "alpha:3fae4dffb829820c",
+      "score": 0.010606060606060605,
+      "source_path": "tests/fixtures/search-baseline-corpus/vendor.md"
+    }
+  ],
+  "vendor onboarding procurement": [
+    {
+      "chunk_id": "alpha:3fae4dffb829820c",
+      "score": 0.6229508196721312,
+      "source_path": "tests/fixtures/search-baseline-corpus/vendor.md"
+    },
+    {
+      "chunk_id": "alpha:22d71f5986b50083",
+      "score": 0.10402062574551747,
+      "source_path": "tests/fixtures/search-baseline-corpus/vendor.md"
+    },
+    {
+      "chunk_id": "alpha:ade3097d28c2540d",
+      "score": 0.08591581266550426,
+      "source_path": "tests/fixtures/search-baseline-corpus/close.md"
+    },
+    {
+      "chunk_id": "alpha:79e476546ff68b37",
+      "score": 0.08064046303778377,
+      "source_path": "tests/fixtures/search-baseline-corpus/retention.md"
+    },
+    {
+      "chunk_id": "alpha:505ad10c482d088f",
+      "score": 0.061573225874664426,
+      "source_path": "tests/fixtures/search-baseline-corpus/close.md"
+    },
+    {
+      "chunk_id": "alpha:328af33c515f73c3",
+      "score": 0.010606060606060605,
+      "source_path": "tests/fixtures/search-baseline-corpus/retention.md"
+    }
+  ]
+}

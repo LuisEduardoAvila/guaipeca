@@ -292,6 +292,62 @@
         "type": "object"
       },
       "name": "uploads_adopt"
+    },
+    {
+      "name": "list_targets",
+      "description": "List target ids and their metadata: the document and section boundaries a client can pass to other calls, plus the corpora. Read-only. Returns target_id, kind, descriptor, state, chunk_count, last_indexed and the stored domains array; omitting corpus lists every configured corpus. Pass query to rank the candidates by their domain labels: each row then carries score and reasons, and match reports ambiguity or an empty result explicitly instead of picking a target. A target's domains array is the stored classification, returned as stored; a stored domain id the active taxonomy no longer holds is reported without a label. Use the descriptor with list_documents/get_document, and the target_id with resolve_target-shaped consumers. An unknown corpus or an out-of-range limit is an error; a filter that matches nothing is a success with total 0.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "corpus": {
+            "type": "string",
+            "description": "Restrict the listing to one corpus name (not a list). Omit to list every configured corpus."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "corpus",
+              "document",
+              "section"
+            ],
+            "default": "document",
+            "description": "The level to list: 'corpus', 'document' (default) or 'section'. Assignments are per document and section, so a domains or query input is rejected for kind 'corpus'."
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "description": "Keep only targets whose stored domains array holds one of these ids. Each id must be in the active taxonomy; an id that is not is 'domain_unknown'. A malformed id is 'invalid_argument'."
+          },
+          "include_stale": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also list targets whose state is 'stale' or 'missing'. Default: false (live targets only)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Page size, 1-200. Default: 50."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque page position from a previous next_cursor. Its page size may change between pages; its filters, query and score floor may not, and neither may the data: a cursor taken before an index run or a taxonomy label edit is refused with 'invalid_argument'. A refused cursor no longer continues the same result set; re-issue the call."
+          },
+          "query": {
+            "type": "string",
+            "description": "Rank candidates by fastembed cosine between the question and each candidate's domain labels. A tie on the score is ordered by BM25 over the descriptor, then by target_id. Without query the rows are unranked and carry no score."
+          },
+          "min_score": {
+            "type": "number",
+            "description": "Optional caller-supplied score floor; requires query. There is no internal floor: omitting this keeps every candidate, including score 0.0."
+          }
+        },
+        "required": []
+      }
     }
   ]
 }

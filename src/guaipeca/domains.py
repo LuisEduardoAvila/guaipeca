@@ -141,6 +141,21 @@ class Overrides:
     source_path: Path | None = None
 
 
+def labels_by_id(taxonomy: Taxonomy | None) -> dict[str, str]:
+    """The active taxonomy's id to label map; ``{}`` when none is active.
+
+    A label is not part of a stored assignment (guaipeca#257 stores the id and
+    its provenance, never the label), so a reader that wants one has to join
+    the stored id against the taxonomy loaded beside the config.  This is that
+    join, and it is deliberately total: a stored id the taxonomy no longer
+    holds is simply absent from the map, which lets the caller report the id
+    without a label instead of refusing the read (guaipeca#252, P2).
+    """
+    if taxonomy is None:
+        return {}
+    return {entry.id: entry.label for entry in taxonomy.entries}
+
+
 def parse_domain_id(value: Any) -> DomainId | CodecRefusal:
     """Parse a domain id, or return a :class:`CodecRefusal` (never raise)."""
     if not isinstance(value, str) or not value:
