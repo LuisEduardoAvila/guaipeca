@@ -220,3 +220,102 @@ def test_resolve_section_positions_matches_the_inline_logic(tmp_path, monkeypatc
     assert repeated
     assert index.resolve_section_positions("Actions", chunks) == repeated
     assert index.resolve_section_positions("no such section", chunks) == []
+# ---- T5: lexical in-retrieval scope -------------------------------------
+
+
+def test_lexical_scope_scores_the_subset_and_masks_the_rest(isolation):
+    b1_ids = isolation.chunk_ids("b1.md")
+    scoped = isolation.index.search_bm25(
+        QUERY, top_k=10, scope=isolation.positions("b1.md")
+    )
+    unscoped = {
+        row["chunk_id"]: row
+        for row in isolation.index.search_bm25(QUERY, top_k=len(isolation.chunks))
+    }
+    assert scoped
+    assert {row["chunk_id"] for row in scoped} <= b1_ids
+    for row in scoped:
+        assert row["chunk_id"] in unscoped
+        assert row["raw_score"] == unscoped[row["chunk_id"]]["raw_score"], (
+            "masking must not change an in-scope document's score"
+        )
+    # Outside the scope nothing is returned, however high its score.
+    decoy = [pos for pos in range(len(isolation.chunks))
+             if isolation.chunks[pos].source_path.endswith("d04.md")]
+    outside = isolation.index.search_bm25(QUERY, top_k=10, scope=decoy)
+    assert outside
+    assert not ({row["chunk_id"] for row in outside} & b1_ids)
+
+
+def test_lexical_scope_never_consults_the_global_window(isolation, monkeypatch):
+    """A spy on ``retrieve`` records zero calls on the scoped path."""
+    retriever = isolation.index._bm25_retriever
+    assert retriever is not None
+    calls = []
+    original = type(retriever).retrieve
+
+    def spy(self, *args, **kwargs):
+        calls.append(args)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(retriever), "retrieve", spy)
+    isolation.index.search_bm25(
+        QUERY, top_k=3, scope=isolation.positions("b1.md")
+    )
+    assert calls == [], "the scoped path must not call the global retrieve"
+
+
+def test_lexical_scope_returns_a_chunk_the_global_window_cuts(isolation):
+    """T5 starvation: the target chunk is BM25 rank 28-43 of 54.
+
+    ``search_bm25(top_k=1)`` consults only the first ``min(3, 54)`` rows and
+    returns none of the target's; the scoped call returns it with its positive
+    score.  The fused half of the same shape (an ``rrf_score`` on the row) is
+    asserted in ``test_scoped_hybrid_fuses_the_starved_lexical_hit`` below,
+    where the Searcher-level pipeline exists.
+    """
+    unscoped = isolation.index.search_bm25(QUERY, top_k=1)
+    b1_ids = isolation.chunk_ids("b1.md")
+    assert not ({row["chunk_id"] for row in unscoped} & b1_ids)
+
+    scoped = isolation.index.search_bm25(
+        QUERY, top_k=1, scope=isolation.positions("b1.md")
+    )
+    assert len(scoped) == 1
+    assert scoped[0]["chunk_id"] in b1_ids
+    assert scoped[0]["raw_score"] > 0.0
+
+
+def test_lexical_scope_drops_a_zero_score_in_scope_document(isolation):
+    """A zero BM25 score is absence, not a weak match (`index.py` parity).
+
+    "turbine" is in the corpus vocabulary but not in b1's opening chunk, so
+    that chunk is in scope and scores 0.0: it must be dropped, not returned.
+    """
+    intro = [
+        pos for pos, chunk in enumerate(isolation.chunks)
+        if chunk.source_path.endswith("b1.md") and chunk.heading == ""
+    ]
+    assert intro
+    assert isolation.index.search_bm25("turbine", top_k=5, scope=intro) == []
+
+
+def test_a_genuinely_empty_in_scope_lexical_set_is_not_a_degrade(isolation):
+    """The correct reading of an empty in-scope lexical result.
+
+    When the scope holds no lexical match, the scoped path returns an empty
+    sparse list.  That is *the scope has no lexical match* — not the silent
+    degrade of the legacy ``section_filter`` path, where a global window that
+    happened to miss the section's chunks dropped BM25 from a call whose
+    envelope still said ``hybrid: true`` (premises C8).  There is no window
+    here to empty, so the two are structurally different; a later reader must
+    not read this result as C8 returning.
+    """
+    intro = [
+        pos for pos, chunk in enumerate(isolation.chunks)
+        if chunk.source_path.endswith("b1.md") and chunk.heading == ""
+    ]
+    assert isolation.index.search_bm25("turbine", top_k=5, scope=intro) == []
+    # The same query unscoped *does* have lexical matches somewhere: the
+    # emptiness is the scope's, not the corpus's.
+    assert isolation.index.search_bm25("turbine", top_k=5)

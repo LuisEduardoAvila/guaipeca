@@ -793,7 +793,14 @@ class CorpusIndex:
             "section_id": chunk.section_id,
         }
 
-    def search_bm25(self, query: str, top_k: int = 5, *, snapshot=None) -> list[dict]:
+    def search_bm25(
+        self,
+        query: str,
+        top_k: int = 5,
+        *,
+        snapshot=None,
+        scope: Sequence[int] | None = None,
+    ) -> list[dict]:
         """BM25 keyword search on this corpus.
 
         Args:
@@ -802,6 +809,11 @@ class CorpusIndex:
             snapshot: Optional ``(chunks, faiss, bm25)`` trio pinned by a
                 multi-corpus request so the sparse half uses the same
                 generation as its dense half (Q3).
+            scope: Optional chunk positions to restrict the candidate set to
+                (guaipeca#253). ``None`` keeps today's global top-k window.
+                A scope is scored as a **subset**: no global window is
+                consulted, so a chunk outside ``top_k * 3`` is still reachable
+                (the starvation the post-filter shape could not avoid).
 
         Returns:
             List of result dicts with chunk data and score (same format as search()).
@@ -828,20 +840,51 @@ class CorpusIndex:
 
         try:
             query_tokens = bm25s.tokenize([query], show_progress=False)
-            fetch_k = min(top_k * 3, len(chunks_snapshot))
-            results, scores = retriever.retrieve(
-                query_tokens, k=fetch_k, show_progress=False
-            )
+            if scope is None:
+                fetch_k = min(top_k * 3, len(chunks_snapshot))
+                results, scores = retriever.retrieve(
+                    query_tokens, k=fetch_k, show_progress=False
+                )
+                # Map BM25 results to chunk dicts. bm25s returns 2D arrays.
+                candidates = list(zip(results[0], scores[0]))
+            else:
+                # The scoped path scores the subset and never calls the global
+                # window: ``retrieve(k=...)`` returns ``k`` rows regardless of
+                # the mask, so a mask applied after it would re-introduce the
+                # window that starves a target (premises §3, first limit).
+                # ``get_scores`` returns the vector; the walk below is ours.
+                import numpy as np
+
+                positions = sorted({int(p) for p in scope})
+                limit = min(len(chunks_snapshot), int(retriever.scores["num_docs"]))
+                positions = [p for p in positions if 0 <= p < limit]
+                if not positions:
+                    return []
+                mask = np.zeros(int(retriever.scores["num_docs"]), dtype=np.float32)
+                mask[positions] = 1.0
+                # The query must reach the retriever as **strings**, so it maps
+                # them through its own vocabulary: ``bm25s.tokenize([query])``
+                # builds a fresh vocabulary of its own, and the ids it hands
+                # back are meaningless here (measured: token id 0 of the query
+                # vocabulary scored an unrelated chunk at 1.22).  Strings keep
+                # duplicates and order, matching ``retrieve``'s own mapping.
+                id_to_token = {
+                    token_id: token
+                    for token, token_id in query_tokens.vocab.items()
+                }
+                query_strings = [
+                    id_to_token[i] for i in query_tokens.ids[0]
+                ]
+                all_scores = retriever.get_scores(
+                    query_strings, weight_mask=mask
+                )
+                candidates = [(p, float(all_scores[p])) for p in positions]
         except Exception as e:
             logger.error(f"BM25 search failed for '{self.corpus.name}': {e}")
             return []
 
-        # Map BM25 results to chunk dicts
         out = []
-        result_indices = results[0]  # bm25s returns 2D array
-        result_scores = scores[0]
-
-        for idx, score in zip(result_indices, result_scores):
+        for idx, score in candidates:
             if idx < 0 or idx >= len(chunks_snapshot):
                 continue
 
