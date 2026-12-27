@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 
 from . import discovery, targets
 from . import target_id as tid
@@ -30,6 +31,26 @@ MAX_QUERY_LENGTH = 10_000
 # Maximum section_filter length: a section id or heading prefix, not prose.
 # Bounds the O(chunks x filter_len) scan in the section matcher.
 MAX_SECTION_FILTER_LENGTH = 4096
+
+# §5.5's bounds on the narrowing lists (§11: the handler caps the RAW list,
+# before dedupe, so a repeated id cannot be used to smuggle in a longer one).
+MAX_SCOPE_TARGETS = 20
+MAX_SCOPE_DOMAINS = 16
+
+
+@dataclass(frozen=True)
+class CorpusScope:
+    """One corpus's narrowed candidate set (guaipeca#253).
+
+    ``positions`` are indices into the chunk list of the pinned generation —
+    never paths or ids, which are path-sensitive and could be mislabelled by a
+    reload between resolution and retrieval.  ``inferred`` holds the positions
+    whose document was kept **only** by an inferred assignment, which is what
+    puts ``domain_match: "inferred"`` on a row.
+    """
+
+    positions: tuple[int, ...]
+    inferred: frozenset[int] = frozenset()
 
 
 class Searcher:
@@ -1133,6 +1154,254 @@ class Searcher:
             return None
 
         return self.corpora[corpus].get_document_text(source_path)
+
+    # ---- scoped retrieval (guaipeca#253) --------------------------------
+
+    @staticmethod
+    def _scope_list_problem(
+        name: str, value, cap: int
+    ) -> str | None:
+        """The message for a malformed ``targets``/``domains`` list, or None.
+
+        The raw list is checked before it is deduped, so ``[same id] * 21`` is
+        refused exactly as 21 distinct ids are: dedupe must not be a way around
+        the bound the schema advertises.
+        """
+        if isinstance(value, str):
+            # A bare string would otherwise be iterated character by character,
+            # the same slip ``corpora`` already coerces.
+            return f"{name} must be a list, not a string"
+        if not isinstance(value, list):
+            return f"{name} must be a list, got {type(value).__name__}"
+        if len(value) > cap:
+            return f"{name} takes at most {cap} ids, got {len(value)}"
+        for index, item in enumerate(value):
+            if not isinstance(item, str):
+                return (
+                    f"{name}[{index}] must be a string, "
+                    f"got {type(item).__name__}"
+                )
+        return None
+
+    def _scope_positions_by_handle(
+        self, chunks, registry
+    ) -> dict[str, list[int]]:
+        """``document handle -> chunk positions``, from memory only.
+
+        The owning handle is on every chunk's metadata (the producer forces it,
+        guaipeca#259), so this leg reads no document.  ``handle_for_path`` is
+        the fallback for a chunk indexed before #259 and is a dict lookup, not a
+        scan of the sources.
+        """
+        by_handle: dict[str, list[int]] = {}
+        for pos, chunk in enumerate(chunks):
+            metadata = chunk.metadata or {}
+            handle = metadata.get(targets.DOC_HANDLE_KEY)
+            if handle is None:
+                handle = registry.handle_for_path(chunk.source_path)
+            if handle:
+                by_handle.setdefault(handle, []).append(pos)
+        return by_handle
+
+    def _resolve_scope(
+        self,
+        query: str,
+        target_ids: list[str] | None,
+        domains: list[str] | None,
+        search_corpora: list[str],
+        snapshots: dict,
+        section_filter: str | None = None,
+    ) -> tuple[dict[str, CorpusScope] | None, dict | None]:
+        """Turn ``targets``/``domains`` into a per-corpus position set.
+
+        Reads metadata only: the registry, the generation's document records
+        and the in-memory chunk list.  A ``targets`` entry naming a document
+        costs one state check (the source hash, ≤ ``len(targets)`` ≤ 20 opens,
+        which is the price of ``target_stale``); a ``domains``-only call opens
+        no source at all.
+
+        Returns ``(scopes, None)`` or ``(None, error_envelope)``.  A scope that
+        selects nothing is a **success with ``total: 0``** (DQ6:351), so an
+        empty list of ids is not an error.
+        """
+
+        def failure(code: str, message: str, **details) -> dict:
+            return {
+                "results": [],
+                "total": 0,
+                "query": query,
+                "error": message,
+                "error_code": code,
+                "error_details": details,
+            }
+
+        for name, value, cap in (
+            ("targets", target_ids, MAX_SCOPE_TARGETS),
+            ("domains", domains, MAX_SCOPE_DOMAINS),
+        ):
+            if value is None:
+                continue
+            problem = self._scope_list_problem(name, value, cap)
+            if problem is not None:
+                return None, failure("invalid_argument", problem)
+
+        # A requested domain id must be in the active taxonomy: that is a
+        # statement about the caller's filter, never about a stored
+        # assignment, which is reported on the row and does not fail a page
+        # (§5.6).  `[]` selects nothing (D4) and needs no taxonomy.
+        requested_domains = list(dict.fromkeys(domains or []))
+        if requested_domains:
+            taxonomy = self._active_taxonomy()
+            labels = labels_by_id(taxonomy) if taxonomy is not None else {}
+            for domain_id in requested_domains:
+                if domain_id not in labels:
+                    return None, failure(
+                        "domain_unknown",
+                        f"domain id is not in the active taxonomy: {domain_id}",
+                        domain_id=domain_id,
+                    )
+
+        # Parse every id through the codec of #259: a malformed id is refused,
+        # never silently treated as "no narrowing" (which would widen the
+        # search while looking like a narrowing).
+        parsed: list[tuple[object, str]] = []
+        for raw in dict.fromkeys(target_ids or []):
+            target = tid.parse_target_id(raw)
+            if isinstance(target, tid.CodecRefusal):
+                return None, failure(
+                    target.code, target.message, target_id=raw
+                )
+            parsed.append((target, raw))
+
+        for target, raw in parsed:
+            if target.corpus not in search_corpora:
+                return None, failure(
+                    "scope_conflict",
+                    f"corpus '{target.corpus}' is not searched: {raw}",
+                    target_id=raw,
+                    corpus=target.corpus,
+                )
+
+        scopes: dict[str, CorpusScope] = {}
+        for name in search_corpora:
+            corpus_idx = self.corpora[name]
+            chunks = list(snapshots[name][0])
+            corpus_targets = [
+                (target, raw) for target, raw in parsed
+                if target.corpus == name
+            ]
+
+            # `domains` is the only leg that needs the records; a corpus with
+            # neither is not in the resolved set at all.
+            metadata = corpus_idx.target_snapshot() if (
+                corpus_targets or requested_domains
+            ) else None
+            registry = metadata["registry"] if metadata is not None else None
+            by_handle = (
+                self._scope_positions_by_handle(chunks, registry)
+                if registry is not None else {}
+            )
+
+            selected: set[int] = set()
+            inferred: set[int] = set()
+
+            for target, raw in corpus_targets:
+                if target.kind == "corpus":
+                    # D5: a target id names whatever it names, and a corpus id
+                    # is the whole corpus (nested ids are a redundant union).
+                    selected.update(range(len(chunks)))
+                    continue
+                if target.kind == "document":
+                    entry = registry.document(target.handle)
+                    document_handle = target.handle
+                else:
+                    document_handle = registry.section_document(target.handle)
+                    entry = (
+                        registry.document(document_handle)
+                        if document_handle is not None else None
+                    )
+                if entry is None:
+                    return None, failure(
+                        "target_not_found",
+                        f"target not found: {raw}",
+                        target_id=raw,
+                    )
+                # D3: staleness is checked for an id the caller named. A
+                # `domains`-derived document is not named and pays no hash.
+                state = targets.document_state(registry, document_handle)
+                if state == "stale":
+                    return None, failure(
+                        "target_stale",
+                        f"target is stale: {raw}",
+                        target_id=raw,
+                        state=state,
+                    )
+                if state == "missing":
+                    return None, failure(
+                        "target_not_found",
+                        f"target not found: {raw}",
+                        target_id=raw,
+                        state=state,
+                    )
+                if target.kind == "document":
+                    selected.update(by_handle.get(document_handle, ()))
+                else:
+                    heading = next(
+                        (
+                            heading
+                            for heading, info in entry.get("sections", {}).items()
+                            if info.get("handle") == target.handle
+                        ),
+                        None,
+                    )
+                    # A section's chunks are the document's chunks whose
+                    # enclosing `##` heading is that section's heading — the
+                    # same group `section_filter="<section_id>"` resolves to.
+                    if heading is not None:
+                        selected.update(
+                            pos
+                            for pos in by_handle.get(document_handle, ())
+                            if chunks[pos].heading_path
+                            and chunks[pos].heading_path[-1] == heading
+                        )
+
+            if requested_domains:
+                wanted = set(requested_domains)
+                records = metadata["records"] if metadata is not None else {}
+                for handle, record in records.items():
+                    stored = (
+                        record.get("domains")
+                        if isinstance(record, dict) else None
+                    )
+                    if not isinstance(stored, list):
+                        # A record with no stored list carries the `default`
+                        # report, and a report is not an assignment (§7.2).
+                        continue
+                    matches = [
+                        entry for entry in stored
+                        if isinstance(entry, dict)
+                        and entry.get("id") in wanted
+                    ]
+                    if not matches:
+                        continue
+                    positions = by_handle.get(handle)
+                    if not positions:
+                        continue
+                    selected.update(positions)
+                    if not any(
+                        entry.get("provenance") == "authored"
+                        for entry in matches
+                    ):
+                        # Kept only by inferred entries: the row says so.
+                        inferred.update(positions)
+
+            positions = tuple(sorted(selected))
+            scopes[name] = CorpusScope(
+                positions=positions,
+                inferred=frozenset(inferred & set(positions)),
+            )
+
+        return scopes, None
 
     # ---- ToC-Aware Feature Methods ----
 

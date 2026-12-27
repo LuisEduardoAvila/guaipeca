@@ -1,0 +1,368 @@
+"""Scope resolution: ids and domains to chunk positions, and its refusals (T6).
+
+Everything here drives ``Searcher._resolve_scope`` against a real indexed
+corpus, with the deployment files where production looks for them.  The claim
+the counter asserts is the one ``premises`` measured: resolving a ``domains``
+filter to chunk positions reads **no** source file, and naming a target reads
+at most one file per named document (the state hash).
+"""
+
+from __future__ import annotations
+
+import builtins
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from guaipeca import target_id as tid
+from guaipeca.config import (
+    ChunkingConfig,
+    CorpusConfig,
+    GuaipecaConfig,
+    IndexingConfig,
+)
+from guaipeca.search import Searcher
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+TAXONOMY_PATH = PROJECT_ROOT / "tests" / "fixtures" / "scope-isolation-taxonomy.yaml"
+
+A_DOC = "# Finance memo\n\nconsolidation close notes\n\n## Ledger\n\nledger detail\n"
+B_DOC = "# Legal memo\n\nretention schedule notes\n\n## Clause\n\nclause detail\n"
+C_DOC = "# Unfiled memo\n\nno classification here\n\n## Notes\n\nnotes detail\n"
+
+
+class StubEmbedder:
+    dimensions = 8
+    model_name = "stub"
+    preprocess = False
+
+    def embed(self, texts):
+        return np.ones((len(texts), 8), dtype=np.float32)
+
+    def embed_query(self, text):
+        return np.ones(8, dtype=np.float32)
+
+    def clear_cache(self):
+        pass
+
+
+class StubConverter:
+    def convert(self, path):
+        return Path(path).read_text(encoding="utf-8")
+
+
+class Deployment:
+    def __init__(self, searcher, docs, data_dir):
+        self.searcher = searcher
+        self.docs = docs
+        self.data_dir = data_dir
+
+    def snapshots(self, names=("alpha",)):
+        snapshots = {}
+        for name in names:
+            index = self.searcher.corpora[name]
+            with index._rwlock.read_lock():
+                index._load()
+                snapshots[name] = index._snapshot_state()
+        return snapshots
+
+    def resolve(self, targets=None, domains=None):
+        names = list(self.searcher.corpora)
+        return self.searcher._resolve_scope(
+            "q", targets, domains, names, self.snapshots(names)
+        )
+
+    def positions_of(self, filename):
+        index = self.searcher.corpora["alpha"]
+        with index._rwlock.read_lock():
+            index._load()
+            chunks = list(index._chunks)
+        return [pos for pos, chunk in enumerate(chunks)
+                if chunk.source_path.endswith(filename)]
+
+
+def make_deployment(tmp_path, files=None, overrides=True) -> Deployment:
+    files = files or {"a.md": A_DOC, "b.md": B_DOC, "c.md": C_DOC}
+    docs = tmp_path / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (docs / name).write_text(text, encoding="utf-8")
+    (tmp_path / "guaipeca.yaml").write_text("corpora: []\n", encoding="utf-8")
+    (tmp_path / "domains.yaml").write_text(
+        TAXONOMY_PATH.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    data_dir = tmp_path / "data"
+    corpus_dir = data_dir / "corpora" / "alpha"
+    corpus_dir.mkdir(parents=True, exist_ok=True)
+    if overrides:
+        (corpus_dir / "domains.override.yaml").write_text(
+            "taxonomy_version: 1\ndocuments:\n"
+            f'  "{docs / "a.md"}":\n    domains: ["dom:finance@1"]\n'
+            f'  "{docs / "b.md"}":\n    domains: ["dom:legal@1"]\n',
+            encoding="utf-8",
+        )
+    config = GuaipecaConfig(
+        corpora=[CorpusConfig(name="alpha", path=str(docs), extensions=[".md"])],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(data_dir)),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    searcher = Searcher(
+        config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    searcher.index_corpus("alpha")
+    return Deployment(searcher, docs, data_dir)
+
+
+def document_target(deployment: Deployment, filename: str) -> str:
+    index = deployment.searcher.corpora["alpha"]
+    with index._rwlock.read_lock():
+        index._load()
+        chunk = next(c for c in index._chunks if c.source_path.endswith(filename))
+    handle = chunk.metadata["document_target_id"]
+    return tid.format_target_id("document", "alpha", handle)
+
+
+# ---- T6 acceptance 1: the metadata-only chain ----------------------------
+
+
+def test_domains_only_scope_opens_no_source_file(tmp_path, monkeypatch):
+    deployment = make_deployment(tmp_path)
+    opened: list[str] = []
+    real_open = builtins.open
+
+    def counting_open(file, *args, **kwargs):
+        opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    converted: list[str] = []
+    original_convert = deployment.searcher.converter.convert
+
+    def counting_convert(path):
+        converted.append(str(path))
+        return original_convert(path)
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    monkeypatch.setattr(deployment.searcher.converter, "convert", counting_convert)
+
+    scopes, error = deployment.resolve(domains=["dom:finance@1"])
+    assert error is None
+    assert scopes["alpha"].positions == tuple(deployment.positions_of("a.md"))
+    source_opens = [
+        path for path in opened if str(deployment.docs) in path
+    ]
+    assert source_opens == []
+    assert converted == []
+
+
+def test_targets_scope_opens_one_file_per_named_document(tmp_path, monkeypatch):
+    deployment = make_deployment(tmp_path)
+    target = document_target(deployment, "a.md")
+    opened: list[str] = []
+    real_open = builtins.open
+
+    def counting_open(file, *args, **kwargs):
+        opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    scopes, error = deployment.resolve(targets=[target])
+    assert error is None
+    assert scopes["alpha"].positions == tuple(deployment.positions_of("a.md"))
+    source_opens = [path for path in opened if str(deployment.docs) in path]
+    assert len(source_opens) == 1, source_opens
+    assert source_opens[0].endswith("a.md")
+
+
+# ---- T6 acceptance 2: the refusals --------------------------------------
+
+
+def test_malformed_target_id_is_invalid_argument(tmp_path):
+    deployment = make_deployment(tmp_path)
+    scopes, error = deployment.resolve(targets=["alpha:notes.md"])
+    assert scopes is None
+    assert error["error"] == "target id must use the gpc:// scheme: 'alpha:notes.md'"
+    assert error["error_code"] == "invalid_argument"
+    assert error["error_details"] == {"target_id": "alpha:notes.md"}
+    assert error["total"] == 0 and error["results"] == []
+
+
+def test_unknown_handle_is_target_not_found(tmp_path):
+    deployment = make_deployment(tmp_path)
+    scopes, error = deployment.resolve(
+        targets=["gpc://alpha/document/doc-0000000000000000"]
+    )
+    assert scopes is None
+    assert error["error_code"] == "target_not_found"
+    assert error["error_details"]["target_id"].endswith("doc-0000000000000000")
+
+
+def test_stale_document_is_target_stale_with_its_state(tmp_path):
+    deployment = make_deployment(tmp_path)
+    target = document_target(deployment, "a.md")
+    (deployment.docs / "a.md").write_text(A_DOC + "\nappended\n", encoding="utf-8")
+    scopes, error = deployment.resolve(targets=[target])
+    assert scopes is None
+    assert error["error_code"] == "target_stale"
+    assert error["error_details"] == {"target_id": target, "state": "stale"}
+    assert error["error"].startswith("target is stale: ")
+
+
+def test_domain_outside_the_taxonomy_is_domain_unknown(tmp_path):
+    deployment = make_deployment(tmp_path)
+    scopes, error = deployment.resolve(domains=["dom:ops@1"])
+    assert scopes is None
+    assert error["error_code"] == "domain_unknown"
+    assert error["error_details"] == {"domain_id": "dom:ops@1"}
+
+
+def test_domains_without_an_active_taxonomy_is_domain_unknown(tmp_path):
+    deployment = make_deployment(tmp_path)
+    (tmp_path / "domains.yaml").unlink()
+    deployment.searcher.refresh_domain_assigners()
+    scopes, error = deployment.resolve(domains=["dom:finance@1"])
+    assert scopes is None
+    assert error["error_code"] == "domain_unknown"
+
+
+def test_a_target_outside_corpora_is_scope_conflict(tmp_path):
+    deployment = make_deployment(tmp_path)
+    target = document_target(deployment, "a.md")
+    # The target's own corpus is searched: no conflict.
+    scopes, error = deployment.searcher._resolve_scope(
+        "q", [target], None, ["alpha"], deployment.snapshots()
+    )
+    assert error is None
+    # A target naming a corpus the request does not search is a conflict, and
+    # it is caught before any corpus is read.
+    scopes, error = deployment.searcher._resolve_scope(
+        "q", ["gpc://other/document/doc-0123456789abcdef"], None,
+        ["alpha"], deployment.snapshots(),
+    )
+    assert scopes is None
+    assert error["error_code"] == "scope_conflict"
+    assert error["error_details"]["corpus"] == "other"
+
+
+def test_the_raw_lists_are_capped_before_dedupe(tmp_path):
+    deployment = make_deployment(tmp_path)
+    scopes, error = deployment.resolve(
+        targets=["gpc://alpha/document/doc-0123456789abcdef"] * 21
+    )
+    assert scopes is None
+    assert error["error_code"] == "invalid_argument"
+    assert "at most 20" in error["error"]
+
+    scopes, error = deployment.resolve(domains=["dom:finance@1"] * 17)
+    assert scopes is None
+    assert error["error_code"] == "invalid_argument"
+    assert "at most 16" in error["error"]
+
+
+def test_a_non_string_entry_names_the_argument_and_index(tmp_path):
+    deployment = make_deployment(tmp_path)
+    scopes, error = deployment.resolve(targets=[None])
+    assert scopes is None
+    assert error["error_code"] == "invalid_argument"
+    assert error["error"] == "targets[0] must be a string, got NoneType"
+    scopes, error = deployment.resolve(domains=["dom:finance@1", 3])
+    assert error["error"] == "domains[1] must be a string, got int"
+
+
+# ---- T6 acceptance 3: section-target equivalence ------------------------
+
+
+def test_a_section_target_resolves_like_its_section_filter(tmp_path):
+    deployment = make_deployment(tmp_path)
+    index = deployment.searcher.corpora["alpha"]
+    with index._rwlock.read_lock():
+        index._load()
+        chunks = list(index._chunks)
+    audit = [pos for pos, chunk in enumerate(chunks)
+             if chunk.source_path.endswith("a.md") and chunk.heading == "Ledger"]
+    assert audit
+    section_id = chunks[audit[0]].section_id
+    section_handle = "sec-" + section_id
+    # The registry mints the handle from the document handle and the heading,
+    # so read the real one rather than assuming its value.
+    registry = index.target_snapshot()["registry"]
+    section_handle = next(
+        info["handle"]
+        for entry in registry.documents.values()
+        for heading, info in entry.get("sections", {}).items()
+        if heading == "Ledger"
+    )
+    target = tid.format_target_id("section", "alpha", section_handle)
+    scopes, error = deployment.resolve(targets=[target])
+    assert error is None
+    expected = index.resolve_section_positions(section_id, chunks)
+    assert list(scopes["alpha"].positions) == expected
+    assert audit == expected
+
+
+# ---- T6 acceptance 4: union and dedupe ----------------------------------
+
+
+def test_repeated_and_nested_targets_are_one_deduplicated_scope(tmp_path):
+    deployment = make_deployment(tmp_path)
+    target = document_target(deployment, "a.md")
+    corpus_target = tid.format_target_id("corpus", "alpha")
+    scopes, error = deployment.resolve(targets=[target, target, corpus_target])
+    assert error is None
+    index = deployment.searcher.corpora["alpha"]
+    with index._rwlock.read_lock():
+        index._load()
+        count = len(index._chunks)
+    assert list(scopes["alpha"].positions) == list(range(count))
+
+
+# ---- T6 acceptance 5: parser accept/refuse parity -----------------------
+
+# §11's execution-derived sample, re-used here as its accept/refuse decisions.
+ID_SAMPLES = [
+    "gpc://alpha/document/doc-0123456789abcdef",
+    "gpc://alpha/section/sec-0123456789abcdef",
+    "gpc://alpha/corpus/alpha",
+    "gpc://a%23b/document/doc-0123456789abcdef",
+    "GPC://alpha/document/doc-0123456789abcdef",
+    "gpc://alpha/document/doc-0123456789ABCDEF",
+    "gpc://alpha/document/doc-0123456789abcde",
+    "gpc://alpha/document/sec-0123456789abcdef",
+    "gpc://alpha/document/doc-0123456789abcdef/",
+    "gpc://alpha/document/",
+    "gpc:///document/doc-0123456789abcdef",
+    "gpc://alpha/thing/doc-0123456789abcdef",
+    "gpc://alpha/document/doc-0123456789abcdef?x=1",
+    "gpc://alpha/document/doc-0123456789abcdef#frag",
+    "",
+    "alpha:notes.md",
+    "alpha:notes.md#0123456789abcdef",
+    "gpc://alpha/document/doc-0123456789abcdef\n",
+]
+
+
+@pytest.mark.parametrize("sample", ID_SAMPLES)
+def test_the_resolver_refuses_exactly_what_the_codec_refuses(tmp_path, sample):
+    deployment = make_deployment(tmp_path)
+    codec = tid.parse_target_id(sample)
+    scopes, error = deployment.resolve(targets=[sample])
+    if isinstance(codec, tid.CodecRefusal):
+        assert scopes is None
+        assert error["error_code"] == "invalid_argument"
+        assert error["error"] == codec.message
+    else:
+        # Accepted by the codec: the resolution step may then answer
+        # target_not_found or scope_conflict, but never invalid_argument.
+        assert error is None or error["error_code"] != "invalid_argument"
+
+
+# ---- T6 acceptance 6: an empty list selects nothing ---------------------
+
+
+def test_empty_lists_select_nothing_without_an_error(tmp_path):
+    deployment = make_deployment(tmp_path)
+    for targets, domains in (([], None), (None, []), ([], [])):
+        scopes, error = deployment.resolve(targets=targets, domains=domains)
+        assert error is None
+        assert scopes["alpha"].positions == ()
