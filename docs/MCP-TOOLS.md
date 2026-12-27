@@ -70,14 +70,25 @@ search(query="consolidation close", corpora=["epm-docs"],
   element is rejected with the argument and its index named, and the **raw**
   list is capped at 20/16 before dedupe.
 
-**Errors from a scoped search.** The new failures keep the envelope and add
-`error_code` and `error_details`; over MCP the body is a JSON document and the
-result is an error. Legacy failures (an unknown corpus, an invalid
-`return_mode`) keep today's text-only error.
+**Errors from a scoped search.** Where the refusal is raised decides its shape.
+
+*Rejected before the search runs* — a non-string element, a list over 20
+(`targets`) or 16 (`domains`) entries, or a value that is neither a string nor
+a list — is refused by the tool handler itself. The result is a text-only
+error: `isError` set, the message naming the argument (and the element's
+index), and **no** `error_code` or `error_details`. `corpora`'s own list cap
+has always answered this way, and these follow it; the search never starts, so
+no scoped-search envelope is built.
+
+*Refused by the search itself* — a malformed id, a target that does not exist
+or has gone stale, an unknown domain, and a scope conflict — keeps the
+envelope: the body is a JSON document carrying `error_code` and
+`error_details`, and the result is an error. Legacy failures (an unknown
+corpus, an invalid `return_mode`) keep today's text-only error.
 
 | Code | When | Remedy |
 |---|---|---|
-| `invalid_argument` | a malformed id, a non-string element, or a list over 20/16 | fix the argument the message names |
+| `invalid_argument` | an id that does not parse as a `gpc://` target id | fix the id the message names |
 | `target_not_found` | a well-formed id that no target has | `list_targets`; for a section that has no target, use its document target |
 | `target_stale` | a named document's source changed after the index was built | re-index, then retry; or `list_targets` |
 | `domain_unknown` | a requested domain id is not in the active taxonomy (or none is active) | `list_targets` (its rows show ids and it accepts a `domains` filter), or the deployment's taxonomy file |
