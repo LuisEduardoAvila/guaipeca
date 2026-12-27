@@ -2579,14 +2579,19 @@ class CorpusIndex:
 
     # ---- target resolution (guaipeca#259) -----------------------------
 
-    def _load_document_records(self) -> dict[str, dict]:
-        """The live generation's document records, or ``{}`` when absent.
+    def _load_document_records(
+        self, gen_dir: Path | None = None
+    ) -> dict[str, dict]:
+        """The generation's document records, or ``{}`` when absent.
 
         Generation-scoped on purpose: the record's converted text belongs to the
         build that produced it, while the handle and its state are read from the
-        corpus-level registry (``body:146-147``).
+        corpus-level registry (``body:146-147``).  ``gen_dir`` defaults to the
+        live generation; a scoped search passes the generation its chunk
+        snapshot came from (guaipeca#253, F4).
         """
-        gen_dir = self.generation_dir
+        if gen_dir is None:
+            gen_dir = self.generation_dir
         if gen_dir is None:
             return {}
         path = _generation_paths(gen_dir)["records"]
@@ -2595,6 +2600,32 @@ class CorpusIndex:
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    def pinned_scope_snapshot(self) -> tuple[tuple, dict]:
+        """The loaded chunk snapshot and the target metadata of its generation.
+
+        A scoped search resolves chunk *positions*, which are only meaningful
+        inside one generation, so the registry and records it reads must belong
+        to the chunks it resolves (guaipeca#253, F4).  ``target_snapshot`` reads
+        the live pointer, which a rebuild can move ahead of the state this
+        reader serves; here the chunk trio and the generation are read in one
+        ``_reload_lock`` critical section, and the records come from *that*
+        generation rather than from the pointer.
+
+        Returns ``((chunks, faiss_index, bm25_retriever), metadata)``, where
+        ``metadata`` has ``target_snapshot``'s keys and ``generation`` names the
+        build the chunks came from.
+        """
+        with self._reload_lock:
+            snapshot = (self._chunks, self._faiss_index, self._bm25_retriever)
+            gen_dir = self._loaded_generation
+        registry = self._load_registry()
+        return snapshot, {
+            "generation": gen_dir.name if gen_dir is not None else None,
+            "registry": registry,
+            "documents": registry.documents,
+            "records": self._load_document_records(gen_dir),
+        }
 
     def target_snapshot(self) -> dict:
         """One read-only pass of the stores a target listing needs.

@@ -53,6 +53,55 @@ class CorpusScope:
     inferred: frozenset[int] = frozenset()
 
 
+def _matches_section_filter(filter_lower: str, heading_path) -> bool:
+    """The legacy section matcher, verbatim.
+
+    A filter matches a chunk when its lower-cased value is a prefix of the
+    joined heading path, a substring of it, or occurs in any single heading
+    (the three clauses of the inline loop in
+    :meth:`Searcher._search_with_section_filter`).  The substring clause is what
+    lets ``'udit'`` select an ``Audit pack`` section; the scoped resolver used
+    to carry a stricter copy (``==`` or ``startswith``), which is why one filter
+    selected rows on the legacy path and nothing on the scoped one (F2, ruling
+    U2).  Both paths call this, so there is one rule, not two that agree.
+    """
+    joined_lower = " ".join(heading_path).lower()
+    return (
+        joined_lower.startswith(filter_lower)
+        or filter_lower in joined_lower
+        or any(filter_lower in heading.lower() for heading in heading_path)
+    )
+
+
+def _section_positions(chunks, section_filter: str) -> set[int]:
+    """Positions of every chunk in a section the legacy matcher accepts.
+
+    The grouping is the legacy path's: chunks sharing a ``section_id`` form one
+    section, a direct ``section_id`` equality wins, and otherwise one matching
+    heading selects the whole section.  The scoped resolver uses this for both
+    "does this filter name a section" and "which chunks does it select", so the
+    existence test and the selection cannot disagree.
+    """
+    filter_lower = section_filter.lower()
+    by_section: dict[str, list[int]] = {}
+    for pos, chunk in enumerate(chunks):
+        if chunk.section_id:
+            by_section.setdefault(chunk.section_id, []).append(pos)
+    selected: set[int] = set()
+    for section_id, positions in by_section.items():
+        if section_id == section_filter:
+            selected.update(positions)
+            continue
+        for pos in positions:
+            chunk = chunks[pos]
+            if chunk.heading_path and _matches_section_filter(
+                filter_lower, chunk.heading_path
+            ):
+                selected.update(positions)
+                break
+    return selected
+
+
 class _RowFields:
     """§5.5's two unconditional row fields, plus the conditional match marker.
 
@@ -413,7 +462,9 @@ class Searcher:
         # pre-flight reads, the BM25 refusal, and the dense+BM25 pair below
         # all read this snapshot, so a reload landing mid-request cannot mix
         # two generations in one RRF fusion.
+        scope_requested = targets is not None or domains is not None
         snapshots = {}
+        scope_stores: dict[str, dict] = {}
         total_indexed = 0
         for name in search_corpora:
             corpus_idx = self.corpora[name]
@@ -421,7 +472,15 @@ class Searcher:
             with corpus_idx._rwlock.read_lock():
                 corpus_idx._load()
                 # One snapshot: a reload may swap these between two reads (F10).
-                snapshot = corpus_idx._snapshot_state()
+                if scope_requested:
+                    # Chunk list and the metadata of its generation in one
+                    # critical section (F4): a scope resolves positions inside
+                    # one build, so the records it reads must be that build's.
+                    snapshot, scope_stores[name] = (
+                        corpus_idx.pinned_scope_snapshot()
+                    )
+                else:
+                    snapshot = corpus_idx._snapshot_state()
             snapshots[name] = snapshot
             chunks, faiss_index, bm25 = snapshot
             if faiss_index and faiss_index.ntotal > 0:
@@ -462,10 +521,12 @@ class Searcher:
         # No parameter = no resolution at all, which is what keeps an unscoped
         # chunks search at zero registry reads.
         scopes: dict[str, CorpusScope] | None = None
-        if targets is not None or domains is not None:
+        if scope_requested:
             scopes, scope_error = self._resolve_scope(
                 query, targets, domains, search_corpora, snapshots,
                 section_filter=section_filter,
+                scope_stores=scope_stores,
+                hybrid=use_hybrid,
             )
             if scope_error is not None:
                 return scope_error
@@ -581,6 +642,14 @@ class Searcher:
         fields = _RowFields(self, search_corpora, snapshots, scopes)
         fields.decorate_chunks(final)
 
+        # The legacy path echoes `section_filter` on every envelope it returns
+        # (`:1799-1836`); a scoped call that applied one does the same, so a
+        # caller can tell a narrowed answer from an unnarrowed one (F2).
+        section_keys = (
+            {"section_filter": section_filter}
+            if section_filter is not None else {}
+        )
+
         # An all-filtered search is an empty SUCCESS: nothing passed the floor,
         # so there is no least-bad chunk to fall back to. The envelope says the
         # floor was active and how many hits it removed, so an empty result can
@@ -592,6 +661,7 @@ class Searcher:
                 "query": query,
                 "max_distance_applied": True,
                 "filtered_by_distance": filtered_by_distance,
+                **section_keys,
             }
 
         # A partial filter is the common case, and it must be visible too: a
@@ -606,7 +676,12 @@ class Searcher:
 
         # If section_mode is True, aggregate results by section (Phase 2)
         if section_mode:
-            return self._aggregate_sections(final, query, use_hybrid, fields=fields)
+            return {
+                **self._aggregate_sections(
+                    final, query, use_hybrid, fields=fields
+                ),
+                **section_keys,
+            }
 
         # Apply return_mode
         if return_mode == "documents":
@@ -619,6 +694,7 @@ class Searcher:
                 "hybrid": use_hybrid,
                 "return_mode": "documents",
                 **floor_keys,
+                **section_keys,
             }
         elif return_mode == "auto":
             chunks_size = self._estimate_chunks_size(final)
@@ -630,6 +706,7 @@ class Searcher:
                     "hybrid": use_hybrid,
                     "return_mode": "chunks",
                     **floor_keys,
+                    **section_keys,
                 }
             else:
                 final = self._collapse_to_documents(final)
@@ -641,6 +718,7 @@ class Searcher:
                     "hybrid": use_hybrid,
                     "return_mode": "documents",
                     **floor_keys,
+                    **section_keys,
                 }
         else:
             # chunks mode (default)
@@ -651,6 +729,7 @@ class Searcher:
                 "hybrid": use_hybrid,
                 "return_mode": "chunks",
                 **floor_keys,
+                **section_keys,
             }
 
     def search_bm25(
@@ -1450,7 +1529,10 @@ class Searcher:
         domains: list[str] | None,
         search_corpora: list[str],
         snapshots: dict,
+        *,
         section_filter: str | None = None,
+        scope_stores: dict[str, dict] | None = None,
+        hybrid: bool = False,
     ) -> tuple[dict[str, CorpusScope] | None, dict | None]:
         """Turn ``targets``/``domains`` into a per-corpus position set.
 
@@ -1459,6 +1541,12 @@ class Searcher:
         costs one state check (the source hash, ≤ ``len(targets)`` ≤ 20 opens,
         which is the price of ``target_stale``); a ``domains``-only call opens
         no source at all.
+
+        ``scope_stores`` is the per-corpus target metadata read **with** the
+        chunk snapshot (``CorpusIndex.pinned_scope_snapshot``), so the registry
+        and records belong to the generation whose positions are resolved (F4).
+        Without it — a direct caller of this private helper — each corpus's
+        pinned metadata is read here; the live pointer is never consulted.
 
         Returns ``(scopes, None)`` or ``(None, error_envelope)``.  A scope that
         selects nothing is a **success with ``total: 0``** (DQ6:351), so an
@@ -1490,6 +1578,11 @@ class Searcher:
         # assignment, which is reported on the row and does not fail a page
         # (§5.6).  `[]` selects nothing (D4) and needs no taxonomy.
         requested_domains = list(dict.fromkeys(domains or []))
+        if scope_stores is None:
+            scope_stores = {
+                name: self.corpora[name].pinned_scope_snapshot()[1]
+                for name in search_corpora
+            }
         if requested_domains:
             taxonomy = self._active_taxonomy()
             labels = labels_by_id(taxonomy) if taxonomy is not None else {}
@@ -1523,8 +1616,8 @@ class Searcher:
                 )
 
         scopes: dict[str, CorpusScope] = {}
+        section_seen = False
         for name in search_corpora:
-            corpus_idx = self.corpora[name]
             chunks = list(snapshots[name][0])
             corpus_targets = [
                 (target, raw) for target, raw in parsed
@@ -1532,11 +1625,12 @@ class Searcher:
             ]
 
             # `domains` is the only leg that needs the records; a corpus with
-            # neither is not in the resolved set at all.
-            metadata = corpus_idx.target_snapshot() if (
+            # neither is not in the resolved set at all. These are the stores of
+            # the generation the chunk snapshot came from (F4), not the pointer's.
+            pinned = scope_stores[name]
+            registry = pinned["registry"] if (
                 corpus_targets or requested_domains
             ) else None
-            registry = metadata["registry"] if metadata is not None else None
             by_handle = (
                 self._scope_positions_by_handle(chunks, registry)
                 if registry is not None else {}
@@ -1562,8 +1656,22 @@ class Searcher:
                 if target.kind == "document":
                     entry = registry.document(target.handle)
                     document_handle = target.handle
+                    section_handle = None
                 else:
-                    document_handle = registry.section_document(target.handle)
+                    # A renamed section is addressable through its alias chain
+                    # (§3.2): resolve the caller's handle to the canonical one
+                    # and use it for both the document lookup and the heading
+                    # match. `section_document` alone answers only current
+                    # handles, so a pre-rename id was `live` for
+                    # `resolve_target` and `target_not_found` here (F1).
+                    canonical = registry.canonical_section(target.handle)
+                    section_handle = (
+                        canonical[0] if canonical is not None else None
+                    )
+                    document_handle = (
+                        registry.section_document(section_handle)
+                        if section_handle is not None else None
+                    )
                     entry = (
                         registry.document(document_handle)
                         if document_handle is not None else None
@@ -1598,7 +1706,7 @@ class Searcher:
                         (
                             heading
                             for heading, info in entry.get("sections", {}).items()
-                            if info.get("handle") == target.handle
+                            if info.get("handle") == section_handle
                         ),
                         None,
                     )
@@ -1615,7 +1723,7 @@ class Searcher:
 
             if requested_domains:
                 wanted = set(requested_domains)
-                records = metadata["records"] if metadata is not None else {}
+                records = pinned["records"]
                 for handle, record in records.items():
                     stored = (
                         record.get("domains")
@@ -1636,12 +1744,23 @@ class Searcher:
                     if not positions:
                         continue
                     domain_selected.update(positions)
-                    if not any(
-                        entry.get("provenance") == "authored"
+                    # "Only" is the whole word. A position the target leg
+                    # already selected survives without the domain leg; and a
+                    # match is inferred only when **every** entry for the
+                    # requested ids is an inferred assignment (`inherited` and
+                    # `authored` are not). Otherwise the row was not kept by an
+                    # inferred assignment and must not say it was (F3).
+                    if all(
+                        entry.get("provenance") == "inferred"
                         for entry in matches
                     ):
-                        # Kept only by inferred entries: the row says so.
-                        inferred.update(positions)
+                        kept_only_by_domain = positions
+                        if target_selected is not None:
+                            kept_only_by_domain = [
+                                pos for pos in positions
+                                if pos not in target_selected
+                            ]
+                        inferred.update(kept_only_by_domain)
 
             if target_selected is not None and domain_selected is not None:
                 selected = target_selected & domain_selected
@@ -1653,12 +1772,14 @@ class Searcher:
             if section_filter is not None:
                 # Composition with the existing narrowing path: the scoped
                 # path applies a section filter as an intersection of
-                # positions, which is the same set `search_section` would
-                # have been given. An empty intersection is a success with
-                # `total: 0` (DQ6:351), not "section not found".
-                allowed = set(
-                    corpus_idx.resolve_section_positions(section_filter, chunks)
-                )
+                # positions, through the same predicate the legacy path uses
+                # (F2/U2). A non-empty selection here is also the existence
+                # proof the error below is built from, so "exists but out of
+                # scope" (`:351`) and "names nothing" (`:352`) cannot be
+                # confused.
+                allowed = _section_positions(chunks, section_filter)
+                if allowed:
+                    section_seen = True
                 selected &= allowed
                 inferred &= allowed
 
@@ -1667,6 +1788,19 @@ class Searcher:
                 positions=positions,
                 inferred=frozenset(inferred & set(positions)),
             )
+
+        if section_filter is not None and not section_seen:
+            # A scope that names something nonexistent is an error (DQ6:352);
+            # only a scope that exists and matches nothing is a success with
+            # `total: 0` (:351). The legacy envelope, text-only (search.py:1799-1807).
+            return None, {
+                "results": [],
+                "total": 0,
+                "query": query,
+                "hybrid": hybrid,
+                "section_filter": section_filter,
+                "error": f"section not found: {section_filter}",
+            }
 
         return scopes, None
 
@@ -1766,20 +1900,18 @@ class Searcher:
                         pos = stable_id_to_pos.get(cid)
                         if pos is not None and pos < len(chunks_snapshot):
                             chunk = chunks_snapshot[pos]
-                            if chunk.heading_path:
-                                # Fuzzy match: check if filter is a substring of any heading in the path,
-                                # or if the filter matches as a prefix of the joined heading_path.
-                                # This handles headings with emojis, annotations, or extra text.
-                                # filter_lower was computed once per request, above the
-                                # corpora loop — not per chunk.
-                                joined = " ".join(chunk.heading_path)
-                                joined_lower = joined.lower()
-                                if (joined_lower.startswith(filter_lower)
-                                        or filter_lower in joined_lower
-                                        or any(filter_lower in h.lower() for h in chunk.heading_path)):
-                                    section_chunk_ids.update(cids)
-                                    section_found = True
-                                    break
+                            # Fuzzy match: check if filter is a substring of any heading in the path,
+                            # or if the filter matches as a prefix of the joined heading_path.
+                            # This handles headings with emojis, annotations, or extra text.
+                            # filter_lower was computed once per request, above the
+                            # corpora loop — not per chunk. The predicate is
+                            # shared with the scoped resolver (F2).
+                            if (chunk.heading_path
+                                    and _matches_section_filter(
+                                        filter_lower, chunk.heading_path)):
+                                section_chunk_ids.update(cids)
+                                section_found = True
+                                break
 
                 filtered_bm25 = [
                     r for r in bm25_results
