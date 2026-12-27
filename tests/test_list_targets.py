@@ -537,3 +537,46 @@ def test_total_counts_before_the_page(tmp_path):
     assert paged["total"] == 5
     assert paged["total"] == len(asserted["targets"])
     print(paged["total"], len(asserted["targets"]))
+
+
+# ---------------------------------------------------------------------------
+# T6 — the MCP surface answers with the searcher's own document
+# ---------------------------------------------------------------------------
+
+
+def test_the_tool_returns_the_searcher_document(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    server = make_server(searcher)
+    arguments = {"kind": "section", "limit": 3}
+    assert body(call(server, **arguments)) == searcher.list_targets(**arguments)
+
+    ranked = {"query": "anything", "limit": 2}
+    assert body(call(server, **ranked)) == searcher.list_targets(**ranked)
+
+
+def test_a_refusal_is_a_structured_error_envelope(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    result = call(make_server(searcher), limit=0)
+    assert set(result) == {"content", "isError"}
+    assert result["isError"] is True
+    assert result["content"][0]["type"] == "text"
+    parsed = json.loads(result["content"][0]["text"])
+    assert parsed == {
+        "error": {
+            "code": "invalid_argument",
+            "message": "limit must be between 1 and 200, got 0",
+            "retryable": False,
+        }
+    }
+    print(json.dumps(result))
+
+
+def test_unknown_arguments_are_still_rejected(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    result = make_server(searcher)._handle_tool_call(
+        {"name": "list_targets", "arguments": {"foobar": 1}}
+    )
+    assert result["isError"] is True
+    text = result["content"][0]["text"]
+    assert "foobar" in text and "Unknown argument" in text
+    print(text)
