@@ -356,6 +356,44 @@ def test_include_stale_admits_a_stale_row(tmp_path):
     print(default["total"], widened["total"], stale[0]["state"])
 
 
+def test_include_stale_admits_a_missing_row_dropped_by_a_deletion(tmp_path):
+    """P10: ``include_stale`` admits ``missing`` as well as ``stale``.
+
+    The coordinator's P10 ruling widened the flag to BOTH states, and the
+    reason is the deleted document — the common case an operator wants to
+    see. ``document_state`` (``targets.py:522``) returns ``missing`` for a
+    registry entry whose last run recorded it; a deletion with no reindex
+    leaves the entry ``live``, so the corpus is reindexed here to record the
+    real ``missing`` state.
+    """
+    searcher, _ = deployment(tmp_path)
+    (tmp_path / "alpha" / "docs" / "plain.md").unlink()
+    searcher.index_corpus("alpha")
+
+    default = searcher.list_targets()
+    assert default["targets"] and all(
+        row["state"] == "live" for row in default["targets"]
+    )
+    assert "plain.md" not in " ".join(
+        row["descriptor"] for row in default["targets"]
+    )
+    explicit = searcher.list_targets(include_stale=False)
+    assert "plain.md" not in " ".join(
+        row["descriptor"] for row in explicit["targets"]
+    )
+
+    widened = searcher.list_targets(include_stale=True)
+    missing = [
+        row for row in widened["targets"]
+        if row["descriptor"].endswith("plain.md")
+    ]
+    assert missing and missing[0]["state"] == "missing"
+    # Three documents were deployed; one was deleted, so the default total
+    # drops by exactly one and the widened total keeps the deleted row.
+    assert default["total"] == widened["total"] - 1 == 2
+    print(default["total"], widened["total"], missing[0]["state"])
+
+
 def test_pages_concatenate_to_the_whole_list(tmp_path):
     searcher, _ = deployment(tmp_path, corpora=[("alpha", FIVE)])
     server = make_server(searcher)
