@@ -9,6 +9,7 @@ readable.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -277,3 +278,135 @@ def test_no_new_dependency():
         check=False,
     )
     assert result.stdout.strip() == ""
+
+
+# ---------------------------------------------------------------------------
+# T4 — BM25 breaks a tie on the score; it never reorders a non-tied pair
+# ---------------------------------------------------------------------------
+
+
+class MappedEmbedder:
+    """Exact text to vector: this is how a controlled tie is built."""
+
+    dimensions = 4
+    model_name = "mapped"
+    preprocess = False
+
+    def __init__(self, label_vectors: dict[str, list[float]],
+                 query_vector: list[float]):
+        self.label_vectors = {
+            text: np.array(vector, dtype=np.float32)
+            for text, vector in label_vectors.items()
+        }
+        self.query_vector = np.array(query_vector, dtype=np.float32)
+
+    def embed(self, texts):
+        default = np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float32)
+        return np.array(
+            [self.label_vectors.get(text, default) for text in texts],
+            dtype=np.float32,
+        )
+
+    def embed_query(self, text):
+        return self.query_vector
+
+    def clear_cache(self):
+        pass
+
+
+def tied_deployment(tmp_path, filenames):
+    files = {name: f"# {name}\n\nbody\n" for name in filenames}
+    overrides = {name: ["dom:finance@1"] for name in filenames}
+    embedder = MappedEmbedder(
+        {"Finance": [1.0, 0.0, 0.0, 0.0]},
+        [1.0, 0.0, 0.0, 0.0],
+    )
+    return deployment(tmp_path, files, overrides, embedder=embedder)
+
+
+def test_a_duplicate_label_is_reported_as_ambiguous(tmp_path):
+    searcher, _ = tied_deployment(tmp_path, ["records.md", "notes.md"])
+    payload = searcher.list_targets(query="records")
+
+    rows = payload["targets"]
+    assert len(rows) == 2
+    assert rows[0]["score"] == rows[1]["score"], "the scores must tie exactly"
+    assert payload["match"]["ambiguous"] is True
+    expected = [
+        {"target_id": row["target_id"], "descriptor": row["descriptor"]}
+        for row in rows
+    ]
+    assert payload["match"]["candidates"] == expected
+    print(json.dumps(payload["match"], indent=2))
+
+
+def test_the_tie_is_broken_by_bm25_then_by_id(tmp_path):
+    searcher, _ = tied_deployment(tmp_path, ["records.md", "notes.md"])
+    payload = searcher.list_targets(query="records")
+    descriptors = [row["descriptor"] for row in payload["targets"]]
+    # The descriptor that carries the query token comes first.
+    assert Path(descriptors[0].split(":", 1)[1]).name == "records.md"
+    print("bm25 order:", descriptors)
+
+    searcher, _ = tied_deployment(
+        tmp_path / "same", ["retention-a.md", "retention-b.md"]
+    )
+    payload = searcher.list_targets(query="retention")
+    rows = payload["targets"]
+    assert rows[0]["score"] == rows[1]["score"]
+    assert [row["target_id"] for row in rows] == sorted(
+        row["target_id"] for row in rows
+    )
+    print("id order:", [row["target_id"] for row in rows])
+
+
+def test_bm25_is_computed_only_for_a_tie(tmp_path, monkeypatch):
+    from guaipeca import discovery
+
+    calls: list[list[str]] = []
+
+    def recording(query, texts):
+        calls.append(list(texts))
+        return [0.0] * len(texts)
+
+    monkeypatch.setattr(discovery, "_bm25_scores", recording)
+
+    distinct = []
+    for index in range(50):
+        row = {"target_id": f"gpc://a/document/doc-{index:016x}",
+               "descriptor": f"a:/p/file{index}.md"}
+        candidate = discovery.Candidate(row, "a")
+        candidate.attach_reasons(1.0 - index / 100.0, [])
+        distinct.append(candidate)
+    discovery.order(distinct, query="anything")
+    assert calls == []
+
+    tied = []
+    for index in range(2):
+        row = {"target_id": f"gpc://a/document/doc-{index:016x}",
+               "descriptor": f"a:/p/same{index}.md"}
+        candidate = discovery.Candidate(row, "a")
+        candidate.attach_reasons(1.0, [])
+        tied.append(candidate)
+    discovery.order(tied, query="same")
+    assert len(calls) == 1
+    assert len(calls[0]) == 2
+    print(f"tie groups tokenised: {len(calls)} batches, {len(calls[0])} texts")
+
+
+def test_a_non_tied_call_is_not_ambiguous(tmp_path, real_embedder):
+    searcher, _ = deployment(
+        tmp_path, LABELLED, LABELLED_OVERRIDES, embedder=real_embedder
+    )
+    payload = searcher.list_targets(query=QUESTION)
+    assert payload["match"]["ambiguous"] is False
+    assert payload["match"]["candidates"] == []
+    assert payload["match"]["query"] == QUESTION
+
+
+def test_bm25_is_the_existing_dependency():
+    root = Path(__file__).resolve().parent.parent
+    text = (root / "src" / "guaipeca" / "discovery.py").read_text(encoding="utf-8")
+    assert "import bm25s" in text
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "bm25s" in pyproject
