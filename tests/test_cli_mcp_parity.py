@@ -18,7 +18,7 @@ from guaipeca.cli import (
 )
 from guaipeca.mcp_server import TOOLS
 
-# The thirteen MCP tools that predate guaipeca#252. D1 added exactly one
+# The 13 MCP tools that predate guaipeca#252. D1 added exactly one
 # (``list_targets``), so the map below is asserted as *this set plus one name*,
 # never as a bare length: a change of two must fail.
 FROZEN_13 = {

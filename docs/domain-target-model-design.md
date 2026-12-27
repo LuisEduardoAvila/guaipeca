@@ -416,9 +416,11 @@ If no taxonomy is installed the call succeeds with `"taxonomy_version": null`,
 | `corpus` | string | omit = all corpora | restrict to one corpus |
 | `kind` | enum `corpus`\|`document`\|`section` | `document` | the level to list |
 | `domains` | array of domain ids | omit = no domain filter | keep targets with a matching assignment |
-| `include_stale` | boolean | `false` | include targets whose state is `stale` |
+| `include_stale` | boolean | `false` | also list targets whose state is `stale` **or** `missing` |
 | `limit` | integer 1–200 | `50` | page size |
 | `cursor` | string | omit = first page | opaque page cursor from `next_cursor` |
+| `query` | string | omit = unranked | rank candidates by cosine over their domain labels; BM25 breaks a tie |
+| `min_score` | number | omit = no floor | caller-supplied score floor; requires `query` |
 
 Output:
 
@@ -430,14 +432,36 @@ Output:
               "chunk_count": 9,
               "last_indexed": 1797632100,
               "domains": [{"id": "dom:finance.consolidation@1",
-                           "provenance": "authored", "confidence": null}]}],
- "total": 1, "next_cursor": null}
+                           "provenance": "authored", "confidence": null}],
+              "score": 0.754,
+              "reasons": [{"domain_id": "dom:finance.consolidation@1",
+                           "label": "Financial consolidation", "score": 0.754}]}],
+ "total": 1, "next_cursor": null, "taxonomy_version": 1,
+ "match": {"query": "What are the consolidation requirements?",
+           "ambiguous": false, "no_match": false, "candidates": []}}
 ```
 
 `kind: "corpus"` lists the corpora with no domain filtering applied, since assignments are
-per document and section; a domain filter on that kind is `invalid_argument`. `include_stale`
-has no effect for that kind: staleness is a state of a document or section target, and a
-corpus has none (§2).
+per document and section; a domain filter or a `query` on that kind is `invalid_argument`.
+`include_stale` has no effect for that kind: staleness is a state of a document or section
+target, and a corpus has none (§2).
+
+`score` and `reasons` are present **only** when `query` was supplied; `match` is always present,
+with `"query": null` when the call had none. `match.ambiguous` is a tie on the primary score at
+the top of the result set (BM25 then the id order the page), and `match.no_match` is a filtered
+result set of size zero — a success, not an error. There is no internal floor: a candidate with
+no label scores `0.0`, is returned, and `min_score` is the caller's own filter. A section row
+carries `chunk_count: null`, because a section's chunk count is not materialised without
+reading chunks, and `last_indexed` is its document record's value.
+
+The row's `domains` array is the stored record's array returned verbatim (§7.2); no `label` key
+is injected into it. A stored domain id that the active taxonomy does not hold is reported with
+its id and no label, and contributes nothing to the score — one stale assignment must not deny
+the page. `domain_unknown` stays reserved for a **requested** id (§5.6).
+
+The per-field map from these inputs and outputs to the line that authorises each
+(including the amendment rows for `query`, `min_score`, `score`, `reasons` and `match`) is
+carried in #252's pull-request body.
 
 ### 5.3 `resolve_target`
 
@@ -555,7 +579,7 @@ New tools return a structured error object:
 | `target_stale` | `resolve_target` (as state), `get_target`, `search` | the source changed after the index was built | re-index, then retry; or `list_targets` |
 | `target_ambiguous` | `resolve_target`, `search` | a descriptor matched more than one target | re-issue with an id |
 | `target_kind_unsupported` | `get_target` | a corpus target was passed | `search` or `get_document` |
-| `domain_unknown` | `list_targets`, `search` | a domain id is not in the active taxonomy | `list_domains` |
+| `domain_unknown` | `list_targets`, `search` | a domain id **in the request** is not in the active taxonomy | `list_domains` |
 | `taxonomy_version_unsupported` | `list_domains` | that taxonomy version is not installed | omit the version |
 | `scope_conflict` | `search` | `corpora` does not cover the selected targets | drop one of the two |
 | `invalid_argument` | all | a value is out of range, or a required one is missing | fix the argument |
@@ -563,6 +587,12 @@ New tools return a structured error object:
 An empty result is not an error (§4, DQ6). An unknown corpus keeps today's exact behaviour
 (`error: "corpus not found: <name>"`, no `error_code`), because that path predates this
 design.
+
+The distinction the last row makes is deliberate: `domain_unknown` describes the caller's
+filter, never a document's stored assignment. A stored id that the active taxonomy no longer
+holds — a version bumped, or a member removed — is reported on the row with its id and no
+label, and the call succeeds. Refusing it would let one stale assignment deny a whole page,
+and a listing is exactly the surface a caller uses to discover that the id is stale.
 
 ## 6. Where each concern lives
 
@@ -849,8 +879,8 @@ paragraph at its end for the second.
 
 The rule: **no existing parameter is removed or re-typed; every new parameter is optional
 with a documented default; no existing tool changes its name; new behaviour that needs a new
-shape gets a new tool.** Applied to the thirteen tools of `docs/MCP-TOOLS.md:3` — the file
-lists exactly thirteen, and the names below are its headings.
+shape gets a new tool.** Applied to the fourteen tools of `docs/MCP-TOOLS.md:3` — the file
+lists exactly fourteen, and the names below are its headings.
 
 | # | Tool | Class | Why |
 |---|---|---|---|
@@ -867,6 +897,7 @@ lists exactly thirteen, and the names below are its headings.
 | 11 | `uploads_status` | unchanged | manifest state |
 | 12 | `uploads_prune` | unchanged | manifest cleanup |
 | 13 | `uploads_adopt` | unchanged | manifest adoption |
+| 14 | `list_targets` | new | the §5.2 listing surface; the one addition #252's D1 authorised |
 
 Nothing is `breaking`. Two things change for a client that calls `search` exactly as it does
 today, and both are additive. It accepts two arguments it did not accept before, which
@@ -912,7 +943,7 @@ records the alternatives; §13 records the questions.
    requiring an LLM call, and query decomposition is an explicit non-goal. Domain narrowing is
    a filter over stored assignments.
 7. **A new `search_v2` tool instead of optional parameters.** Rejected: it would duplicate the
-   thirteen-tool surface and force every client to choose, while an optional parameter keeps
+   fourteen-tool surface and force every client to choose, while an optional parameter keeps
    every existing call working — same inputs, same retrieval — and adds fields to its results
    instead (§5.5), which `search_v2` would have to do anyway.
 8. **An MCP tool that writes domain overrides.** Rejected: overrides are the authoritative

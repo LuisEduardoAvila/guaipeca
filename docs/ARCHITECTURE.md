@@ -34,7 +34,7 @@ Indexer (index.py)                   Searcher (search.py)
        │
   ▼
 MCP Server (mcp_server.py)
-  ├─ 13 tools: search, get_chunk, get_document, list_documents, index, status, list_folders, upload, delete, get_toc, uploads_status, uploads_prune, uploads_adopt
+  ├─ 14 tools: search, get_chunk, get_document, list_documents, index, status, list_folders, upload, delete, get_toc, uploads_status, uploads_prune, uploads_adopt, list_targets
   ├─ stdio transport (mcp SDK stdio_server)
   ├─ Streamable HTTP transport (mcp SDK, served by uvicorn)
   ├─ Bearer token auth (optional on loopback, required otherwise)

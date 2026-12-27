@@ -1,6 +1,6 @@
 # MCP tool reference
 
-Guaipeca exposes thirteen MCP tools. Each mirrors a `guaipeca` CLI subcommand, with one
+Guaipeca exposes fourteen MCP tools. Each mirrors a `guaipeca` CLI subcommand, with one
 deliberate exception: `index` refuses (indexing is CLI-only — run `guaipeca index <corpus>`);
 the command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness that scores
 `search` lives in [`../benchmarks/README.md`](../benchmarks/README.md); the README carries its
@@ -87,6 +87,37 @@ List all indexed documents in a corpus (or all corpora if no corpus specified). 
 list_documents(corpus="epm-docs")
 list_documents()  # all corpora
 ```
+
+### list_targets
+List target ids and their metadata, optionally ranked by a question. Read-only, over the stored
+registry and document records: no conversion, no LLM call. A row carries `target_id`, `kind`,
+`descriptor`, `state`, `chunk_count`, `last_indexed` and the stored `domains` array; with
+`query`, it also carries `score` and `reasons`. `total` counts before the page, `next_cursor`
+continues it, `taxonomy_version` is the active taxonomy's version (or `null`), and `match`
+reports `ambiguous`/`no_match` explicitly rather than picking a target.
+
+| Input | Type | Default | Meaning |
+|---|---|---|---|
+| `corpus` | string | omit = all corpora | restrict to one corpus |
+| `kind` | `corpus`/`document`/`section` | `document` | the level to list |
+| `domains` | array of domain ids, max 16 | omit = no filter | keep targets with a matching stored assignment |
+| `include_stale` | boolean | `false` | also list targets whose state is `stale` or `missing` |
+| `limit` | integer 1–200 | `50` | page size |
+| `cursor` | string | omit = first page | opaque position from `next_cursor` |
+| `query` | string | omit = unranked | rank by fastembed cosine on the domain labels; BM25 breaks a tie |
+| `min_score` | number | omit = no floor | caller-supplied score floor; requires `query` |
+
+```
+list_targets(corpus="epm-docs", query="retention requirements", limit=10)
+list_targets(kind="section", domains=["dom:finance.consolidation@1"])
+list_targets(kind="corpus")   # assignments are per document/section: no domains or query here
+```
+
+A stored domain id that the active taxonomy no longer holds is reported with its id and no
+label; a **requested** id that is not in the taxonomy is `domain_unknown`, and a malformed one is
+`invalid_argument`. A filter that matches nothing is a success with `total: 0` and
+`match.no_match: true`. There is no internal score floor: a candidate with no label scores `0.0`
+and is returned unless `min_score` removes it.
 
 ### index
 **Refuses. Indexing is CLI-only.** The tool no longer builds an index (guaipeca#193): a build
