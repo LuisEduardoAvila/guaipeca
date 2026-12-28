@@ -25,6 +25,7 @@ from guaipeca.config import (
     IndexingConfig,
 )
 from guaipeca.converter import Converter
+from guaipeca.mcp_server import TOOLS
 from guaipeca.search import Searcher
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -231,3 +232,57 @@ def test_a_wrong_but_live_target_succeeds_and_is_recovered_unscoped(server):
     # Recovery is a composed call: re-issue without targets.
     _, recovered, _ = broad(server, top_k=5)
     assert recovered["results"][0]["source_path"] == right_path
+
+
+# ---------------------------------------------------------------------------
+# 7. The description's two shapes are the two the server measures
+# ---------------------------------------------------------------------------
+
+
+def test_the_section_filter_description_matches_both_measured_shapes(server):
+    """D1's tie: the text names the row kind each branch actually returns."""
+    tool = next(t for t in TOOLS if t["name"] == "search")
+    desc = tool["inputSchema"]["properties"]["section_filter"]["description"]
+    low = desc.lower()
+    assert "chunk" in low and "section" in low
+    assert "targets" in low or "domains" in low, (
+        "the description must name the narrowing that keeps section rows"
+    )
+
+    _, found, _ = broad(server, top_k=5)
+    target = found["results"][0]["target_id"]
+    _, sections, _ = call(
+        server, "search", query=QUERY, corpora=["iso"], targets=[target],
+        section_mode=True, top_k=10,
+    )
+    section_id = next(r["section_id"] for r in sections["results"] if r.get("heading"))
+
+    # Shape (ii): the filter alone takes the legacy route — chunk rows whose
+    # target_id is the document's, never a section row.
+    is_error, alone, _ = call(
+        server, "search", query=QUERY, corpora=["iso"],
+        section_filter=section_id, section_mode=True, top_k=50,
+    )
+    assert not is_error, alone
+    assert alone["total"] >= 1, "an empty list would make the shape checks vacuous"
+    for row in alone["results"]:
+        assert "chunk_id" in row
+        assert "heading" not in row
+        assert "chunk_count" not in row
+        assert "/document/" in row["target_id"]
+
+    # Shape (iii): with a narrowing the filter intersects normal retrieval,
+    # so section_mode applies and the row carries both ids.
+    is_error, narrowed, _ = call(
+        server, "search", query=QUERY, corpora=["iso"], targets=[target],
+        section_filter=section_id, section_mode=True, top_k=50,
+    )
+    assert not is_error, narrowed
+    heading_rows = [r for r in narrowed["results"] if r.get("heading")]
+    assert len(heading_rows) == 1
+    row = heading_rows[0]
+    assert row["heading"] == "Scope of work"
+    assert row["chunk_count"] >= 1
+    assert row["section_id"] == section_id
+    assert "chunk_id" not in row
+    assert row["target_id"].startswith("gpc://iso/section/sec-")
