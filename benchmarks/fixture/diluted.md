@@ -66,27 +66,27 @@ they cannot certify that a query is well diluted.
 
 ## The two commands
 
-From the repository root, with the project venv and `PYTHONPATH=src`:
+Run from the repository root with `PYTHONPATH=src` and the project's venv `python` on `PATH`
+(`source .venv/bin/activate` per README Quick Start; in a linked worktree, use the main checkout's).
 
 ```bash
 # Arm A: the generated control-only file. Its metric is the null.
-PYTHONPATH=src .venv/bin/python tools/eval_retrieval.py \
+PYTHONPATH=src python tools/eval_retrieval.py \
   --config benchmarks/fixture/config.yaml \
   --queries benchmarks/fixture/diluted-controls.yaml \
   --modes dense,bm25,hybrid --cutoffs 5,10 --verbose
 
 # Arm B: the diluted file. Its metric is the diluted result.
-PYTHONPATH=src .venv/bin/python tools/eval_retrieval.py \
+PYTHONPATH=src python tools/eval_retrieval.py \
   --config benchmarks/fixture/config.yaml \
   --queries benchmarks/fixture/diluted.yaml \
   --modes dense,bm25,hybrid --cutoffs 5,10 --verbose
 ```
 
-Regenerate arm A after editing `diluted.yaml`; never hand-edit it. `--check`
-regenerates in memory and exits non-zero on drift.
+Regenerate arm A after editing `diluted.yaml`; never hand-edit it. `--check` fails on drift without writing.
 
 ```bash
-PYTHONPATH=src .venv/bin/python tools/gen_diluted_controls.py
+PYTHONPATH=src python tools/gen_diluted_controls.py
 ```
 
 ## Reading the result

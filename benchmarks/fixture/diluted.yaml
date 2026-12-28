@@ -10,7 +10,7 @@ queries:
     corpus: benchmark-docs
     expect: ["long_pdf.pdf"]
     kind: diluted
-    notes: "Interrogative / auxiliary framing — auxiliary question wrapped around the control; the frame adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    notes: "Interrogative / auxiliary framing — auxiliary question wrapped around the control; the tail adds an existential presupposition ('which one does what') and a memory register ('remember'), but adds no retrieval-relevant content term. unchanged: content terms, negations, quantities, entities, identifiers"
     control: "command line operations and YAML syntax"
     dilution: "Interrogative / auxiliary framing"
 
