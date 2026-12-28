@@ -6,6 +6,29 @@ the command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness
 `search` lives in [`../benchmarks/README.md`](../benchmarks/README.md); the README carries its
 [summary](../README.md#retrieval-quality-benchmark).
 
+## Identifiers, descriptors, and paths
+
+Five different strings can name the same document or section. None is interchangeable with
+another; each of the six below is accepted by the named argument and refused everywhere else.
+
+- **target id** — `gpc://<corpus>/<kind>/<handle>`, where the handle is `doc-` or `sec-` followed
+  by 16 hex digits. Minted only by `list_targets`, and accepted only by `search(targets=[...])`.
+- **descriptor** — `<corpus>:<source_path>` for a document, `<corpus>:<source_path>#<16-hex fragment>`
+  for a section, parsed from its delimiters (the first `:` and the last `#`). It is *not* an id: it
+  resolves only against the current index and does not survive a move or a heading rename.
+- **`source_path`** — the recorded path, returned by `list_documents`, by every `search` row, and
+  by the document rows of `list_targets`. Accepted by `get_document` and by `get_toc(document=...)`.
+- **chunk `section_id`** — 16 hex digits, `sha256(source_path + ':' + '## heading')[:16]`, carried by
+  a chunk. Accepted by `search(section_filter=...)`.
+- **section target handle** — `sec-` plus 16 hex digits, `sha256(document handle + ':' + '## heading')[:16]`.
+  It is the `target_id` of a section row, and `section_filter` does not accept it.
+- **`chunk_id`** — `<corpus>:<16 hex digits>`, accepted only by `get_chunk`.
+
+The two section identifiers name the same section with different values, because they hash
+different identity terms (the path versus the minted document handle). `search(section_filter=<section_id>,
+section_mode=true)` is the one call that returns a row carrying both. Because document rows carry
+`source_path`, no client needs to split a descriptor to navigate.
+
 ## Tools
 
 ### search
@@ -17,7 +40,7 @@ search(query="revenue", section_filter="Financial Statements")
 ```
 
 **section_mode** groups results by document section, returning full section text instead of individual chunks.
-**section_filter** restricts search to a specific section (by section ID or heading path prefix), whenever provided — with or without `section_mode`; when a filter is set, `section_mode` has no effect.
+**section_filter** restricts search to a specific section (by a chunk `section_id` — the 16-hex value on a search result row, not a section target's `sec-…` handle — or heading path prefix), whenever provided — with or without `section_mode`; when a filter is set, `section_mode` has no effect.
 
 **return_mode** controls result granularity:
 - `chunks` (default) — returns individual chunks with summary, location, and score
@@ -43,7 +66,8 @@ trailing whitespace is stripped before matching, so `" Chapter 3 "` matches
 
 **targets and domains — narrowing before ranking.** `targets` takes target
 **ids** (`gpc://<corpus>/<kind>/<handle>`, at most 20) and `domains` takes domain
-ids (at most 16); neither takes descriptors. Both narrow the candidate set
+ids (at most 16); neither takes descriptors. A descriptor, a `source_path`, and the two 16-hex
+section ids are defined under [Identifiers, descriptors, and paths](#identifiers-descriptors-and-paths). Both narrow the candidate set
 *before* ranking, so a target the unscoped top-k window would never reach is
 still found. Narrowing does not change a surviving candidate's **dense
 similarity** score, but in **hybrid** mode the fused `score` is min-max
@@ -151,7 +175,9 @@ list_documents()  # all corpora
 ### list_targets
 List target ids and their metadata, optionally ranked by a question. Read-only, over the stored
 registry and document records: no conversion, no LLM call. A row carries `target_id`, `kind`,
-`descriptor`, `state`, `chunk_count`, `last_indexed` and the stored `domains` array; with
+`descriptor`, `state`, `chunk_count`, `last_indexed` and the stored `domains` array; a **document**
+row also carries `source_path` (the same string `list_documents` reports, and the same one a `search`
+row carries); with
 `query`, it also carries `score` and `reasons`. `total` counts before the page, `next_cursor`
 continues it, `taxonomy_version` is the active taxonomy's version (or `null`), and `match`
 reports `ambiguous`/`no_match` explicitly rather than picking a target.
@@ -213,7 +239,7 @@ An MCP upload/delete is a file operation only; until `guaipeca index` runs, the 
 serving its previous generation and the new file is not searchable.
 
 ### get_toc
-Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of all documents with their top-level headings. Non-structured documents return a `structured: false` flag.
+Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of all documents with their top-level headings. Non-structured documents return a `structured: false` flag. A `document` that names no indexed document is an error (`Document not found: <value> in corpus <corpus>`); `structured: false` means an indexed document with no heading markers.
 ```
 get_toc(corpus="epm-docs")
 get_toc(corpus="epm-docs", document="/path/to/report.md")
@@ -258,5 +284,71 @@ Guaipeca supports three STAIR-inspired features that leverage document structure
 
 **Non-structured documents** (no heading markers) degrade gracefully: `heading_path` is empty, `section_id` uses `"unstructured:{hash}"`, `get_toc` returns `structured: false`, `section_filter` returns all chunks from that document, and `toc_rerank` skips re-ranking.
 
-**`heading_path` semantics** (v0.3.4+): `heading_path` contains only the document title (`#`, level 1) and the enclosing section heading (`##`, level 2). Deep headings (`###`, `####`, etc.) are part of the section content but do NOT appear in `heading_path`. This ensures `section_id` is always derived from the `##` section heading, so chunks within the same section share the same `section_id`, and chunks from different sections never collide.
+**`heading_path` semantics** (v0.3.4+): `heading_path` contains only the document title (`#`, level 1) and the enclosing section heading (`##`, level 2). Deep headings (`###`, `####`, etc.) are part of the section content but do NOT appear in `heading_path`. This ensures `section_id` is always derived from the `##` section heading, so chunks within the same section share the same `section_id`; two `##` sections with the same heading text in one document are **not** distinguished — `section_id` hashes the heading text, not its position, so both occurrences share one id, `section_mode` returns their text as one section, and neither occurrence gets a section target.
 
+
+## Agent navigation workflow
+
+The five steps below go from a question to a section's text using only values a previous
+response returned. Do not construct an id, a `section_id` or a `chunk_id` yourself; read it
+off the row.
+
+**1 — Discover.** `search(query="<question>", corpora=["<corpus>"], top_k=5)` returns chunk
+rows ordered by `score`. Each row carries `source_path`, the **document** target in `target_id`,
+its own `section_id` and its `chunk_id`.
+
+**2 — Confirm the document.** `list_targets(corpus="<corpus>", kind="document")` returns one
+row per live document with `target_id`, `descriptor`, `state` and `chunk_count`; a document row
+also carries `source_path`. Match the step-1 `source_path` to find the target and check the
+`chunk_count` you expect. `list_documents(corpus="<corpus>")` reports the same `chunk_count` for
+the same `source_path`, but it lists stale and missing files too, where `list_targets` hides
+them unless `include_stale=true`.
+
+**3 — Select a section.** `search(query="<question>", corpora=["<corpus>"],
+targets=["<target_id>"], section_mode=true, top_k=10)` returns one row per section of that
+document: `heading`, `section_id`, the row's `target_id` and full section text. A section with
+its own target carries `gpc://<corpus>/section/sec-…`; a section with no section target (the
+headingless pseudo-section, or a repeated `##` heading) carries the document target instead.
+
+**4 — Retrieve.** A `section_mode` row has no `chunk_id`. Take its `section_id` to
+`search(query="<terms>", corpora=["<corpus>"], section_filter="<section_id>")`, which returns
+chunk rows inside that section, then pass one row's `chunk_id` to `get_chunk(chunk_id="<chunk_id>")`
+for the chunk's full text.
+
+**5 — Broaden or refine.** Drop `targets` to search the whole corpus again, add `domains` to
+narrow by taxonomy, or raise `top_k`.
+
+### Which shape carries which id
+
+| Shape | `target_id` | `section_id` | `chunk_id` |
+|---|---|---|---|
+| `search` chunk row | document target | yes | yes |
+| `search` with `section_mode=true` | section target, else document target | yes | **no** |
+| `search` with `return_mode="documents"` | document target | no | no |
+| `list_targets` document row | that document's id | no | no |
+| `list_targets` section row | that section's id | no | no |
+| `get_toc` node | **no id at all** — headings only | no | no |
+| `get_chunk` | no `target_id` | yes | yes |
+
+### Inspecting a document's structure
+
+`get_toc(corpus="<corpus>", document="<source_path>")` returns the heading tree, or
+`structured: false` with a real `chunk_count` for an indexed document with no heading markers.
+A `document` that names no indexed document is an error (`Document not found: <value> in corpus
+<corpus>`); a tracked file that converted to no chunks is not, and answers `chunk_count: 0`.
+
+### Reading a section in one call, and its limits
+
+No tool returns a section whole by id. The closest composed call is
+`search(query="<terms>", corpora=["<corpus>"], section_filter="<section_id>", top_k=N)`, then
+`get_chunk` per returned row. That is **not** the whole section: `top_k` is capped at 200, rows
+are score-ordered so a long section's tail is lost, and chunks matching none of the query terms
+are never returned.
+
+### When the target was wrong
+
+A wrong-but-live target is **not an error**. Naming a document that exists returns that
+document's best-matching chunks — a normal success body with `total` above zero, the wrong
+`source_path` on every row, and no field that marks the mistake. An empty corpus answers
+`total: 0` instead, so the two are distinguishable. To recover, compare each row's `source_path`
+with the document you meant, then re-issue the search without `targets`.
