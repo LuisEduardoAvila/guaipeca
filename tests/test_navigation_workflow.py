@@ -1,0 +1,200 @@
+"""The agent navigation chain, driven only through the MCP entry point.
+
+Criterion C4: an agent should be able to discover, inspect, select, retrieve
+and recover using the ids each response hands it, with no descriptor parsing
+and no knowledge of the server's filesystem layout.  Every test below calls
+``GuaipecaMCPServer._handle_tool_call`` and takes every value it feeds into
+the next call from the previous response — no literal id appears in a test.
+
+The corpus is ``tests/fixtures/scope-isolation-corpus``: ``b1.md`` and
+``b2.md`` are the two-chunk navigation targets, ``d01``-``d10`` are decoys.
+No taxonomy is written, so the rows carry ``domains: []`` (irrelevant here).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from guaipeca.config import (
+    ChunkingConfig,
+    CorpusConfig,
+    GuaipecaConfig,
+    IndexingConfig,
+)
+from guaipeca.converter import Converter
+from guaipeca.search import Searcher
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ISOLATION_CORPUS = PROJECT_ROOT / "tests" / "fixtures" / "scope-isolation-corpus"
+QUERY = "crew briefing on the crossing harbour store"
+
+
+@pytest.fixture(scope="module")
+def iso(tmp_path_factory):
+    """One ``Searcher`` over the isolation corpus, indexed once per module."""
+    data_dir = tmp_path_factory.mktemp("nav-data")
+    config = GuaipecaConfig(
+        corpora=[
+            CorpusConfig(name="iso", path=str(ISOLATION_CORPUS), extensions=[".md"])
+        ],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(data_dir)),
+    )
+    from guaipeca.embedding import EmbeddingService
+
+    searcher = Searcher(
+        config,
+        embedding_service=EmbeddingService(
+            model_name="all-MiniLM-L6-v2",
+            cache_dir=(Path.home() / ".guaipeca" / "models"),
+            dimensions=384,
+        ),
+        converter=Converter(),
+    )
+    searcher.index_corpus("iso")
+    return searcher
+
+
+@pytest.fixture()
+def server(iso):
+    from guaipeca.mcp_server import GuaipecaMCPServer
+
+    server = GuaipecaMCPServer.__new__(GuaipecaMCPServer)
+    server.config = iso.config
+    server.searcher = iso
+    return server
+
+
+def call(server, name, **arguments):
+    """Call one MCP tool; return ``(is_error, body, raw_result)``."""
+    raw = server._handle_tool_call({"name": name, "arguments": arguments})
+    text = raw["content"][0]["text"]
+    try:
+        body = json.loads(text)
+    except json.JSONDecodeError:
+        body = {"__text__": text}
+    return raw.get("isError", False), body, raw
+
+
+def broad(server, **extra):
+    """Step 1/8: the unscoped broad search."""
+    return call(server, "search", query=QUERY, corpora=["iso"], **extra)
+
+
+# ---------------------------------------------------------------------------
+# 1. Broad rows carry both the document target and the section id
+# ---------------------------------------------------------------------------
+
+
+def test_broad_rows_carry_source_path_and_both_ids(server):
+    is_error, body, _ = broad(server, top_k=5)
+    assert not is_error, body
+    top = body["results"][0]
+    assert top["filename"] == "b1.md"
+    assert top["source_path"].endswith("scope-isolation-corpus/b1.md")
+    assert top["target_id"].startswith("gpc://iso/document/doc-")
+    assert top["section_id"]
+    assert top["chunk_id"] in {r["chunk_id"] for r in body["results"]}
+    assert top["score"] > body["results"][1]["score"], "top row must be distinct"
+
+
+# ---------------------------------------------------------------------------
+# 2. The join: the listing row, the document listing and the search row agree
+# ---------------------------------------------------------------------------
+
+
+def test_the_listing_row_joins_to_the_search_row(server):
+    _, found, _ = broad(server, top_k=5)
+    top = found["results"][0]
+
+    _, targets, _ = call(server, "list_targets", corpus="iso", kind="document")
+    row = next(t for t in targets["targets"]
+               if t["source_path"] == top["source_path"])
+
+    assert row["target_id"] == top["target_id"]
+    assert row["descriptor"] == f"iso:{top['source_path']}"
+
+    _, documents, _ = call(server, "list_documents", corpus="iso")
+    doc = next(d for d in documents["documents"]
+               if d["source_path"] == top["source_path"])
+    assert doc["source_path"] == row["source_path"]
+    assert doc["chunk_count"] == row["chunk_count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 3. The scoped search returns only the named document's chunks
+# ---------------------------------------------------------------------------
+
+
+def test_the_scoped_search_stays_inside_the_document(server):
+    _, found, _ = broad(server, top_k=5)
+    target = found["results"][0]["target_id"]
+    source_path = found["results"][0]["source_path"]
+
+    _, scoped, _ = call(
+        server, "search", query=QUERY, corpora=["iso"], targets=[target], top_k=10
+    )
+
+    assert scoped["total"] == 2
+    for row in scoped["results"]:
+        assert row["source_path"] == source_path
+        assert row["target_id"] == target
+
+
+# ---------------------------------------------------------------------------
+# 4. section_mode is the shape that carries the section target
+# ---------------------------------------------------------------------------
+
+
+def test_section_mode_rows_carry_the_section_target_or_the_document(server):
+    _, found, _ = broad(server, top_k=5)
+    target = found["results"][0]["target_id"]
+
+    _, sections, _ = call(
+        server, "search", query=QUERY, corpora=["iso"], targets=[target],
+        section_mode=True, top_k=10,
+    )
+
+    assert sections["total"] == 2
+    heading_rows = [r for r in sections["results"] if r["heading"]]
+    assert [r["heading"] for r in heading_rows] == ["Scope of work"]
+    section_row = heading_rows[0]
+    assert section_row["target_id"].startswith("gpc://iso/section/sec-")
+    assert len(section_row["section_id"]) == 16
+    assert "chunk_id" not in section_row, "a section_mode row has no chunk_id"
+
+    # No section target: the pseudo-section of the headingless first chunk.
+    plain_row = next(r for r in sections["results"] if not r["heading"])
+    assert plain_row["target_id"] == target
+    assert "chunk_id" not in plain_row
+
+
+# ---------------------------------------------------------------------------
+# 5. section_id -> section_filter -> chunk_id -> get_chunk
+# ---------------------------------------------------------------------------
+
+
+def test_the_section_filter_then_get_chunk_composes(server):
+    _, found, _ = broad(server, top_k=5)
+    target = found["results"][0]["target_id"]
+    _, sections, _ = call(
+        server, "search", query=QUERY, corpora=["iso"], targets=[target],
+        section_mode=True, top_k=10,
+    )
+    section_id = next(r["section_id"] for r in sections["results"] if r["heading"])
+
+    _, chunks, _ = call(server, "search", query="erosion", corpora=["iso"],
+                        section_filter=section_id)
+
+    assert chunks["total"] == 1
+    row = chunks["results"][0]
+    assert row["section_id"] == section_id
+
+    _, chunk, _ = call(server, "get_chunk", chunk_id=row["chunk_id"])
+
+    assert chunk["chunk_id"] == row["chunk_id"]
+    assert chunk["section_id"] == section_id
+    assert chunk["text"].startswith("## Scope of work")
