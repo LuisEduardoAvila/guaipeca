@@ -11,6 +11,7 @@ while a post-filter at ``top_k=3`` sees only 9 of them.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -250,6 +251,57 @@ def test_resolve_section_positions_matches_the_inline_logic(tmp_path, monkeypatc
     assert repeated
     assert index.resolve_section_positions("Actions", chunks) == repeated
     assert index.resolve_section_positions("no such section", chunks) == []
+
+
+def test_repeated_heading_merges_into_one_section_row(tmp_path, monkeypatch, embedder):
+    """P2: two `## Actions` occurrences are not distinguished (docs:302).
+
+    Both chunks share one section_id, so section_mode returns their text as
+    one row with chunk_count 2 and the document's target — neither occurrence
+    gets a section target. The merge is recorded, not repaired; a future fix
+    must change this test with the doc line.
+    """
+    monkeypatch.chdir(PROJECT_ROOT)
+    config = GuaipecaConfig(
+        corpora=[
+            CorpusConfig(
+                name="sec",
+                path="tests/fixtures/search-baseline-sectioned",
+                extensions=[".md"],
+            )
+        ],
+        chunking=ChunkingConfig(),
+        indexing=IndexingConfig(data_dir=str(tmp_path / "data")),
+        config_path=str(tmp_path / "guaipeca.yaml"),
+    )
+    searcher = Searcher(config, embedding_service=embedder, converter=Converter())
+    searcher.index_corpus("sec")
+    index = searcher.corpora["sec"]
+    with index._rwlock.read_lock():
+        index._load()
+        chunks = list(index._chunks)
+
+    occurrences = [
+        chunk for chunk in chunks
+        if chunk.source_path.endswith("repeated.md") and "Actions" in chunk.heading_path
+    ]
+    assert len(occurrences) == 2
+    assert len({chunk.section_id for chunk in occurrences}) == 1
+
+    result = searcher.search(
+        "intercompany balances", corpora=["sec"], section_mode=True, top_k=50
+    )
+    rows = [row for row in result["results"] if row["heading"] == "Actions"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["chunk_count"] == len(occurrences)
+    assert row["section_id"] == occurrences[0].section_id
+    assert "chunk_id" not in row
+    assert re.fullmatch(r"gpc://sec/document/doc-[0-9a-f]{16}", row["target_id"])
+    assert "Chase the intercompany balances" in row["text"]
+    assert "Confirm the audit pack owner" in row["text"]
+
+
 # ---- T5: lexical in-retrieval scope -------------------------------------
 
 
