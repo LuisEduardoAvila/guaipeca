@@ -6,7 +6,8 @@
 `semantic` — rewritten by adding framing only; each keeps the original verbatim in
 `control:` and its expected source in `expect:`. Arm B is that file (`kind: diluted`);
 arm A is `benchmarks/fixture/diluted-controls.yaml` (`kind: control`), generated from
-the `control:` values. Two runs, one metric per arm, and no harness change.
+the `control:` values. An entry may carry `caveat:` when its framing is not framing-only.
+Two runs, one metric per arm, and no harness change.
 
 ## What "diluted" means
 
@@ -43,8 +44,10 @@ What dilution may never change:
 
 The mechanical rule behind all five: the control is a contiguous, case-insensitive
 substring after whitespace normalisation, and the query has strictly more words. Each
-entry's `notes:` ends with `. unchanged: content terms, negations, quantities, entities,
-identifiers`, so a changed claim is visible in a diff.
+entry's `notes:` starts with its `dilution:` label and ends with either `. unchanged:
+content terms, negations, quantities, entities, identifiers` or `. changed: scope words
+(<label>). unchanged: negations, quantities, entities, identifiers`, so a changed claim
+is visible in a diff.
 
 ## What a machine checks / what a reviewer checks
 
@@ -53,11 +56,13 @@ identifiers`, so a changed claim is visible in a diff.
 | control is a contiguous substring of query | yes — normalised substring | — |
 | the entry is really diluted | yes — more words than the control | — |
 | `expect` and `corpus` unchanged | yes — equality against `golden.yaml`, corpus listed in `config.yaml` | — |
-| unique queries and controls; `control`/`dilution` never scored | yes — key set of the loaded entries | — |
-| content terms unchanged | partly — the control's words survive in order | yes — does the framing add a content noun? |
+| unique queries and controls | yes — uniqueness only | — |
+| `control` and `dilution` never scored | no — `control`/`dilution` are absent from the loader's five fields | yes — does the entry survive the loader unchanged? |
+| each `notes:` starts with its label and ends with an invariant marker | yes — label prefix, and one of the two suffixes | yes — is the note true about the framing? |
+| content terms unchanged | partly — the control survives as a contiguous phrase (framing only) | yes — does the framing add a content noun? |
 | negations unchanged | no | yes — a negation about the asker can be valid framing |
 | quantities and units unchanged | partly — no ASCII digit in the framing | yes — a spelled-out quantity needs reading |
-| entities and identifiers unchanged | partly — flag an underscore or interior capital | yes — no new entity slipped in |
+| entities and identifiers unchanged | no | yes — no new entity slipped in |
 | scope words preserved | no | yes — the near-miss distinction is a reading |
 | the category label fits the framing | partly — label is one of six and each is used | yes — is this framing that category? |
 
@@ -101,7 +106,21 @@ not a defect, and a category with no effect is not a failure of the fixture. Ten
 make a per-category read-out an anecdote; the instrument records what happened.
 
 Before reading arm B, check arm A: its ten ranks are recorded in `benchmarks/baseline-all-MiniLM-L6-v2.json`
-(`reports[mode=hybrid].per_query`). If arm A does not reproduce them, the model or the index differs — fix that first.
+(`reports[mode=hybrid].per_query`, 25 rows); filter to the ten rows whose `query` equals a `query` in
+`benchmarks/fixture/diluted-controls.yaml` — match on the exact string, not on position — and compare each
+row's `rank` with arm A's hybrid column (the third). If they differ, the model or the index differs — fix that
+first.
+
+```bash
+python - <<'PY'
+import json, yaml
+b = json.load(open("benchmarks/baseline-all-MiniLM-L6-v2.json"))
+# filter the 25 baseline rows to arm A's ten queries by exact string
+base = {r["query"]: r["rank"] for r in next(r for r in b["reports"] if r["mode"] == "hybrid")["per_query"]}
+qs = [q["query"] for q in yaml.safe_load(open("benchmarks/fixture/diluted-controls.yaml"))["queries"]]
+print([base[q] for q in qs])
+PY
+```
 
 ## Exclusions
 
