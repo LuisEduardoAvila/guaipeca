@@ -44,6 +44,23 @@ When the field the grain names is absent or ``None``, the row records ``None``
 ``"missing"``. Never a fabricated id, never another grain's field, and never
 ``"<corpus>:None"``.
 
+``"missing"`` is an absence marker, not an identity. It carries no corpus, no
+rank and no hash, so two rows can carry it for two different results and
+normally will -- that is intended, not a collision to repair. Do not compare,
+deduplicate or count on it; use ``rank`` within the query, or exclude the row.
+Adding a suffix, prefix, rank or hash to the literal would change the naming
+table, and Rule 2's own "never a fabricated id" forbids it.
+
+The check is ``is None``, so an **empty string does not count as absent**: a
+``""`` field composes as-is, yielding ``"<corpus>:"`` at chunk and section grain
+and ``""`` at file grain. That is the reachable shape rather than a hypothetical:
+``index.py`` builds every result dict with all three keys set, ``None`` never
+arrives from it, and a chunker that produced an empty ``source_path`` or
+``section_id`` reaches the composer as ``""``. It is stated here rather than
+treated as missing so the reader knows which the code does; nothing in the row
+distinguishes ``"<corpus>:"`` from an id that legitimately ends that way, and a
+consumer should treat it as a defective result, not a usable identity.
+
 The corpus
 -----------
 The result dict carries its own ``corpus`` name (``index.py``), which is the
@@ -51,6 +68,14 @@ correct source when a query spans corpora. The caller's corpus name is the
 fallback for a result that does not carry one, so a row is never composed with
 a corpus read off ``chunk_id.split(":")[0]`` -- tempting, and wrong the moment
 the id is bare.
+
+The fallback is a path no shipped builder takes, and it is not free: the harness
+passes ``""`` when the searcher has no corpora (``eval_retrieval.py``), so a
+result dict that carries neither its own ``corpus`` nor a non-empty caller corpus
+composes ``":<hex>"`` at chunk and section grain -- a colon with nothing before
+it, which looks like an id and is not one. Every builder in ``index.py`` sets
+``corpus``, so this is unreachable from a real run; it is documented so that a
+caller introducing a new result source knows the price of omitting the key.
 
 Staleness -- stated, not guarded
 ---------------------------------

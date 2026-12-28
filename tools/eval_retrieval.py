@@ -512,6 +512,10 @@ def _evaluate_mode_inner(
     # The record's corpus name: the config's first corpus, which is what the
     # fixture run reports on. A result that carries its own ``corpus`` wins over
     # this fallback (see evidence_identity.row).
+    # shortcut: with no corpora this fallback is "", and a result that also
+    # carries no ``corpus`` composes ":<hex>" -- an id with no corpus in front of
+    # it. Unreachable from index.py, which sets ``corpus`` on every result;
+    # upgrade to "missing" (or a refusal) if a result source that omits it is added.
     corpus_name = next(iter(getattr(searcher, "corpora", None) or {}), "")
     # Declared once per list; _require_single_grain already refused a mixture.
     grain = queries[0].get("evidence_grain", DEFAULT_EVIDENCE_GRAIN) if queries else DEFAULT_EVIDENCE_GRAIN

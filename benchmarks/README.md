@@ -140,6 +140,14 @@ literal string `"missing"`; it is never composed from another grain's field and
 never `"<corpus>:None"`. A result that carries its own `corpus` is composed with
 that corpus, so a query spanning corpora is recorded correctly.
 
+The absent test is `null`, not emptiness. An **empty string** is composed as-is:
+a `""` `chunk_id` or `section_id` reads `<corpus>:` (a colon and nothing after
+it), and a `""` `source_path` reads `""` at file grain. That is reachable — the
+index sets all three keys on every result, so `null` never arrives from it,
+while a chunker that emitted an empty path or section arrives as `""` — and it
+is recorded as that empty composition rather than quietly called missing, so a
+consumer sees a defective row instead of a plausible-looking id.
+
 #### Choosing the grain
 
 The grain is a property of the query file, not of a query row: it is a single
@@ -222,7 +230,7 @@ file, so `main` cannot reach it. It fires for a caller that loads two sets and
 passes them to `evaluate_mode` together, and it fires before any index, embedding
 or search work.
 
-#### Two limits to read before trusting a record
+#### Three limits to read before trusting a record
 
 - **`"missing"` is an absence marker, not an identity.** It is what the row
   records when the grain's field is absent or `null`, and it is written verbatim
@@ -242,6 +250,14 @@ or search work.
   the record cannot detect that it is stale. Before comparing a record across
   runs, establish that the index did not change; nothing in this tree makes that
   check cheap.
+- **A result that names no corpus composes a corpus-free id.** Each row takes its
+  corpus from the result itself; when a result carries none, the harness falls
+  back to the config's first corpus, and that fallback is `""` on a searcher with
+  no corpora. The composed id is then `":<hex>"` at chunk and section grain — a
+  leading colon with no corpus in front of it. Nothing in this tree produces such
+  a result (every `index.py` builder sets `corpus`), so the shape is unreachable
+  from a real run; it is listed because it is silently malformed if a new result
+  source omits the key, not because a run can reach it.
 
 Macro changes reporting, not the ranking. On the previous 20-query set it
 kept BM25 ahead and widened the gap (MiniLM MRR@10: dense 0.615, bm25 0.900,
