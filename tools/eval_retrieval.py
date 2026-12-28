@@ -86,14 +86,22 @@ from pathlib import Path
 
 try:  # `python tools/eval_retrieval.py` and `python -m tools.eval_retrieval`
     import eval_answerable as ea
+    import evidence_identity as ei
 except ImportError:  # pragma: no cover - package import path
     from tools import eval_answerable as ea
+    from tools import evidence_identity as ei
 
 # ---------------------------------------------------------------------------
 # Golden set loading
 # ---------------------------------------------------------------------------
 
 SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
+
+# The grain a query set reports evidence identity on. It is a property of the
+# query file, not of a query row; `chunk` is the default so every existing
+# headerless fixture keeps loading unchanged (#275).
+EVIDENCE_GRAINS = ("chunk", "section", "file")
+DEFAULT_EVIDENCE_GRAIN = "chunk"
 
 RECALL_BUDGET_KEY = "recall@budget"
 BUDGET_UNIT = "chars"
@@ -142,7 +150,12 @@ def load_golden_set(path: str) -> list[dict]:
 
     Returns a list of normalised query dicts:
         {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
-         "kind": str}
+         "kind": str, "evidence_grain": str}
+
+    A top-level ``evidence_grain`` (``chunk`` | ``section`` | ``file``) is
+    validated once and carried onto every dict; absent or ``null`` means
+    ``chunk``. A per-row ``evidence_grain`` is refused: the grain belongs to the
+    file, and one list must not mix grains.
     """
     p = _canonical(path)
     if not p.is_file():
@@ -170,10 +183,24 @@ def load_golden_set(path: str) -> list[dict]:
 
     if isinstance(data, dict):
         queries = data.get("queries") or []
+        raw_grain = data.get("evidence_grain")
     elif isinstance(data, list):
         queries = data
+        raw_grain = None
     else:
         raise SystemExit("error: golden set must be a list or {'queries': [...]}")
+
+    # A present-but-non-string value (`7`, `[section]`) is refused rather than
+    # coerced: a grain is a name, and a coerced one would be a guess.
+    if raw_grain is None or raw_grain == "":
+        grain = DEFAULT_EVIDENCE_GRAIN
+    elif not isinstance(raw_grain, str) or raw_grain not in EVIDENCE_GRAINS:
+        raise SystemExit(
+            f"error: evidence_grain must be one of {EVIDENCE_GRAINS}, "
+            f"got {raw_grain!r}"
+        )
+    else:
+        grain = raw_grain
 
     normalised = []
     for i, raw in enumerate(queries):
@@ -181,6 +208,11 @@ def load_golden_set(path: str) -> list[dict]:
             raw = {"query": raw, "expect": []}
         if not isinstance(raw, dict) or not raw.get("query"):
             raise SystemExit(f"error: query #{i} missing 'query' field")
+        if "evidence_grain" in raw:
+            raise SystemExit(
+                f"error: query #{i} sets evidence_grain per query; declare it "
+                "once at the top level of the query file"
+            )
 
         expect = raw.get("expect") or raw.get("expected") or []
         if isinstance(expect, str):
@@ -193,9 +225,32 @@ def load_golden_set(path: str) -> list[dict]:
                 "expect": [str(e) for e in expect],
                 "notes": str(raw.get("notes", "")),
                 "kind": _extract_kind(raw),
+                "evidence_grain": grain,
             }
         )
+    _require_single_grain(normalised)
     return normalised
+
+
+def _require_single_grain(queries: list[dict]) -> None:
+    """Refuse a query list that declares more than one ``evidence_grain``.
+
+    A single query file cannot produce two grains, so this is vacuous for
+    ``load_golden_set``'s own output. It exists for the second boundary -- a
+    caller that combines two loaded lists, and ``main`` must reach the refusal
+    before it touches the index.
+    """
+    first = None
+    for q in queries:
+        grain = q.get("evidence_grain", DEFAULT_EVIDENCE_GRAIN)
+        if first is None:
+            first = (q, grain)
+        elif grain != first[1]:
+            raise SystemExit(
+                "error: query sets declare different evidence_grain values "
+                f"({first[0]['query']}: {first[1]!r}, "
+                f"{q['query']}: {grain!r}); refusing to aggregate across grains"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -401,6 +456,7 @@ def evaluate_mode(
     cutoffs: tuple[int, ...] = (5, 10),
     *,
     budget: int,
+    record_results: bool = False,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -413,14 +469,25 @@ def evaluate_mode(
     keyword-only and required so a caller cannot silently record at a default
     that ignores config or a flag. It must be a positive int, checked here at
     the public boundary before any config mutation or search work.
+
+    ``record_results`` turns the per-result evidence record on (``--record-results``).
+    It is off by default, and when off no ``results`` key is created at all.
     """
     _validate_budget(budget)
+    _require_single_grain(queries)
     max_k = max(cutoffs) if cutoffs else 0
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
     try:
         return _evaluate_mode_inner(
-            searcher, queries, mode, toc_rerank, max_k, cutoffs, budget=budget
+            searcher,
+            queries,
+            mode,
+            toc_rerank,
+            max_k,
+            cutoffs,
+            budget=budget,
+            record_results=record_results,
         )
     finally:
         searcher.config.search.toc_rerank = original_toc
@@ -435,12 +502,23 @@ def _evaluate_mode_inner(
     cutoffs: tuple[int, ...],
     *,
     budget: int,
+    record_results: bool = False,
 ) -> dict:
     ranks: list[int | None] = []
     budget_hits: list[bool] = []
     missing_total = 0
     missing_ids: list[str] = []
     per_query = []
+    # The record's corpus name: the config's first corpus, which is what the
+    # fixture run reports on. A result that carries its own ``corpus`` wins over
+    # this fallback (see evidence_identity.row).
+    # shortcut: with no corpora this fallback is "", and a result that also
+    # carries no ``corpus`` composes ":<hex>" -- an id with no corpus in front of
+    # it. Unreachable from index.py, which sets ``corpus`` on every result;
+    # upgrade to "missing" (or a refusal) if a result source that omits it is added.
+    corpus_name = next(iter(getattr(searcher, "corpora", None) or {}), "")
+    # Declared once per list; _require_single_grain already refused a mixture.
+    grain = queries[0].get("evidence_grain", DEFAULT_EVIDENCE_GRAIN) if queries else DEFAULT_EVIDENCE_GRAIN
 
     for q in queries:
         corpora = None
@@ -499,6 +577,16 @@ def _evaluate_mode_inner(
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
                 "error": res.get("error"),
+                **(
+                    {
+                        "results": [
+                            ei.row(r, grain=grain, corpus=corpus_name, rank=i)
+                            for i, r in enumerate(results, start=1)
+                        ]
+                    }
+                    if record_results
+                    else {}
+                ),
             }
         )
 
@@ -1419,6 +1507,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
                     help="Write full results as JSON to this path")
+    ap.add_argument("--record-results", action="store_true",
+                    help="Record one evidence row per returned result under "
+                         "each per_query entry and bump schema_version to 1.4. "
+                         "Off by default; a flag-off report is unchanged")
     ap.add_argument("--answerable", action="store_true",
                     help="Also run the pipeline answerable pass (answerer -> "
                          "judge) over the delivered context and write an "
@@ -1753,6 +1845,7 @@ def main(argv: list[str] | None = None) -> int:
             toc_rerank=toc,
             cutoffs=cutoffs,
             budget=budget_chars,
+            record_results=args.record_results,
         )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
@@ -1856,8 +1949,16 @@ def main(argv: list[str] | None = None) -> int:
                 "vectors": corpus_idx._faiss_index.ntotal if corpus_idx._faiss_index else 0,
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
+        # 1.4 names the per-result evidence record (#275). It is claimed only
+        # when recording is on AND a row was actually written, so a flag-off
+        # run stays byte-identical and every existing 1.3 pin holds.
+        recorded = any(
+            bool(pq.get("results"))
+            for rep in reports
+            for pq in rep.get("per_query", [])
+        )
         out = {
-            "schema_version": "1.3",
+            "schema_version": "1.4" if (args.record_results and recorded) else "1.3",
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
