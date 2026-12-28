@@ -198,3 +198,32 @@ def test_the_section_filter_then_get_chunk_composes(server):
     assert chunk["chunk_id"] == row["chunk_id"]
     assert chunk["section_id"] == section_id
     assert chunk["text"].startswith("## Scope of work")
+
+# ---------------------------------------------------------------------------
+# 6. Recovery: a wrong-but-live target is a success with no marker
+# ---------------------------------------------------------------------------
+
+
+def test_a_wrong_but_live_target_succeeds_and_is_recovered_unscoped(server):
+    _, documents, _ = call(server, "list_targets", corpus="iso", kind="document")
+    wrong = next(t for t in documents["targets"]
+                 if t["source_path"].endswith("/d01.md"))
+    right_path = broad(server, top_k=5)[1]["results"][0]["source_path"]
+    assert wrong["source_path"] != right_path
+
+    is_error, body, _ = call(
+        server, "search", query=QUERY, corpora=["iso"],
+        targets=[wrong["target_id"]], top_k=2,
+    )
+
+    # Stated as measured: the wrong-but-live target is not an error, carries
+    # no marker, and returns that document's chunks.
+    assert not is_error, body
+    assert "error" not in body and "error_code" not in body
+    assert body["total"] == 2
+    assert {row["source_path"] for row in body["results"]} == {wrong["source_path"]}
+    assert all(row["target_id"] == wrong["target_id"] for row in body["results"])
+
+    # Recovery is a composed call: re-issue without targets.
+    _, recovered, _ = broad(server, top_k=5)
+    assert recovered["results"][0]["source_path"] == right_path
