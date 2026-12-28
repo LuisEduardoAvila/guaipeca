@@ -381,7 +381,8 @@ TOOLS = [
             "Get the table of contents for a corpus or a specific document. "
             "Returns a nested tree of headings with chunk counts, or a list of "
             "documents with their top-level headings. Non-structured documents "
-            "return a structured=false flag."
+            "return a structured=false flag. A document that names no indexed "
+            "document is an error."
         ),
         "inputSchema": {
             "type": "object",
@@ -525,15 +526,16 @@ TOOLS = [
             "List target ids and their metadata: the document and section "
             "boundaries a client can pass to other calls, plus the corpora. "
             "Read-only. Returns target_id, kind, descriptor, state, "
-            "chunk_count, last_indexed and the stored domains array; omitting "
+            "chunk_count, last_indexed and the stored domains array; a "
+            "document row also carries source_path. Omitting "
             "corpus lists every configured corpus. Pass query to rank the "
             "candidates by their domain labels: each row then carries score and "
             "reasons, and match reports ambiguity or an empty result explicitly "
             "instead of picking a target. A target's domains array is the "
             "stored classification, returned as stored; a stored domain id the "
             "active taxonomy no longer holds is reported without a label. Use "
-            "the descriptor with list_documents/get_document, and the target_id "
-            "with resolve_target-shaped consumers. An unknown corpus or an "
+            "a document row's source_path with get_document/get_toc, and the "
+            "target_id with search(targets=[...]). An unknown corpus or an "
             "out-of-range limit is an error; a filter that matches nothing is a "
             "success with total 0."
         ),
@@ -1186,7 +1188,13 @@ class GuaipecaMCPServer:
                 document = arguments.get("document")
                 result = self.searcher.get_toc(corpus=corpus, document=document)
                 if "error" in result:
-                    return self._error_result(_client_error_message(result["error"]))
+                    # The value names an argument the caller supplied (a corpus
+                    # name, or the caller's own `document`), never a
+                    # server-internal path, so it is returned verbatim: the
+                    # path sanitiser would replace it with ` [path]` and hide
+                    # what the caller must fix. `get_document` renders its
+                    # not-found message the same way.
+                    return self._error_result(result["error"])
                 return self._result_to_mcp(result)
 
             elif tool_name == "delete":

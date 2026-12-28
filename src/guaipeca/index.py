@@ -2537,7 +2537,7 @@ class CorpusIndex:
         section_chunks.sort(key=lambda c: c.char_offset)
         return section_chunks
 
-    def get_toc_tree(self, source_path: str | None = None) -> dict:
+    def get_toc_tree(self, source_path: str | None = None) -> dict | None:
         """Get table of contents for this corpus.
 
         Args:
@@ -2545,13 +2545,20 @@ class CorpusIndex:
                          If None, return a list of all documents with their top-level info.
 
         Returns:
-            ToC tree dict for a single document, or dict with list of all docs.
+            ToC tree dict for a single document, ``None`` when ``source_path``
+            names no tracked document, or dict with list of all docs.
         """
         with self._rwlock.read_lock():
             self._load()
             toc_trees = dict(self._toc_trees)
+            # The same identity test ``get_document_text`` uses: a path is a
+            # document because the scan recorded it, not because a ToC tree
+            # exists — a tracked file that converted to zero chunks has none.
+            tracked = source_path is None or source_path in self._file_hashes
 
         if source_path:
+            if not tracked:
+                return None
             return toc_trees.get(source_path, {
                 "title": os.path.basename(source_path),
                 "heading": "",

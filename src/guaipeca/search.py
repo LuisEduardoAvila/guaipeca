@@ -1431,6 +1431,7 @@ class Searcher:
                             record.get("indexed_at") if record else None
                         ),
                         domains_list=rendered,
+                        source_path=path,
                     )
                     candidates.append(
                         discovery.Candidate(row, name, stored_list)
@@ -2087,7 +2088,12 @@ class Searcher:
             return {"error": f"corpus not found: {corpus}"}
 
         corpus_idx = self.corpora[corpus]
-        return corpus_idx.get_toc_tree(source_path=document)
+        tree = corpus_idx.get_toc_tree(source_path=document)
+        if tree is None:
+            return {
+                "error": f"Document not found: {document} in corpus {corpus}"
+            }
+        return tree
 
     def refresh_domain_assigners(self) -> None:
         """Re-read the deployment files and install one assigner per corpus.

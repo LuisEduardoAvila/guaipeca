@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -428,6 +429,93 @@ class TestGetToc:
         toc_tool = next(t for t in TOOLS if t["name"] == "get_toc")
         assert "corpus" in toc_tool["inputSchema"]["required"]
         assert "document" in toc_tool["inputSchema"]["properties"]
+
+    def test_get_toc_unstructured_document_is_kept(
+        self, indexed_toc_corpus
+    ):
+        """An indexed headingless document keeps structured=false, not an error."""
+        listing = indexed_toc_corpus.get_toc(corpus="test-toc")
+        unstructured = next(
+            d for d in listing["documents"]
+            if d["filename"] == "unstructured.md"
+        )
+
+        result = indexed_toc_corpus.get_toc(
+            corpus="test-toc", document=unstructured["source_path"]
+        )
+
+        assert "error" not in result, result
+        assert result["structured"] is False
+        assert result["chunk_count"] > 0
+
+    def test_get_toc_tracked_with_zero_chunks_is_not_an_error(
+        self, indexed_toc_corpus
+    ):
+        """A tracked file that converts to nothing is "tracked but empty"."""
+        corpus_dir = Path(indexed_toc_corpus.config.corpora[0].path)
+        blank = corpus_dir / "blank.md"
+        blank.write_text("   \n\n\t\n", encoding="utf-8")
+        indexed_toc_corpus.index_corpus("test-toc", force=True)
+        listed = indexed_toc_corpus.list_documents(corpus="test-toc")
+        blank_row = next(
+            d for d in listed["documents"] if d["filename"] == "blank.md"
+        )
+        assert blank_row["chunk_count"] == 0, blank_row
+
+        result = indexed_toc_corpus.get_toc(
+            corpus="test-toc", document=str(blank)
+        )
+
+        assert "error" not in result, result
+        assert result["structured"] is False
+        assert result["chunk_count"] == 0
+
+    @pytest.mark.parametrize(
+        "document",
+        [
+            "/tmp/guaipeca-254-no-such-dir/ghost.md",
+            "gpc://test-toc/document/doc-0123456789abcdef",
+            "sec-0123456789abcdef",
+        ],
+    )
+    def test_get_toc_unknown_document_is_refused(
+        self, indexed_toc_corpus, document
+    ):
+        """A value that names no indexed document is refused, naming the value."""
+        result = indexed_toc_corpus.get_toc(
+            corpus="test-toc", document=document
+        )
+
+        assert result["error"].startswith("Document not found: "), result
+        assert document in result["error"]
+        assert "in corpus test-toc" in result["error"]
+
+    def test_the_unknown_document_refusal_reaches_the_client_unredacted(
+        self, indexed_toc_corpus
+    ):
+        """The refusal is text-only and keeps the caller's own absolute path."""
+        from guaipeca.mcp_server import GuaipecaMCPServer
+
+        server = GuaipecaMCPServer.__new__(GuaipecaMCPServer)
+        server.config = indexed_toc_corpus.config
+        server.searcher = indexed_toc_corpus
+        ghost = "/tmp/guaipeca-254-no-such-dir/ghost.md"
+
+        result = server._handle_tool_call(
+            {
+                "name": "get_toc",
+                "arguments": {"corpus": "test-toc", "document": ghost},
+            }
+        )
+
+        assert result["isError"] is True
+        assert result["content"][0]["type"] == "text"
+        text = result["content"][0]["text"]
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(text)
+        assert " [path]" not in text
+        assert ghost in text
+        assert "test-toc" in text
 
 
 # ===========================================================================
