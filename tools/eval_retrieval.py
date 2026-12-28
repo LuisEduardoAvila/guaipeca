@@ -1949,7 +1949,7 @@ def main(argv: list[str] | None = None) -> int:
         # when recording is on AND a row was actually written, so a flag-off
         # run stays byte-identical and every existing 1.3 pin holds.
         recorded = any(
-            "results" in pq
+            bool(pq.get("results"))
             for rep in reports
             for pq in rep.get("per_query", [])
         )
