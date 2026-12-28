@@ -1431,6 +1431,7 @@ class Searcher:
                             record.get("indexed_at") if record else None
                         ),
                         domains_list=rendered,
+                        source_path=path,
                     )
                     candidates.append(
                         discovery.Candidate(row, name, stored_list)

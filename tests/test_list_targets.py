@@ -102,13 +102,15 @@ def handles(searcher, corpus="alpha") -> list[str]:
 
 def test_shape(tmp_path):
     searcher, _ = deployment(tmp_path)
-    expected = {
+    base = {
         "target_id", "kind", "descriptor", "state", "chunk_count",
         "last_indexed", "domains",
     }
     for kind in ("document", "section", "corpus"):
         payload = searcher.list_targets(kind=kind)
         assert payload["targets"], kind
+        # Only a document row carries the recorded path (guaipeca#254).
+        expected = base | {"source_path"} if kind == "document" else base
         for row in payload["targets"]:
             assert set(row) == expected, (kind, sorted(row))
         print(kind, sorted(set(payload["targets"][0])))
@@ -123,6 +125,38 @@ def test_shape_matches_the_documented_row(tmp_path):
     assert set(payload["match"]) == {
         "query", "ambiguous", "no_match", "candidates",
     }
+
+
+# ---------------------------------------------------------------------------
+# AC1.3 — the document row joins list_documents and search
+# ---------------------------------------------------------------------------
+
+
+def test_a_document_row_joins_list_documents_and_search(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    payload = searcher.list_targets(kind="document")
+    assert payload["targets"]
+    listed = {
+        doc["source_path"]: doc
+        for doc in searcher.list_documents(corpus="alpha")["documents"]
+    }
+    for row in payload["targets"]:
+        source_path = row["source_path"]
+        # (a) the same string, and the same chunk count, as list_documents
+        assert listed[source_path]["source_path"] == source_path
+        assert listed[source_path]["chunk_count"] == row["chunk_count"]
+        # (b) the descriptor's path is a suffix, not a parse
+        assert row["descriptor"] == f"alpha:{source_path}"
+        # (c) a search row for that document carries the same path and id
+        result = searcher.search(
+            query="anything", corpora=["alpha"], targets=[row["target_id"]]
+        )
+        assert "error" not in result, result
+        assert result["results"], row["target_id"]
+        for hit in result["results"]:
+            assert hit["source_path"] == source_path
+            assert hit["target_id"] == row["target_id"]
+    print(sorted(listed))
 
 
 # ---------------------------------------------------------------------------
@@ -584,6 +618,19 @@ def test_the_tool_returns_the_searcher_document(tmp_path):
     assert body(call(server, **ranked)) == searcher.list_targets(**ranked)
 
 
+def test_document_rows_carry_source_path_through_the_tool(tmp_path):
+    searcher, _ = deployment(tmp_path)
+    server = make_server(searcher)
+    documents = call(server, kind="document")
+    sections = call(server, kind="section")
+    assert body(documents) == searcher.list_targets(kind="document")
+    assert body(sections) == searcher.list_targets(kind="section")
+    assert "isError" not in documents
+    assert all("source_path" in row for row in body(documents)["targets"])
+    assert all("source_path" not in row for row in body(sections)["targets"])
+    print(len(body(documents)["targets"]), len(body(sections)["targets"]))
+
+
 def test_a_refusal_is_a_structured_error_envelope(tmp_path):
     searcher, _ = deployment(tmp_path)
     result = call(make_server(searcher), limit=0)
@@ -709,13 +756,14 @@ def test_no_match_is_an_explicit_success(tmp_path):
 
 def test_the_row_key_set_is_exact_with_a_query(tmp_path):
     searcher, _ = deployment(tmp_path)
-    expected = {
+    base = {
         "target_id", "kind", "descriptor", "state", "chunk_count",
         "last_indexed", "domains", "score", "reasons",
     }
     for kind in ("document", "section"):
         payload = searcher.list_targets(kind=kind, query="anything")
         assert payload["targets"]
+        expected = base | {"source_path"} if kind == "document" else base
         for row in payload["targets"]:
             assert set(row) == expected, (kind, sorted(row))
             assert "text" not in row and "chunk_ids" not in row

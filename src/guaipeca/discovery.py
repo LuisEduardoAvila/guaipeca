@@ -312,9 +312,14 @@ def row_domains(record: dict | None, taxonomy_version: int | None) -> list[dict]
 
 def row(*, target_id: str, kind: str, descriptor: str, state: str,
         chunk_count: int | None, last_indexed: int | None,
-        domains_list: list[dict]) -> dict:
-    """One §5.2 row: exactly these seven keys, in this order."""
-    return {
+        domains_list: list[dict], source_path: str | None = None) -> dict:
+    """One §5.2 row: these seven keys, in this order, plus ``source_path``.
+
+    ``source_path`` is emitted only when given, so a document row carries eight
+    keys and every other kind carries the original seven: "kind == document"
+    and "the row has source_path" stay the same predicate.
+    """
+    row = {
         "target_id": target_id,
         "kind": kind,
         "descriptor": descriptor,
@@ -323,6 +328,9 @@ def row(*, target_id: str, kind: str, descriptor: str, state: str,
         "last_indexed": last_indexed,
         "domains": domains_list,
     }
+    if source_path is not None:
+        row["source_path"] = source_path
+    return row
 
 
 # ---- scoring --------------------------------------------------------------
