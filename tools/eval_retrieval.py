@@ -454,6 +454,7 @@ def evaluate_mode(
     cutoffs: tuple[int, ...] = (5, 10),
     *,
     budget: int,
+    record_results: bool = False,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -466,6 +467,9 @@ def evaluate_mode(
     keyword-only and required so a caller cannot silently record at a default
     that ignores config or a flag. It must be a positive int, checked here at
     the public boundary before any config mutation or search work.
+
+    ``record_results`` turns the per-result evidence record on (``--record-results``).
+    It is off by default, and when off no ``results`` key is created at all.
     """
     _validate_budget(budget)
     _require_single_grain(queries)
@@ -474,7 +478,14 @@ def evaluate_mode(
     searcher.config.search.toc_rerank = toc_rerank
     try:
         return _evaluate_mode_inner(
-            searcher, queries, mode, toc_rerank, max_k, cutoffs, budget=budget
+            searcher,
+            queries,
+            mode,
+            toc_rerank,
+            max_k,
+            cutoffs,
+            budget=budget,
+            record_results=record_results,
         )
     finally:
         searcher.config.search.toc_rerank = original_toc
@@ -489,6 +500,7 @@ def _evaluate_mode_inner(
     cutoffs: tuple[int, ...],
     *,
     budget: int,
+    record_results: bool = False,
 ) -> dict:
     ranks: list[int | None] = []
     budget_hits: list[bool] = []
@@ -1473,6 +1485,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
                     help="Write full results as JSON to this path")
+    ap.add_argument("--record-results", action="store_true",
+                    help="Record one evidence row per returned result under "
+                         "each per_query entry and bump schema_version to 1.4. "
+                         "Off by default; a flag-off report is unchanged")
     ap.add_argument("--answerable", action="store_true",
                     help="Also run the pipeline answerable pass (answerer -> "
                          "judge) over the delivered context and write an "
@@ -1807,6 +1823,7 @@ def main(argv: list[str] | None = None) -> int:
             toc_rerank=toc,
             cutoffs=cutoffs,
             budget=budget_chars,
+            record_results=args.record_results,
         )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
@@ -1910,8 +1927,16 @@ def main(argv: list[str] | None = None) -> int:
                 "vectors": corpus_idx._faiss_index.ntotal if corpus_idx._faiss_index else 0,
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
+        # 1.4 names the per-result evidence record (#275). It is claimed only
+        # when recording is on AND a row was actually written, so a flag-off
+        # run stays byte-identical and every existing 1.3 pin holds.
+        recorded = any(
+            "results" in pq
+            for rep in reports
+            for pq in rep.get("per_query", [])
+        )
         out = {
-            "schema_version": "1.3",
+            "schema_version": "1.4" if (args.record_results and recorded) else "1.3",
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
