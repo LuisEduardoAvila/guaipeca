@@ -1,0 +1,87 @@
+# Diluted-query fixture: the 10 fixture queries (5 lexical, 5 semantic) each diluted by
+# framing only, paired with its undiluted `control`. `control` and `dilution` are
+# documented-only: the loader keeps five fields (tools/eval_retrieval.py:189-197).
+# Arm A (controls) is generated from `control` by tools/gen_diluted_controls.py; the
+# two-arm scoring procedure is documented in benchmarks/fixture/diluted.md.
+# The 15 exact_identifier/table/long_pdf queries are excluded (framing cannot dilute an
+# identifier), and the `ambiguous` table query is never diluted.
+queries:
+  - query: "Can you walk me through command line operations and YAML syntax, and is there a quick way to remember which one does what?"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: diluted
+    notes: "Interrogative / auxiliary framing — auxiliary question wrapped around the control; the frame adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "command line operations and YAML syntax"
+    dilution: "Interrogative / auxiliary framing"
+
+  - query: "I've been at this for a while now and I'm probably missing something obvious: worker thread count limits?"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: diluted
+    notes: "Social preamble — first-person context before a colon; the preamble adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "worker thread count limits"
+    dilution: "Social preamble"
+
+  - query: "I was told to start here before going any further, so here goes: curl installer script bash"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: diluted
+    notes: "Procedural narration — narration of who sent the asker here; adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "curl installer script bash"
+    dilution: "Procedural narration"
+
+  - query: "how do I convert documents to markdown and chunk them, so that we can finish this step and move on to the next one?"
+    corpus: benchmark-docs
+    expect: ["overview.md"]
+    kind: diluted
+    notes: "Redundant tail — motivational tail restating why the ask is being made; adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "how do I convert documents to markdown and chunk them"
+    dilution: "Redundant tail"
+
+  - query: "why should I rebuild the index from scratch, what's the point of doing that at all, and does it actually matter?"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: diluted
+    notes: "Redundant restatement — the control restated in other words and closed with a rhetorical question. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "why should I rebuild the index from scratch"
+    dilution: "Redundant restatement"
+
+  - query: "What are the main phases a document moves through to become searchable, and how does that compare with the other tools we looked at?"
+    corpus: benchmark-docs
+    expect: ["overview.md"]
+    kind: diluted
+    notes: "Meta-commentary — commentary about how this compares with other tools; adds no answerable content. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "What are the main phases a document moves through to become searchable"
+    dilution: "Meta-commentary"
+
+  - query: "I've been digging through our config files for about an hour now and I must be missing something obvious: how do I turn off keyword search and rely only on vector search?"
+    corpus: benchmark-docs
+    expect: ["faq.md"]
+    kind: diluted
+    notes: "Social preamble — first-person context before a colon; the preamble adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "How do I turn off keyword search and rely only on vector search"
+    dilution: "Social preamble"
+
+  - query: "Our search results have felt slow lately, so I was told to come and ask: what should I check when search responses are slow?"
+    corpus: benchmark-docs
+    expect: ["troubleshooting.md"]
+    kind: diluted
+    notes: "Procedural narration — narration of why the asker is asking; adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "What should I check when search responses are slow"
+    dilution: "Procedural narration"
+
+  - query: "Can switching off the old routing behaviour be reversed later, and is there some way to get back to the previous behaviour if we decide we don't like it?"
+    corpus: benchmark-docs
+    expect: ["api_reference.md"]
+    kind: diluted
+    notes: "Interrogative / auxiliary framing — auxiliary question wrapped around the control; the frame adds no content terms. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "Can switching off the old routing behaviour be reversed later"
+    dilution: "Interrogative / auxiliary framing"
+
+  - query: "How long does the system keep a record of searches, since our compliance people keep asking about how our search history retention compares with other tools we looked at?"
+    corpus: benchmark-docs
+    expect: ["retention_policy.md"]
+    kind: diluted
+    notes: "Meta-commentary — commentary about the asker's audience; adds no answerable content. unchanged: content terms, negations, quantities, entities, identifiers"
+    control: "How long does the system keep a record of searches"
+    dilution: "Meta-commentary"
