@@ -54,7 +54,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Restrict search to a section ID or heading path prefix, e.g. 'Chapter 3'. Restricts results whenever provided; with a filter set, section_mode is ignored and results are returned as chunks. A section ID or heading prefix, not prose: must be a non-empty string of at most 4096 characters. Empty or whitespace-only values are rejected, and leading or trailing whitespace is stripped before matching."
+            "description": "Restrict search to a section ID or heading path prefix, e.g. 'Chapter 3'. The filter restricts results whenever it is provided. On its own it takes the legacy filter route and returns chunk rows whose target_id is the document's, each with a chunk_id and no section heading. Combined with a narrowing (targets or domains) the filter is applied as an intersection inside the normal retrieval, so section_mode still applies: the call returns section rows carrying both section_id and a target_id — the section's sec-… handle where the heading has one — and no chunk_id. A section ID or heading prefix, not prose: must be a non-empty string of at most 4096 characters. Empty or whitespace-only values are rejected, and leading or trailing whitespace is stripped before matching."
           },
           "max_distance": {
             "type": "number",

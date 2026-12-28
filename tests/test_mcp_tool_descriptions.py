@@ -15,12 +15,48 @@ These tests pin the wording that fixes both, plus the runtime enum.
 from __future__ import annotations
 
 import json
+import re
 
 from guaipeca.mcp_server import TOOLS, GuaipecaMCPServer
 
 
 def _tool(name: str) -> dict:
     return next(t for t in TOOLS if t["name"] == name)
+
+
+FORBIDDEN_PHRASES = ("has no effect", "is ignored")  # the only two the code contradicts
+ALONE_MARKERS = ("alone", "on its own", "by itself", "without targets", "without a narrowing")
+NARROW_MARKERS = ("targets", "domains")
+
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+
+
+def _sentences(text: str) -> list[str]:
+    return [part.strip() for part in _SENTENCE_BREAK.split(text) if part.strip()]
+
+
+def _describes_both_shapes(text: str) -> bool:
+    """True when the text states both measured row shapes, sentence by sentence.
+
+    A document-wide keyword check cannot tell the two branches apart: the
+    shipped false sentence contains both "chunk" and "section". So each branch
+    is required **within one sentence** — a chunk sentence that also says the
+    filter is alone, and a section sentence that also names the narrowing. No
+    connective is required or forbidden.
+    """
+    low = text.lower()
+    if any(phrase in low for phrase in FORBIDDEN_PHRASES):
+        return False
+    sentences = _sentences(low)
+    alone = any(
+        "chunk" in sentence and any(marker in sentence for marker in ALONE_MARKERS)
+        for sentence in sentences
+    )
+    narrowed = any(
+        "section" in sentence and any(marker in sentence for marker in NARROW_MARKERS)
+        for sentence in sentences
+    )
+    return alone and narrowed
 
 
 def _server(corpora=("alpha", "beta")):
@@ -64,13 +100,49 @@ class TestSearchDescription:
     def test_section_filter_documents_section_mode_dependency(self):
         prop = _tool("search")["inputSchema"]["properties"]["section_filter"]
         desc = prop["description"]
-        # section_filter restricts results whenever provided, and when it is
-        # provided section_mode has no effect (the filtered path returns
-        # chunks before aggregation). The old "ignored otherwise" wording was
-        # false and steered callers into thinking they had to set section_mode.
+        # The composition is the correct behaviour: with a narrowing, the
+        # filter is an intersection inside normal retrieval, so section_mode
+        # still applies. The old wording described the filter-alone legacy
+        # route only — chunk rows whose target_id is the document's — and
+        # generalised it to every call, which is false.
         assert "section_mode" in desc
-        assert "section_mode is ignored" in desc.lower()
-        assert "unless" not in desc.lower()
+        assert _describes_both_shapes(desc), desc
+
+        # The predicate does not require a connective: a hedged and a
+        # split-sentence paraphrase both satisfy it.
+        admissible = (
+            (
+                "section_filter restricts search whenever it is provided. A filter "
+                "alone returns chunk rows whose target_id is the document's, each "
+                "with a chunk_id, unless the call is also narrowed with targets or "
+                "domains; then section_mode applies and section rows carry both ids."
+            ),
+            (
+                "section_filter restricts search whenever it is provided. Without "
+                "targets or domains, the filter returns chunk rows whose target_id "
+                "is the document's, each with a chunk_id. With targets or domains, "
+                "section_mode applies: the call returns section rows carrying both "
+                "ids and no chunk_id."
+            ),
+        )
+        for text in admissible:
+            assert _describes_both_shapes(text), text
+
+        # ... and it is red on the shipped sentence and on an "always
+        # honoured" swing, so the rewrite cannot be a no-op.
+        rejected = (
+            (
+                "Restrict search to a section ID or heading path prefix. Restricts "
+                "results whenever provided; with a filter set, section_mode is "
+                "ignored and results are returned as chunks."
+            ),
+            (
+                "section_filter restricts search to a section; section_mode is "
+                "always honoured and results are returned as section rows."
+            ),
+        )
+        for text in rejected:
+            assert not _describes_both_shapes(text), text
 
     def test_section_filter_advertises_non_empty_contract(self):
         """The schema must mirror Searcher.search: empty/whitespace is invalid."""

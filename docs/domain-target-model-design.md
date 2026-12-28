@@ -342,8 +342,9 @@ filters:
 3. `domains` keeps only candidates with a matching assignment.
 4. `section_filter` keeps only chunks in matching sections — the current semantics, unchanged
    (`src/guaipeca/mcp_server.py:176-190`).
-5. `section_mode` groups whatever survived; it is ignored when `section_filter` is set,
-   which is today's documented rule.
+5. `section_mode` groups whatever survived; a `section_filter` does not suppress it. When a
+   filter is supplied on its own (no `targets`, no `domains`) the call takes the legacy filter
+   route and returns chunk rows instead (`src/guaipeca/search.py:1773-1785`, #271).
 
 Within one call, a section target inside a document target is redundant, not additive:
 deduplicate after resolving, most specific wins.

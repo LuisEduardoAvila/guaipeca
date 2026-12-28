@@ -55,7 +55,7 @@ search(query="revenue", section_filter="Financial Statements")
 ```
 
 **section_mode** groups results by document section, returning full section text instead of individual chunks.
-**section_filter** restricts search to a specific section (by a chunk `section_id` — the 16-hex value on a search result row, not a section target's `sec-…` handle — or heading path prefix), whenever provided — with or without `section_mode`; when a filter is set, `section_mode` has no effect.
+**section_filter** restricts search to a specific section (by a chunk `section_id` — the 16-hex value on a search result row, not a section target's `sec-…` handle — or heading path prefix), whenever it is provided. On its own the filter takes the legacy filter route and returns chunk rows whose `target_id` is the document's, each with a `chunk_id` and no section `heading`. Combined with a narrowing (`targets` or `domains`) the filter is applied as an intersection inside the normal retrieval, so `section_mode` still applies: the call returns section rows carrying both `section_id` and a `target_id` — the section's `sec-…` handle where the heading has one — and no `chunk_id`.
 
 **return_mode** controls result granularity:
 - `chunks` (default) — returns individual chunks with summary, location, and score
@@ -324,7 +324,9 @@ targets=["<target_id>"], section_mode=true, top_k=10)` returns one row per secti
 least one chunk in the top-k hits: `heading`, `section_id`, the row's `target_id` and full
 section text. A section with its own target carries `gpc://<corpus>/section/sec-…`; a section
 with no section target (the headingless pseudo-section, or a repeated `##` heading) carries the
-document target instead. When the intent is to enumerate every section, set `top_k` at least to
+document target instead — a document that repeats a `##` heading merges both occurrences into one
+section row, because sections are keyed by heading text, not position. When the intent is to
+enumerate every section, set `top_k` at least to
 the `chunk_count` step 2 reported — up to the tool's cap of 200; a section with no chunk in the
 top-k window is omitted silently. A document with more than 200 chunks therefore takes more than
 one call: walk its sections one at a time, by section target with `section_mode=true` or by
