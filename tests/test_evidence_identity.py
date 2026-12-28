@@ -99,6 +99,20 @@ def test_chunk_grain_missing_chunk_id_is_null_and_missing():
     assert row["identity_id"] == "missing"
 
 
+def test_file_grain_missing_source_path_is_null_and_missing():
+    """An absent source_path records null and 'missing'; no fallback to an id.
+
+    Break caught: falling back to chunk_id or section_id when source_path is
+    absent, which would fabricate a file identity out of another grain's field.
+    This is the third grain of AC7 -- the chunk-grain and section-grain cases
+    above cannot catch a source_path-only fallback.
+    """
+    result = {"chunk_id": f"{CORPUS}:{HEX}", "section_id": "s"}
+    row = ei.row(result, grain="file", corpus=CORPUS, rank=4)
+    assert row["source_path"] is None
+    assert row["identity_id"] == "missing"
+
+
 def test_module_documents_staleness():
     """The staleness statement is part of the module's contract.
 
