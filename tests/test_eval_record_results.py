@@ -82,8 +82,13 @@ def _config(tmp_path: Path) -> MagicMock:
     return cfg
 
 
-def _run(tmp_path: Path, *, record: bool) -> dict:
-    """Run main() once with the flag off or on; return the parsed report."""
+def _run(tmp_path: Path, *, record: bool, results=None) -> dict:
+    """Run main() once with the flag off or on; return the parsed report.
+
+    ``results`` overrides what every search stub returns, so a caller can make
+    the searcher match nothing without restating the stubs below.
+    """
+    hits = [dict(r) for r in (RESULTS if results is None else results)]
     cfg = _config(tmp_path)
     cfg_cls = MagicMock()
     cfg_cls.from_yaml.return_value = cfg
@@ -93,8 +98,8 @@ def _run(tmp_path: Path, *, record: bool) -> dict:
     searcher.config = cfg
     searcher.embedder.dimensions = 384
     # A fresh list per call: _evaluate_mode_inner builds rows from what it gets.
-    searcher.search.return_value = {"results": [dict(r) for r in RESULTS], "total": 2}
-    searcher.search_bm25.return_value = {"results": [dict(r) for r in RESULTS], "total": 2}
+    searcher.search.return_value = {"results": [dict(r) for r in hits], "total": len(hits)}
+    searcher.search_bm25.return_value = {"results": [dict(r) for r in hits], "total": len(hits)}
     searcher.get_chunk.side_effect = lambda _cid: {"text": "x" * 40}
     embedder = MagicMock()
     embedder.dimensions = 384
@@ -235,3 +240,22 @@ def test_recorded_rows_follow_the_naming_table(reports):
                 # chunk grain: the corpus prefix appears exactly once.
                 assert row["identity_id"] == f"{CORPUS}:{source['chunk_id'].split(':', 1)[1]}"
                 assert f"{CORPUS}:{CORPUS}:" not in row["identity_id"]
+
+
+def test_zero_rows_still_claims_1_3(tmp_path):
+    """A recording that wrote no row claims no new schema, though every query carries ``results``.
+
+    Every search returns the empty *success* envelope (``search.py`` returns
+    ``{"results": [], "total": 0, "query": ...}``, no ``error`` key, when the
+    resolved corpus list is empty), with the flag on. The key is still written
+    per query -- so the condition must test the list, not the key -- and the
+    document must stay ``1.3``, as ``benchmarks/README.md`` requires: a run that
+    returned no results says ``1.3`` rather than claiming a record it does not
+    carry. Break caught: ``"results" in pq``, which is true on exactly this
+    document.
+    """
+    doc = _run(tmp_path, record=True, results=[])
+    per_query = [pq for rep in doc["reports"] for pq in rep["per_query"]]
+    assert per_query, "fixture should have queries"
+    assert all(pq["results"] == [] for pq in per_query)
+    assert doc["schema_version"] == "1.3"
