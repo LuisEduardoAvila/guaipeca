@@ -113,6 +113,38 @@ def test_file_grain_missing_source_path_is_null_and_missing():
     assert row["identity_id"] == "missing"
 
 
+def test_missing_is_not_a_unique_identity():
+    """Two different results with the grain field absent both record 'missing'.
+
+    ``"missing"`` is an absence marker, not an identity: it is the literal the
+    contract names (see Rule 2), and it carries no corpus, no rank and no hash,
+    so two rows can and do share it. This is intended behaviour, pinned so a
+    later reader cannot mistake it for a collision bug and "fix" it with a
+    fabricated suffix -- Rule 2 forbids exactly that.
+
+    Break caught: a sentinel made unique (suffix, prefix, rank, hash), which
+    would change the naming table, or a test that asserts uniqueness and thus
+    contradicts the contract.
+    """
+    section_a = ei.identity_id(
+        {"section_id": None, "chunk_id": f"{CORPUS}:aaaa"}, grain="section", corpus=CORPUS
+    )
+    section_b = ei.identity_id(
+        {"section_id": None, "chunk_id": f"{CORPUS}:bbbb"}, grain="section", corpus=CORPUS
+    )
+    assert section_a == section_b == "missing"
+    file_a = ei.identity_id({"source_path": None}, grain="file", corpus=CORPUS)
+    file_b = ei.identity_id({"source_path": None}, grain="file", corpus=CORPUS)
+    assert file_a == file_b == "missing"
+    # Two rows in one recorded query, at distinct ranks, carry the same id.
+    rows = [
+        ei.row({"section_id": None}, grain="section", corpus=CORPUS, rank=n)
+        for n in (1, 2)
+    ]
+    assert [r["identity_id"] for r in rows] == ["missing", "missing"]
+    assert [r["rank"] for r in rows] == [1, 2]
+
+
 def test_module_documents_staleness():
     """The staleness statement is part of the module's contract.
 

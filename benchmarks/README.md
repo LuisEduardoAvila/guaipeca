@@ -224,6 +224,15 @@ or search work.
 
 #### Two limits to read before trusting a record
 
+- **`"missing"` is an absence marker, not an identity.** It is what the row
+  records when the grain's field is absent or `null`, and it is written verbatim
+  with no corpus, rank or hash attached — so two rows in one record can carry it
+  for two entirely unrelated results, and normally will. Do not compare,
+  deduplicate or count rows on `identity_id` when the value can be `"missing"`:
+  the literal is a statement about the row, not a key. If you need to tell those
+  rows apart, use `rank` within the query they came from, or drop them; nothing
+  here invents a per-result suffix to make the literal unique, and neither
+  should you.
 - **The instrument is inert.** Nothing in this harness reads the `results` rows
   yet. A recording makes the record exist; it does not measure anything, and the
   first measurement that consumes it arrives with a later issue.
