@@ -116,15 +116,65 @@ adds the budget metric and provenance block described below.
 ### Recording per-result evidence identity
 
 `--record-results` attaches one row per returned result to each
-`reports[].per_query[]` entry under `results` (fields `rank`, `identity_id`,
-`grain`, `source_path`, `section_id`, `chunk_id`). It is off by default and a
-flag-off run is byte-identical to a run without it. The grain is declared once
-in the query file as a top-level `evidence_grain` (`chunk`, the default,
-`section` or `file`), and `schema_version` becomes `"1.4"` only when at least
-one row is written. A recorded identity is valid only within the index it was
-recorded against: re-chunking changes chunk and section ids, and the record
-carries no index marker that would detect it. Nothing in the harness reads the
-record yet.
+`reports[].per_query[]` entry under `results`. It is off by default and a
+flag-off run is byte-identical to a run without it: the `results` key is not
+created at all, and `schema_version` stays `"1.3"`. With the flag on,
+`schema_version` becomes `"1.4"` **only** when at least one row was written, so
+a `--record-results` run that returned no results still says `"1.3"` rather
+than claiming a record it does not carry.
+
+The row has six fields, in this fixed order:
+
+| Field | Meaning |
+|---|---|
+| `rank` | 1-based position in the returned list; the same n as `per_query[i]["rank"]` |
+| `identity_id` | the delivered id at the declared grain (see below) |
+| `grain` | the grain this row was recorded at |
+| `source_path` | the result's source path |
+| `section_id` | the result's section id, or `null` |
+| `chunk_id` | the result's chunk id, or `null` |
+
+A row reports the grain's identity and never invents one. When the field the
+grain reads is absent or `null`, that field is `null` and `identity_id` is the
+literal string `"missing"`; it is never composed from another grain's field and
+never `"<corpus>:None"`. A result that carries its own `corpus` is composed with
+that corpus, so a query spanning corpora is recorded correctly.
+
+#### Choosing the grain
+
+The grain is a property of the query file, not of a query row: it is a single
+top-level `evidence_grain` key, and a per-query `evidence_grain` is refused
+with `error: query #i sets evidence_grain per query; declare it once at the
+top level of the query file`. Three values are accepted:
+
+- `chunk` (the default, and what a headerless file means)
+- `section`
+- `file`
+
+Any other value — including a non-string such as `7` — is refused rather than
+coerced, because a coerced grain would be a guess.
+
+| `grain` | field read | `identity_id` |
+|---|---|---|
+| `chunk` | `chunk_id` | `<corpus>:<hex>` — the chunk id with every leading `<corpus>:` removed and one put back, so a doubled prefix normalises to the same id |
+| `section` | `section_id` | `<corpus>:<section_id>` — the bare id is never rewritten, so an unstructured section legitimately reads `<corpus>:unstructured:<hex>` |
+| `file` | `source_path` | `source_path` verbatim, with no prefix |
+
+**The grain is a declared judgement, not a measurement.** At `section` grain two
+returned chunks of one section both record that section's `identity_id`, so they
+are duplicates by construction; at `chunk` grain the same two results are two
+distinct identities. Choose the grain that matches the question you are asking
+and say which one you used, because the duplicate counts follow from it.
+
+The fixture's `golden.yaml` carries no header and therefore records at `chunk`.
+To record at `section`, put the key at the top of a copy of the query file:
+
+```bash
+sed '1i evidence_grain: section' benchmarks/fixture/golden.yaml \
+  > /tmp/golden-section.yaml
+```
+
+#### Recording a run
 
 ```bash
 PYTHONPATH=src python tools/eval_retrieval.py \
@@ -134,6 +184,55 @@ PYTHONPATH=src python tools/eval_retrieval.py \
   --record-results \
   --json /tmp/report-with-results.json
 ```
+
+That run writes `schema_version` `"1.4"` and 624 rows (75 `per_query` entries
+× up to 10 results). A `chunk`-grain row from it:
+
+```json
+{"rank": 1,
+ "identity_id": "benchmark-docs:4ece982249c79ba2",
+ "grain": "chunk",
+ "source_path": "benchmarks/fixture/corpus/faq.md",
+ "section_id": "ef956b6c7e8ee691",
+ "chunk_id": "benchmark-docs:4ece982249c79ba2"}
+```
+
+With `--queries /tmp/golden-section.yaml` instead, the same 624 rows all carry
+`"grain": "section"`, and the PDF's rows carry the two-colon shape:
+
+```json
+{"rank": 8,
+ "identity_id": "benchmark-docs:unstructured:6d18b25412cd2a12",
+ "grain": "section",
+ "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+ "section_id": "unstructured:6d18b25412cd2a12",
+ "chunk_id": "benchmark-docs:d9cb8e2498882880"}
+```
+
+A run that combines query sets declaring different grains **refuses** instead of
+aggregating across them:
+
+    error: query sets declare different evidence_grain values
+    (EnablePelimNewLogic flag documentation: 'chunk',
+     EnablePelimNewLogic flag documentation: 'section');
+    refusing to aggregate across grains
+
+This is a library-caller boundary, not a CLI one: `--queries` names exactly one
+file, so `main` cannot reach it. It fires for a caller that loads two sets and
+passes them to `evaluate_mode` together, and it fires before any index, embedding
+or search work.
+
+#### Two limits to read before trusting a record
+
+- **The instrument is inert.** Nothing in this harness reads the `results` rows
+  yet. A recording makes the record exist; it does not measure anything, and the
+  first measurement that consumes it arrives with a later issue.
+- **An `identity_id` is valid only within the index it was recorded against.**
+  Chunk and section ids are derived from chunking the source files, so a content
+  edit renumbers them. The row carries no content hash and no index marker, so
+  the record cannot detect that it is stale. Before comparing a record across
+  runs, establish that the index did not change; nothing in this tree makes that
+  check cheap.
 
 Macro changes reporting, not the ranking. On the previous 20-query set it
 kept BM25 ahead and widened the gap (MiniLM MRR@10: dense 0.615, bm25 0.900,
