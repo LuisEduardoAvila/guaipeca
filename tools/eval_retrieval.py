@@ -95,6 +95,12 @@ except ImportError:  # pragma: no cover - package import path
 
 SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
 
+# The grain a query set reports evidence identity on. It is a property of the
+# query file, not of a query row; `chunk` is the default so every existing
+# headerless fixture keeps loading unchanged (#275).
+EVIDENCE_GRAINS = ("chunk", "section", "file")
+DEFAULT_EVIDENCE_GRAIN = "chunk"
+
 RECALL_BUDGET_KEY = "recall@budget"
 BUDGET_UNIT = "chars"
 BUDGET_RETURN_MODE = "chunks"
@@ -142,7 +148,12 @@ def load_golden_set(path: str) -> list[dict]:
 
     Returns a list of normalised query dicts:
         {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
-         "kind": str}
+         "kind": str, "evidence_grain": str}
+
+    A top-level ``evidence_grain`` (``chunk`` | ``section`` | ``file``) is
+    validated once and carried onto every dict; absent or ``null`` means
+    ``chunk``. A per-row ``evidence_grain`` is refused: the grain belongs to the
+    file, and one list must not mix grains.
     """
     p = _canonical(path)
     if not p.is_file():
@@ -170,10 +181,24 @@ def load_golden_set(path: str) -> list[dict]:
 
     if isinstance(data, dict):
         queries = data.get("queries") or []
+        raw_grain = data.get("evidence_grain")
     elif isinstance(data, list):
         queries = data
+        raw_grain = None
     else:
         raise SystemExit("error: golden set must be a list or {'queries': [...]}")
+
+    # A present-but-non-string value (`7`, `[section]`) is refused rather than
+    # coerced: a grain is a name, and a coerced one would be a guess.
+    if raw_grain is None or raw_grain == "":
+        grain = DEFAULT_EVIDENCE_GRAIN
+    elif not isinstance(raw_grain, str) or raw_grain not in EVIDENCE_GRAINS:
+        raise SystemExit(
+            f"error: evidence_grain must be one of {EVIDENCE_GRAINS}, "
+            f"got {raw_grain!r}"
+        )
+    else:
+        grain = raw_grain
 
     normalised = []
     for i, raw in enumerate(queries):
@@ -181,6 +206,11 @@ def load_golden_set(path: str) -> list[dict]:
             raw = {"query": raw, "expect": []}
         if not isinstance(raw, dict) or not raw.get("query"):
             raise SystemExit(f"error: query #{i} missing 'query' field")
+        if "evidence_grain" in raw:
+            raise SystemExit(
+                f"error: query #{i} sets evidence_grain per query; declare it "
+                "once at the top level of the query file"
+            )
 
         expect = raw.get("expect") or raw.get("expected") or []
         if isinstance(expect, str):
@@ -193,6 +223,7 @@ def load_golden_set(path: str) -> list[dict]:
                 "expect": [str(e) for e in expect],
                 "notes": str(raw.get("notes", "")),
                 "kind": _extract_kind(raw),
+                "evidence_grain": grain,
             }
         )
     return normalised
