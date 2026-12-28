@@ -6,7 +6,8 @@
 `semantic` — rewritten by adding framing only; each keeps the original verbatim in
 `control:` and its expected source in `expect:`. Arm B is that file (`kind: diluted`);
 arm A is `benchmarks/fixture/diluted-controls.yaml` (`kind: control`), generated from
-the `control:` values. Two runs, one metric per arm, and no harness change.
+the `control:` values. An entry may carry `caveat:` when its framing is not framing-only.
+Two runs, one metric per arm, and no harness change.
 
 ## What "diluted" means
 
@@ -105,7 +106,21 @@ not a defect, and a category with no effect is not a failure of the fixture. Ten
 make a per-category read-out an anecdote; the instrument records what happened.
 
 Before reading arm B, check arm A: its ten ranks are recorded in `benchmarks/baseline-all-MiniLM-L6-v2.json`
-(`reports[mode=hybrid].per_query`). If arm A does not reproduce them, the model or the index differs — fix that first.
+(`reports[mode=hybrid].per_query`, 25 rows); filter to the ten rows whose `query` equals a `query` in
+`benchmarks/fixture/diluted-controls.yaml` — match on the exact string, not on position — and compare each
+row's `rank` with arm A's hybrid column (the third). If they differ, the model or the index differs — fix that
+first.
+
+```bash
+python - <<'PY'
+import json, yaml
+b = json.load(open("benchmarks/baseline-all-MiniLM-L6-v2.json"))
+# filter the 25 baseline rows to arm A's ten queries by exact string
+base = {r["query"]: r["rank"] for r in next(r for r in b["reports"] if r["mode"] == "hybrid")["per_query"]}
+qs = [q["query"] for q in yaml.safe_load(open("benchmarks/fixture/diluted-controls.yaml"))["queries"]]
+print([base[q] for q in qs])
+PY
+```
 
 ## Exclusions
 

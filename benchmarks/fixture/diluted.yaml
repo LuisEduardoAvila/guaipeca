@@ -10,9 +10,10 @@ queries:
     corpus: benchmark-docs
     expect: ["long_pdf.pdf"]
     kind: diluted
-    notes: "Interrogative / auxiliary framing — auxiliary question wrapped around the control; the tail adds an existential presupposition ('which one does what') and a memory register ('remember'), but adds no retrieval-relevant content term. unchanged: content terms, negations, quantities, entities, identifiers"
+    notes: "Interrogative / auxiliary framing, second question — the auxiliary clause wraps the control, but the tail ('is there a quick way to remember which one does what?') is a second question: it presupposes a pair the control does not name ('which one') and asks how to learn or recall the distinction ('remember', 'quick way'), which no corpus file answers. Not framing only; exclude this entry from a clean-'dilution' read. changed: scope words (interrogative). unchanged: negations, quantities, entities, identifiers"
     control: "command line operations and YAML syntax"
     dilution: "Interrogative / auxiliary framing"
+    caveat: "added question: the tail asks how to remember a distinction the control does not name"
 
   - query: "I've been at this for a while now and I'm probably missing something obvious: worker thread count limits?"
     corpus: benchmark-docs
@@ -82,6 +83,6 @@ queries:
     corpus: benchmark-docs
     expect: ["retention_policy.md"]
     kind: diluted
-    notes: "Meta-commentary — commentary about the asker's audience; adds no answerable content. unchanged: content terms, negations, quantities, entities, identifiers"
+    notes: "Meta-commentary — commentary about the asker's audience; the tail names 'search history retention', which is the scope word 'retention' that also heads the faq.md section answering a different retention question ('How is retention handled?', faq.md:13-16, indexed documents vs search logs, retention_policy.md:14), so the framing imports near-miss vocabulary. It adds a near-miss scope word, not a new content term the control lacks. unchanged: content terms, negations, quantities, entities, identifiers"
     control: "How long does the system keep a record of searches"
     dilution: "Meta-commentary"
