@@ -29,11 +29,20 @@ another; each is accepted only where its bullet says so.
 - **`chunk_id`** — `<corpus>:<16 hex digits>`, accepted only by `get_chunk`.
 
 The two section identifiers name the same section with different values, because they hash
-different identity terms (the path versus the minted document handle). `search(section_mode=true)` —
-unscoped or narrowed with `targets`, never with `section_filter` — returns section rows carrying
-both the section's `target_id` and its `section_id`. With a `section_filter`, the search returns
-chunk rows whose `target_id` is the document's, not the section's. Because document rows carry
-`source_path`, no client needs to split a descriptor to navigate.
+different identity terms (the path versus the minted document handle). What a `section_mode`
+search returns depends on how the call is narrowed:
+
+- **Unscoped, or narrowed with `targets`/`domains`** — section rows, each carrying its
+  `section_id` and a `target_id`: the section's `sec-…` handle where the heading has one, the
+  document's otherwise.
+- **Narrowed with `targets`/`domains` and a `section_filter`** — still section rows carrying both
+  ids: the filter is applied as an intersection inside the normal retrieval and the section
+  aggregation runs on what survives. A filter composes with a narrowing; it does not suppress
+  `section_mode`.
+- **`section_filter` alone** — the legacy filter route, which returns chunk rows whose `target_id`
+  is the document's, not the section's.
+
+Because document rows carry `source_path`, no client needs to split a descriptor to navigate.
 
 ## Tools
 
@@ -316,8 +325,10 @@ least one chunk in the top-k hits: `heading`, `section_id`, the row's `target_id
 section text. A section with its own target carries `gpc://<corpus>/section/sec-…`; a section
 with no section target (the headingless pseudo-section, or a repeated `##` heading) carries the
 document target instead. When the intent is to enumerate every section, set `top_k` at least to
-the `chunk_count` step 2 reported; a section with no chunk in the top-k window is omitted
-silently.
+the `chunk_count` step 2 reported — up to the tool's cap of 200; a section with no chunk in the
+top-k window is omitted silently. A document with more than 200 chunks therefore takes more than
+one call: walk its sections one at a time, by section target with `section_mode=true` or by
+`section_filter`.
 
 **4 — Retrieve.** A `section_mode` row has no `chunk_id`. Take its `section_id` to
 `search(query="<terms>", corpora=["<corpus>"], section_filter="<section_id>")`, which returns
@@ -352,9 +363,14 @@ listing. A non-empty `document` that names no indexed document is an error (`Doc
 ### Reading a section in one call, and its limits
 
 `search(section_mode=true)` returns a section's whole text — every chunk of that section, not
-only the matching ones — for sections the query reaches. No call fetches a section by id alone;
-the `section_filter` + `get_chunk` route is only needed when the section is not in the
-`section_mode` result. That fallback has its own limits: `top_k` is capped at 200, rows are
+only the matching ones — for every section the search reaches. A section can also be fetched by
+its own id in one call: name its `sec-…` target in `targets` with `section_mode=true`, and the
+section is in scope however little the query matches it, so `top_k=1` returns it whole — unless a
+relevance floor is configured and removes every hit. `top_k` still bounds the chunks retrieved
+before aggregation, so any section with no chunk in that window is omitted silently, even when it
+was named as a target. The `section_filter` + `get_chunk` route is the fallback for a section with
+no section target to name (the headingless pseudo-section, a repeated `##` heading) or when only
+its 16-hex `section_id` is known; it has its own limits: `top_k` is capped at 200, rows are
 score-ordered so a long section's tail is lost, and chunks matching none of the query terms are
 never returned.
 
@@ -362,8 +378,9 @@ never returned.
 
 A wrong-but-live target is **not an error**. Naming a document that exists returns that
 document's best-matching chunks — a normal success body with the wrong `source_path` on every
-row, and no field that marks the mistake. `total: 0` is ambiguous: it can mean (a) a corpus with
-no live documents, (b) a live document with no chunks, (c) a `section_filter` or relevance floor
-that removed every hit, or (d) a wrong target whose intersection is empty. To recover, first
-re-issue the search without `targets`; then compare each row's `source_path` with the document
-you meant.
+row, and no field that marks the mistake. `total: 0` is ambiguous: it can mean (a) a corpus whose
+indexed files were deleted after indexing (the search drops chunks whose file is gone, while
+`list_targets` still reports the document `live`), (b) a live document with no chunks, (c) a
+`section_filter` or relevance floor that removed every hit, or (d) a wrong target whose
+intersection is empty. To recover, first re-issue the search without `targets`; then compare each
+row's `source_path` with the document you meant.
