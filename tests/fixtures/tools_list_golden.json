@@ -197,7 +197,7 @@
       "name": "upload"
     },
     {
-      "description": "Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of documents with their top-level headings. Non-structured documents return a structured=false flag.",
+      "description": "Get the table of contents for a corpus or a specific document. Returns a nested tree of headings with chunk counts, or a list of documents with their top-level headings. Non-structured documents return a structured=false flag. A document that names no indexed document is an error.",
       "inputSchema": {
         "properties": {
           "corpus": {
