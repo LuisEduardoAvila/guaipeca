@@ -324,7 +324,9 @@ targets=["<target_id>"], section_mode=true, top_k=10)` returns one row per secti
 least one chunk in the top-k hits: `heading`, `section_id`, the row's `target_id` and full
 section text. A section with its own target carries `gpc://<corpus>/section/sec-…`; a section
 with no section target (the headingless pseudo-section, or a repeated `##` heading) carries the
-document target instead. When the intent is to enumerate every section, set `top_k` at least to
+document target instead — a document that repeats a `##` heading merges both occurrences into one
+section row, because sections are keyed by heading text, not position. When the intent is to
+enumerate every section, set `top_k` at least to
 the `chunk_count` step 2 reported — up to the tool's cap of 200; a section with no chunk in the
 top-k window is omitted silently. A document with more than 200 chunks therefore takes more than
 one call: walk its sections one at a time, by section target with `section_mode=true` or by
