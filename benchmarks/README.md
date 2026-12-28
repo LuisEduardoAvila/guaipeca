@@ -113,6 +113,28 @@ printed as its own block with a `k` column (a kind count) so it is never read
 as another query-count row. JSON schema 1.2 adds `reports[].macro`; schema 1.3
 adds the budget metric and provenance block described below.
 
+### Recording per-result evidence identity
+
+`--record-results` attaches one row per returned result to each
+`reports[].per_query[]` entry under `results` (fields `rank`, `identity_id`,
+`grain`, `source_path`, `section_id`, `chunk_id`). It is off by default and a
+flag-off run is byte-identical to a run without it. The grain is declared once
+in the query file as a top-level `evidence_grain` (`chunk`, the default,
+`section` or `file`), and `schema_version` becomes `"1.4"` only when at least
+one row is written. A recorded identity is valid only within the index it was
+recorded against: re-chunking changes chunk and section ids, and the record
+carries no index marker that would detect it. Nothing in the harness reads the
+record yet.
+
+```bash
+PYTHONPATH=src python tools/eval_retrieval.py \
+  --config benchmarks/fixture/config.yaml \
+  --queries benchmarks/fixture/golden.yaml \
+  --modes dense,bm25,hybrid \
+  --record-results \
+  --json /tmp/report-with-results.json
+```
+
 Macro changes reporting, not the ranking. On the previous 20-query set it
 kept BM25 ahead and widened the gap (MiniLM MRR@10: dense 0.615, bm25 0.900,
 hybrid 0.770 macro, against 0.631 / 0.875 / 0.750 pooled).
