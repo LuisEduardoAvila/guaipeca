@@ -14,6 +14,7 @@ No taxonomy is written, so the rows carry ``domains: []`` (irrelevant here).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -286,3 +287,56 @@ def test_the_section_filter_description_matches_both_measured_shapes(server):
     assert row["section_id"] == section_id
     assert "chunk_id" not in row
     assert row["target_id"].startswith("gpc://iso/section/sec-")
+
+
+# ---------------------------------------------------------------------------
+# 8. No id-shaped literal in this module
+# ---------------------------------------------------------------------------
+
+COMPLETE_ID = re.compile(
+    r"gpc://[A-Za-z0-9_-]+/(?:document|section)/(?:doc-[0-9a-f]{4,}|sec-[0-9a-f]{4,})"
+)
+BARE_HEX = re.compile(r"(?<![0-9A-Za-z_])[0-9a-f]{16}(?![0-9A-Za-z_])")
+
+
+def _id_literal_violations(text: str) -> list[tuple[int, str]]:
+    return [
+        (lineno, match.group(0))
+        for lineno, line in enumerate(text.splitlines(), 1)
+        for pattern in (COMPLETE_ID, BARE_HEX)
+        for match in pattern.finditer(line)
+    ]
+
+
+def test_this_module_carries_no_id_shaped_literal():
+    """The chain tests must take every id from a response, never a literal.
+
+    Caught: id-shaped literals in this module, whether asserted or passed as
+    a call argument, anywhere in the text — a complete ``gpc://…`` target or
+    a bare 16-hex run. Not caught: non-id literals fed into calls
+    (``section_filter="Audit pack"``, ``corpora=["iso"]``, ``top_k=5``),
+    id-shaped literals in ``src/``, id-shaped literals in other test modules
+    (the scan is this file), and a false positive is possible for an
+    id-shaped run in a comment or a documentation string.
+    """
+    text = Path(__file__).read_text(encoding="utf-8")
+    assert "def test_" in text and len(text) > 1000, "the scan must read this module"
+    assert _id_literal_violations(text) == [], _id_literal_violations(text)
+
+    # The predicate must fail on the shapes it claims to catch: a bare id in
+    # an assertion, a complete target in an assertion, and both passed as
+    # call arguments. The samples are built at runtime, so this module still
+    # carries no id-shaped literal of its own.
+    zeros = "0" * 16
+    line = len(text.splitlines()) + 1
+    document = f"gpc://iso/document/doc-{zeros}"
+    cases = (
+        f"assert row['id'] == '{zeros}'\n",
+        f"assert row['target_id'] == '{document}'\n",
+        f"call(server, 'search', section_filter='{zeros}')\n",
+        f"call(server, 'search', targets=['{document}'])\n",
+    )
+    for case in cases:
+        violations = _id_literal_violations(text + case)
+        assert violations, case
+        assert violations[0][0] == line, (case, violations)
