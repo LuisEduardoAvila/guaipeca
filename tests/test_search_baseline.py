@@ -104,8 +104,10 @@ def test_search_is_unchanged_since_the_pin(tmp_path, monkeypatch, embedder):
                       for row in rows])
 
 
-def test_the_13_tool_objects_are_unchanged():
-    """The 13 pre-existing objects equal the base capture field-for-field."""
+def test_the_13_tool_objects_match_the_v13_capture_except_get_toc_description():
+    """The 13 pre-existing objects equal the v13 capture field-for-field,
+    except ``get_toc.description``, the one field edited under human ruling A
+    of 2026-12-28."""
     captured = {
         tool["name"]: tool
         for tool in json.loads(GOLDEN_V13_PATH.read_text(encoding="utf-8"))[

@@ -128,11 +128,13 @@ def test_sdk_tool_list_matches_golden():
 
 
 def test_the_list_is_the_v13_capture_plus_exactly_one_tool():
-    """C4 in its checkable form: the 13 old objects are untouched, one added.
+    """C4 in its checkable form: the v13 capture plus exactly one tool.
 
-    ``tools_list_golden_v13.json`` was captured at e51e91c; comparing against
-    the live SDK output field-for-field is what "existing clients unaffected"
-    means for ``tools/list`` apart from the added entry.
+    ``tools_list_golden_v13.json`` was captured at e51e91c and carries one
+    authorised edit: the ``get_toc`` description, under human ruling A of
+    2026-12-28. Comparing against the live SDK output field-for-field is what
+    "existing clients unaffected" means for ``tools/list`` apart from the
+    added entry and that one description.
     """
     server = build_server(server_instance=StubMCPServer())
     actual = {t["name"]: t for t in _list_tools_payload(server)["tools"]}
