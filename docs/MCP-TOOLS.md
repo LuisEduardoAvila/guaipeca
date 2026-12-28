@@ -55,7 +55,7 @@ search(query="revenue", section_filter="Financial Statements")
 ```
 
 **section_mode** groups results by document section, returning full section text instead of individual chunks.
-**section_filter** restricts search to a specific section (by a chunk `section_id` — the 16-hex value on a search result row, not a section target's `sec-…` handle — or heading path prefix), whenever provided — with or without `section_mode`; when a filter is set, `section_mode` has no effect.
+**section_filter** restricts search to a specific section (by a chunk `section_id` — the 16-hex value on a search result row, not a section target's `sec-…` handle — or heading path prefix), whenever it is provided. On its own the filter takes the legacy filter route and returns chunk rows whose `target_id` is the document's, each with a `chunk_id` and no section `heading`. Combined with a narrowing (`targets` or `domains`) the filter is applied as an intersection inside the normal retrieval, so `section_mode` still applies: the call returns section rows carrying both `section_id` and a `target_id` — the section's `sec-…` handle where the heading has one — and no `chunk_id`.
 
 **return_mode** controls result granularity:
 - `chunks` (default) — returns individual chunks with summary, location, and score
