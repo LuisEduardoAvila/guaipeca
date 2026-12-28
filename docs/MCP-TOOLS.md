@@ -8,25 +8,31 @@ the command-line surface is in [`CLI.md`](CLI.md). The retrieval-quality harness
 
 ## Identifiers, descriptors, and paths
 
-Five different strings can name the same document or section. None is interchangeable with
-another; each of the six below is accepted by the named argument and refused everywhere else.
+Six different strings can name the same document or section. None is interchangeable with
+another; each is accepted only where its bullet says so.
 
-- **target id** — `gpc://<corpus>/<kind>/<handle>`, where the handle is `doc-` or `sec-` followed
-  by 16 hex digits. Minted only by `list_targets`, and accepted only by `search(targets=[...])`.
+- **target id** — `gpc://<corpus>/<kind>/<handle>`. A `document` or `section` handle is `doc-`
+  or `sec-` followed by 16 hex digits; a `corpus` row is `gpc://<corpus>/corpus/<corpus name>`.
+  The corpus segment is percent-encoded. Returned by `list_targets` and on every `search` row;
+  accepted only by `search(targets=[...])`.
 - **descriptor** — `<corpus>:<source_path>` for a document, `<corpus>:<source_path>#<16-hex fragment>`
-  for a section, parsed from its delimiters (the first `:` and the last `#`). It is *not* an id: it
-  resolves only against the current index and does not survive a move or a heading rename.
+  for a section, parsed from its delimiters (the first `:` and the last `#`). It is *not* an id:
+  no MCP tool accepts a descriptor; `list_targets` returns one on each row for identification,
+  and the tools take `source_path` instead.
 - **`source_path`** — the recorded path, returned by `list_documents`, by every `search` row, and
   by the document rows of `list_targets`. Accepted by `get_document` and by `get_toc(document=...)`.
-- **chunk `section_id`** — 16 hex digits, `sha256(source_path + ':' + '## heading')[:16]`, carried by
-  a chunk. Accepted by `search(section_filter=...)`.
-- **section target handle** — `sec-` plus 16 hex digits, `sha256(document handle + ':' + '## heading')[:16]`.
+- **chunk `section_id`** — 16 hex digits for a `##` section, `unstructured:<16 hex>` for a
+  headingless document; `sha256(source_path + ':' + heading)[:16]` in both cases (the second
+  hashes `source_path` only). Accepted by `search(section_filter=...)`.
+- **section target handle** — `sec-` plus 16 hex digits, `sha256(document handle + ':' + heading)[:16]`.
   It is the `target_id` of a section row, and `section_filter` does not accept it.
 - **`chunk_id`** — `<corpus>:<16 hex digits>`, accepted only by `get_chunk`.
 
 The two section identifiers name the same section with different values, because they hash
-different identity terms (the path versus the minted document handle). `search(section_filter=<section_id>,
-section_mode=true)` is the one call that returns a row carrying both. Because document rows carry
+different identity terms (the path versus the minted document handle). `search(section_mode=true)` —
+unscoped or narrowed with `targets`, never with `section_filter` — returns section rows carrying
+both the section's `target_id` and its `section_id`. With a `section_filter`, the search returns
+chunk rows whose `target_id` is the document's, not the section's. Because document rows carry
 `source_path`, no client needs to split a descriptor to navigate.
 
 ## Tools
@@ -305,10 +311,13 @@ the same `source_path`, but it lists stale and missing files too, where `list_ta
 them unless `include_stale=true`.
 
 **3 — Select a section.** `search(query="<question>", corpora=["<corpus>"],
-targets=["<target_id>"], section_mode=true, top_k=10)` returns one row per section of that
-document: `heading`, `section_id`, the row's `target_id` and full section text. A section with
-its own target carries `gpc://<corpus>/section/sec-…`; a section with no section target (the
-headingless pseudo-section, or a repeated `##` heading) carries the document target instead.
+targets=["<target_id>"], section_mode=true, top_k=10)` returns one row per section with at
+least one chunk in the top-k hits: `heading`, `section_id`, the row's `target_id` and full
+section text. A section with its own target carries `gpc://<corpus>/section/sec-…`; a section
+with no section target (the headingless pseudo-section, or a repeated `##` heading) carries the
+document target instead. When the intent is to enumerate every section, set `top_k` at least to
+the `chunk_count` step 2 reported; a section with no chunk in the top-k window is omitted
+silently.
 
 **4 — Retrieve.** A `section_mode` row has no `chunk_id`. Take its `section_id` to
 `search(query="<terms>", corpora=["<corpus>"], section_filter="<section_id>")`, which returns
@@ -334,21 +343,27 @@ narrow by taxonomy, or raise `top_k`.
 
 `get_toc(corpus="<corpus>", document="<source_path>")` returns the heading tree, or
 `structured: false` with a real `chunk_count` for an indexed document with no heading markers.
-A `document` that names no indexed document is an error (`Document not found: <value> in corpus
-<corpus>`); a tracked file that converted to no chunks is not, and answers `chunk_count: 0`.
+`document` must be the recorded `source_path` string exactly; a resolved, `./`-prefixed or
+trailing-slash form of the same path is refused. An omitted or empty `document` means the corpus
+listing. A non-empty `document` that names no indexed document is an error (`Document not found:
+<value> in corpus <corpus>`); a tracked file that converted to no chunks is not, and answers
+`chunk_count: 0`.
 
 ### Reading a section in one call, and its limits
 
-No tool returns a section whole by id. The closest composed call is
-`search(query="<terms>", corpora=["<corpus>"], section_filter="<section_id>", top_k=N)`, then
-`get_chunk` per returned row. That is **not** the whole section: `top_k` is capped at 200, rows
-are score-ordered so a long section's tail is lost, and chunks matching none of the query terms
-are never returned.
+`search(section_mode=true)` returns a section's whole text — every chunk of that section, not
+only the matching ones — for sections the query reaches. No call fetches a section by id alone;
+the `section_filter` + `get_chunk` route is only needed when the section is not in the
+`section_mode` result. That fallback has its own limits: `top_k` is capped at 200, rows are
+score-ordered so a long section's tail is lost, and chunks matching none of the query terms are
+never returned.
 
 ### When the target was wrong
 
 A wrong-but-live target is **not an error**. Naming a document that exists returns that
-document's best-matching chunks — a normal success body with `total` above zero, the wrong
-`source_path` on every row, and no field that marks the mistake. An empty corpus answers
-`total: 0` instead, so the two are distinguishable. To recover, compare each row's `source_path`
-with the document you meant, then re-issue the search without `targets`.
+document's best-matching chunks — a normal success body with the wrong `source_path` on every
+row, and no field that marks the mistake. `total: 0` is ambiguous: it can mean (a) a corpus with
+no live documents, (b) a live document with no chunks, (c) a `section_filter` or relevance floor
+that removed every hit, or (d) a wrong target whose intersection is empty. To recover, first
+re-issue the search without `targets`; then compare each row's `source_path` with the document
+you meant.
