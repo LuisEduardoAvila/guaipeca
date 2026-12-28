@@ -30,12 +30,12 @@ Rule 1 -- strip once, never twice
 ``chunk_id`` is already corpus-qualified (``index.py`` emits
 ``f"{corpus.name}:{chunk.id}"``) while ``section_id`` is bare. Composing
 ``f"{corpus}:{chunk_id}"`` would therefore yield ``<corpus>:<corpus>:<hex>``.
-:func:`identity_id` strips one prefix if one is present and adds one back, so
-a bare id, a once-prefixed id and a twice-prefixed id all compose to the same
-``<corpus>:<hex>``. A doubled prefix is *normalised*, not rejected: the value
-still names the delivered chunk, and refusing would turn a report run into a
-failure over a string that was recoverable. The negative case is pinned in
-``tests/test_evidence_identity.py``.
+:func:`identity_id` removes every leading ``<corpus>:`` the id carries and adds
+exactly one back, so a bare id, a once-prefixed id and a twice-prefixed id all
+compose to the same ``<corpus>:<hex>``. A doubled prefix is *normalised*, not
+rejected: the value still names the delivered chunk, and refusing would turn a
+report run into a failure over a string that was recoverable. The negative case
+is pinned in ``tests/test_evidence_identity.py``.
 
 Rule 2 -- a missing field is ``null``, never a guess
 ---------------------------------------------------
@@ -88,16 +88,15 @@ ROW_FIELDS = ("rank", "identity_id", "grain", "source_path", "section_id", "chun
 
 
 def _bare_chunk_id(chunk_id: str, corpus: str) -> str:
-    """The chunk id with one leading ``<corpus>:`` removed.
+    """The chunk id with the corpus prefix removed, however many times it repeats.
 
-    Falls back to the id with one leading segment removed when it carries a
-    different prefix, the same slice ``search.py`` uses; an id with no colon
-    is already bare.
+    A well-formed ``chunk_id`` carries it once (``index.py``), but a doubled
+    one composes to the same identity rather than to ``<corpus>:<corpus>:``.
+    An id with no colon is already bare.
     """
-    if chunk_id.startswith(f"{corpus}:"):
-        return chunk_id[len(corpus) + 1:]
-    if ":" in chunk_id:
-        return chunk_id.split(":", 1)[1]
+    prefix = f"{corpus}:"
+    while chunk_id.startswith(prefix):
+        chunk_id = chunk_id[len(prefix):]
     return chunk_id
 
 
