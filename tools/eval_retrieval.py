@@ -86,8 +86,10 @@ from pathlib import Path
 
 try:  # `python tools/eval_retrieval.py` and `python -m tools.eval_retrieval`
     import eval_answerable as ea
+    import evidence_identity as ei
 except ImportError:  # pragma: no cover - package import path
     from tools import eval_answerable as ea
+    from tools import evidence_identity as ei
 
 # ---------------------------------------------------------------------------
 # Golden set loading
@@ -507,6 +509,12 @@ def _evaluate_mode_inner(
     missing_total = 0
     missing_ids: list[str] = []
     per_query = []
+    # The record's corpus name: the config's first corpus, which is what the
+    # fixture run reports on. A result that carries its own ``corpus`` wins over
+    # this fallback (see evidence_identity.row).
+    corpus_name = next(iter(getattr(searcher, "corpora", None) or {}), "")
+    # Declared once per list; _require_single_grain already refused a mixture.
+    grain = queries[0].get("evidence_grain", DEFAULT_EVIDENCE_GRAIN) if queries else DEFAULT_EVIDENCE_GRAIN
 
     for q in queries:
         corpora = None
@@ -565,6 +573,16 @@ def _evaluate_mode_inner(
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
                 "error": res.get("error"),
+                **(
+                    {
+                        "results": [
+                            ei.row(r, grain=grain, corpus=corpus_name, rank=i)
+                            for i, r in enumerate(results, start=1)
+                        ]
+                    }
+                    if record_results
+                    else {}
+                ),
             }
         )
 
