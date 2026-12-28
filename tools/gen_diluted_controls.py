@@ -63,6 +63,7 @@ def build(input_path: Path) -> list[dict]:
     out: list[dict] = []
     seen_query: dict[str, int] = {}
     seen_control: dict[str, int] = {}
+    labels: set[str] = set()
     for i, entry in enumerate(queries):
         if not isinstance(entry, dict):
             raise Failure(f"entry {i}: expected a mapping, got {entry!r}")
@@ -83,11 +84,14 @@ def build(input_path: Path) -> list[dict]:
                           f"{gold['expect']!r} for control {control!r}")
         if normalise(control) not in normalise(query):
             raise Failure(f"{label}: control {control!r} is not a contiguous substring")
+        if not len(query.split()) > len(control.split()):
+            raise Failure(f"{label}: query has {len(query.split())} words, the control "
+                          f"{len(control.split())}; the query must have strictly more")
         framing = re.sub(re.escape(" ".join(control.split())), "", " ".join(query.split()),
                          count=1, flags=re.IGNORECASE)
         digit = re.search(r"\d", framing)
         if digit:
-            raise Failure(f"{label}: framing contains ASCII digit {digit.group(0)!r}: "
+            raise Failure(f"{label}: framing contains a digit {digit.group(0)!r}: "
                           f"{framing!r}")
         if query in seen_query:
             raise Failure(f"{label}: duplicate query, first at entry {seen_query[query]}")
@@ -99,11 +103,29 @@ def build(input_path: Path) -> list[dict]:
             raise Failure(f"{label}: kind must be 'diluted', got {entry['kind']!r}")
         if entry["dilution"] not in SIX:
             raise Failure(f"{label}: dilution {entry['dilution']!r} is not one of the six labels")
+        labels.add(entry["dilution"])
+        notes = entry.get("notes")
+        if not isinstance(notes, str):
+            raise Failure(f"{label}: notes must be a string, got {notes!r}")
+        plain = ". unchanged: content terms, negations, quantities, entities, identifiers"
+        changed = (f". changed: scope words ({entry['dilution'].split()[0].lower()})"
+                   ". unchanged: negations, quantities, entities, identifiers")
+        if not notes.endswith(plain) and not notes.endswith(changed):
+            raise Failure(f"{label}: notes must end with {plain!r} or {changed!r}")
+        if not notes.startswith(entry["dilution"]):
+            raise Failure(f"{label}: notes must start with the dilution label "
+                          f"{entry['dilution']!r}, found {notes[:40]!r}")
+        if entry.get("corpus") != gold.get("corpus"):
+            raise Failure(f"{label}: corpus {entry.get('corpus')!r} differs from golden corpus "
+                          f"{gold.get('corpus')!r} for control {control!r}")
         if entry.get("corpus") not in corpora:
             raise Failure(f"{label}: corpus {entry.get('corpus')!r} is not declared in {CONFIG.name}")
 
         out.append({"query": control, "corpus": entry["corpus"],
                     "expect": list(entry["expect"]), "kind": "control"})
+    unused = [name for name in SIX if name not in labels]
+    if unused:
+        raise Failure(f"dilution labels never used: {unused!r}")
     return out
 
 

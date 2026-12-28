@@ -43,8 +43,10 @@ What dilution may never change:
 
 The mechanical rule behind all five: the control is a contiguous, case-insensitive
 substring after whitespace normalisation, and the query has strictly more words. Each
-entry's `notes:` ends with `. unchanged: content terms, negations, quantities, entities,
-identifiers`, so a changed claim is visible in a diff.
+entry's `notes:` starts with its `dilution:` label and ends with either `. unchanged:
+content terms, negations, quantities, entities, identifiers` or `. changed: scope words
+(<label>). unchanged: negations, quantities, entities, identifiers`, so a changed claim
+is visible in a diff.
 
 ## What a machine checks / what a reviewer checks
 
@@ -53,11 +55,13 @@ identifiers`, so a changed claim is visible in a diff.
 | control is a contiguous substring of query | yes — normalised substring | — |
 | the entry is really diluted | yes — more words than the control | — |
 | `expect` and `corpus` unchanged | yes — equality against `golden.yaml`, corpus listed in `config.yaml` | — |
-| unique queries and controls; `control`/`dilution` never scored | yes — key set of the loaded entries | — |
-| content terms unchanged | partly — the control's words survive in order | yes — does the framing add a content noun? |
+| unique queries and controls | yes — uniqueness only | — |
+| `control` and `dilution` never scored | no — `control`/`dilution` are absent from the loader's five fields | yes — does the entry survive the loader unchanged? |
+| each `notes:` starts with its label and ends with an invariant marker | yes — label prefix, and one of the two suffixes | yes — is the note true about the framing? |
+| content terms unchanged | partly — the control survives as a contiguous phrase (framing only) | yes — does the framing add a content noun? |
 | negations unchanged | no | yes — a negation about the asker can be valid framing |
 | quantities and units unchanged | partly — no ASCII digit in the framing | yes — a spelled-out quantity needs reading |
-| entities and identifiers unchanged | partly — flag an underscore or interior capital | yes — no new entity slipped in |
+| entities and identifiers unchanged | no | yes — no new entity slipped in |
 | scope words preserved | no | yes — the near-miss distinction is a reading |
 | the category label fits the framing | partly — label is one of six and each is used | yes — is this framing that category? |
 
