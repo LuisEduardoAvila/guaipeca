@@ -226,7 +226,29 @@ def load_golden_set(path: str) -> list[dict]:
                 "evidence_grain": grain,
             }
         )
+    _require_single_grain(normalised)
     return normalised
+
+
+def _require_single_grain(queries: list[dict]) -> None:
+    """Refuse a query list that declares more than one ``evidence_grain``.
+
+    A single query file cannot produce two grains, so this is vacuous for
+    ``load_golden_set``'s own output. It exists for the second boundary -- a
+    caller that combines two loaded lists, and ``main`` must reach the refusal
+    before it touches the index.
+    """
+    first = None
+    for q in queries:
+        grain = q.get("evidence_grain", DEFAULT_EVIDENCE_GRAIN)
+        if first is None:
+            first = (q, grain)
+        elif grain != first[1]:
+            raise SystemExit(
+                "error: query sets declare different evidence_grain values "
+                f"({first[0]['query']}: {first[1]!r}, "
+                f"{q['query']}: {grain!r}); refusing to aggregate across grains"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +468,7 @@ def evaluate_mode(
     the public boundary before any config mutation or search work.
     """
     _validate_budget(budget)
+    _require_single_grain(queries)
     max_k = max(cutoffs) if cutoffs else 0
     original_toc = searcher.config.search.toc_rerank
     searcher.config.search.toc_rerank = toc_rerank
