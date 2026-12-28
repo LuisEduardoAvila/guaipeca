@@ -370,9 +370,9 @@ relevance floor is configured and removes every hit. `top_k` still bounds the ch
 before aggregation, so any section with no chunk in that window is omitted silently, even when it
 was named as a target. The `section_filter` + `get_chunk` route is the fallback for a section with
 no section target to name (the headingless pseudo-section, a repeated `##` heading) or when only
-its 16-hex `section_id` is known; it has its own limits: `top_k` is capped at 200, rows are
-score-ordered so a long section's tail is lost, and chunks matching none of the query terms are
-never returned.
+its 16-hex `section_id` is known. It returns every chunk of the section, whether or not the
+chunk matches the query, and it has two limits: `top_k` is capped at 200, and the rows are
+score-ordered, so a long section's tail is lost when `top_k` is below its chunk count.
 
 ### When the target was wrong
 
