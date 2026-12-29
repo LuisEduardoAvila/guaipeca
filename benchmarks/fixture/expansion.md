@@ -258,17 +258,36 @@ newly deliver it. Entry 04 is the only case where A0 did not carry the declared 
 null, and the harness's own file-level hit is also null), and there the alternate did not deliver it either
 (`evidence_rank_A1` null); its one new row is a changelog section.
 
-### Conclusion — **Duplication only**
+### Conclusion — **Duplication only**, at document grain
 
-Appended results exist on every entry, but they are overwhelmingly evidence the original already carried: 70 of 100
-appended rows repeat a chunk identity from `R0`, and none of the 30 that do not is any entry's declared evidence
-(`evidence_new` 0/10). Entries, with duplicate-vs-original rate: 00 0.70, 01 0.70, 02 0.60, 03 0.70, **04 0.90**,
-05 0.70, 06 0.60, 07 0.60, 08 0.70, **09 0.80**. This is A.4's outcome 2: the cost of expansion on this corpus is
-dominated by its dedupe rule, not by its trigger.
+Appended results exist on every entry: 100 appended rows over 10 entries, one pass, `trigger_result: null` on all
+30 provenance objects.
 
-This is not outcome 3: no entry gained the evidence the original lacked. It is not outcome 1 either, in the narrow
-sense that the appended set is not empty — but the 0.300 yield is below the unrelated-resample reference, and the
-identity-level "new" rows are chunk-boundary artifacts of a 27-chunk corpus, not answer evidence.
+At chunk identity — the grain `expansion.yaml` declares — 70 of the 100 repeat an identity already in `R0`, 22 are
+a different chunk of a document `R0` already returned, and 8 come from a document `R0` never returned. At document
+grain 92 of 100 add no document; at chunk grain 30 of 100 add an identity the original top-10 did not carry, on
+every entry, with the 8 new-document rows on entries 03, 05, 06, 07 and 09.
+
+None of the 30 new identities is its own entry's declared answer passage (`evidence_new` 0 of 10). Four of them
+are another entry's declared answer passage: `4583c846…` (entry 08's) in entry 05, `1305e6e…` (entry 09's) in
+entries 07 and 08, `5fb4b3b…` (entry 01's) in entry 09.
+
+`evidence_new` can discriminate on one entry only: for nine entries the declared passage was already in `R0` — at
+rank 1 on eight, rank 2 on entry 03 — so `new = R1 \ R0` cannot contain it. Entry 04 is the only entry where the
+original arm did not carry it; there the alternate did not deliver it either, and entry 04 is the most duplicative
+of the ten (0.90).
+
+Outcome 1 is excluded by A.4's own criterion — the appended set does add identities the first did not carry — not
+by the appended set being non-empty. `evidence_new` measures the declared answer passage, which is not one of
+A.3's three metrics; the 0.300 yield and the 0/10 count answer different questions and the conclusion must say
+which one it rests on.
+
+Read at document grain, where "evidence" in this sentence means the document an appended row comes from and not
+its chunk identity, this is A.4's outcome 2: 92 of 100 appended rows add no document, and the 70 that return the
+identical chunk are a stronger form of the same phenomenon, which A.4's wording ("a different chunk") does not
+name. The cost of expansion on this corpus is dominated by its dedupe rule, not by its trigger. The conclusion
+rests on the 0.300 yield's composition (the 70 identical-chunk rows and the 22 same-document rows), not on the
+0/10.
 
 ## What this does not say
 
