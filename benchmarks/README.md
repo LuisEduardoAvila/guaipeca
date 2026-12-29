@@ -525,6 +525,22 @@ the one ambiguous gold). The printed `Ans` column is that all-25 rate; the
 headline excludes the ambiguous gold. See the
 [answerable rate (pipeline)](#answerable-rate-pipeline) section above.
 
+A third, separate experiment on the same corpus asks whether appending one
+alternate query to the original adds evidence the original top-k did not carry.
+It reads `benchmarks/fixture/expansion.yaml` and two committed records through
+`tools/compare_expansion.py`, which never runs retrieval or reads an index:
+`--lint` checks the alternate queries against three gates, and `--a0`/`--a1`
+compare the recorded arms. The procedure, per-entry table, aggregates and
+conclusion are in `benchmarks/fixture/expansion.md`; read that file for the
+numbers, which this overview deliberately does not restate.
+
+```bash
+PYTHONPATH=src python tools/compare_expansion.py --lint
+PYTHONPATH=src python tools/compare_expansion.py \
+  --a0 benchmarks/fixture/records/expansion-a0.json \
+  --a1 benchmarks/fixture/records/expansion-a1.json
+```
+
 ## Summary as carried in the project README
 
 The block above is the text the project README carries for this benchmark, reproduced here so
