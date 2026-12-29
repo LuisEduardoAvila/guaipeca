@@ -96,11 +96,11 @@ def _describes_both_shapes(text: str) -> bool:
 
     The check is deliberately narrow. It reads only the first row noun after a
     marker, and only for a marker spelling it knows; a row noun that no marker
-    precedes, a second row noun in the same clause, and predicate negation
-    ("not", "never", "cannot") are not modelled, so a text can state a right
-    branch and then deny or contradict it without the guard noticing. A marker
-    with no row noun after it in its sentence is dropped rather than treated as
-    a refusal; a text with no marker-claim at all returns False.
+    precedes, any row noun after the one a marker claims, and predicate
+    negation ("not", "never", "cannot") are not modelled, so a text can state
+    a right branch and then deny or contradict it without the guard noticing.
+    A marker with no row noun after it in its sentence is dropped rather than
+    treated as a refusal; a text with no marker-claim at all returns False.
     """
     low = text.lower()
     if any(phrase in low for phrase in FORBIDDEN_PHRASES):
