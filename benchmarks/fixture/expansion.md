@@ -286,11 +286,12 @@ The 30 new identities are padding, not answers, on this corpus:
 | the PDF's overlapping second chunk (`c9e69236e506f119`, whose first characters are the tail of the chunk A0 returned) | 3 |
 | other sections, none the entry's declared evidence | 11 |
 
-And the direct measure of the issue's question, `evidence_new`: **0 of 10 entries**. For nine entries the declared
-answer passage was already in A0's top-10 — at rank 1 on eight of them, rank 2 on entry 03 — so no alternate could
-newly deliver it. Entry 04 is the only case where A0 did not carry the declared evidence at all (`evidence_rank_A0`
-null, and the harness's own file-level hit is also null), and there the alternate did not deliver it either
-(`evidence_rank_A1` null); its one new row is a changelog section.
+The count of entries where the alternate newly delivered the entry's declared answer passage, `evidence_new`, is
+**0 of 10 entries** — one observation, not ten. Nine of the ten already had their declared evidence inside the
+original top-10 (rank 1 on eight, rank 2 on entry 03), so for those the zero is structural under `new = R1 \ R0`
+rather than a finding. Entry 04 is the only one that could have flipped: A0 did not carry its declared evidence at
+all (`evidence_rank_A0` null, and the harness's own file-level hit is also null), and there the alternate did not
+deliver it either (`evidence_rank_A1` null); its one new row is a changelog section.
 
 ### Conclusion — **Duplication only**, at document grain
 
