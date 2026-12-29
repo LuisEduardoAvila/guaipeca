@@ -28,35 +28,110 @@ FORBIDDEN_PHRASES = ("has no effect", "is ignored")  # the only two the code con
 ALONE_MARKERS = ("alone", "on its own", "by itself", "without targets", "without a narrowing")
 NARROW_MARKERS = ("targets", "domains")
 
+# #278's reported rewrite: the branch outcomes are exchanged while the
+# vocabulary is not. The guard must reject it by direction, not by wording.
+SECTION_FILTER_SWAPPED = (
+    "The filter restricts results whenever it is provided. Used alone it returns section rows carrying "
+    "both ids and no chunk_id; combine it with targets or domains and section_mode no longer applies, so "
+    "the call returns chunk rows whose target_id is the document's. Empty or whitespace-only values are "
+    "rejected, and leading or trailing whitespace is stripped before matching."
+)
+# The same inversion in one sentence: no sentence boundary separates the two
+# branches, so a presence rule cannot lean on the split.
+SECTION_FILTER_SWAPPED_COMPRESSED = (
+    "Used alone the filter returns section rows; with targets or domains it returns chunk rows."
+)
+# The same inversion with the row nouns qualified. It reds for one reason only:
+# the row noun is "section rows", not the bare word "section", so a predicate
+# that matched bare `chunk`/`section` would read "chunk-scoped" as the row noun
+# and accept this inverted text. Pinned because no other case in this module
+# notices that regression (#278 negative-control).
+SECTION_FILTER_SWAPPED_QUALIFIED = (
+    "Used alone the call returns chunk-scoped section rows; with targets or domains it returns "
+    "section-scoped chunk rows."
+)
+
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+
+# A marker claims the first row noun that follows it in the same sentence.
+# Longest pattern first: "without targets or domains" must be consumed as one
+# alone span, before "without targets", which in turn must beat "targets" —
+# the narrow marker is a substring of the alone marker.
+_ROW_NOUN = re.compile(r"\b(chunk|section) rows?\b")
+_NEGATED_ALONE = re.compile(
+    r"without\s+(?:a\s+narrowing|targets|domains)(?:\s+or\s+(?:a\s+narrowing|targets|domains))*"
+)
+_MARKER = re.compile(
+    "|".join(
+        sorted(
+            (_NEGATED_ALONE.pattern, *ALONE_MARKERS, *NARROW_MARKERS),
+            key=len,
+            reverse=True,
+        )
+    )
+)
 
 
 def _sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_BREAK.split(text) if part.strip()]
 
 
+def _marker_branch(match: re.Match[str]) -> str:
+    """The branch a marker names: the filter alone, or the narrowed filter."""
+    text = match.group(0)
+    if text.startswith("without"):
+        return "alone"
+    return "alone" if text in ALONE_MARKERS else "narrow"
+
+
 def _describes_both_shapes(text: str) -> bool:
-    """True when the text states both measured row shapes, sentence by sentence.
+    """True when no forbidden phrase appears, both branches are claimed, and
+    each marker's first row noun is right.
 
     A document-wide keyword check cannot tell the two branches apart: the
-    shipped false sentence contains both "chunk" and "section". So each branch
-    is required **within one sentence** — a chunk sentence that also says the
-    filter is alone, and a section sentence that also names the narrowing. No
-    connective is required or forbidden.
+    shipped false sentence contains both "chunk" and "section", and one
+    sentence may name both branches. So each marker is paired, in order and
+    within one sentence, with the first row noun that follows it: an alone
+    marker ("on its own", "without targets or domains") must claim chunk rows,
+    and a narrowing marker ("targets", "domains") must claim section rows.
+
+    The check is deliberately narrow. It reads only the first row noun after a
+    marker, and only for a marker spelling it knows; a row noun that no marker
+    precedes, any row noun after the one a marker claims, and predicate
+    negation ("not", "never", "cannot") are not modelled, so a text can state
+    a right branch and then deny or contradict it without the guard noticing.
+    A marker with no row noun after it in its sentence is dropped rather than
+    treated as a refusal; a text with no marker-claim at all returns False.
     """
     low = text.lower()
     if any(phrase in low for phrase in FORBIDDEN_PHRASES):
         return False
-    sentences = _sentences(low)
-    alone = any(
-        "chunk" in sentence and any(marker in sentence for marker in ALONE_MARKERS)
-        for sentence in sentences
+    alone_claim = False
+    narrow_claim = False
+    for sentence in _sentences(low):
+        for match in _MARKER.finditer(sentence):
+            noun = _ROW_NOUN.search(sentence, match.end())
+            if noun is None:
+                continue
+            branch = _marker_branch(match)
+            if branch == "alone":
+                if noun.group(1) != "chunk":
+                    return False
+                alone_claim = True
+            else:
+                if noun.group(1) != "section":
+                    return False
+                narrow_claim = True
+    return alone_claim and narrow_claim
+
+
+def _swap_row_nouns(text: str) -> str:
+    """Exchange the two row nouns, keeping every other byte and token."""
+    return (
+        text.replace("chunk rows", "\x00")
+        .replace("section rows", "chunk rows")
+        .replace("\x00", "section rows")
     )
-    narrowed = any(
-        "section" in sentence and any(marker in sentence for marker in NARROW_MARKERS)
-        for sentence in sentences
-    )
-    return alone and narrowed
 
 
 def _server(corpora=("alpha", "beta")):
@@ -108,8 +183,9 @@ class TestSearchDescription:
         assert "section_mode" in desc
         assert _describes_both_shapes(desc), desc
 
-        # The predicate does not require a connective: a hedged and a
-        # split-sentence paraphrase both satisfy it.
+        # The predicate does not require an explicit connective: a hedged and
+        # a split-sentence paraphrase both satisfy it. It does require a known
+        # marker spelling before the row noun.
         admissible = (
             (
                 "section_filter restricts search whenever it is provided. A filter "
@@ -140,9 +216,29 @@ class TestSearchDescription:
                 "section_filter restricts search to a section; section_mode is "
                 "always honoured and results are returned as section rows."
             ),
+            SECTION_FILTER_SWAPPED,
+            SECTION_FILTER_SWAPPED_COMPRESSED,
+            SECTION_FILTER_SWAPPED_QUALIFIED,
         )
         for text in rejected:
             assert not _describes_both_shapes(text), text
+
+        # AC7: the swap is derived from the live description at test time, so
+        # it carries every one of its tokens and no token-presence pin can
+        # separate the two. Only the row nouns change places — the derivation
+        # is checked, not trusted.
+        swapped = _swap_row_nouns(desc)
+        assert swapped != desc
+        assert _swap_row_nouns(swapped) == desc
+        live_tokens = set(re.findall(r"[a-z_][a-z0-9_-]*", desc.lower()))
+        swap_tokens = set(re.findall(r"[a-z_][a-z0-9_-]*", swapped.lower()))
+        assert live_tokens == swap_tokens, (len(live_tokens), len(swap_tokens))
+        # Stripping every row noun leaves the same text on both sides, and no
+        # row noun was added or dropped: the two changed spans are exactly the
+        # two row nouns.
+        assert _ROW_NOUN.sub("", desc) == _ROW_NOUN.sub("", swapped)
+        assert len(_ROW_NOUN.findall(desc)) == len(_ROW_NOUN.findall(swapped))
+        assert not _describes_both_shapes(swapped)
 
     def test_section_filter_advertises_non_empty_contract(self):
         """The schema must mirror Searcher.search: empty/whitespace is invalid."""
