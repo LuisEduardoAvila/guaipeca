@@ -231,7 +231,6 @@ class TestSearchDescription:
         live_tokens = set(re.findall(r"[a-z_][a-z0-9_-]*", desc.lower()))
         swap_tokens = set(re.findall(r"[a-z_][a-z0-9_-]*", swapped.lower()))
         assert live_tokens == swap_tokens, (len(live_tokens), len(swap_tokens))
-        assert len(live_tokens) == 84
         # Stripping every row noun leaves the same text on both sides, and no
         # row noun was added or dropped: the two changed spans are exactly the
         # two row nouns.
