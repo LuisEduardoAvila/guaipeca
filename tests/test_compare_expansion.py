@@ -377,3 +377,133 @@ def test_hit_at_1_is_equal_and_reported(tmp_path):
     assert code == 0
     item = payload["entries"][0]
     assert item["hit_at_1_a0"] == item["hit_at_1_concat"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 11-16: the structural identity guard (P8) and the AC4 hit@1 branch
+# ---------------------------------------------------------------------------
+
+
+def stripped(rows: list[dict]) -> list[dict]:
+    """The same rows with the corpus prefix removed from ``identity_id``.
+
+    ``chunk_id`` keeps its prefix, so the row is a record some tool re-derived
+    an identity for -- the shape-5 defect. Every A0 id then looks new.
+    """
+    out = []
+    for item in rows:
+        item = dict(item)
+        item["identity_id"] = str(item["identity_id"]).split(":", 1)[-1]
+        out.append(item)
+    return out
+
+
+def test_prefix_stripped_identity_is_refused_and_the_composed_one_passes(tmp_path, capsys):
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    a0 = record(entries, [[row(1, "aaaa", "a.md")]])
+    good = record(entries, [[row(1, "aaaa", "b.md")]], arm="A1")
+    bad = record(entries, [stripped([row(1, "aaaa", "b.md")])], arm="A1")
+
+    code, payload = run(tmp_path, entries, a0, bad)
+    assert code == 2
+    assert payload is None
+    assert "identity" in capsys.readouterr().err
+
+    code, payload = run(tmp_path, entries, a0, good)
+    assert code == 0
+    # The composed id is a duplicate of A0's, so nothing is appended.
+    assert payload["entries"][0]["yield"] == 0.0
+    assert payload["entries"][0]["dupe_orig"] == 1
+
+
+def test_a_doubled_corpus_prefix_composes_to_one_and_is_accepted(tmp_path):
+    """``evidence_identity`` Rule 1 normalises a doubled prefix; refusing it
+    would refuse a record the composer itself produces."""
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    a0 = record(entries, [[row(1, "aaaa", "a.md")]])
+    doubled = row(1, "aaaa", "b.md")
+    doubled["chunk_id"] = f"{BASE}:{BASE}:aaaa"
+    a1 = record(entries, [[doubled]], arm="A1")
+    code, payload = run(tmp_path, entries, a0, a1)
+    assert code == 0
+    assert payload["entries"][0]["dupe_orig"] == 1
+    assert payload["entries"][0]["yield"] == 0.0
+
+
+def test_evidence_rank_is_the_passage_rank_not_the_file_rank(tmp_path):
+    """Shape 7: ``per_query[i].rank`` is the *file's* first hit. The evidence
+    passage sits at row rank 2 while the file matched at rank 1."""
+    passage = f"{2:016x}"
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"], num=2)]
+    a0 = record(entries, [[row(1, "f000", "a.md"), row(2, passage, "b.md")]])
+    a1 = record(entries, [[row(1, "e000", "c.md")]], arm="A1")
+    code, payload = run(tmp_path, entries, a0, a1)
+    assert code == 0
+    item = payload["entries"][0]
+    assert item["evidence_rank_a0"] == 2
+    assert item["evidence_rank_a1"] is None
+
+
+def test_hit_at_1_concat_does_not_read_a1s_own_rank(tmp_path):
+    """Shape 9: A1's own rank is 1, but the concatenation never gains that row
+    (it duplicates an A0 identity), so the concat hit@1 is 0."""
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    a0 = record(entries, [[row(1, "aaaa", "x.md")]])
+    a1 = record(entries, [[row(1, "aaaa", "a.md")]], arm="A1")
+    code, payload = run(tmp_path, entries, a0, a1)
+    assert code == 0
+    item = payload["entries"][0]
+    assert item["hit_at_1_a0"] == 0
+    assert item["hit_at_1_concat"] == 0
+
+
+def test_hit_at_1_defect_branch_fires_when_the_concat_disagrees_with_a0():
+    """AC4's ``hit0 != hit_concat`` branch, reached directly.
+
+    ``concatenated = rows0 + new`` makes ``rows0`` a prefix of the concat, so a
+    correct construction can never disagree with A0's own rank; the branch
+    guards a *code construction* error (e.g. an inconsistent record). Calling
+    ``compare_entry`` with a recorded rank its own rows contradict reaches it.
+    """
+    item = entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])
+    item["_index"] = 0
+    pq0 = {
+        "query": item["query"],
+        "expect": item["expect"],
+        "rank": 2,
+        "results": [row(1, "aaaa", "a.md"), row(2, "bbbb", "b.md")],
+    }
+    pq1 = {
+        "query": item["alternate"],
+        "expect": item["expect"],
+        "rank": None,
+        "results": [row(1, "cccc", "c.md")],
+    }
+    with pytest.raises(cmp.Defect) as caught:
+        cmp.compare_entry(item, pq0, pq1)
+    assert "hit@1" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "alternate",
+    [
+        "omega alpha tau",  # gate 1: 'alpha' is in the query
+        "omega troubleshooting tau",  # gate 2: a corpus token
+        "omega tau",  # gate 3: below the floor of 3
+        "omega sigma tau upsilon phi chi psi",  # gate 3: ratio 2.0
+    ],
+)
+def test_each_gate_refuses_with_records_supplied_and_prints_no_number(
+    tmp_path, capsys, alternate
+):
+    entries = [entry("alpha beta gamma delta", alternate, ["a.md"])]
+    rows = [[row(1, "aaaa", "a.md")]]
+    a0 = record(entries, rows)
+    a1 = record(entries, rows, arm="A1")
+    code, payload = run(tmp_path, entries, a0, a1)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert payload is None
+    assert "micro yield" not in captured.out
+    assert "| entry |" not in captured.out
+    assert "no metric is computed" in captured.err

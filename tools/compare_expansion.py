@@ -10,7 +10,7 @@ Two modes, both over committed text:
 
   --a0 <record> --a1 <record>
       the append-only comparison of two ``--record-results`` records
-      (``schema_version`` 1.4). Preconditions P1-P7, the entry-wise join by
+      (``schema_version`` 1.4). Preconditions P1-P8, the entry-wise join by
       index, the rank-order walk, the per-entry table, five aggregate lines and
       the AC5 provenance objects. Appended results are rows of A1, never a
       re-sliced or re-scored list.
@@ -19,7 +19,10 @@ Prohibitions, asserted by tests: this module imports no ``guaipeca.*`` code,
 never opens an index or a model, never reads ``~/.guaipeca/benchmark-data``,
 never imports ``eval_retrieval``, and never reads a budget field
 (``budget_hit``/``delivered_chars``/``chars_to_expected``/``recall@budget``).
-``identity_id`` is read from the row; nothing here hashes or composes one.
+``identity_id`` is read from the row and never substituted for a composed
+value; P8 checks the recorded id against the composition of the row's own
+fields and refuses a disagreement (a prefix-stripped id) rather than repairing
+it. Nothing here hashes an identity or builds one to walk with.
 
 Exit codes: 0 ok; 1 lint violation; 2 precondition/refusal; 3 append or
 ``hit@1`` defect. A 1, 2 or 3 prints no metric.
@@ -275,8 +278,73 @@ def _grain_of(record: dict, arm: str) -> str:
     return grains.pop()
 
 
+MISSING_ID = "missing"
+
+
+def _strip_corpus_prefix(value: str, corpus: str) -> str:
+    """The id with every leading ``<corpus>:`` removed."""
+    prefix = f"{corpus}:"
+    while value.startswith(prefix):
+        value = value[len(prefix):]
+    return value
+
+
+def composed_identities(row: dict, grain: str, corpora: list[str]) -> set[str]:
+    """What ``tools/evidence_identity.py`` would compose from this row's fields.
+
+    Reproduced here to be checked *against* the recorded ``identity_id`` -- the
+    way P7 checks the matcher against the harness's rank -- never to replace
+    the recorded value, which is what the walk reads. Rule 1 there strips every
+    leading ``<corpus>:`` and adds exactly one back for ``chunk``, so a doubled
+    prefix composes to the same single-prefixed id and is accepted; ``section``
+    prefixes the bare id once (a two-colon ``unstructured:<hex>`` therefore
+    stays intact); ``file`` is ``source_path`` verbatim.
+    """
+    if grain == "chunk":
+        value = row.get("chunk_id")
+        if value is None:
+            return {MISSING_ID}
+        return {
+            f"{corpus}:{_strip_corpus_prefix(str(value), corpus)}" for corpus in corpora
+        }
+    if grain == "section":
+        value = row.get("section_id")
+        if value is None:
+            return {MISSING_ID}
+        return {f"{corpus}:{value}" for corpus in corpora}
+    value = row.get("source_path")
+    return {MISSING_ID if value is None else str(value)}
+
+
+def check_identities(
+    rows: list[dict], arm: str, index: int, grain: str, corpora: list[str]
+) -> None:
+    """P8: every recorded ``identity_id`` is the composition of its own row.
+
+    A record whose id lost its corpus prefix (``x`` where the fields compose
+    ``<corpus>:x``) makes every A0 identity look new and reads yield 1.0 while
+    each row's ``grain`` field still says ``chunk``, so P6 cannot see it. The
+    check is a refusal (exit 2), not a repair: re-prefixing the value would let
+    the tool *make* the two arms agree, which is the re-derivation §6.6
+    forbids. With no declared corpora there is no reference to compose from, so
+    the check is skipped (P4 still requires both arms' corpora to match).
+    """
+    if not corpora:
+        return
+    for row in rows:
+        recorded = row.get("identity_id")
+        allowed = composed_identities(row, grain, corpora)
+        if recorded not in allowed:
+            raise Refusal(
+                f"{arm}: entry {index} rank {row.get('rank')}: identity_id "
+                f"{recorded!r} is not the composition of the recorded fields "
+                f"({sorted(allowed)}); a prefix-stripped or re-derived identity is "
+                "refused, never repaired"
+            )
+
+
 def preconditions(fixture: dict, a0: dict, a1: dict, arm_paths: dict[str, Path]) -> dict:
-    """P2-P7 plus the entry-wise join assertions; every failure is a refusal."""
+    """P2-P8 plus the entry-wise join assertions; every failure is a refusal."""
     entries = fixture["entries"]
     for arm, record in (("A0", a0), ("A1", a1)):
         version = record.get("schema_version")
@@ -346,6 +414,8 @@ def preconditions(fixture: dict, a0: dict, a1: dict, arm_paths: dict[str, Path])
                     f"{arm}: entry {i} ranks are not the contiguous set 1..{len(rows)}: "
                     f"{ranks!r}; a truncated, budgeted or re-ranked row list is refused"
                 )
+            corpora = sorted(corpora_a0 if arm == "A0" else corpora_a1)
+            check_identities(rows, arm, i, fixture["grain"], corpora)
             first = first_match_on_rows(rows, entry["expect"])
             if first != pq.get("rank"):
                 raise Refusal(
