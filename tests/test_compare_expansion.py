@@ -545,6 +545,43 @@ def _make_wrong(cmp_module, definition):
     return wrapped
 
 
+def test_empty_corpora_cannot_skip_the_identity_guard(tmp_path, capsys):
+    """P8 is not reachable through ``corpora: []``.
+
+    An empty corpora list used to skip ``check_identities`` while P4 compared
+    the two empty lists to each other, so a prefix-stripped A1 record read
+    ``micro yield 1.000`` at exit 0. The fixture names its corpora, so a record
+    declaring none is refused before the walk.
+    """
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    a0 = record(entries, [[row(1, "aaaa", "a.md")]])
+    a1 = record(entries, [stripped([row(1, "bbbb", "b.md")])], arm="A1")
+    a0["corpora"] = []
+    a1["corpora"] = []
+
+    code, payload = run(tmp_path, entries, a0, a1)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert payload is None
+    assert "declares no corpora" in captured.err
+    assert "micro yield" not in captured.out
+    assert "1.000" not in captured.out
+
+
+def test_record_corpora_must_match_the_fixture(tmp_path, capsys):
+    """P4 composes identities against the fixture's declared corpora, so a
+    record that names a different corpus is refused rather than compared."""
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    rows = [[row(1, "aaaa", "a.md")]]
+    a0 = record(entries, rows)
+    a1 = record(entries, rows, arm="A1")
+    a1["corpora"] = [{"name": "other-docs", "chunks": 27, "vectors": 27}]
+    code, _ = run(tmp_path, entries, a0, a1)
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "different corpora" in err
+
+
 @pytest.mark.parametrize(
     "alternate",
     [

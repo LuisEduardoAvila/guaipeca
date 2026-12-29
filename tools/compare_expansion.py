@@ -326,11 +326,10 @@ def check_identities(
     each row's ``grain`` field still says ``chunk``, so P6 cannot see it. The
     check is a refusal (exit 2), not a repair: re-prefixing the value would let
     the tool *make* the two arms agree, which is the re-derivation §6.6
-    forbids. With no declared corpora there is no reference to compose from, so
-    the check is skipped (P4 still requires both arms' corpora to match).
+    forbids. P4 refuses a record that declares no corpora, so ``corpora`` is
+    never empty here and there is no path that skips this check.
     """
-    if not corpora:
-        return
+    assert corpora, "P4 refuses an empty corpora list; P8 cannot be skipped"
     for row in rows:
         recorded = row.get("identity_id")
         allowed = composed_identities(row, grain, corpora)
@@ -370,6 +369,22 @@ def preconditions(fixture: dict, a0: dict, a1: dict, arm_paths: dict[str, Path])
 
     corpora_a0 = {c.get("name"): c for c in a0.get("corpora", [])}
     corpora_a1 = {c.get("name"): c for c in a1.get("corpora", [])}
+    if not corpora_a0 or not corpora_a1:
+        # An empty list is not a match: P8 composes identities from the
+        # declared corpora, so a record that declares none would skip the
+        # prefix-stripped refusal and read yield 1.000 at exit 0. The fixture
+        # names its corpora, so an empty list is a malformed record.
+        raise Refusal(
+            f"{'A0' if not corpora_a0 else 'A1'} record declares no corpora; the "
+            "fixture names its corpora and P8 composes identities from them, so a "
+            "record that declares none is refused rather than compared"
+        )
+    if sorted(corpora_a0) != sorted(fixture["corpora"]):
+        raise Refusal(
+            f"A0 record names corpora {sorted(corpora_a0)} but the fixture declares "
+            f"{sorted(fixture['corpora'])}; the comparison needs the declared "
+            "corpora to compose identities against"
+        )
     if sorted(corpora_a0) != sorted(corpora_a1):
         raise Refusal(
             f"A0 and A1 name different corpora: {sorted(corpora_a0)} vs "
