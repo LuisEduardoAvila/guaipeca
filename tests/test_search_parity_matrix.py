@@ -8,12 +8,23 @@ cross-check that the wider capture measures the behaviour the repository
 already trusts; that one-cell fixture is cell 1, not the oracle.
 
 What this asserts: a call with neither ``targets`` nor ``domains`` returns the
-same rows, in the same order, with the same scores, and the same envelope, on
-every one of the eighteen arguments the pin accepts.  The only permitted
-difference is the additive row delta §5.5 mandates (``target_id``,
-``domains``, and the conditional ``domain_match``), which is stripped before
-comparison — that is why this test can be written before the change and stays
-green after it.
+same rows, in the same order, with the same scores to the float32 tolerance
+below, and the same envelope, on every one of the eighteen arguments the pin
+accepts.  The only permitted difference is the additive row delta §5.5
+mandates (``target_id``, ``domains``, and the conditional ``domain_match``),
+which is stripped before comparison — that is why this test can be written
+before the change and stays green after it.
+
+Float-valued keys are compared within ``_FLOAT_TOLERANCE_ULP`` (24) float32 ULP
+of the recorded value, not exactly.  The multiple is measured for this
+fixture, not derived from the pipeline's arithmetic: one raw ULP moves a
+compared score by at most 10.477 ULP over the matrix's replayed rows, and the
+recorded CI failure is 1.11 raw ULP, so a correct rule needs more than 11.6.
+It costs a detection floor of about 7.2e-07 absolute (2.80e-06 relative) at
+0.255: a value regression smaller than that is indistinguishable from
+reduction-order noise.  Row order, the row key set and the envelope stay exact
+and are the regression guard; the tolerance only pins values.  Re-measure the
+multiple if the fixture, the corpus set or the fusion config changes.
 
 The matrix is valid only with ``cwd`` = the repository root and the
 repo-relative corpus strings recorded in its provenance: a chunk id hashes the
@@ -26,6 +37,7 @@ import json
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from guaipeca.config import (
@@ -46,6 +58,26 @@ MATRIX_PATH = (
 # The additive row delta (note §5.5:531-532). ``domain_match`` is conditional,
 # so it is stripped as well: an unscoped call must never carry it.
 ADDITIVE_ROW_KEYS = {"target_id", "domains", "domain_match"}
+
+# 24 float32 ULP at the compared value.  Measured, not derived: a single raw
+# ULP moves one compared score by at most 10.477 ULP over this matrix's
+# replayed rows (cell `max_distance=0.760417`, call 0,
+# `alpha:ade3097d28c2540d`), and the one recorded failure is 1.11 raw ULP, so
+# a correct rule needs more than 11.6.  24 keeps the positive control at 0.65
+# of the tolerance and the 32-ULP negative control at 1.33x it.  Sufficient for
+# *this* fixture, measured; re-measure if the fixture, the corpus set or the
+# fusion config changes.
+_FLOAT_TOLERANCE_ULP = 24
+
+
+def _float_tolerance(want: float) -> float:
+    """Absolute float32 tolerance at ``want``'s own magnitude.
+
+    ``abs`` is required: ``np.spacing`` of a negative float32 is negative, and
+    the fixture carries one negative compared value (``raw_score``
+    ``-0.05775574594736099``, ``defaults`` call 2 row 5).
+    """
+    return _FLOAT_TOLERANCE_ULP * float(np.spacing(np.float32(abs(want))))
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +114,8 @@ def _build(tmp_path, monkeypatch, embedder, matrix) -> Searcher:
 
 def _assert_same_value(cell_id: str, key: str, got, want) -> None:
     if isinstance(want, float):
-        assert abs(got - want) <= 1e-9, (cell_id, key, got, want)
+        tolerance = _float_tolerance(want)
+        assert abs(got - want) <= tolerance, (cell_id, key, got, want, tolerance)
     else:
         assert got == want, (cell_id, key, got, want)
 
