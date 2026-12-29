@@ -182,8 +182,9 @@ class TestSearchDescription:
         assert "section_mode" in desc
         assert _describes_both_shapes(desc), desc
 
-        # The predicate does not require a connective: a hedged and a
-        # split-sentence paraphrase both satisfy it.
+        # The predicate does not require an explicit connective: a hedged and
+        # a split-sentence paraphrase both satisfy it. It does require a known
+        # marker spelling before the row noun.
         admissible = (
             (
                 "section_filter restricts search whenever it is provided. A filter "
@@ -222,9 +223,9 @@ class TestSearchDescription:
             assert not _describes_both_shapes(text), text
 
         # AC7: the swap is derived from the live description at test time, so
-        # it carries every one of its tokens and no literal pin can separate
-        # the two. Only the row nouns change places — the derivation is
-        # checked, not trusted.
+        # it carries every one of its tokens and no token-presence pin can
+        # separate the two. Only the row nouns change places — the derivation
+        # is checked, not trusted.
         swapped = _swap_row_nouns(desc)
         assert swapped != desc
         assert _swap_row_nouns(swapped) == desc
