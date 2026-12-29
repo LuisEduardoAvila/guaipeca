@@ -582,20 +582,24 @@ def test_record_corpora_must_match_the_fixture(tmp_path, capsys):
     assert "different corpora" in err
 
 
-def test_corpus_tokens_read_pdf_chapter_headings_and_compound_parts():
-    """Gate 2's vocabulary covers what the shipped fixture showed it missed.
+def test_corpus_tokens_read_pdf_headings_and_keep_heading_text_whole():
+    """Gate 2's vocabulary reads PDF headings and does not split heading text.
 
     The PDF's converted text has no ATX lines (its headings are
-    ``Chapter N · Title``), so it contributed only ``long``/``pdf``; and a
-    compound identifier entered the blacklist as one token, so
-    ``DisableLegacyMode`` gave ``disable`` but not ``disable``'s components.
+    ``Chapter N · Title``), so it contributed only ``long``/``pdf`` before the
+    PDF reader was added. Heading text enters the vocabulary whole: the
+    ``DisableLegacyMode`` heading contributes ``disablelegacymode``, and
+    ``legacy``/``mode`` are absent -- they are corpus prose, which gate 2 does
+    not read. ``disable`` is present from ``faq.md``'s heading, not from a
+    compound split of the identifier.
     """
     fixture = cmp.load_fixture(ROOT / "benchmarks/fixture/expansion.yaml")
     vocabulary = cmp.corpus_tokens(fixture)
     for token in ("chapter", "installation", "configuration", "indexing",
                   "monitoring", "maintenance", "troubleshooting", "reference"):
         assert token in vocabulary, f"PDF heading token {token!r} missing"
-    assert cmp.COMPOUND.split("DisableLegacyMode") == ["Disable", "Legacy", "Mode"]
+    assert "disablelegacymode" in vocabulary
+    assert "legacy" not in vocabulary and "mode" not in vocabulary
     assert "disable" in vocabulary
     # No stemmer is added: the tokenizer stays the retrieval path's own call.
     assert "installation" in vocabulary and "installing" not in vocabulary

@@ -108,23 +108,23 @@ def tokens(text: str) -> set[str]:
 
 
 def corpus_tokens(fixture: dict) -> set[str]:
-    """Tokens of every corpus filename, heading and compound-identifier part.
+    """Tokens of every corpus filename and heading.
 
     Derived at run time so a corpus edit changes the blacklist with it. The
     corpus directory and its extensions come from ``benchmarks/fixture/config.yaml``
     by corpus name, resolved against the repository root (the config stores
     paths relative to it).
 
-    Three sources, because the shipped fixture showed all three gaps:
+    Two sources, because the shipped fixture showed two gaps:
 
-    * filename stems, split on ``_``/``-`` as well as on the tokenizer's own
-      rule, so ``retention_policy`` contributes ``retention``;
+    * filename stems, split on ``_``/``-`` and on camel-case boundaries, so
+      ``retention_policy`` contributes ``retention``. No shipped filename is
+      camelCase, so the camel-case split contributes nothing on this corpus;
     * ``#``-heading lines in ``.md`` files, and ``Chapter N · Title`` lines in
-      a converted PDF, which carries no ATX marks;
-    * the parts of a compound identifier (``DisableLegacyMode`` -> ``disable``,
-      ``legacy``, ``mode``). ``disable`` was blacklisted as one token before,
-      so entry 08's ``legacy mode`` passed gate 2 while naming its answer's
-      words.
+      a converted PDF, which carries no ATX marks. Heading text enters whole:
+      the heading ``DisableLegacyMode`` contributes only ``disablelegacymode``,
+      not ``legacy`` or ``mode``; ``disable`` is in the vocabulary because
+      ``faq.md`` carries the heading "Can I disable BM25?".
 
     The PDF's headings are read from the PDF's own text: ``pymupdf`` (a
     declared dependency) yields the page text, and ``Chapter N · Title`` lines
@@ -253,7 +253,7 @@ def lint(fixture: dict, fixture_path: Path) -> list[str]:
     failures = 0
     print(f"fixture: {fixture_path}")
     print(f"grain: {fixture['grain']}")
-    print(f"corpus tokens: {len(blacklist)} (filenames, headings, compound parts)")
+    print(f"corpus tokens: {len(blacklist)} (filenames, headings)")
     for i, entry in enumerate(fixture["entries"]):
         query = str(entry["query"])
         alternate = str(entry["alternate"])

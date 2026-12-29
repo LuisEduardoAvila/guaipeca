@@ -105,9 +105,9 @@ Exit 1, every offending entry named with its offending token, and no metric comp
 
 1. **Token disjointness.** `tokens(alternate) ∩ tokens(query) == ∅`.
 2. **Corpus-token blacklist.** `(tokens(alternate) \ tokens(query)) ∩ corpus_tokens == ∅`, where `corpus_tokens`
-   is derived at run time from every corpus filename (`_`/`-` split and compound-identifier parts), every `#`
-   heading line in a `.md` file, and every `Chapter N · Title` line in the PDF's own text — 78 tokens at this
-   commit, not a hand list.
+   is derived at run time from every corpus filename (`_`/`-` and camel-case split), every `#` heading line in
+   a `.md` file, and every `Chapter N · Title` line in the PDF's own text — 78 tokens at this commit, not a hand
+   list.
 3. **Length band.** `0.5 ≤ |A|/|Q| ≤ 1.5` and `|A| ≥ 3`.
 
 `tokens()` is the retrieval path's own call, with the library defaults written out:
@@ -134,12 +134,15 @@ All ten shipped alternates pass: 10 of 10, `|A|/|Q|` between 0.57 and 1.00, no s
 `--check` gates the table and aggregate block this report hand-copies against a fresh run of step 5, so a
 fixture or record change can no longer leave them stale silently.
 
-**Known limit.** The blacklist covers the seven `.md` files' names and `##`/`#` headings, the PDF's `Chapter N ·
-Title` headings, and the parts of a compound identifier (`DisableLegacyMode` → `disable`, `legacy`, `mode`). It
-does not cover corpus prose, and it is not a stemmer, so an inflected form of a heading token (`installing`
-against `Installation`) passes. An alternate could therefore name an answer sentence's body words without
-tripping gate 2, and gate 1 would not catch it either (the original did not use them). That residue is a
-reviewer's read; every entry carries a `notes:` line for it.
+**Known limit.** The blacklist covers the seven `.md` files' names and their `##`/`#` headings, and the PDF's
+`Chapter N · Title` headings — 78 tokens at this commit. Filename stems are also split on camel-case boundaries,
+but no shipped filename is camelCase, so that contributes nothing here. Heading text enters whole: the heading
+`DisableLegacyMode` contributes only `disablelegacymode`, not `disable`, `legacy` or `mode`; `disable` is in the
+vocabulary because `faq.md` has the heading "Can I disable BM25?". The blacklist does not cover corpus prose, and
+it is not a stemmer, so an inflected form of a heading token (`installing` against `Installation`) passes. An
+alternate could therefore name an answer sentence's body words without tripping gate 2, and gate 1 would not
+catch it either (the original did not use them). That residue is a reviewer's read; every entry carries a
+`notes:` line for it.
 
 ## Metric definitions
 
