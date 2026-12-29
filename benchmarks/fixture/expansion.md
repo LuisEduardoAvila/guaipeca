@@ -91,7 +91,9 @@ chunking parameters (`max_size: 2000`, `overlap: 200`, `table_aware: true`, `spl
 collapses two chunks into one identity — that is where "the same information in a different chunk" actually hides
 in this corpus. Every title preamble carries its own `section_id`, so preamble-vs-first-section *is* observable at
 section grain; the chunk grain is chosen for the PDF chunk, which is the declared evidence of three of the ten
-entries (00, 02, 04). Both records' `corpora[0]` read 27 chunks / 27 vectors.
+entries (00, 02, 04). That chunk is 1,776 of the document's 2,551 characters and spans chapters 1–9 in full plus
+chapter 10's opening — coarser than nine of the document's ten chapters. Both records' `corpora[0]` read 27 chunks
+/ 27 vectors.
 
 **Honest limitation.** The seven markdown files are small enough that one `##` section is one chunk except where a
 section exceeds 2000 characters, so most chunk-vs-section distinctions here are "section vs preamble", not "two
@@ -264,7 +266,9 @@ corpora equal: True
 equal minus generated_at: True
 ```
 
-Both records share one index build (`chunks` 27, `vectors` 27); the comparison refuses two builds by precondition.
+Both records share one index build (`chunks` 27, `vectors` 27); the comparison's precondition matches the records'
+corpora names to the fixture and their `chunks`/`vectors` to each other — not their `model`, `dimensions` or
+`config`.
 
 ## What the numbers say
 
@@ -321,8 +325,14 @@ rests on the 0.300 yield's composition (the 70 identical-chunk rows and the 22 s
 
 ## What this does not say
 
-- It is an anecdote, not a rate: 10 hand-authored alternates on a 7-file corpus. A hand-authored alternate is the
-  best case a rules-only generator could produce, so A1's numbers are an upper bound on Phase B, not an estimate.
+- It is an anecdote, not a rate: 10 hand-authored alternates on an 8-file corpus. A1 is a paraphrase control — the
+  issue's A.2 "reformulate" line — not a context-conditioned arm; its 0.60–0.90 overlap shows the alternates are
+  close by design, and it re-found 70 of 100 rows identically while delivering no entry's answer passage. That is
+  an argument against a Phase B whose rules only rephrase the question, and it is silent about a Phase B that
+  builds its alternate from a trigger result's context: that alternate is further from the query, may retrieve
+  more new identities, and whether any of them is an answer passage is untested here. If Phase B is rules-only
+  and its rules do no more than rephrase, A1's numbers are the best available expectation for it — an
+  expectation, not a bound.
 - It does not generalise beyond `dense` at `--cutoffs 10` on this index build.
 - It does not settle the grain for #267. The `chunk` declaration is Phase A's own judgement, stated with its
   reason and its measured coarseness; the identity values are #275's composed shape, not #267's annotation.

@@ -748,8 +748,7 @@ def checked_sections(text: str) -> tuple[str, str]:
     for line in text.splitlines():
         # Fence-agnostic: the committed report fences the block, the tool's own
         # ``--md`` output does not, and the lines are the same six either way.
-        if (line.startswith("micro ") or line.startswith("macro ")
-                or line.startswith("evidence_new: ") or line.startswith("reference yield")):
+        if line.startswith(("micro ", "macro ", "evidence_new: ", "reference yield")):
             aggregates.append(line)
     return "\n".join(rows), "\n".join(aggregates)
 
