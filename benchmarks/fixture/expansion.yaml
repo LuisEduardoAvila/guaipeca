@@ -1,24 +1,25 @@
 # Related-evidence expansion fixture — Phase A of #274.
 #
-# evidence_grain: chunk. Reason: at `section` grain this corpus has 20 identities
-# across 7 files (19 `##` sections + 1 unstructured PDF identity), so the PDF's
-# two chunks and every file's title preamble are one identity and "a different
-# chunk of the same file" cannot be observed. At `chunk` grain there are 27:
-# 19 `##` sections + 6 `#`-title preambles + 2 PDF chunks. Measured at 64e4183
-# against config.yaml's chunking parameters; `corpora[].chunks` in either record
-# must read 27.
+# evidence_grain: chunk. Reason: at `section` grain this corpus has 26 identities
+# across 8 files (18 `##` sections + 7 `#`-title preambles + 1 unstructured PDF
+# identity), so the PDF's two chunks are one identity and "a different chunk of
+# the same file" cannot be observed for the one file three of ten entries
+# declare. At `chunk` grain there are 27: 18 `##` sections + 7 `#`-title
+# preambles + 2 PDF chunks. Measured at 64e4183 against config.yaml's chunking
+# parameters; `corpora[].chunks` in either record must read 27.
 #
 # Coarseness of the declared grain, measured (AC8):
 #
 #   grain   identities  made of
-#   file    7           the 6 .md files + 1 .pdf
-#   section 20          19 `##` sections + 1 `unstructured:` identity for the PDF
-#   chunk   27          19 `##` sections + 6 `#`-title preambles + 2 PDF chunks
+#   file    8           the 7 .md files + 1 .pdf
+#   section 26          18 `##` sections + 7 `#`-title preambles + 1 `unstructured:` identity for the PDF
+#   chunk   27          18 `##` sections + 7 `#`-title preambles + 2 PDF chunks
 #
-# So `chunk` is finer than `section` by exactly the 6 per-file title/preamble
-# chunks and one extra PDF chunk — which is where "the same information in a
-# different chunk" actually hides in this corpus, and the PDF is where `section`
-# collapses 2 chunks into 1 identity.
+# So `chunk` is finer than `section` by exactly one identity: the PDF's second
+# chunk. The PDF is where `section` collapses 2 chunks into 1 identity — the
+# same information in a different chunk of one file. Each title preamble is its
+# own `section_id`, so preamble-vs-first-section is observable at section grain;
+# the chunk grain is chosen for the PDF, not for the preambles.
 #
 # Honest limitation: the six markdown files are small enough that one `##`
 # section is one chunk except where a section exceeds 2000 characters, so most

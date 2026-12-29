@@ -75,8 +75,8 @@ def test_grain_and_coarseness_are_stated():
     data = load(FIXTURE)
     assert data["evidence_grain"] == "chunk"
     header = FIXTURE.read_text(encoding="utf-8").split("\nevidence_grain: chunk\n")[0]
-    assert "file    7" in header
-    assert "section 20" in header
+    assert "file    8" in header
+    assert "section 26" in header
     assert "chunk   27" in header
     assert "Reason:" in header
 

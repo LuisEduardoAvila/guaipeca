@@ -64,13 +64,15 @@ chunking parameters (`max_size: 2000`, `overlap: 200`, `table_aware: true`, `spl
 
 | grain | identities | made of |
 |---|---|---|
-| `file` | 7 | the 6 `.md` files + 1 `.pdf` |
-| `section` | 20 | 19 `##` sections + 1 `unstructured:` identity for the whole PDF |
-| `chunk` | **27** | 19 `##` sections + 6 `#`-title preambles + 2 PDF chunks |
+| `file` | 8 | the 7 `.md` files + 1 `.pdf` |
+| `section` | 26 | 18 `##` sections + 7 `#`-title preambles + 1 `unstructured:` identity for the whole PDF |
+| `chunk` | **27** | 18 `##` sections + 7 `#`-title preambles + 2 PDF chunks |
 
-`chunk` is finer than `section` by exactly the 6 title/preamble chunks and one extra PDF chunk — which is where
-"the same information in a different chunk" actually hides in this corpus, and the PDF is where `section` collapses
-two chunks into one identity. Both records' `corpora[0]` read 27 chunks / 27 vectors.
+`chunk` is finer than `section` by exactly one identity: the PDF's second chunk. The PDF is where `section`
+collapses two chunks into one identity — that is where "the same information in a different chunk" actually hides
+in this corpus. Every title preamble carries its own `section_id`, so preamble-vs-first-section *is* observable at
+section grain; the chunk grain is chosen for the PDF chunk, which is the declared evidence of three of the ten
+entries (00, 02, 04). Both records' `corpora[0]` read 27 chunks / 27 vectors.
 
 **Honest limitation.** The six markdown files are small enough that one `##` section is one chunk except where a
 section exceeds 2000 characters, so most chunk-vs-section distinctions here are "section vs preamble", not "two
