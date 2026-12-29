@@ -484,6 +484,67 @@ def test_hit_at_1_defect_branch_fires_when_the_concat_disagrees_with_a0():
     assert "hit@1" in str(caught.value)
 
 
+def test_evidence_new_reads_new_not_r0_or_r1(tmp_path, monkeypatch):
+    """``evidence_new`` is 1 iff the evidence is in ``new``, never in ``R0``/``R1``.
+
+    Reading ``in R1`` or ``in R0`` gives 9 of 10 on the shipped fixture, which
+    flips the conclusion from outcome 2 to outcome 3. Two entries: entry 0's
+    evidence is in ``R0`` (rank 1) and so cannot be ``new``; entry 1's is in
+    ``R1`` only at a rank past ``R0``'s rows, so it is ``new``.
+    """
+    old = f"{1:016x}"
+    fresh = f"{2:016x}"
+    entries = [
+        entry("alpha beta gamma delta", "omega sigma tau", ["a.md"], num=1),
+        entry("epsilon zeta eta theta", "iota kappa lambda", ["c.md"], num=2),
+    ]
+    a0 = record(entries, [[row(1, old, "a.md")], [row(1, "c000", "c.md")]])
+    a1 = record(
+        entries,
+        [[row(1, "b000", "b.md"), row(2, old, "a.md")], [row(1, fresh, "d.md")]],
+        arm="A1",
+    )
+    code, payload = run(tmp_path, entries, a0, a1)
+    assert code == 0
+    first, second = payload["entries"]
+    assert first["evidence_rank_a0"] == 1 and first["evidence_rank_a1"] == 2
+    assert second["evidence_rank_a0"] is None and second["evidence_rank_a1"] == 1
+    assert (first["evidence_new"], second["evidence_new"]) == (0, 1)
+    assert payload["aggregates"]["evidence_new"] == [1]
+
+    # The two plausible wrong definitions red here, not only the correct one.
+    def in_r0(evidence, _new_ids, _entry=None):
+        return 1 if evidence in _entry["r0_ids"] else 0
+
+    def in_r1(evidence, _new_ids, _entry=None):
+        return 1 if evidence in _entry["r1_ids"] else 0
+
+    # in_r0 reads [1, 0]; in_r1 reads [1, 1] -- on the shipped fixture both
+    # read 9 of 10 rather than 0 of 10, which is the flip this test stops.
+    expected = {in_r0: [1, 0], in_r1: [1, 1]}
+    for wrong in (in_r0, in_r1):
+        monkeypatch.setattr(cmp, "compare_entry", _make_wrong(cmp, wrong))
+        _, wrong_payload = run(tmp_path, entries, a0, a1)
+        values = [e["evidence_new"] for e in wrong_payload["entries"]]
+        assert values == expected[wrong], f"{wrong.__name__} read {values}"
+        assert values != [0, 1], f"{wrong.__name__} is indistinguishable from the correct value"
+        monkeypatch.undo()
+
+
+def _make_wrong(cmp_module, definition):
+    """A ``compare_entry`` that computes ``evidence_new`` by *definition*."""
+    original = cmp_module.compare_entry
+
+    def wrapped(item, pq0, pq1):
+        result = original(item, pq0, pq1)
+        result["evidence_new"] = definition(
+            str(item["evidence"]), result["new_ids"], result
+        )
+        return result
+
+    return wrapped
+
+
 @pytest.mark.parametrize(
     "alternate",
     [
