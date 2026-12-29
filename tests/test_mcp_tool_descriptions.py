@@ -85,7 +85,8 @@ def _marker_branch(match: re.Match[str]) -> str:
 
 
 def _describes_both_shapes(text: str) -> bool:
-    """True when both branches are claimed and each marker's first row noun is right.
+    """True when no forbidden phrase appears, both branches are claimed, and
+    each marker's first row noun is right.
 
     A document-wide keyword check cannot tell the two branches apart: the
     shipped false sentence contains both "chunk" and "section", and one
