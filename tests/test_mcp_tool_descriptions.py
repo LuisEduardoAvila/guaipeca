@@ -41,6 +41,15 @@ SECTION_FILTER_SWAPPED = (
 SECTION_FILTER_SWAPPED_COMPRESSED = (
     "Used alone the filter returns section rows; with targets or domains it returns chunk rows."
 )
+# The same inversion with the row nouns qualified. It reds for one reason only:
+# the row noun is "section rows", not the bare word "section", so a predicate
+# that matched bare `chunk`/`section` would read "chunk-scoped" as the row noun
+# and accept this inverted text. Pinned because no other case in this module
+# notices that regression (#278 negative-control).
+SECTION_FILTER_SWAPPED_QUALIFIED = (
+    "Used alone the call returns chunk-scoped section rows; with targets or domains it returns "
+    "section-scoped chunk rows."
+)
 
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
@@ -201,6 +210,7 @@ class TestSearchDescription:
             ),
             SECTION_FILTER_SWAPPED,
             SECTION_FILTER_SWAPPED_COMPRESSED,
+            SECTION_FILTER_SWAPPED_QUALIFIED,
         )
         for text in rejected:
             assert not _describes_both_shapes(text), text
