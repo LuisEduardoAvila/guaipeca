@@ -1,0 +1,1097 @@
+{
+  "schema_version": "1.4",
+  "generated_at": "2026-12-29T11:52:54.630630+00:00",
+  "golden_set": "benchmarks/fixture/expansion-alternates.yaml",
+  "config": "benchmarks/fixture/config.yaml",
+  "model": "all-MiniLM-L6-v2",
+  "dimensions": 384,
+  "cutoffs": [
+    10
+  ],
+  "budget": {
+    "unit": "chars",
+    "value": 8000,
+    "origin": "config",
+    "return_mode": "chunks",
+    "evidence": "chunk_text",
+    "rule": "charge results in rank order by full chunk text length; a scored query is a budget hit iff the first result matching any expect is fully delivered (cumulative chars through that result <= value) and every charged result has retrievable text (a missing or empty chunk is a miss, not a 0-char delivery)"
+  },
+  "scored_queries": 10,
+  "corpora": [
+    {
+      "name": "benchmark-docs",
+      "path": "./benchmarks/fixture/corpus",
+      "weight": 1.0,
+      "chunks": 27,
+      "vectors": 27,
+      "bm25_available": true
+    }
+  ],
+  "reports": [
+    {
+      "mode": "dense",
+      "toc_rerank": false,
+      "max_k": 10,
+      "cutoffs": [
+        10
+      ],
+      "metrics": {
+        "n_scored": 10,
+        "recall@10": 0.9,
+        "recall@budget": 0.9,
+        "mrr@10": 0.6119047619047618,
+        "ndcg@10": 0.6797596420238123,
+        "hit@1": 0.5
+      },
+      "macro": {
+        "recall@10": 0.9,
+        "recall@budget": 0.9,
+        "mrr@10": 0.611904761904762,
+        "ndcg@10": 0.6797596420238123,
+        "hit@1": 0.5,
+        "n_kinds": 2
+      },
+      "by_kind": {
+        "lexical": {
+          "n_scored": 5,
+          "recall@10": 0.8,
+          "recall@budget": 0.8,
+          "mrr@10": 0.49523809523809526,
+          "ndcg@10": 0.5666666666666667,
+          "hit@1": 0.4
+        },
+        "semantic": {
+          "n_scored": 5,
+          "recall@10": 1.0,
+          "recall@budget": 1.0,
+          "mrr@10": 0.7285714285714285,
+          "ndcg@10": 0.7928526173809581,
+          "hit@1": 0.6
+        }
+      },
+      "budget_missing_chunks": 0,
+      "per_query": [
+        {
+          "query": "shell walkthrough for markup configs",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 7,
+          "chars_to_expected": 3408,
+          "delivered_chars": 3894,
+          "budget_hit": true,
+          "top_files": [
+            "config_guide.md",
+            "overview.md",
+            "overview.md",
+            "changelog.md",
+            "changelog.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:f2cbcce63059789d",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/config_guide.md",
+              "section_id": "27a0571754ff7d62",
+              "chunk_id": "benchmark-docs:f2cbcce63059789d"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:f8b1e43eccd844e4",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "66bbc18262a37212",
+              "chunk_id": "benchmark-docs:f8b1e43eccd844e4"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:681848f1a816f9fe",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "6247891993ebf336",
+              "chunk_id": "benchmark-docs:681848f1a816f9fe"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:4583c846e94fa868",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "33437a395f07013a",
+              "chunk_id": "benchmark-docs:4583c846e94fa868"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:d9cb8e2498882880",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:d9cb8e2498882880"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:98b615384d7a6e9b",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "6fe5ec1c0a4c4f4b",
+              "chunk_id": "benchmark-docs:98b615384d7a6e9b"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            }
+          ]
+        },
+        {
+          "query": "maximum parallelism ceiling",
+          "expect": [
+            "config_guide.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 3,
+          "chars_to_expected": 2344,
+          "delivered_chars": 4098,
+          "budget_hit": true,
+          "top_files": [
+            "long_pdf.pdf",
+            "changelog.md",
+            "config_guide.md",
+            "faq.md",
+            "faq.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:c9e69236e506f119",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:c9e69236e506f119"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:5fb4b3b72a86c26f",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/config_guide.md",
+              "section_id": "cd30b798c3fe962a",
+              "chunk_id": "benchmark-docs:5fb4b3b72a86c26f"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:a420905921d510d9",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5db88e184e36c3d2",
+              "chunk_id": "benchmark-docs:a420905921d510d9"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:b9b630763d9735fa",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "7d416c3732208bc8",
+              "chunk_id": "benchmark-docs:b9b630763d9735fa"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:681848f1a816f9fe",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "6247891993ebf336",
+              "chunk_id": "benchmark-docs:681848f1a816f9fe"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:4583c846e94fa868",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "33437a395f07013a",
+              "chunk_id": "benchmark-docs:4583c846e94fa868"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:0e8e51112a606639",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "b8099893423624cd",
+              "chunk_id": "benchmark-docs:0e8e51112a606639"
+            }
+          ]
+        },
+        {
+          "query": "installing via shell as user",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "chars_to_expected": 1776,
+          "delivered_chars": 2688,
+          "budget_hit": true,
+          "top_files": [
+            "long_pdf.pdf",
+            "overview.md",
+            "changelog.md",
+            "troubleshooting.md",
+            "overview.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:d9cb8e2498882880",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:d9cb8e2498882880"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:f8b1e43eccd844e4",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "66bbc18262a37212",
+              "chunk_id": "benchmark-docs:f8b1e43eccd844e4"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:4f4ae2973d84e235",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "7308a274a2dabbda",
+              "chunk_id": "benchmark-docs:4f4ae2973d84e235"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:778dc08024e3141f",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "4962e0b0b37991a3",
+              "chunk_id": "benchmark-docs:778dc08024e3141f"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:f2cbcce63059789d",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/config_guide.md",
+              "section_id": "27a0571754ff7d62",
+              "chunk_id": "benchmark-docs:f2cbcce63059789d"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:a8cbb6095174ff2a",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "3662c00d94363cb4",
+              "chunk_id": "benchmark-docs:a8cbb6095174ff2a"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:4ece982249c79ba2",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "ef956b6c7e8ee691",
+              "chunk_id": "benchmark-docs:4ece982249c79ba2"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:a420905921d510d9",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5db88e184e36c3d2",
+              "chunk_id": "benchmark-docs:a420905921d510d9"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:bbb27c5dfb51797c",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "f4e99a17c6526d0e",
+              "chunk_id": "benchmark-docs:bbb27c5dfb51797c"
+            }
+          ]
+        },
+        {
+          "query": "turning files into sections for embedding",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": 1,
+          "chars_to_expected": 341,
+          "delivered_chars": 2569,
+          "budget_hit": true,
+          "top_files": [
+            "overview.md",
+            "overview.md",
+            "long_pdf.pdf",
+            "changelog.md",
+            "faq.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:c9e69236e506f119",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:c9e69236e506f119"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:b9b630763d9735fa",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "7d416c3732208bc8",
+              "chunk_id": "benchmark-docs:b9b630763d9735fa"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:f76021b104261d59",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "3671c08581df729b",
+              "chunk_id": "benchmark-docs:f76021b104261d59"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:f8b1e43eccd844e4",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "66bbc18262a37212",
+              "chunk_id": "benchmark-docs:f8b1e43eccd844e4"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:e50e2ce0841fdcda",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "0c33b68320c1a7ae",
+              "chunk_id": "benchmark-docs:e50e2ce0841fdcda"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:f2cbcce63059789d",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/config_guide.md",
+              "section_id": "27a0571754ff7d62",
+              "chunk_id": "benchmark-docs:f2cbcce63059789d"
+            }
+          ]
+        },
+        {
+          "query": "recreating the searchable catalogue anew",
+          "expect": [
+            "long_pdf.pdf"
+          ],
+          "notes": "",
+          "kind": "lexical",
+          "rank": null,
+          "chars_to_expected": null,
+          "delivered_chars": 2395,
+          "budget_hit": false,
+          "top_files": [
+            "changelog.md",
+            "overview.md",
+            "retention_policy.md",
+            "overview.md",
+            "faq.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:e50e2ce0841fdcda",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "0c33b68320c1a7ae",
+              "chunk_id": "benchmark-docs:e50e2ce0841fdcda"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:bd9ba7a612afff21",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5b7db3cd63924c86",
+              "chunk_id": "benchmark-docs:bd9ba7a612afff21"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:5a1382ca14f186b6",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "82d9ab60abd2e7fb",
+              "chunk_id": "benchmark-docs:5a1382ca14f186b6"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:f8b1e43eccd844e4",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "66bbc18262a37212",
+              "chunk_id": "benchmark-docs:f8b1e43eccd844e4"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:f76021b104261d59",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "3671c08581df729b",
+              "chunk_id": "benchmark-docs:f76021b104261d59"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:1305e6e739e4cdee",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "af3f7cf205d8affd",
+              "chunk_id": "benchmark-docs:1305e6e739e4cdee"
+            }
+          ]
+        },
+        {
+          "query": "sequence of steps applied before retrieval becomes possible",
+          "expect": [
+            "overview.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 1,
+          "chars_to_expected": 341,
+          "delivered_chars": 2661,
+          "budget_hit": true,
+          "top_files": [
+            "overview.md",
+            "api_reference.md",
+            "retention_policy.md",
+            "overview.md",
+            "changelog.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:4583c846e94fa868",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "33437a395f07013a",
+              "chunk_id": "benchmark-docs:4583c846e94fa868"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:1305e6e739e4cdee",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "af3f7cf205d8affd",
+              "chunk_id": "benchmark-docs:1305e6e739e4cdee"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:0e8e51112a606639",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "b8099893423624cd",
+              "chunk_id": "benchmark-docs:0e8e51112a606639"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:f76021b104261d59",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "3671c08581df729b",
+              "chunk_id": "benchmark-docs:f76021b104261d59"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:a420905921d510d9",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5db88e184e36c3d2",
+              "chunk_id": "benchmark-docs:a420905921d510d9"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:f8b1e43eccd844e4",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "66bbc18262a37212",
+              "chunk_id": "benchmark-docs:f8b1e43eccd844e4"
+            }
+          ]
+        },
+        {
+          "query": "switch the sparse half to dense embeddings exclusively",
+          "expect": [
+            "faq.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 2,
+          "chars_to_expected": 1174,
+          "delivered_chars": 3002,
+          "budget_hit": true,
+          "top_files": [
+            "long_pdf.pdf",
+            "faq.md",
+            "faq.md",
+            "changelog.md",
+            "changelog.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:c9e69236e506f119",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:c9e69236e506f119"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:b9b630763d9735fa",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "7d416c3732208bc8",
+              "chunk_id": "benchmark-docs:b9b630763d9735fa"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:bd9ba7a612afff21",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5b7db3cd63924c86",
+              "chunk_id": "benchmark-docs:bd9ba7a612afff21"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:681848f1a816f9fe",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "6247891993ebf336",
+              "chunk_id": "benchmark-docs:681848f1a816f9fe"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:5a1382ca14f186b6",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "82d9ab60abd2e7fb",
+              "chunk_id": "benchmark-docs:5a1382ca14f186b6"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:f76021b104261d59",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "3671c08581df729b",
+              "chunk_id": "benchmark-docs:f76021b104261d59"
+            }
+          ]
+        },
+        {
+          "query": "latency triage for retrieval requests",
+          "expect": [
+            "troubleshooting.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 7,
+          "chars_to_expected": 3132,
+          "delivered_chars": 3791,
+          "budget_hit": true,
+          "top_files": [
+            "api_reference.md",
+            "long_pdf.pdf",
+            "overview.md",
+            "retention_policy.md",
+            "changelog.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:4583c846e94fa868",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "33437a395f07013a",
+              "chunk_id": "benchmark-docs:4583c846e94fa868"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:c9e69236e506f119",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:c9e69236e506f119"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:0e8e51112a606639",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "b8099893423624cd",
+              "chunk_id": "benchmark-docs:0e8e51112a606639"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:5a1382ca14f186b6",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "82d9ab60abd2e7fb",
+              "chunk_id": "benchmark-docs:5a1382ca14f186b6"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:1305e6e739e4cdee",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "af3f7cf205d8affd",
+              "chunk_id": "benchmark-docs:1305e6e739e4cdee"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:7cd94be6a3fae895",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "677ecdd5ca029796",
+              "chunk_id": "benchmark-docs:7cd94be6a3fae895"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:a420905921d510d9",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5db88e184e36c3d2",
+              "chunk_id": "benchmark-docs:a420905921d510d9"
+            }
+          ]
+        },
+        {
+          "query": "legacy mode reversible at any time",
+          "expect": [
+            "api_reference.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 1,
+          "chars_to_expected": 82,
+          "delivered_chars": 2188,
+          "budget_hit": true,
+          "top_files": [
+            "api_reference.md",
+            "retention_policy.md",
+            "faq.md",
+            "faq.md",
+            "faq.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:d0e3357a53a4f262",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "e75e35fc5e14231e",
+              "chunk_id": "benchmark-docs:d0e3357a53a4f262"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:bbb27c5dfb51797c",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "f4e99a17c6526d0e",
+              "chunk_id": "benchmark-docs:bbb27c5dfb51797c"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:bd9ba7a612afff21",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5b7db3cd63924c86",
+              "chunk_id": "benchmark-docs:bd9ba7a612afff21"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:4ece982249c79ba2",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "ef956b6c7e8ee691",
+              "chunk_id": "benchmark-docs:4ece982249c79ba2"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:f76021b104261d59",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "3671c08581df729b",
+              "chunk_id": "benchmark-docs:f76021b104261d59"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:4f4ae2973d84e235",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "7308a274a2dabbda",
+              "chunk_id": "benchmark-docs:4f4ae2973d84e235"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:4583c846e94fa868",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/api_reference.md",
+              "section_id": "33437a395f07013a",
+              "chunk_id": "benchmark-docs:4583c846e94fa868"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:1305e6e739e4cdee",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "af3f7cf205d8affd",
+              "chunk_id": "benchmark-docs:1305e6e739e4cdee"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:0e8e51112a606639",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "b8099893423624cd",
+              "chunk_id": "benchmark-docs:0e8e51112a606639"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:f2cbcce63059789d",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/config_guide.md",
+              "section_id": "27a0571754ff7d62",
+              "chunk_id": "benchmark-docs:f2cbcce63059789d"
+            }
+          ]
+        },
+        {
+          "query": "duration of stored query activity",
+          "expect": [
+            "retention_policy.md"
+          ],
+          "notes": "",
+          "kind": "semantic",
+          "rank": 1,
+          "chars_to_expected": 448,
+          "delivered_chars": 4116,
+          "budget_hit": true,
+          "top_files": [
+            "retention_policy.md",
+            "config_guide.md",
+            "faq.md",
+            "retention_policy.md",
+            "faq.md"
+          ],
+          "error": null,
+          "results": [
+            {
+              "rank": 1,
+              "identity_id": "benchmark-docs:1305e6e739e4cdee",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "af3f7cf205d8affd",
+              "chunk_id": "benchmark-docs:1305e6e739e4cdee"
+            },
+            {
+              "rank": 2,
+              "identity_id": "benchmark-docs:5fb4b3b72a86c26f",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/config_guide.md",
+              "section_id": "cd30b798c3fe962a",
+              "chunk_id": "benchmark-docs:5fb4b3b72a86c26f"
+            },
+            {
+              "rank": 3,
+              "identity_id": "benchmark-docs:f76021b104261d59",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "3671c08581df729b",
+              "chunk_id": "benchmark-docs:f76021b104261d59"
+            },
+            {
+              "rank": 4,
+              "identity_id": "benchmark-docs:0e8e51112a606639",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/retention_policy.md",
+              "section_id": "b8099893423624cd",
+              "chunk_id": "benchmark-docs:0e8e51112a606639"
+            },
+            {
+              "rank": 5,
+              "identity_id": "benchmark-docs:a420905921d510d9",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/faq.md",
+              "section_id": "5db88e184e36c3d2",
+              "chunk_id": "benchmark-docs:a420905921d510d9"
+            },
+            {
+              "rank": 6,
+              "identity_id": "benchmark-docs:c9e69236e506f119",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/long_pdf.pdf",
+              "section_id": "unstructured:6d18b25412cd2a12",
+              "chunk_id": "benchmark-docs:c9e69236e506f119"
+            },
+            {
+              "rank": 7,
+              "identity_id": "benchmark-docs:5a1382ca14f186b6",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/troubleshooting.md",
+              "section_id": "82d9ab60abd2e7fb",
+              "chunk_id": "benchmark-docs:5a1382ca14f186b6"
+            },
+            {
+              "rank": 8,
+              "identity_id": "benchmark-docs:f15778c92ecfdc45",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "1d7bb1992222c62d",
+              "chunk_id": "benchmark-docs:f15778c92ecfdc45"
+            },
+            {
+              "rank": 9,
+              "identity_id": "benchmark-docs:ff73d4741dc44199",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/overview.md",
+              "section_id": "fa7f32adc4f1bb32",
+              "chunk_id": "benchmark-docs:ff73d4741dc44199"
+            },
+            {
+              "rank": 10,
+              "identity_id": "benchmark-docs:5b42b2d91e05c1cb",
+              "grain": "chunk",
+              "source_path": "benchmarks/fixture/corpus/changelog.md",
+              "section_id": "7a2ce8e1d0fff39d",
+              "chunk_id": "benchmark-docs:5b42b2d91e05c1cb"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
