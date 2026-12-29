@@ -93,7 +93,7 @@ in this corpus. Every title preamble carries its own `section_id`, so preamble-v
 section grain; the chunk grain is chosen for the PDF chunk, which is the declared evidence of three of the ten
 entries (00, 02, 04). Both records' `corpora[0]` read 27 chunks / 27 vectors.
 
-**Honest limitation.** The six markdown files are small enough that one `##` section is one chunk except where a
+**Honest limitation.** The seven markdown files are small enough that one `##` section is one chunk except where a
 section exceeds 2000 characters, so most chunk-vs-section distinctions here are "section vs preamble", not "two
 passages inside one section". This is a mechanism check on 27 identities, not a chunk-level result on long
 documents.

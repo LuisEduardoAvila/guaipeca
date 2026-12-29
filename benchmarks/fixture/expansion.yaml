@@ -21,7 +21,7 @@
 # own `section_id`, so preamble-vs-first-section is observable at section grain;
 # the chunk grain is chosen for the PDF, not for the preambles.
 #
-# Honest limitation: the six markdown files are small enough that one `##`
+# Honest limitation: the seven markdown files are small enough that one `##`
 # section is one chunk except where a section exceeds 2000 characters, so most
 # chunk-vs-section distinctions here are "section vs preamble", not "two
 # passages inside one section". Read this as a mechanism check on 27 identities,

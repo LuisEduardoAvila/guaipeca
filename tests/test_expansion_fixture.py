@@ -6,7 +6,8 @@ What is pinned, and the break it catches:
   and ``expect``/``kind``/``corpus`` are copied from ``golden.yaml`` verbatim --
   a fixture that drifted from the golden set it claims to sample.
 * the declared grain is ``chunk`` and the header states the measured
-  coarseness (27 / 20 / 7) -- AC8's table missing or a grain quietly re-declared.
+  coarseness (8 files / 26 sections / 27 chunks) -- AC8's table missing or a
+  grain quietly re-declared.
 * every ``evidence:`` id exists in the corpus's chunk inventory at
   ``config.yaml``'s parameters, and every ``anchor.quote`` is a verbatim
   substring of that chunk -- an id that names no chunk, or a quote that does
