@@ -85,16 +85,22 @@ def _marker_branch(match: re.Match[str]) -> str:
 
 
 def _describes_both_shapes(text: str) -> bool:
-    """True when each row noun is attached to the branch that produces it.
+    """True when both branches are claimed and each marker's first row noun is right.
 
     A document-wide keyword check cannot tell the two branches apart: the
     shipped false sentence contains both "chunk" and "section", and one
     sentence may name both branches. So each marker is paired, in order and
     within one sentence, with the first row noun that follows it: an alone
     marker ("on its own", "without targets or domains") must claim chunk rows,
-    and a narrowing marker ("targets", "domains") must claim section rows. A
-    text is green only when both claims are present and none contradicts, so a
-    guard that cannot see the claims refuses rather than passing by default.
+    and a narrowing marker ("targets", "domains") must claim section rows.
+
+    The check is deliberately narrow. It reads only the first row noun after a
+    marker, and only for a marker spelling it knows; a row noun that no marker
+    precedes, a second row noun in the same clause, and predicate negation
+    ("not", "never", "cannot") are not modelled, so a text can state a right
+    branch and then deny or contradict it without the guard noticing. A marker
+    with no row noun after it in its sentence is dropped rather than treated as
+    a refusal; a text with no marker-claim at all returns False.
     """
     low = text.lower()
     if any(phrase in low for phrase in FORBIDDEN_PHRASES):
