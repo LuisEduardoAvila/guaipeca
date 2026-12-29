@@ -36,6 +36,11 @@ SECTION_FILTER_SWAPPED = (
     "the call returns chunk rows whose target_id is the document's. Empty or whitespace-only values are "
     "rejected, and leading or trailing whitespace is stripped before matching."
 )
+# The same inversion in one sentence: no sentence boundary separates the two
+# branches, so a presence rule cannot lean on the split.
+SECTION_FILTER_SWAPPED_COMPRESSED = (
+    "Used alone the filter returns section rows; with targets or domains it returns chunk rows."
+)
 
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
@@ -102,6 +107,15 @@ def _describes_both_shapes(text: str) -> bool:
                     return False
                 narrow_claim = True
     return alone_claim and narrow_claim
+
+
+def _swap_row_nouns(text: str) -> str:
+    """Exchange the two row nouns, keeping every other byte and token."""
+    return (
+        text.replace("chunk rows", "\x00")
+        .replace("section rows", "chunk rows")
+        .replace("\x00", "section rows")
+    )
 
 
 def _server(corpora=("alpha", "beta")):
@@ -186,9 +200,28 @@ class TestSearchDescription:
                 "always honoured and results are returned as section rows."
             ),
             SECTION_FILTER_SWAPPED,
+            SECTION_FILTER_SWAPPED_COMPRESSED,
         )
         for text in rejected:
             assert not _describes_both_shapes(text), text
+
+        # AC7: the swap is derived from the live description at test time, so
+        # it carries every one of its tokens and no literal pin can separate
+        # the two. Only the row nouns change places — the derivation is
+        # checked, not trusted.
+        swapped = _swap_row_nouns(desc)
+        assert swapped != desc
+        assert _swap_row_nouns(swapped) == desc
+        live_tokens = set(re.findall(r"[a-z_][a-z0-9_-]*", desc.lower()))
+        swap_tokens = set(re.findall(r"[a-z_][a-z0-9_-]*", swapped.lower()))
+        assert live_tokens == swap_tokens, (len(live_tokens), len(swap_tokens))
+        assert len(live_tokens) == 84
+        # Stripping every row noun leaves the same text on both sides, and no
+        # row noun was added or dropped: the two changed spans are exactly the
+        # two row nouns.
+        assert _ROW_NOUN.sub("", desc) == _ROW_NOUN.sub("", swapped)
+        assert len(_ROW_NOUN.findall(desc)) == len(_ROW_NOUN.findall(swapped))
+        assert not _describes_both_shapes(swapped)
 
     def test_section_filter_advertises_non_empty_contract(self):
         """The schema must mirror Searcher.search: empty/whitespace is invalid."""
