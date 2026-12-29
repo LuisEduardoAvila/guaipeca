@@ -28,35 +28,80 @@ FORBIDDEN_PHRASES = ("has no effect", "is ignored")  # the only two the code con
 ALONE_MARKERS = ("alone", "on its own", "by itself", "without targets", "without a narrowing")
 NARROW_MARKERS = ("targets", "domains")
 
+# #278's reported rewrite: the branch outcomes are exchanged while the
+# vocabulary is not. The guard must reject it by direction, not by wording.
+SECTION_FILTER_SWAPPED = (
+    "The filter restricts results whenever it is provided. Used alone it returns section rows carrying "
+    "both ids and no chunk_id; combine it with targets or domains and section_mode no longer applies, so "
+    "the call returns chunk rows whose target_id is the document's. Empty or whitespace-only values are "
+    "rejected, and leading or trailing whitespace is stripped before matching."
+)
+
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+
+# A marker claims the first row noun that follows it in the same sentence.
+# Longest pattern first: "without targets or domains" must be consumed as one
+# alone span, before "without targets", which in turn must beat "targets" —
+# the narrow marker is a substring of the alone marker.
+_ROW_NOUN = re.compile(r"\b(chunk|section) rows?\b")
+_NEGATED_ALONE = re.compile(
+    r"without\s+(?:a\s+narrowing|targets|domains)(?:\s+or\s+(?:a\s+narrowing|targets|domains))*"
+)
+_MARKER = re.compile(
+    "|".join(
+        sorted(
+            (_NEGATED_ALONE.pattern, *ALONE_MARKERS, *NARROW_MARKERS),
+            key=len,
+            reverse=True,
+        )
+    )
+)
 
 
 def _sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_BREAK.split(text) if part.strip()]
 
 
+def _marker_branch(match: re.Match[str]) -> str:
+    """The branch a marker names: the filter alone, or the narrowed filter."""
+    text = match.group(0)
+    if text.startswith("without"):
+        return "alone"
+    return "alone" if text in ALONE_MARKERS else "narrow"
+
+
 def _describes_both_shapes(text: str) -> bool:
-    """True when the text states both measured row shapes, sentence by sentence.
+    """True when each row noun is attached to the branch that produces it.
 
     A document-wide keyword check cannot tell the two branches apart: the
-    shipped false sentence contains both "chunk" and "section". So each branch
-    is required **within one sentence** — a chunk sentence that also says the
-    filter is alone, and a section sentence that also names the narrowing. No
-    connective is required or forbidden.
+    shipped false sentence contains both "chunk" and "section", and one
+    sentence may name both branches. So each marker is paired, in order and
+    within one sentence, with the first row noun that follows it: an alone
+    marker ("on its own", "without targets or domains") must claim chunk rows,
+    and a narrowing marker ("targets", "domains") must claim section rows. A
+    text is green only when both claims are present and none contradicts, so a
+    guard that cannot see the claims refuses rather than passing by default.
     """
     low = text.lower()
     if any(phrase in low for phrase in FORBIDDEN_PHRASES):
         return False
-    sentences = _sentences(low)
-    alone = any(
-        "chunk" in sentence and any(marker in sentence for marker in ALONE_MARKERS)
-        for sentence in sentences
-    )
-    narrowed = any(
-        "section" in sentence and any(marker in sentence for marker in NARROW_MARKERS)
-        for sentence in sentences
-    )
-    return alone and narrowed
+    alone_claim = False
+    narrow_claim = False
+    for sentence in _sentences(low):
+        for match in _MARKER.finditer(sentence):
+            noun = _ROW_NOUN.search(sentence, match.end())
+            if noun is None:
+                continue
+            branch = _marker_branch(match)
+            if branch == "alone":
+                if noun.group(1) != "chunk":
+                    return False
+                alone_claim = True
+            else:
+                if noun.group(1) != "section":
+                    return False
+                narrow_claim = True
+    return alone_claim and narrow_claim
 
 
 def _server(corpora=("alpha", "beta")):
@@ -140,6 +185,7 @@ class TestSearchDescription:
                 "section_filter restricts search to a section; section_mode is "
                 "always honoured and results are returned as section rows."
             ),
+            SECTION_FILTER_SWAPPED,
         )
         for text in rejected:
             assert not _describes_both_shapes(text), text
