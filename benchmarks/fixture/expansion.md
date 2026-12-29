@@ -48,14 +48,33 @@ export PYTHONPATH=src
   --queries benchmarks/fixture/expansion-alternates.yaml --modes dense --cutoffs 10 \
   --json benchmarks/fixture/records/expansion-a1.json --record-results ; echo "exit=$?"
 
-# 5 — compare
+# 5 — compare, and write the table out
 .venv/bin/python tools/compare_expansion.py --fixture benchmarks/fixture/expansion.yaml \
   --a0 benchmarks/fixture/records/expansion-a0.json \
   --a1 benchmarks/fixture/records/expansion-a1.json --md /tmp/p274/table.md ; echo "exit=$?"
+
+# 6 — the drift gate: this report's table and aggregates against a fresh run
+.venv/bin/python tools/compare_expansion.py --fixture benchmarks/fixture/expansion.yaml \
+  --a0 benchmarks/fixture/records/expansion-a0.json \
+  --a1 benchmarks/fixture/records/expansion-a1.json --check benchmarks/fixture/expansion.md \
+  ; echo "exit=$?"
 ```
 
-Every command exited `0`; the pasted exit codes from the implementation run are in the handoff, and re-running
-step 5 from the two committed records reproduces the table below byte for byte.
+Exit codes from this fix round, run against the committed tree:
+
+```
+step 0  gen_expansion_alternates.py --check    exit=0
+step 1  compare_expansion.py --lint            exit=0
+step 5  compare_expansion.py --md /tmp/...md   exit=0
+step 6  compare_expansion.py --check <report>  exit=0   "table and aggregates match a fresh run"
+step 1' compare_expansion.py --lint on a draft naming 'troubleshooting'  exit=1  gate 2, no metric
+step 6' compare_expansion.py --check on a drifted copy of this report     exit=1  per-entry table drifts
+```
+
+Steps 2–4 re-run the retrieval arms; this round did not re-run them, because a re-index on this machine
+shares `~/.guaipeca/benchmark-data` with the artifacts it would check, and the two committed records are the
+AC6 artifact. `verify.md` re-ran them at `628973c` and got byte-identical records apart from `generated_at`;
+step 5 re-reads those records and reproduces the table and all six aggregate lines below.
 
 ## The fixture, and its grain (AC8)
 
@@ -86,8 +105,9 @@ Exit 1, every offending entry named with its offending token, and no metric comp
 
 1. **Token disjointness.** `tokens(alternate) ∩ tokens(query) == ∅`.
 2. **Corpus-token blacklist.** `(tokens(alternate) \ tokens(query)) ∩ corpus_tokens == ∅`, where `corpus_tokens`
-   is derived at run time from every corpus filename stem (`_`/`-` split) and every ATX heading line — 68 tokens
-   at this commit, not a hand list.
+   is derived at run time from every corpus filename (`_`/`-` split and compound-identifier parts), every `#`
+   heading line in a `.md` file, and every `Chapter N · Title` line in the PDF's own text — 78 tokens at this
+   commit, not a hand list.
 3. **Length band.** `0.5 ≤ |A|/|Q| ≤ 1.5` and `|A| ≥ 3`.
 
 `tokens()` is the retrieval path's own call, with the library defaults written out:
@@ -111,10 +131,15 @@ fixture (the failing strings are not in the committed file):
 | 09 | `retention duration of query activity` | 2 | `retention` (the answer file's own name) |
 
 All ten shipped alternates pass: 10 of 10, `|A|/|Q|` between 0.57 and 1.00, no shared token, no corpus token.
+`--check` gates the table and aggregate block this report hand-copies against a fresh run of step 5, so a
+fixture or record change can no longer leave them stale silently.
 
-**Known limit.** The blacklist covers file and section vocabulary, not corpus prose: an alternate could name an
-answer sentence's words without tripping gate 2, and gate 1 would not catch it either (the original did not use
-them). That residue is a reviewer's read; every entry carries a `notes:` line for it.
+**Known limit.** The blacklist covers the seven `.md` files' names and `##`/`#` headings, the PDF's `Chapter N ·
+Title` headings, and the parts of a compound identifier (`DisableLegacyMode` → `disable`, `legacy`, `mode`). It
+does not cover corpus prose, and it is not a stemmer, so an inflected form of a heading token (`installing`
+against `Installation`) passes. An alternate could therefore name an answer sentence's body words without
+tripping gate 2, and gate 1 would not catch it either (the original did not use them). That residue is a
+reviewer's read; every entry carries a `notes:` line for it.
 
 ## Metric definitions
 

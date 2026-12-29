@@ -582,6 +582,78 @@ def test_record_corpora_must_match_the_fixture(tmp_path, capsys):
     assert "different corpora" in err
 
 
+def test_corpus_tokens_read_pdf_chapter_headings_and_compound_parts():
+    """Gate 2's vocabulary covers what the shipped fixture showed it missed.
+
+    The PDF's converted text has no ATX lines (its headings are
+    ``Chapter N · Title``), so it contributed only ``long``/``pdf``; and a
+    compound identifier entered the blacklist as one token, so
+    ``DisableLegacyMode`` gave ``disable`` but not ``disable``'s components.
+    """
+    fixture = cmp.load_fixture(ROOT / "benchmarks/fixture/expansion.yaml")
+    vocabulary = cmp.corpus_tokens(fixture)
+    for token in ("chapter", "installation", "configuration", "indexing",
+                  "monitoring", "maintenance", "troubleshooting", "reference"):
+        assert token in vocabulary, f"PDF heading token {token!r} missing"
+    assert cmp.COMPOUND.split("DisableLegacyMode") == ["Disable", "Legacy", "Mode"]
+    assert "disable" in vocabulary
+    # No stemmer is added: the tokenizer stays the retrieval path's own call.
+    assert "installation" in vocabulary and "installing" not in vocabulary
+
+
+def test_check_gates_the_report_against_a_fresh_run(tmp_path, capsys):
+    """The report's table and aggregates are hand-copied; ``--check`` reds."""
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    a0 = record(entries, [[row(1, "aaaa", "a.md")]])
+    a1 = record(entries, [[row(1, "bbbb", "b.md")]], arm="A1")
+    fixture = write_fixture(tmp_path, entries)
+    p0, p1 = write_records(tmp_path, a0, a1)
+    report = tmp_path / "report.md"
+    assert cmp.main(["--fixture", str(fixture), "--a0", str(p0), "--a1", str(p1),
+                     "--md", str(report)]) == 0
+    capsys.readouterr()
+
+    code = cmp.main(["--fixture", str(fixture), "--a0", str(p0), "--a1", str(p1),
+                     "--check", str(report)])
+    assert code == 0
+    assert "match a fresh run" in capsys.readouterr().out
+
+    original = report.read_text()
+    table_row = next(line for line in original.splitlines() if line.startswith("| 00 |"))
+    cells = table_row.split(" | ")
+    assert cells[7] == "1", table_row  # the "new" column
+    cells[7] = "2"
+    drifted_table = " | ".join(cells)
+    assert drifted_table != table_row
+    table_drifted = original.replace(table_row, drifted_table)
+    report.write_text(table_drifted, encoding="utf-8")
+    assert cmp.main(["--fixture", str(fixture), "--a0", str(p0), "--a1", str(p1),
+                     "--check", str(report)]) == 1
+    assert "per-entry table drifts" in capsys.readouterr().err
+
+    # And the aggregate block is gated separately.
+    aggregate = next(line for line in original.splitlines() if line.startswith("micro yield"))
+    drifted_aggregate = aggregate.replace("micro yield: 1/1", "micro yield: 1/2", 1)
+    assert drifted_aggregate != aggregate
+    report.write_text(original.replace(aggregate, drifted_aggregate), encoding="utf-8")
+    assert cmp.main(["--fixture", str(fixture), "--a0", str(p0), "--a1", str(p1),
+                     "--check", str(report)]) == 1
+    assert "aggregate block drifts" in capsys.readouterr().err
+
+
+def test_check_refuses_a_missing_report(tmp_path, capsys):
+    entries = [entry("alpha beta gamma delta", "omega sigma tau", ["a.md"])]
+    rows = [[row(1, "aaaa", "a.md")]]
+    a0 = record(entries, rows)
+    a1 = record(entries, rows, arm="A1")
+    fixture = write_fixture(tmp_path, entries)
+    p0, p1 = write_records(tmp_path, a0, a1)
+    code = cmp.main(["--fixture", str(fixture), "--a0", str(p0), "--a1", str(p1),
+                     "--check", str(tmp_path / "absent.md")])
+    assert code == 2
+    assert "nothing to drift-check" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "alternate",
     [

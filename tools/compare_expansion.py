@@ -24,8 +24,9 @@ value; P8 checks the recorded id against the composition of the row's own
 fields and refuses a disagreement (a prefix-stripped id) rather than repairing
 it. Nothing here hashes an identity or builds one to walk with.
 
-Exit codes: 0 ok; 1 lint violation; 2 precondition/refusal; 3 append or
-``hit@1`` defect. A 1, 2 or 3 prints no metric.
+Exit codes: 0 ok; 1 lint violation (or a report that drifts from a fresh
+run under ``--check``); 2 precondition/refusal; 3 append or ``hit@1``
+defect. A 1, 2 or 3 prints no metric.
 
 The lint's tokenizer is the retrieval path's own call -- ``eval_retrieval``
 scores BM25 through ``bm25s.tokenize`` with the library defaults at
@@ -58,6 +59,14 @@ GRAINS = ("chunk", "section", "file")
 FIELDS = ("query", "corpus", "expect", "kind", "alternate", "evidence", "anchor")
 EVIDENCE_SHAPE = re.compile(r"^[a-z0-9-]+:[0-9a-f]{16}$")
 HEADING = re.compile(r"^#{1,6}\s")
+# A PDF's converted text carries no ATX lines: ``Converter`` falls back to
+# markitdown, whose headings are ``Chapter N · Title`` lines. Reading only
+# ``#`` lines leaves the PDF contributing its filename stem and nothing else,
+# so gate 2 would not cover the vocabulary of the one file three of ten
+# entries declare. Line-anchored, not a stemmer: the gate must tokenize the
+# way the retrieval path does (``tokens``), or it certifies nothing.
+PDF_HEADING = re.compile(r"^\s*Chapter\s+\d+\b.*$", re.MULTILINE)
+COMPOUND = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 RATIO_LOW, RATIO_HIGH = 0.5, 1.5
 MIN_ALTERNATE_TOKENS = 3
 
@@ -99,12 +108,29 @@ def tokens(text: str) -> set[str]:
 
 
 def corpus_tokens(fixture: dict) -> set[str]:
-    """Tokens of every corpus filename stem and every ATX heading in the corpus.
+    """Tokens of every corpus filename, heading and compound-identifier part.
 
     Derived at run time so a corpus edit changes the blacklist with it. The
     corpus directory and its extensions come from ``benchmarks/fixture/config.yaml``
     by corpus name, resolved against the repository root (the config stores
     paths relative to it).
+
+    Three sources, because the shipped fixture showed all three gaps:
+
+    * filename stems, split on ``_``/``-`` as well as on the tokenizer's own
+      rule, so ``retention_policy`` contributes ``retention``;
+    * ``#``-heading lines in ``.md`` files, and ``Chapter N · Title`` lines in
+      a converted PDF, which carries no ATX marks;
+    * the parts of a compound identifier (``DisableLegacyMode`` -> ``disable``,
+      ``legacy``, ``mode``). ``disable`` was blacklisted as one token before,
+      so entry 08's ``legacy mode`` passed gate 2 while naming its answer's
+      words.
+
+    The PDF's headings are read from the PDF's own text: ``pymupdf`` (a
+    declared dependency) yields the page text, and ``Chapter N · Title`` lines
+    are matched there. No ``guaipeca`` import: this module must not pull in the
+    retrieval path, so ``Converter`` is not used -- and a corpus that cannot
+    be read is a refusal, never a silently thinner vocabulary.
     """
     try:
         config = yaml.safe_load(FIXTURE_CONFIG.read_text(encoding="utf-8"))
@@ -128,11 +154,44 @@ def corpus_tokens(fixture: dict) -> set[str]:
             for part in re.split(r"[_-]", path.stem):
                 if part:
                     found |= tokens(part)
+                for piece in COMPOUND.split(part or ""):
+                    if piece:
+                        found |= tokens(piece)
             if path.suffix.lower() == ".md":
-                for line in path.read_text(encoding="utf-8").splitlines():
-                    if HEADING.match(line):
-                        found |= tokens(line.lstrip("# "))
+                lines = path.read_text(encoding="utf-8").splitlines()
+                found |= _heading_tokens(lines)
+            elif path.suffix.lower() == ".pdf":
+                found |= _heading_tokens(_converted_lines(path))
     return found
+
+
+def _heading_tokens(lines: list[str]) -> set[str]:
+    found: set[str] = set()
+    for line in lines:
+        if HEADING.match(line) or PDF_HEADING.match(line):
+            found |= tokens(line.lstrip("# "))
+    return found
+
+
+def _converted_lines(path: Path) -> list[str]:
+    """The PDF's own text, one string per line.
+
+    ``pymupdf`` is the converter's own PDF reader and a declared dependency;
+    reading it here rather than through ``guaipeca.converter`` keeps this
+    module free of retrieval-path imports (asserted by the tests).
+    """
+    try:
+        import pymupdf
+    except ImportError:
+        raise Refusal(
+            f"{path}: pymupdf is needed to read this file's headings; without it "
+            "the corpus vocabulary would miss them"
+        )
+    try:
+        with pymupdf.open(str(path)) as document:
+            return [line for page in document for line in page.get_text().splitlines()]
+    except Exception as exc:
+        raise Refusal(f"{path}: text extraction failed ({exc}); the corpus vocabulary is incomplete")
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +253,7 @@ def lint(fixture: dict, fixture_path: Path) -> list[str]:
     failures = 0
     print(f"fixture: {fixture_path}")
     print(f"grain: {fixture['grain']}")
-    print(f"corpus tokens: {len(blacklist)} (filename stems + ATX headings)")
+    print(f"corpus tokens: {len(blacklist)} (filenames, headings, compound parts)")
     for i, entry in enumerate(fixture["entries"]):
         query = str(entry["query"])
         alternate = str(entry["alternate"])
@@ -662,6 +721,60 @@ def render_aggregates(agg: dict, chunk_count: int) -> str:
     )
 
 
+def checked_sections(text: str) -> tuple[str, str]:
+    """The per-entry table and the aggregate block, as the report carries them.
+
+    The report hand-copies two blocks from this tool's output, so a fixture or
+    record change leaves it stale silently. ``--check`` compares these two
+    blocks against a fresh run; prose is not compared, because the report is
+    an argument around the numbers, not a second rendering of them.
+    """
+    table = next(
+        (line for line in text.splitlines() if line.startswith("| entry | query |")),
+        None,
+    )
+    if table is None:
+        raise Refusal("no per-entry table (a line starting '| entry | query |') to compare")
+    rows: list[str] = []
+    started = False
+    for line in text.splitlines():
+        if line == table:
+            started = True
+        if started:
+            if not line.startswith("|"):
+                break
+            rows.append(line)
+    aggregates = []
+    for line in text.splitlines():
+        # Fence-agnostic: the committed report fences the block, the tool's own
+        # ``--md`` output does not, and the lines are the same six either way.
+        if (line.startswith("micro ") or line.startswith("macro ")
+                or line.startswith("evidence_new: ") or line.startswith("reference yield")):
+            aggregates.append(line)
+    return "\n".join(rows), "\n".join(aggregates)
+
+
+def drift(rendered: str, report_text: str, report_path: Path) -> list[str]:
+    """Lines of the report's table/aggregates that a fresh run does not produce."""
+    table, aggregates = checked_sections(rendered)
+    report_table, report_aggregates = checked_sections(report_text)
+    problems: list[str] = []
+    if table != report_table:
+        problems.append(f"{report_path}: per-entry table drifts from a fresh run")
+        problems.extend(_first_difference(table, report_table))
+    if aggregates != report_aggregates:
+        problems.append(f"{report_path}: aggregate block drifts from a fresh run")
+        problems.extend(_first_difference(aggregates, report_aggregates))
+    return problems
+
+
+def _first_difference(expected: str, actual: str) -> list[str]:
+    for i, (want, got) in enumerate(zip(expected.splitlines(), actual.splitlines()), start=1):
+        if want != got:
+            return [f"  line {i}: tool {want!r}", f"  line {i}: report {got!r}"]
+    return [f"  line count: tool {len(expected.splitlines())}, report {len(actual.splitlines())}"]
+
+
 def provenance_objects(results: list[dict]) -> list[dict]:
     objects = []
     for r in results:
@@ -779,6 +892,19 @@ def compare(args: argparse.Namespace, fixture: dict, fixture_path: Path) -> int:
     ]
     text = "\n".join(lines) + "\n"
     print(text)
+    if args.check:
+        report_path = Path(args.check)
+        try:
+            report_text = report_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise Refusal(f"{report_path}: report not found; nothing to drift-check")
+        problems = drift(text, report_text, report_path)
+        if problems:
+            print("\n".join(problems), file=sys.stderr)
+            print("drift: the report is stale; regenerate its table and aggregates",
+                  file=sys.stderr)
+            return EXIT_LINT
+        print(f"{report_path}: table and aggregates match a fresh run")
     if args.md:
         Path(args.md).write_text(text, encoding="utf-8")
         print(f"wrote {args.md}")
@@ -812,6 +938,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--a0", help="A0 record, schema_version 1.4 (the original arm)")
     parser.add_argument("--a1", help="A1 record, schema_version 1.4 (the alternate arm)")
     parser.add_argument("--md", help="write the markdown report here as well")
+    parser.add_argument("--check", metavar="REPORT",
+                        help="compare a report's per-entry table and aggregates with a fresh run")
     parser.add_argument("--json", help="write the machine-readable report here")
     args = parser.parse_args(argv)
 
