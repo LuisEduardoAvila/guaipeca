@@ -1,0 +1,167 @@
+# Related-evidence expansion fixture — Phase A of #274.
+#
+# evidence_grain: chunk. Reason: at `section` grain this corpus has 20 identities
+# across 7 files (19 `##` sections + 1 unstructured PDF identity), so the PDF's
+# two chunks and every file's title preamble are one identity and "a different
+# chunk of the same file" cannot be observed. At `chunk` grain there are 27:
+# 19 `##` sections + 6 `#`-title preambles + 2 PDF chunks. Measured at 64e4183
+# against config.yaml's chunking parameters; `corpora[].chunks` in either record
+# must read 27.
+#
+# Coarseness of the declared grain, measured (AC8):
+#
+#   grain   identities  made of
+#   file    7           the 6 .md files + 1 .pdf
+#   section 20          19 `##` sections + 1 `unstructured:` identity for the PDF
+#   chunk   27          19 `##` sections + 6 `#`-title preambles + 2 PDF chunks
+#
+# So `chunk` is finer than `section` by exactly the 6 per-file title/preamble
+# chunks and one extra PDF chunk — which is where "the same information in a
+# different chunk" actually hides in this corpus, and the PDF is where `section`
+# collapses 2 chunks into 1 identity.
+#
+# Honest limitation: the six markdown files are small enough that one `##`
+# section is one chunk except where a section exceeds 2000 characters, so most
+# chunk-vs-section distinctions here are "section vs preamble", not "two
+# passages inside one section". Read this as a mechanism check on 27 identities,
+# not as a chunk-level result on long documents.
+#
+# Entry selection: the 10 golden.yaml entries of kind `lexical` (5) and
+# `semantic` (5), one alternate each. The 15 exact_identifier/table/long_pdf
+# entries are excluded by rule rather than by accident: an identifier cannot be
+# reformulated without naming it, so gate 1 below would refuse them by
+# construction. No entry was dropped after drafting; the floor of six entries
+# was not reached.
+#
+# Identity is declared locally per entry in #275's composed shape
+# (`benchmark-docs:<chunk hex>`) pending #267, which owns the shared annotation.
+# The ids below are Phase A's, not #267's, and do not bind #267's grain. Each id
+# is the chunk whose text contains the entry's `anchor.quote`; the quote is a
+# verbatim substring of that chunk (pinned by tests/test_expansion_fixture.py).
+#
+# Keys other than query/corpus/expect/notes/kind are documented-only: the loader
+# keeps five fields plus the file's evidence_grain
+# (tools/eval_retrieval.py:217-231) and drops the rest, exactly as
+# `control:`/`dilution:` are dropped in diluted.yaml.
+#
+# Metric sub-choices for this file (see benchmarks/fixture/expansion.md):
+#   1. |R1| is the raw recorded result count — never a budget-charged prefix.
+#   2. micro-average is the headline; macro is reported beside it.
+#   3. "duplicate of other appended results" is first-occurrence-wins in rank order.
+#
+# The alternates are generated into expansion-alternates.yaml by
+# tools/gen_expansion_alternates.py; edit here, re-run, never hand-edit the arm
+# file.
+
+evidence_grain: chunk
+
+queries:
+  - query: "command line operations and YAML syntax"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: lexical
+    alternate: "shell walkthrough for markup configs"
+    evidence: "benchmark-docs:d9cb8e2498882880"
+    anchor:
+      source_path: benchmarks/fixture/corpus/long_pdf.pdf
+      quote: "operations and YAML syntax"
+    notes: "answer: long_pdf.pdf chapter 1, 'basic command-line operations and YAML syntax'; near miss: config_guide.md covers configuration fields but not command-line or YAML usage"
+
+  - query: "worker thread count limits"
+    corpus: benchmark-docs
+    expect: ["config_guide.md"]
+    kind: lexical
+    alternate: "maximum parallelism ceiling"
+    evidence: "benchmark-docs:5fb4b3b72a86c26f"
+    anchor:
+      source_path: benchmarks/fixture/corpus/config_guide.md
+      quote: "| workers      | int    | 4       | 1-32          | Worker thread count   |"
+    notes: "answer: config_guide.md Connection Table, workers row; near miss: long_pdf.pdf chapter 10 repeats the defaults table but the description column omits 'Worker thread count'"
+
+  - query: "curl installer script bash"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: lexical
+    alternate: "installing via shell as user"
+    evidence: "benchmark-docs:d9cb8e2498882880"
+    anchor:
+      source_path: benchmarks/fixture/corpus/long_pdf.pdf
+      quote: "curl -sSL https://example.com/install.sh | bash"
+    notes: "answer: long_pdf.pdf chapter 2, the installer command; near miss: none in the markdown corpus mentions the installer"
+
+  - query: "how do I convert documents to markdown and chunk them"
+    corpus: benchmark-docs
+    expect: ["overview.md"]
+    kind: lexical
+    alternate: "turning files into sections for embedding"
+    evidence: "benchmark-docs:f15778c92ecfdc45"
+    anchor:
+      source_path: benchmarks/fixture/corpus/overview.md
+      quote: "documents are converted to Markdown and chunked."
+    notes: "answer: overview.md Architecture, Ingestion stage; near miss: changelog.md mentions table-aware chunking as a feature, not the conversion step"
+
+  - query: "why should I rebuild the index from scratch"
+    corpus: benchmark-docs
+    expect: ["long_pdf.pdf"]
+    kind: lexical
+    alternate: "recreating the searchable catalogue anew"
+    evidence: "benchmark-docs:d9cb8e2498882880"
+    anchor:
+      source_path: benchmarks/fixture/corpus/long_pdf.pdf
+      quote: "Use --force to rebuild the entire index from scratch."
+    notes: "answer: long_pdf.pdf chapter 7, --force full rebuild; near miss: faq.md retention section mentions re-indexing with force: true, which is the same operation described for a different purpose"
+
+  - query: "What are the main phases a document moves through to become searchable"
+    corpus: benchmark-docs
+    expect: ["overview.md"]
+    kind: semantic
+    alternate: "sequence of steps applied before retrieval becomes possible"
+    evidence: "benchmark-docs:f15778c92ecfdc45"
+    anchor:
+      source_path: benchmarks/fixture/corpus/overview.md
+      quote: "The pipeline consists of three stages:"
+    notes: "answer: overview.md Architecture, the three-stage pipeline; near miss: long_pdf.pdf chapters 4-5 describe indexing and searching separately, not as one pipeline"
+
+  - query: "How do I turn off keyword search and rely only on vector search"
+    corpus: benchmark-docs
+    expect: ["faq.md"]
+    kind: semantic
+    alternate: "switch the sparse half to dense embeddings exclusively"
+    evidence: "benchmark-docs:bd9ba7a612afff21"
+    anchor:
+      source_path: benchmarks/fixture/corpus/faq.md
+      quote: "Set `search.hybrid: false` in your configuration to use dense search only."
+    notes: "answer: faq.md 'Can I disable BM25?'; near miss: overview.md mentions hybrid fusion but not how to disable it"
+
+  - query: "What should I check when search responses are slow"
+    corpus: benchmark-docs
+    expect: ["troubleshooting.md"]
+    kind: semantic
+    alternate: "latency triage for retrieval requests"
+    evidence: "benchmark-docs:5a1382ca14f186b6"
+    anchor:
+      source_path: benchmarks/fixture/corpus/troubleshooting.md
+      quote: "If BM25 is slow, ensure `bm25s` is installed:"
+    notes: "answer: troubleshooting.md 'Slow Search'; near miss: config_guide.md defines a request timeout but gives no diagnosis"
+
+  - query: "Can switching off the old routing behaviour be reversed later"
+    corpus: benchmark-docs
+    expect: ["api_reference.md"]
+    kind: semantic
+    alternate: "legacy mode reversible at any time"
+    evidence: "benchmark-docs:4583c846e94fa868"
+    anchor:
+      source_path: benchmarks/fixture/corpus/api_reference.md
+      quote: "Permanently disables the legacy mode. This operation cannot be undone."
+    notes: "answer: api_reference.md DisableLegacyMode; near miss: faq.md describes the EnablePelimNewLogic flag but not irreversibility"
+
+  - query: "How long does the system keep a record of searches"
+    corpus: benchmark-docs
+    expect: ["retention_policy.md"]
+    kind: semantic
+    alternate: "duration of stored query activity"
+    evidence: "benchmark-docs:1305e6e739e4cdee"
+    anchor:
+      source_path: benchmarks/fixture/corpus/retention_policy.md
+      quote: "| Search logs   | 30 days   | Rotated daily                |"
+    notes: "answer: retention_policy.md 'Retention Periods', Search logs row; near miss: faq.md 'How is retention handled?' covers document retention, not search logs"
