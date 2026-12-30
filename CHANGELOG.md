@@ -38,6 +38,22 @@ Notable changes to Guaipeca. Format loosely follows
 
 ### Fixed
 
+- **A column-0 `#` line after a `##` section is no longer treated as a new
+  document title.** `_split_on_headings` treated every level-1 `#` line as a
+  document title, so a `#` comment left at column 0 in flattened source (or a
+  second `#` heading in a hand-written document) opened a phantom section:
+  chunks after it took the comment text as their `heading`/`section_id`, and the
+  real section lost its tail. A level-1 line is now the document title **only
+  until the first `##` section opens**; after that it is kept as chunk content,
+  with the section's `heading_path` unchanged. The 8-file `benchmarks/fixture/`
+  corpus is byte-identical (all 25 chunks, every field), so no eval baseline
+  moves; 13 other in-repo markdown files change chunk shape (11 change chunk
+  count, and `README.md` and `docs/systemd-service.md` keep their count but
+  change which chunks they are; every affected `#` line is a comment inside a
+  code fence), and the `fixture-devdocs` pages yield exactly
+  one section per page. See the Chunking section of `docs/ARCHITECTURE.md` and
+  `benchmarks/fixture-devdocs/README.md`.
+
 - **A document whose path contains `#` is returned by `documents` mode and by a
   collapsing `auto`.** Document mode derived the document's identity by cutting
   `location` at its first `#`, which is the heading separator — so a path like

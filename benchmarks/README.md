@@ -57,6 +57,23 @@ Indexing the PDF needs markitdown's optional PDF extra (`markitdown[pdf]`, or
 `markitdown[all]`). Without it the file is skipped and the `long_pdf` kind
 scores zero, which is not a retrieval result.
 
+### Second corpus: `benchmarks/fixture-devdocs/`
+
+A second, larger corpus sits beside the fixture: **100 flask documentation
+pages** (177 chunks at `max_size: 2000`), used to measure `hit@1` over an
+outcome space wider than the 8-file set above. It is a different corpus with a
+**different licence**: the pages are adapted from the flask documentation under
+**CC BY-SA 4.0, not the repository's MIT licence**. Redistributing its
+`corpus/*.md` requires keeping them CC BY-SA 4.0 with the attribution in
+[`fixture-devdocs/LICENCE`](fixture-devdocs/LICENCE); the rest of the repository
+stays MIT.
+
+The corpus carries **no `config.yaml` or `golden.yaml` yet**, so none of the
+commands above load it. Provenance, the subset rule, the `## doc_id` transform,
+the filename scheme, the measured figures and the layout are documented in
+[`fixture-devdocs/README.md`](fixture-devdocs/README.md) — read that file before
+wiring it in.
+
 ## Golden queries
 
 `benchmarks/fixture/golden.yaml` contains 25 scored queries, five per kind:
