@@ -96,10 +96,12 @@ benchmark**: all 10 rows name flask pages, so the pandas pages are competitors
 that test how flask answers survive 240 distractors, not probes of pandas
 chunking. On the grown corpus (new rule) it reads hybrid `hit@1 0.900`,
 `MRR@10 0.950`; the first version of that report measured **the same hybrid
-`hit@1 0.900` on the 100-page flask-only corpus**, and it does not reproduce:
-**the composition changed even though the number did not.** Rows 1 and 9 both
-hit rank 1 under hybrid at 100 pages; on 340 pages row 1 does and row 9 does
-not, and the two offset. Do not read the equal aggregate as "nothing changed".
+`hit@1 0.900` on the 100-page flask-only corpus**, and it **is a genuine
+reproduction: the hybrid rank vector is identical at both sizes** — no hybrid
+row moves, and row 9 is rank 2 at both. **The composition still changed in the
+other modes:** dense `hit@1` fell 0.800 → 0.700 (row 2 inverts 1 → 3) and bm25
+rose 0.700 → 0.800 (row 8 improves 2 → 1). Do not read the equal aggregate as
+"nothing changed".
 The probe is also not intact: row 2 and row 9 were demoted to `witness` in
 `golden.yaml`, leaving two strong rows — row 1 at rank level and row 6 at chunk
 level. The current figures, the per-row ranks of both arms and the mapping from

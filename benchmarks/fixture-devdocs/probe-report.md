@@ -9,13 +9,15 @@
 exists in the repository. That is said here rather than quietly fixed: the 100-page numbers in §2–§6 are history,
 not reproducible artifacts.
 
-> **RETIRED: `hit@1 0.900` (hybrid, new rule) is not a current figure.** It was measured on the 100-page flask-only
-> corpus by the first version of this report (branch `feat/benchmark-scale-devdocs` @ `cff0ce5`). The corpus has
-> since grown to 340 pages (100 flask + 240 pandas, issue #290), the competition for rank 1 changed, and the same
-> branch now measures **hybrid hit@1 0.900 on the grown corpus while rows 1, 2 and 9 rank differently**. The number
-> coincides; it does not reproduce. Every figure below §10 is the new measurement. §9 preserves the 100-page
-> readings verbatim, because the history of the number is part of the evidence and a silent overwrite would hide
-> the fact that a committed figure stopped being true.
+> **NOTE: `hit@1 0.900` (hybrid, new rule) reproduces on the grown corpus.** The first version of this report
+> measured it on the 100-page flask-only corpus (branch `feat/benchmark-scale-devdocs` @ `cff0ce5`). The corpus has
+> since grown to 340 pages (100 flask + 240 pandas, issue #290), and the same branch measures **hybrid hit@1 0.900
+> on the grown corpus with an identical hybrid rank vector `[1,1,1,1,1,1,1,1,2,1]` — no hybrid row moves**. It is a
+> genuine reproduction, not an offsetting coincidence. The composition still changed in the other modes: **dense
+> fell 0.800 → 0.700 (row 2 inverts 1 → 3)** and **bm25 rose 0.700 → 0.800 (row 8 improves 2 → 1)**. Row 9's hybrid
+> `1 → 2` belongs to the old-versus-new **arm** comparison (§10.3), not the 100-versus-340 comparison — row 9 is
+> rank 2 at both corpus sizes. Every figure below §10 is the new measurement. §9 preserves the 100-page readings
+> verbatim, because the history of the number is part of the evidence.
 
 This set is **not a benchmark**. It is a test that is supposed to fail if the level-1 heading rule is wrong. Its
 size (10) is deliberate: the accepted plan calls for 60; ten is enough to carry the three probe classes and honest
@@ -283,15 +285,15 @@ quotes a number from an earlier draft can see exactly what replaced it and why.
 
 | figure (100 pages) | now (340 pages) | status | why |
 |---|---|---|---|
-| new-rule **hybrid hit@1 0.900** | **0.900** | **retired, coincidentally equal** | Same aggregate, different rows: at 100 pages rows 1 and 9 both hit rank 1 under hybrid; now row 1 does and row 9 does not (§10.2). The two changes offset. The number must not be quoted as a reproduction. |
-| new-rule **bm25 hit@1 0.700** | **0.800** | superseded | Row 2's bm25 rank is unchanged (2), row 1's bm25 rank improved 2 → 1. |
+| new-rule **hybrid hit@1 0.900** | **0.900** | **reproduced (equal)** | Same aggregate, same rows: the 100-page hybrid rank vector is `[1,1,1,1,1,1,1,1,2,1]` and the 340-page vector is identical — no hybrid row moves, and row 9 is rank 2 in both (§10.2). This is a genuine reproduction. The composition did change in the other modes: dense 0.800 → 0.700 (row 2 inverts 1 → 3) and bm25 0.700 → 0.800 (row 8 improves 2 → 1). |
+| new-rule **bm25 hit@1 0.700** | **0.800** | superseded | Row 2's bm25 rank is unchanged (2); **row 8's bm25 rank improved 2 → 1**. Row 1 was already rank 1 at 100 pages and stays there (its 2 → 1 is the old-rule-to-new-rule arm gain, not a corpus-size change). |
 | new-rule **dense hit@1 0.800 / MRR@10 0.900** | **0.700 / 0.833** | superseded | Row 2 dense 1 → 3: two pandas pages now outrank the flask page. |
-| new-rule hybrid MRR@10 0.950 / NDCG@10 0.963 | **0.950 / 0.963** | superseded (equal) | Row 1 improves 2 → 1, row 9 degrades 1 → 2. |
-| **old-rule hybrid hit@1 0.800 / MRR@10 0.900** | **0.800 / 0.900** | superseded (equal) | Same offsetting: old row 1 stays at rank 2, old row 9 *improves* to 1. |
+| new-rule hybrid MRR@10 0.950 / NDCG@10 0.963 | **0.950 / 0.963** | superseded (equal) | Same hybrid rank vector at both sizes (row 9 is rank 2 in both), so MRR and NDCG are unchanged. The old-arm movement behind the 100-page value (row 1 2 → 1, row 9 1 → 2) is §3's arm comparison, not a corpus-size change. |
+| **old-rule hybrid hit@1 0.800 / MRR@10 0.900** | **0.800 / 0.900** | superseded (equal) | The old-arm hybrid vector is also identical at both sizes: rows 1–2 rank 2, row 9 rank 1. Equal because no hybrid row moves. |
 | **old-rule dense hit@1 0.800** | **0.800** | superseded (equal) | Phantom section still ranks 1 for rows 1–2 under dense. |
 | **old-rule bm25 hit@1 0.600 / MRR@10 0.800** | **0.700 / 0.850** | superseded | Old-arm bm25 ranks in this run are rows 1–10 = 2,2,1,1,1,1,1,1,2,1. At 100 pages the old record's bm25 columns give rows 1–10 = 2,2,1,1,1,1,1,2,2,1. Exactly one row changed: **row 8, bm25 2 → 1** (+0.1 hit@1, +0.05 MRR). Not a chunker effect (both arms now read 1) — see the note below. |
 | **178 chunks over 100 pages; 2 pages affected** | **1574 new / 1576 old chunks over 340 pages; still exactly 2 pages affected** | **re-measured, holds** | §10.1. The pandas bundle chunks identically under both rules. |
-| **delta: bm25 hit@1 +0.1, MRR +0.05; hybrid hit@1 +0.1, MRR +0.05** | **bm25 hit@1 +0.1 (0.700 → 0.800), MRR +0.05; hybrid hit@1 +0.1 (0.800 → 0.900), MRR +0.05; dense hit@1 −0.1** | superseded | The bm25 delta survives, the hybrid delta survives but comes from different rows, and dense gained a *negative* delta it did not have before. |
+| **delta: bm25 hit@1 +0.1, MRR +0.05; hybrid hit@1 +0.1, MRR +0.05** | **bm25 hit@1 +0.1 (0.700 → 0.800), MRR +0.05; hybrid hit@1 +0.1 (0.800 → 0.900), MRR +0.05; dense hit@1 −0.1** | superseded | The bm25 delta survives, the hybrid delta survives from the same rows (1 and 2 improve 2 → 1, row 9 degrades 1 → 2), and dense gained a *negative* delta it did not have before. |
 | rows 1, 2 "real" hybrid probes | row 1 real, **row 2 relabelled witness** | **relabelled** | §10.2, §10.3. |
 | row 6 "real", chunk-level | **row 6 real, chunk-level — still holds** | re-confirmed | §10.3. |
 | row 9 "moved by hybrid dilution" (the 100-page reading) | **plain `witness` — hybrid still moves 1 → 2, but not from dilution** | **relabelled `witness` in `golden.yaml`** | §10.3. What it used to show: at 100 pages the old arm flooded hybrid with three copies of the phantom class-page section, and row 9 moved 1 → 2 when the fix removed that flood and one honest class-page chunk took rank 1. Why that stopped being observable: on 340 pages OLD 1/2/1 → NEW 1/2/2, but `freeze` wins rank 1 in the old arm anyway, and the new arm's rank 2 is a single honest class-page chunk — the flood no longer decides the verdict, so the row no longer demonstrates dilution. The history stays in §4.3; it is not a current probe. |
@@ -462,4 +464,5 @@ stayed 0.800 → 0.900.**
 - **Row 8's bm25 delta (2 → 1 between the 100-page run and this one) is unexplained beyond "competition"**, and is
   recorded as such rather than attributed to the rule. The two arms agree on it (1/1/1), so it cannot be a chunker
   effect in *this* run.
-- **The retired `0.900` must not be quoted.** This report replaced it in the header; §9 carries the mapping.
+- **The `0.900` is a genuine reproduction, not a stability claim.** The hybrid rank vector is identical at both corpus
+  sizes, while dense and bm25 both moved; quote the number only with that context. §9 carries the mapping.

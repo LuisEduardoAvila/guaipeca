@@ -213,13 +213,13 @@ The 10-row `golden.yaml` probe was re-proved on the grown corpus in both arms
 place those retrieval figures live**. It is deliberately not restated here, so
 there is one table to keep true. Three things in it are easy to misread:
 
-- **Hybrid `hit@1 0.900` is not a reproduction.** The first version of the
+- **Hybrid `hit@1 0.900` is a genuine reproduction.** The first version of the
   report measured hybrid `hit@1 0.900` on the 100-page flask-only corpus, and
-  the grown corpus measures hybrid `hit@1 0.900` again. **The composition
-  changed even though the number did not:** rows 1 and 9 both hit rank 1 under
-  hybrid at 100 pages; on 340 pages row 1 still does and **row 9 moves 1 → 2** —
-  the two changes offset. Every other aggregate moved (dense `hit@1` 0.800 →
-  0.700, bm25 0.700 → 0.800). The full mapping from each 100-page figure is
+  the grown corpus measures hybrid `hit@1 0.900` again with **an identical
+  hybrid rank vector — no hybrid row moves; row 9 is rank 2 at both sizes**.
+  **The composition still changed in the other modes:** dense `hit@1` 0.800 →
+  0.700 (row 2 inverts 1 → 3) and bm25 0.700 → 0.800 (row 8 improves 2 → 1).
+  The full mapping from each 100-page figure is
   [`probe-report.md`](probe-report.md) §9.
 - **The probe set is not intact.** Two rows were demoted to `witness` in
   `golden.yaml` — **row 2** (hybrid improved 2 → 1 while dense inverted 1 → 3

@@ -53,14 +53,15 @@ Notable changes to Guaipeca. Format loosely follows
   share-alike clause to the flask subtree; both notices must travel with their
   pages on redistribution.
 
-  **The probe was re-proved, and its hybrid `hit@1` of `0.900` does not
-  reproduce — the composition changed even though the number did not.** The
-  grown corpus measures hybrid `hit@1 0.900` again, but rows 1 and 9 both hit
-  rank 1 at 100 pages while only row 1 does now (row 9 moves 1 → 2); dense
-  `hit@1` fell 0.800 → 0.700 and bm25 rose 0.700 → 0.800. Do not read the equal
-  aggregate as "nothing changed". **Two rows were demoted to `witness`** (row 2
-  — dense inverted 1 → 3 — and row 9), leaving **two strong rows** (row 1 at
-  rank level, row 6 at chunk level). See
+  **The probe was re-proved, and its hybrid `hit@1` of `0.900` is a genuine
+  reproduction — the composition changed even though the hybrid number did
+  not.** The grown corpus measures hybrid `hit@1 0.900` again with an identical
+  hybrid rank vector: no hybrid row moves, and row 9 is rank 2 at both sizes.
+  The movement is in the other modes: dense `hit@1` fell 0.800 → 0.700 (row 2
+  inverts 1 → 3) and bm25 rose 0.700 → 0.800 (row 8 improves 2 → 1). Do not
+  read the equal hybrid aggregate as "nothing changed". **Two rows were
+  demoted to `witness`** (row 2 — dense inverted 1 → 3 — and row 9), leaving
+  **two strong rows** (row 1 at rank level, row 6 at chunk level). See
   `benchmarks/fixture-devdocs/probe-report.md` §9–§10 and
   `benchmarks/fixture-devdocs/README.md`.
 
