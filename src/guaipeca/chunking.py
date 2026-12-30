@@ -227,7 +227,8 @@ def _split_on_headings(text: str) -> list[tuple[str, str, int, list[str]]]:
     Split text on ## (level 2) headings.
 
     Returns list of (heading, text, char_offset, heading_path) tuples.
-    Level 1 (#) is treated as document title, included in first chunk.
+    Level 1 (#) is the document title only until a ## section has opened;
+    after that, # lines are content and do not split.
     Level 3+ (###, ####) stay with their parent ## section.
 
     heading_path semantics: the path from the document title (#) down to the
@@ -278,25 +279,23 @@ def _split_on_headings(text: str) -> list[tuple[str, str, int, list[str]]]:
                 current_text = line + "\n"
                 current_offset = pos
             elif level == 1:
-                # Level 1 (#) — document title or new document section.
-                # If a ## section is in progress, close it first.
+                # Level 1 (#) — the document title, but ONLY until a ##
+                # section has opened. A later # line is ordinary content
+                # (flattened source carries `# comment` lines at column 0,
+                # and those must not open phantom sections).
                 has_section = any(lvl == 2 for lvl, _ in section_stack)
-                if has_section and current_text.strip():
-                    sections.append((current_heading, current_text.strip(), current_offset, current_heading_path))
-                    current_text = ""
+                if has_section:
+                    # Title already established: keep the line as content.
+                    current_text += line + "\n"
+                    pos += len(line) + 1
+                    continue
                 # Pop stack entries >= level 1
                 while section_stack and section_stack[-1][0] >= level:
                     section_stack.pop()
                 section_stack.append((level, heading_text))
-                # If no ## section is active, update heading_path so the
-                # title appears in the pre-section chunk's path.
-                if not has_section:
-                    current_heading_path = [h for _, h in section_stack]
-                else:
-                    # A new # after a ## section: start fresh with just the title
-                    current_heading_path = [h for _, h in section_stack]
-                    current_heading = heading_text
-                    current_offset = pos
+                # No ## section yet: the title appears in the pre-section
+                # chunk's heading path.
+                current_heading_path = [h for _, h in section_stack]
                 current_text += line + "\n"
             else:
                 # Level 3+ (###, ####, etc.) — keep with current section.
