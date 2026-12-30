@@ -75,6 +75,7 @@ later if you want CI gating.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -102,6 +103,18 @@ SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
 # headerless fixture keeps loading unchanged (#275).
 EVIDENCE_GRAINS = ("chunk", "section", "file")
 DEFAULT_EVIDENCE_GRAIN = "chunk"
+
+# The row keys this harness consumes or knowingly carries (#269, T4). A key
+# outside this set is refused rather than silently dropped: a dropped scope
+# field would turn a scoped run into an unscoped one without saying so. The
+# non-scope keys are already present in tracked fixtures and are carried
+# unchanged; `domains` is the only scope key this harness understands.
+QUERY_ROW_KEYS = frozenset({
+    "query", "corpus", "corpora", "expect", "expected", "notes", "kind",
+    "domains",
+    # Pre-existing fixture metadata, not consumed by the harness.
+    "alternate", "anchor", "evidence", "caveat", "control", "dilution",
+})
 
 RECALL_BUDGET_KEY = "recall@budget"
 BUDGET_UNIT = "chars"
@@ -150,7 +163,13 @@ def load_golden_set(path: str) -> list[dict]:
 
     Returns a list of normalised query dicts:
         {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
-         "kind": str, "evidence_grain": str}
+         "kind": str, "evidence_grain": str, "domains": list[str]|None}
+
+    ``domains`` is the per-row scope (#269): ``None`` when the key is absent,
+    otherwise a non-empty list of domain ids. An empty list is refused because
+    it selects nothing, and a bare string is refused because iterating it would
+    silently split an id into characters. An unknown row key is refused rather
+    than dropped.
 
     A top-level ``evidence_grain`` (``chunk`` | ``section`` | ``file``) is
     validated once and carried onto every dict; absent or ``null`` means
@@ -213,6 +232,45 @@ def load_golden_set(path: str) -> list[dict]:
                 f"error: query #{i} sets evidence_grain per query; declare it "
                 "once at the top level of the query file"
             )
+        unknown = set(raw) - QUERY_ROW_KEYS
+        if unknown:
+            named = ", ".join(sorted(unknown))
+            raise SystemExit(
+                f"error: query #{i} has unknown key(s) {named}; allowed row "
+                f"keys are {', '.join(sorted(QUERY_ROW_KEYS))}"
+            )
+
+        raw_domains = raw.get("domains")
+        if raw_domains is None:
+            domains = None
+        elif isinstance(raw_domains, str):
+            raise SystemExit(
+                f"error: query #{i} 'domains' must be a list of domain ids, "
+                f"not a string ({raw_domains!r}); use domains: [dom:...]"
+            )
+        elif not isinstance(raw_domains, list):
+            raise SystemExit(
+                f"error: query #{i} 'domains' must be a list of domain ids, "
+                f"got {raw_domains!r}"
+            )
+        elif not raw_domains:
+            raise SystemExit(
+                f"error: query #{i} 'domains' is an empty list; an empty "
+                "scope selects nothing. Omit the key for an unscoped row"
+            )
+        else:
+            domains = []
+            for value in raw_domains:
+                if not isinstance(value, str) or not value.strip():
+                    raise SystemExit(
+                        f"error: query #{i} 'domains' entries must be "
+                        f"non-empty strings, got {value!r}"
+                    )
+                domains.append(value.strip())
+            if len(set(domains)) != len(domains):
+                raise SystemExit(
+                    f"error: query #{i} 'domains' lists a duplicate domain id"
+                )
 
         expect = raw.get("expect") or raw.get("expected") or []
         if isinstance(expect, str):
@@ -226,6 +284,7 @@ def load_golden_set(path: str) -> list[dict]:
                 "notes": str(raw.get("notes", "")),
                 "kind": _extract_kind(raw),
                 "evidence_grain": grain,
+                "domains": domains,
             }
         )
     _require_single_grain(normalised)
@@ -457,6 +516,7 @@ def evaluate_mode(
     *,
     budget: int,
     record_results: bool = False,
+    flag_domains: list[str] | None = None,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -472,6 +532,12 @@ def evaluate_mode(
 
     ``record_results`` turns the per-result evidence record on (``--record-results``).
     It is off by default, and when off no ``results`` key is created at all.
+
+    ``flag_domains`` is the ``--domains`` value (#269, T5). ``None`` means the
+    flag was not given, so each row's own ``domains`` field decides; a list
+    wins over the row field. The resolved list is passed only to
+    ``searcher.search``; bm25 is refused in both layers (see
+    ``_evaluate_mode_inner``).
     """
     _validate_budget(budget)
     _require_single_grain(queries)
@@ -488,6 +554,7 @@ def evaluate_mode(
             cutoffs,
             budget=budget,
             record_results=record_results,
+            flag_domains=flag_domains,
         )
     finally:
         searcher.config.search.toc_rerank = original_toc
@@ -503,7 +570,21 @@ def _evaluate_mode_inner(
     *,
     budget: int,
     record_results: bool = False,
+    flag_domains: list[str] | None = None,
 ) -> dict:
+    # The second boundary for the bm25 refusal (#269, T5, §3.3): `main` refuses
+    # before the index loop, and this one catches a caller that bypasses it
+    # (a test, a notebook, a wrapper) so a post-filtered bm25 result cannot be
+    # produced by accident. The precedent is `_require_single_grain`.
+    row_scope_requested = any(q.get("domains") for q in queries)
+    if mode == "bm25" and (flag_domains is not None or row_scope_requested):
+        raise SystemExit(
+            "error: --domains cannot scope the bm25 mode: Searcher.search_bm25 "
+            "takes no scope parameters, and filtering its results after the "
+            "cutoff is not the scoped-search operation (narrowing happens "
+            "before ranking). Drop bm25: --modes hybrid   or   --modes "
+            "dense,hybrid"
+        )
     ranks: list[int | None] = []
     budget_hits: list[bool] = []
     missing_total = 0
@@ -532,13 +613,34 @@ def _evaluate_mode_inner(
         if mode == "bm25":
             # search_bm25 always returns chunk results; it has no return_mode.
             res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
+            scope = None
+            scope_source = "none"
         else:
+            row_domains = q.get("domains")
+            if flag_domains is not None:
+                scope = flag_domains
+                scope_source = "flag"
+            elif row_domains:
+                scope = row_domains
+                scope_source = "row"
+            else:
+                scope = None
+                scope_source = "none"
+            # The flag wins over the row field (#269, T5): that is how the
+            # wrong-domain control forces every query into one member while
+            # the oracle arm runs from the row fields.
+            # The scope keyword is passed only when one was resolved: an
+            # unscoped call keeps the existing argument list, argument for
+            # argument, so every existing caller and test double keeps its
+            # shape (and the flag-off payload stays byte-identical).
+            narrowing = {"domains": scope} if scope is not None else {}
             res = searcher.search(
                 q["query"],
                 top_k=max_k,
                 corpora=corpora,
                 hybrid=(mode == "hybrid"),
                 return_mode=BUDGET_RETURN_MODE,
+                **narrowing,
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
@@ -577,6 +679,16 @@ def _evaluate_mode_inner(
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
                 "error": res.get("error"),
+                **(
+                    {
+                        "scope": {
+                            "source": scope_source,
+                            "domains": list(scope),
+                        }
+                    }
+                    if scope is not None
+                    else {}
+                ),
                 **(
                     {
                         "results": [
@@ -655,6 +767,11 @@ def _evaluate_mode_inner(
         "macro": macro,
         "by_kind": by_kind_metrics,
         "budget_missing_chunks": missing_total,
+        **(
+            {"scoped_rows": sum(1 for pq in per_query if "scope" in pq)}
+            if any("scope" in pq for pq in per_query)
+            else {}
+        ),
         "per_query": per_query,
     }
 
@@ -1483,6 +1600,146 @@ def _preflight_dimensions(searcher) -> None:
                 )
 
 
+def _file_sha256(path: Path) -> str | None:
+    """The file's sha256, or ``None`` when it cannot be read."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _scope_provenance(
+    searcher,
+    *,
+    config_path: str,
+    queries_path: str,
+    queries: list[dict],
+) -> dict:
+    """Identity of the snapshot and the partition a scoped run used (#269, T6).
+
+    Built only when a scope is active, so a flag-off ``--json`` payload stays
+    byte-identical. Everything here is read from the stores the search used:
+    ``pinned_scope_snapshot`` returns the generation's records with the chunk
+    snapshot, and ``searcher.config.search`` is the resolved setting in force,
+    not the config file's text. The golden-set digest is computed here on the
+    scoped path even without ``--answerable``; ``rows_sha256`` excludes the
+    per-row scope column so the unscoped and oracle fixtures can be shown to
+    carry the same questions.
+    """
+    from guaipeca.domains import (
+        OVERRIDE_FILENAME,
+        load_taxonomy,
+        taxonomy_path_for,
+    )
+
+    corpora: dict[str, dict] = {}
+    scope_documents: dict[str, dict[str, dict]] = {}
+    for name in sorted(searcher.corpora):
+        corpus_idx = searcher.corpora[name]
+        snapshot, metadata = corpus_idx.pinned_scope_snapshot()
+        chunks, faiss_index, _bm25 = snapshot
+        records = metadata.get("records") or {}
+        documents = metadata.get("documents") or {}
+        corpus_root = os.path.expanduser(str(corpus_idx.corpus.path))
+        files: dict[str, str | None] = {}
+        per_document: dict[str, dict] = {}
+        for handle, record in records.items():
+            if not isinstance(record, dict):
+                continue
+            stored_path = (
+                (documents.get(handle) or {}).get("path")
+                or record.get("source_path")
+            )
+            if not stored_path:
+                continue
+            try:
+                relative = os.path.relpath(str(stored_path), corpus_root)
+            except ValueError:
+                relative = str(stored_path)
+            files[relative] = record.get("sha256")
+            stored = record.get("domains")
+            per_document[relative] = {
+                "domains": [
+                    {
+                        "id": entry.get("id"),
+                        "taxonomy_version": entry.get("taxonomy_version"),
+                        "provenance": entry.get("provenance"),
+                    }
+                    for entry in stored
+                    if isinstance(entry, dict)
+                ]
+                if isinstance(stored, list)
+                else [],
+            }
+        override_path = corpus_idx.index_dir / OVERRIDE_FILENAME
+        corpora[name] = {
+            "generation": metadata.get("generation"),
+            "chunks": len(chunks),
+            "vectors": int(getattr(faiss_index, "ntotal", 0) or 0),
+            "search": {
+                "hybrid": bool(searcher.config.search.hybrid),
+                "bm25_weight": searcher.config.search.bm25_weight,
+                "dense_weight": searcher.config.search.dense_weight,
+                "rrf_k": searcher.config.search.rrf_k,
+                "toc_rerank": bool(searcher.config.search.toc_rerank),
+                "max_chars": searcher.config.search.max_chars,
+            },
+            "files_sha256": files,
+            "override": {
+                "path": str(override_path),
+                "sha256": _file_sha256(override_path),
+            },
+        }
+        scope_documents[name] = per_document
+
+    taxonomy_block = None
+    taxonomy_path = taxonomy_path_for(config_path)
+    if taxonomy_path is not None:
+        taxonomy_block = {
+            "path": str(taxonomy_path),
+            "sha256": _file_sha256(taxonomy_path),
+        }
+        if taxonomy_path.exists():
+            try:
+                taxonomy = load_taxonomy(taxonomy_path)
+            except Exception:
+                taxonomy = None
+            if taxonomy is not None:
+                taxonomy_block["version"] = taxonomy.version
+                taxonomy_block["ids"] = sorted(taxonomy.ids)
+
+    canonical_rows = [
+        {
+            "query": query["query"],
+            "corpus": query["corpus"],
+            "expect": query["expect"],
+            "notes": query["notes"],
+            "kind": query["kind"],
+            "evidence_grain": query["evidence_grain"],
+        }
+        for query in queries
+    ]
+    golden_path = _canonical(queries_path)
+    return {
+        "corpora": corpora,
+        "scope": {
+            "taxonomy": taxonomy_block,
+            "documents": scope_documents,
+        },
+        "golden_set": {
+            "path": str(golden_path),
+            "sha256": _file_sha256(golden_path),
+            "rows_sha256": hashlib.sha256(
+                json.dumps(
+                    canonical_rows,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest(),
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Measure Guaipeca retrieval quality (recall@k / MRR / NDCG).",
@@ -1503,6 +1760,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--modes", default="dense,bm25,hybrid",
                     help="Comma-separated modes: dense,bm25,hybrid "
                          "(default: dense,bm25,hybrid)")
+    ap.add_argument("--domains", default=None,
+                    help="Comma-separated domain ids applied to every query "
+                         "(overrides each row's domains: field). Refused with "
+                         "the bm25 mode, which takes no scope parameters; "
+                         "use --modes dense,hybrid or --modes hybrid")
     ap.add_argument("--toc-rerank", action="store_true",
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
@@ -1753,6 +2015,45 @@ def main(argv: list[str] | None = None) -> int:
     wants_dense = any(m in {"dense", "hybrid"} for m in mode_specs)
     wants_bm25 = any(m in {"bm25", "hybrid"} for m in mode_specs)
 
+    # --domains is parsed exactly like --modes: comma-separated, stripped and
+    # de-duplicated. An empty value is refused rather than read as "no scope":
+    # an empty scope selects nothing (#269, T4/T5).
+    flag_domains: list[str] | None = None
+    if args.domains is not None:
+        flag_domains = []
+        for value in args.domains.split(","):
+            value = value.strip()
+            if not value:
+                raise SystemExit(
+                    "error: --domains values must be non-empty domain ids"
+                )
+            if value not in flag_domains:
+                flag_domains.append(value)
+        if not flag_domains:
+            raise SystemExit(
+                "error: --domains needs at least one domain id"
+            )
+
+    # A scope may be requested by the flag or by a golden row's own `domains:`
+    # field. bm25 has no scope parameters and a post-filtered result is a
+    # different operation, so refuse before the index-build loop: a refused run
+    # touches no index and writes no --json file (#269, T5 §3.3, P9).
+    row_scope_requested = any(q.get("domains") for q in queries or [])
+    scope_requested = flag_domains is not None or row_scope_requested
+    if scope_requested and "bm25" in mode_specs:
+        raise SystemExit(
+            "error: --domains cannot scope the bm25 mode: Searcher.search_bm25 "
+            "takes no scope parameters, and filtering its results after the "
+            "cutoff is not the scoped-search operation (narrowing happens "
+            "before ranking). Drop bm25: --modes hybrid   or   --modes "
+            "dense,hybrid"
+        )
+    if args.answerable and scope_requested:
+        raise SystemExit(
+            "error: --answerable is not supported with a domain scope in this "
+            "change; run the retrieval arm and the answerable pass separately"
+        )
+
     # Build any missing index component before evaluating. Refuse to touch a
     # corpus whose path is gone: force=True would overwrite a populated index
     # with an empty one.
@@ -1846,6 +2147,7 @@ def main(argv: list[str] | None = None) -> int:
             cutoffs=cutoffs,
             budget=budget_chars,
             record_results=args.record_results,
+            flag_domains=flag_domains,
         )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
@@ -1949,16 +2251,32 @@ def main(argv: list[str] | None = None) -> int:
                 "vectors": corpus_idx._faiss_index.ntotal if corpus_idx._faiss_index else 0,
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
-        # 1.4 names the per-result evidence record (#275). It is claimed only
-        # when recording is on AND a row was actually written, so a flag-off
-        # run stays byte-identical and every existing 1.3 pin holds.
+        # 1.4 names the per-result evidence record (#275); 1.5 names the scoped
+        # provenance block (#269). Each is claimed only when its content exists,
+        # so a flag-off run stays byte-identical and every existing 1.3 pin holds.
         recorded = any(
             bool(pq.get("results"))
             for rep in reports
             for pq in rep.get("per_query", [])
         )
+        provenance = (
+            _scope_provenance(
+                searcher,
+                config_path=config_path,
+                queries_path=args.queries,
+                queries=queries,
+            )
+            if scope_requested
+            else None
+        )
+        if provenance is not None:
+            schema_version = "1.5"
+        elif args.record_results and recorded:
+            schema_version = "1.4"
+        else:
+            schema_version = "1.3"
         out = {
-            "schema_version": "1.4" if (args.record_results and recorded) else "1.3",
+            "schema_version": schema_version,
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
@@ -1975,6 +2293,7 @@ def main(argv: list[str] | None = None) -> int:
             },
             "scored_queries": len(scored),
             "corpora": corpora_info,
+            **({"provenance": provenance} if provenance is not None else {}),
             "reports": reports,
         }
         _write_json(args.json_out, out)

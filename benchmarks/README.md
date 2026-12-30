@@ -263,6 +263,56 @@ Macro changes reporting, not the ranking. On the previous 20-query set it
 kept BM25 ahead and widened the gap (MiniLM MRR@10: dense 0.615, bm25 0.900,
 hybrid 0.770 macro, against 0.631 / 0.875 / 0.750 pooled).
 
+### Domain-scoped runs (#269)
+
+A golden row may carry a `domains:` list, and `--domains` applies one list to
+every row. Both reach the same `searcher.search(...)` call; the flag wins over
+the row field, and a row records which source won under
+`per_query[].scope.source` (`flag` | `row`), with `reports[].scoped_rows`
+counting the narrowed rows. The keyword is passed only when a scope is
+resolved, so a flag-off call keeps its pre-existing argument list.
+
+    PYTHONPATH=src python tools/eval_retrieval.py \
+      --config benchmarks/fixture/config.yaml \
+      --queries benchmarks/fixture/golden-domains.yaml \
+      --modes hybrid \
+      --json /tmp/oracle.json
+
+`benchmarks/fixture/golden-domains.yaml` is the oracle fixture: the same 25
+rows as `golden.yaml`, each with the domain of its expected file. The unscoped
+arm uses `golden.yaml` and must stay unscoped.
+
+**bm25 is refused.** `Searcher.search_bm25` takes no scope parameters, and
+filtering its result list after the cutoff is a different operation from the
+scoped `search`, which narrows before ranking. A run that requests a scope
+(by flag or by any row's `domains:`) and asks for `bm25` exits 1 before the
+index-build loop and writes no `--json` file:
+
+    error: --domains cannot scope the bm25 mode: Searcher.search_bm25 takes no
+    scope parameters, and filtering its results after the cutoff is not the
+    scoped-search operation (narrowing happens before ranking). Drop bm25:
+    --modes hybrid   or   --modes dense,hybrid
+
+The default `--modes` is `dense,bm25,hybrid`, so `--domains` requires an
+explicit mode list. That is intended: the operator must say which modes were
+scoped. `--answerable` is likewise refused with a scope, because the
+answerable pass has its own search dispatch and running it unscoped while a
+retrieval arm is scoped would report two different experiments.
+
+A scoped `--json` payload claims `schema_version` `"1.5"` and adds a
+`provenance` block: per corpus the generation id, chunks/vectors, per-file
+`sha256`, the resolved `search.*` values read from the searcher, and the
+override path/digest; then the taxonomy path/digest/version, every stored
+`domains[]` entry per document, and the golden-set digest. `golden_set.rows_sha256`
+excludes the scope column, so `golden.yaml` and `golden-domains.yaml` can be
+shown to carry the same questions. A flag-off payload is unchanged: no
+`provenance` key and `schema_version` `"1.3"` (or `"1.4"` with recorded rows).
+
+A loader refuses `domains: []` (an empty scope selects nothing), a bare string,
+and any row key the harness does not consume (`domain:`, `targets:`), rather
+than dropping it. A silently dropped scope field would turn the oracle arm
+into the unscoped one.
+
 ### Budget-aware recall
 
 `recall@budget` asks whether the first result matching `expect` is fully
