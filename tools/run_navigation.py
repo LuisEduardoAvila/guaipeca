@@ -30,19 +30,27 @@ The loop, per query
 6. **widen**    — ``search(query, top_k)`` unscoped. **Terminal**: there is no
    edge from here back to step 1, so the state machine is acyclic.
 
-The four bindings
------------------
+An optional **discovery-stop** policy (``--discovery-stop``) stops after step 1
+when the discovery rank-1 is the expected document. It is oracle-assisted — it
+uses ``expect`` to choose where to stop — and exists to measure the plan's
+"cheaper arm at equal answerability" configuration.
+
+Terminators and guards
+----------------------
 * ``--max-calls`` (default 6): a hard per-query call budget. Exhaustion is a
   recorded ``stop_reason: "budget"`` with the current best delivery.
 * The **terminal widening step** (step 6): the only edge out of the loop is
-  forward; ``stop_reason: "widened"`` is final.
+  forward; ``stop_reason: "widened"`` is final. With ``max_calls`` it is one of
+  the loop's two real terminators.
 * ``--budget-chars`` (default 8000, the harness's answerer budget): the
   delivered context — the final retrieval plus the TOC notes the agent kept —
   is truncated to whole chunks that fit. Inspection is therefore never free.
 * The **no-progress test**: a non-terminal retrieval step whose document set
   equals the previous retrieval's set stops the loop with
   ``stop_reason: "no_progress"``. The terminal widen step is exempt because it
-  cannot loop.
+  cannot loop. This is a guard on a single refine step, not the loop's
+  terminator: the shipped refine list is ``[...][:1]``, so at most one refine
+  runs per query and the rule cannot cycle here.
 
 Cost and delivery are separate counters
 ---------------------------------------
@@ -93,7 +101,14 @@ DEFAULT_MAX_INSPECTIONS = 3
 DEFAULT_TOP_K = 5
 DEFAULT_MARGIN_MIN = 0.05
 
-STAGES = ("discovery", "scope_selection", "retrieval", "delivery", "answering")
+STAGES = (
+    "discovery",
+    "scope_selection",
+    "loop_loss",
+    "retrieval",
+    "delivery",
+    "answering",
+)
 
 
 class ToolError(RuntimeError):
@@ -252,6 +267,7 @@ def run_query(
     top_k: int = DEFAULT_TOP_K,
     margin_min: float = DEFAULT_MARGIN_MIN,
     no_progress: bool = True,
+    discovery_stop: bool = False,
     refine_attempts: Iterable[str] | None = None,
 ) -> tuple[list[dict], dict]:
     """Run the loop for one query; return (trace steps, summary record)."""
@@ -368,6 +384,7 @@ def run_query(
 
     best_results: list[dict] = []
     best_kind = "discovery"
+    best_member: str | None = None
     selected_member: str | None = None
     selected_by: str | None = None
     select_score: dict | None = None
@@ -379,6 +396,14 @@ def run_query(
         best_results = discovered
         best_kind = "discovery"
         discovered_docs = unique_documents(discovered)
+
+        # Optional oracle-assisted discovery stop: the plan's cheaper-arm
+        # configuration. It uses ``expect`` to decide where to stop, so it is
+        # a measurement of the configuration's ceiling, not an online policy.
+        if discovery_stop and discovered_docs and discovered_docs[0] in expect:
+            steps[-1]["discovery_stop"] = True
+            stop_reason = "discovery_stop"
+            raise StopLoop(stop_reason)
 
         # 2. select -------------------------------------------------------
         import select_scope
@@ -456,6 +481,7 @@ def run_query(
         scoped = search([selected_member], "scoped")
         best_results = scoped
         best_kind = "scoped"
+        best_member = selected_member
         scoped_docs = unique_documents(scoped)
         accept_margin = document_margin(scoped)
         accepted = bool(
@@ -512,10 +538,12 @@ def run_query(
                 stop_reason = "no_progress"
                 best_results = refined
                 best_kind = "refine"
+                best_member = attempt_member
                 raise StopLoop(stop_reason)
             previous = refined_docs
             best_results = refined
             best_kind = "refine"
+            best_member = attempt_member
             refined_margin = document_margin(refined)
             accepted = bool(
                 refined
@@ -539,6 +567,7 @@ def run_query(
         widened = search(None, "widen")
         best_results = widened
         best_kind = "widen"
+        best_member = None
         stop_reason = "widened"
         raise StopLoop(stop_reason)
     except StopLoop as stop:
@@ -583,6 +612,39 @@ def run_query(
         if selected_member is None or expected_member is None
         else selected_member == expected_member
     )
+    # The member that produced the delivered retrieval. ``best_member`` is
+    # None for the terminal unscoped widen (and for a discovery stop), which
+    # has no member; the 2x2's member cell then follows the loop's selected
+    # scope. This is what separates an accepted wrong-member refine (rows 12
+    # and 25) from a terminal fallback to the unscoped baseline (rows 20-21).
+    delivered_member = best_member
+    delivered_member_matches = (
+        None
+        if delivered_member is None or expected_member is None
+        else delivered_member == expected_member
+    )
+    matrix_member = (
+        delivered_member if delivered_member is not None else selected_member
+    )
+    matrix_member_matches = (
+        None
+        if matrix_member is None or expected_member is None
+        else matrix_member == expected_member
+    )
+    delivered_rank1 = (
+        delivered_results[0].get("filename") if delivered_results else None
+    )
+
+    scoped_step = next(
+        (
+            step
+            for step in steps
+            if step["tool"] == "search" and step["decision"] == "scoped"
+        ),
+        None,
+    )
+    scoped_rank1 = scoped_step["returned_rank1"] if scoped_step else None
+    scoped_rank1_is_expected = bool(scoped_step and scoped_rank1 in expect)
 
     attribution = None
     attribution_detail = None
@@ -598,23 +660,28 @@ def run_query(
         ):
             attribution = "scope_selection"
             attribution_detail = "selected_member_mismatch"
+        elif (
+            best_kind in {"refine", "widen"}
+            and selected_member is not None
+            and expected_member is not None
+            and selected_member == expected_member
+            and scoped_rank1_is_expected
+        ):
+            # A correct rank-1 was in hand at the scoped step and the loop's
+            # own refine/widen replaced it. This is not a retrieval failure:
+            # the plan defines retrieval as the expected document *not* being
+            # rank 1 in the scoped step.
+            attribution = "loop_loss"
+            attribution_detail = (
+                "scoped_rank1_replaced_by_refine"
+                if best_kind == "refine"
+                else "scoped_rank1_replaced_by_widen"
+            )
         elif rank == 1 and not delivery_hit:
             attribution = "delivery"
             attribution_detail = "delivered_prefix_truncated"
         else:
             attribution = "retrieval"
-            scoped_step = next(
-                (
-                    step
-                    for step in steps
-                    if step["tool"] == "search"
-                    and step["decision"] == "scoped"
-                ),
-                None,
-            )
-            scoped_rank1 = (
-                scoped_step["returned_rank1"] if scoped_step else None
-            )
             attribution_detail = (
                 "scoped_rank1_hit_replaced"
                 if scoped_rank1 in expect
@@ -643,14 +710,6 @@ def run_query(
         extra={"truncated": truncated},
     )
 
-    scoped_step = next(
-        (
-            step
-            for step in steps
-            if step["tool"] == "search" and step["decision"] == "scoped"
-        ),
-        None,
-    )
     summary = {
         "query_idx": query_idx,
         "query": query,
@@ -661,6 +720,11 @@ def run_query(
         "member_matches_expect": member_matches,
         "stop_reason": stop_reason,
         "final_kind": best_kind,
+        "delivered_member": delivered_member,
+        "delivered_member_matches_expect": delivered_member_matches,
+        "matrix_member": matrix_member,
+        "matrix_member_matches_expect": matrix_member_matches,
+        "delivered_rank1": delivered_rank1,
         "cum_call": calls,
         "cum_inspections": inspections,
         "cum_chars": fetched,
@@ -669,10 +733,8 @@ def run_query(
         "final_rank": rank,
         "delivered_rank": delivered_rank,
         "delivery_hit": delivery_hit,
-        "scoped_rank1": scoped_step["returned_rank1"] if scoped_step else None,
-        "scoped_rank1_is_expected": bool(
-            scoped_step and scoped_step["returned_rank1"] in expect
-        ),
+        "scoped_rank1": scoped_rank1,
+        "scoped_rank1_is_expected": scoped_rank1_is_expected,
         "hit": hit,
         "miss": miss,
         "attribution": attribution,
@@ -824,6 +886,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget-chars", type=int, default=8000)
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K)
     parser.add_argument("--margin-min", type=float, default=DEFAULT_MARGIN_MIN)
+    parser.add_argument("--discovery-stop", action="store_true",
+                        help="Stop after the discovery search when its rank-1 "
+                             "is the expected document (oracle-assisted: uses "
+                             "the golden set's expect list)")
     parser.add_argument("--indices", default=None,
                         help="Comma-separated 1-based query indices (default: all)")
     parser.add_argument("--out-jsonl", default=None)
@@ -896,6 +962,7 @@ def main(argv: list[str] | None = None) -> int:
             budget_chars=args.budget_chars,
             top_k=args.top_k,
             margin_min=args.margin_min,
+            discovery_stop=args.discovery_stop,
         )
         trace.extend(steps)
         records.append(summary)
@@ -925,6 +992,7 @@ def main(argv: list[str] | None = None) -> int:
             "margin_min": args.margin_min,
             "no_progress": True,
             "terminal_widen": True,
+            "discovery_stop": args.discovery_stop,
         },
         "provenance": {
             "golden_set_sha256": er._file_sha256(Path(args.queries)),

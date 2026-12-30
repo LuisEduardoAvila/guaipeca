@@ -3,16 +3,23 @@
 What is proven here, and why each proof exists:
 
 * the loop's clean path costs two calls and delivers the scoped rank-1;
-* the four bindings each **bind**, not merely exist: ``max_calls`` stops a
+* the terminators and guards behave as claimed: ``max_calls`` stops a
   repeating refine cycle at the cap, the terminal widen step has no successor,
   the character budget truncates a delivery and turns it into a ``delivery``
-  miss, and the no-progress rule stops a refine that returns the same document
-  set — with a companion test that shows the same loop **does not stop** when
-  the rule is disabled (the stub raises after 50 calls);
+  miss, and the no-progress rule stops a single refine that returns the same
+  document set — with a companion test that shows an **unbounded-refine
+  variant the CLI cannot request** does not stop on its own (the stub raises
+  after 50 calls);
+* the optional discovery-stop policy stops after one call when discovery's
+  rank-1 is the expected document, and runs the loop when it is not;
 * the trace carries cumulative counters that only move forward and reconcile
   with the summary (``cum_chars`` equals the sum of per-step fetched chars);
 * every miss in the committed 25-query run is attributed to exactly one of the
-  five stages, and the stage counts sum to the miss count;
+  six stages, including ``loop_loss`` for a correct scoped rank-1 the loop's
+  own refine/widen replaced, and the stage counts sum to the miss count;
+* the committed 2x2 is counted on the member that produced the delivered
+  retrieval, not the initial selection: rows 12 and 25 are member-wrong,
+  row 7 is member-correct;
 * the three-query CI smoke subset — driven through
   ``GuaipecaMCPServer._handle_tool_call``, as ``test_navigation_workflow.py``
   does — reproduces the committed trace's steps for those indices.
@@ -48,10 +55,10 @@ OVERRIDE = SCOPE_RUNS / "domains.override.yaml"
 # a reader quotes a stale number; regenerating the run is a deliberate act that
 # updates these two constants with it.
 ARM4_RUN_SHA256 = (
-    "d02f823f42c919a92bf9ea42dfd8a717b14d93d9f9ddb9316bcebebaf0059122"
+    "7b9b1b84002c0c8d2c30f8532b51fb7e78ad4ce838638e161e23045f989588ca"
 )
 ARM4_TRACE_SHA256 = (
-    "9b799809127ef2e13c763f5c069b13293a46ef5ff41355e043d7fe8a5d9ec7af"
+    "a5eb11ef11d6e92c3f56865321ed1180737589252ebf710629276baa3641f3c6"
 )
 
 
@@ -160,6 +167,49 @@ def test_the_trace_carries_cumulative_counters():
         step["delivered_chars"] for step in steps if step["tool"] != "deliver"
     )
     assert fetched == summary["cum_chars"] == 30
+
+
+# ---------------------------------------------------------------------------
+# The oracle-assisted discovery-stop policy
+# ---------------------------------------------------------------------------
+
+
+def test_discovery_stop_stops_at_one_call_when_rank1_is_expected():
+    def search(call, scope):
+        if scope is None:
+            return [row("a.md", 0.9), row("b.md", 0.5)]
+        raise AssertionError("the loop must not search after a discovery stop")
+
+    (steps, summary), _ = run_stub(search=search, discovery_stop=True)
+    assert summary["stop_reason"] == "discovery_stop"
+    assert summary["final_kind"] == "discovery"
+    assert summary["cum_call"] == 1
+    assert summary["final_rank"] == 1
+    assert summary["hit"] is True
+    assert summary["attribution"] is None
+    assert [step["tool"] for step in steps] == ["search", "deliver"]
+    assert steps[0]["discovery_stop"] is True
+
+
+def test_discovery_stop_runs_the_loop_when_rank1_is_not_expected():
+    def search(call, scope):
+        if scope is None:
+            return [row("b.md", 0.9), row("c.md", 0.5)]
+        return [row("c.md", 0.9)]
+
+    (steps, summary), _ = run_stub(
+        search=search,
+        expect=("c.md",),
+        discovery_stop=True,
+        selector=lambda query: {"chosen_member": "m1"},
+    )
+    assert summary["stop_reason"] == "accepted"
+    assert summary["cum_call"] == 2
+    assert summary["hit"] is True
+    assert [step["decision"] for step in steps if step["tool"] == "search"] == [
+        "discover",
+        "scoped",
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +340,36 @@ def test_without_no_progress_the_repeated_refine_does_not_stop_on_its_own():
 
 
 # ---------------------------------------------------------------------------
+# Loop loss: a correct scoped rank-1 replaced by the loop's own refine
+# ---------------------------------------------------------------------------
+
+
+def test_a_correct_scoped_rank1_lost_to_a_refine_is_loop_loss():
+    def search(call, scope):
+        if scope is None and call == 1:
+            return [row("a.md", 0.90), row("b.md", 0.88)]
+        if scope == ("m1",):
+            # a.md is rank 1, but its document margin is 0.02 < 0.05, so the
+            # scoped accept gate refuses it.
+            return [row("a.md", 0.90), row("b.md", 0.88)]
+        # The refine into m2 returns a discovery candidate with a clear margin.
+        return [row("b.md", 0.90)]
+
+    (_, summary), _ = run_stub(
+        search=search, expect=("a.md",), refine_attempts=["m2"]
+    )
+    assert summary["selected_member"] == "m1"
+    assert summary["scoped_rank1_is_expected"] is True
+    assert summary["stop_reason"] == "accepted_refine"
+    assert summary["final_rank"] is None
+    assert summary["miss"] is True
+    assert summary["attribution"] == "loop_loss"
+    assert summary["attribution_detail"] == "scoped_rank1_replaced_by_refine"
+    assert summary["delivered_member"] == "m2"
+    assert summary["matrix_member_matches_expect"] is False
+
+
+# ---------------------------------------------------------------------------
 # Selection and attribution
 # ---------------------------------------------------------------------------
 
@@ -315,6 +395,9 @@ def test_a_wrong_scope_that_the_refine_rescues_is_not_a_miss():
     assert summary["final_rank"] == 1
     assert summary["hit"] is True
     assert summary["attribution"] is None
+    assert summary["delivered_member"] == "m2"
+    assert summary["delivered_member_matches_expect"] is True
+    assert summary["matrix_member_matches_expect"] is True
 
 
 def test_attribution_sums_to_the_misses():
@@ -352,6 +435,7 @@ def test_attribution_sums_to_the_misses():
     assert aggregate["attribution"]["retrieval"] == 1
     assert aggregate["attribution"]["delivery"] == 1
     assert aggregate["attribution"]["discovery"] == 0
+    assert aggregate["attribution"]["loop_loss"] == 0
     assert aggregate["attribution"]["answering"] == 0
 
 
@@ -394,6 +478,35 @@ def test_the_committed_run_attributes_every_miss_once():
         assert (record["attribution"] is not None) == record["miss"]
         if record["miss"]:
             assert record["attribution"] in rn.STAGES
+    # The loop-loss stage exists for exactly the two rows where the scoped
+    # step had the expected file at rank 1 and the loop replaced it.
+    assert aggregate["attribution"]["loop_loss"] == 2
+    assert aggregate["attribution"]["queries"]["loop_loss"] == [12, 20]
+    assert aggregate["attribution"]["retrieval"] == 2
+    assert aggregate["attribution"]["queries"]["retrieval"] == [15, 25]
+
+
+def test_the_committed_2x2_is_counted_on_the_delivered_member():
+    payload = _load_committed()
+    records = payload["per_query"]
+    correct = [r for r in records if r["matrix_member_matches_expect"]]
+    wrong = [r for r in records if r["matrix_member_matches_expect"] is False]
+    assert len(correct) == 18
+    assert len(wrong) == 7
+    assert [r["query_idx"] for r in correct if r["final_rank"] == 1] == [
+        1, 2, 3, 5, 7, 10, 11, 13, 14, 16, 17, 18, 19, 21, 22, 24
+    ]
+    assert [r["query_idx"] for r in correct if r["final_rank"] != 1] == [15, 20]
+    assert [r["query_idx"] for r in wrong if r["final_rank"] == 1] == []
+    assert [r["query_idx"] for r in wrong if r["final_rank"] != 1] == [
+        4, 6, 8, 9, 12, 23, 25
+    ]
+    # The two wrong-member accepts: row 12's refine delivered ops, row 25's
+    # refine delivered usage. Row 7's rescue refine delivered the right member.
+    by_idx = {r["query_idx"]: r for r in records}
+    assert by_idx[12]["delivered_member"] == "dom:ops@1"
+    assert by_idx[25]["delivered_member"] == "dom:usage@1"
+    assert by_idx[7]["matrix_member_matches_expect"] is True
 
 
 def test_the_committed_run_never_exceeds_the_bindings():
