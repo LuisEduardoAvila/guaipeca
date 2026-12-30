@@ -63,6 +63,12 @@ Usage
     # Evaluate with a specific model (isolated index under data_dir/eval/...)
     python tools/eval_retrieval.py --queries ... --model all-MiniLM-L6-v2
 
+    # Arm 3 (#287): scope each row by a recorded selector plan, and write a
+    # payload that names no machine-local path (the record is committed)
+    python tools/eval_retrieval.py --queries benchmarks/fixture/golden.yaml \
+        --scope-plan benchmarks/scope-runs/arm3-selection-A.json \
+        --scrub-paths --json benchmarks/scope-runs/arm3-A.json
+
     # Calibrate a relevance floor (issue #12). No defaults are derived in code;
     # this exists so the numbers quoted in a PR can be reproduced.
     python tools/eval_retrieval.py --calibrate --on-topic "HFM consolidation" \
@@ -518,6 +524,7 @@ def evaluate_mode(
     budget: int,
     record_results: bool = False,
     flag_domains: list[str] | None = None,
+    scope_plan: dict | None = None,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -539,6 +546,11 @@ def evaluate_mode(
     wins over the row field. The resolved list is passed only to
     ``searcher.search``; bm25 is refused in both layers (see
     ``_evaluate_mode_inner``).
+
+    ``scope_plan`` is ``load_scope_plan``'s result (#287 arm 3). When present
+    it beats the row field (an explicit ``--domains`` still beats it) and a
+    row it puts on ``None`` runs unscoped, recorded with ``scope.source:
+    "plan"``.
     """
     _validate_budget(budget)
     _require_single_grain(queries)
@@ -556,6 +568,7 @@ def evaluate_mode(
             budget=budget,
             record_results=record_results,
             flag_domains=flag_domains,
+            scope_plan=scope_plan,
         )
     finally:
         searcher.config.search.toc_rerank = original_toc
@@ -572,12 +585,16 @@ def _evaluate_mode_inner(
     budget: int,
     record_results: bool = False,
     flag_domains: list[str] | None = None,
+    scope_plan: dict | None = None,
 ) -> dict:
     # The second boundary for the bm25 refusal (#269, T5, §3.3): `main` refuses
     # before the index loop, and this one catches a caller that bypasses it
     # (a test, a notebook, a wrapper) so a post-filtered bm25 result cannot be
     # produced by accident. The precedent is `_require_single_grain`.
     row_scope_requested = any(q.get("domains") for q in queries)
+    if scope_plan is not None:
+        # A plan-selected scope is a scope: bm25 takes none (#287).
+        row_scope_requested = True
     if mode == "bm25" and (flag_domains is not None or row_scope_requested):
         raise SystemExit(
             "error: --domains cannot scope the bm25 mode: Searcher.search_bm25 "
@@ -602,7 +619,7 @@ def _evaluate_mode_inner(
     # Declared once per list; _require_single_grain already refused a mixture.
     grain = queries[0].get("evidence_grain", DEFAULT_EVIDENCE_GRAIN) if queries else DEFAULT_EVIDENCE_GRAIN
 
-    for q in queries:
+    for q_index, q in enumerate(queries, start=1):
         corpora = None
         if q["corpus"]:
             corpora = (
@@ -616,9 +633,25 @@ def _evaluate_mode_inner(
             res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
             scope = None
             scope_source = "none"
+            plan_record = None
         else:
             row_domains = q.get("domains")
-            if flag_domains is not None:
+            plan_record = None
+            if scope_plan is not None:
+                # Precedence mirrors --domains over the row field: an explicit
+                # flag wins, then the plan, then the row's own domains: (#287).
+                # A plan row that abstained is unscoped — the unscoped arm's
+                # behaviour on that row, recorded as such and not as an error.
+                member = scope_plan["members"].get(q_index)
+                scope = [member] if member is not None else None
+                scope_source = "plan"
+                plan_record = {
+                    "plan_sha256": scope_plan["sha256"],
+                    "weighting": scope_plan["weighting"],
+                    "member": member,
+                    "abstain": member is None,
+                }
+            elif flag_domains is not None:
                 scope = flag_domains
                 scope_source = "flag"
             elif row_domains:
@@ -684,10 +717,15 @@ def _evaluate_mode_inner(
                     {
                         "scope": {
                             "source": scope_source,
-                            "domains": list(scope),
+                            "domains": list(scope or []),
+                            **(
+                                {"plan": plan_record}
+                                if plan_record is not None
+                                else {}
+                            ),
                         }
                     }
-                    if scope is not None
+                    if (scope is not None or plan_record is not None)
                     else {}
                 ),
                 **(
@@ -1601,6 +1639,63 @@ def _preflight_dimensions(searcher) -> None:
                 )
 
 
+
+
+
+def _stable_path(text: str) -> str:
+    """The path with scratch and home roots replaced, so a payload can be committed.
+
+    Longest root first, so a directory is tokenised before a file inside it.
+    ``/home/<user>/...`` and ``/tmp/...`` are the two shapes a benchmark run
+    produces here; a relative path is already stable and comes back unchanged.
+    """
+    roots = (
+        (str(_REPO_ROOT), "<repo>"),
+        (str(Path.home()), "<home>"),
+        ("/tmp/", "<tmp>/"),
+    )
+    for root, token in sorted(roots, key=lambda pair: -len(pair[0])):
+        if text.startswith(root):
+            return token + text[len(root):]
+    return text
+
+
+def scrub_scope_paths(payload: dict) -> dict:
+    """Tokenise this machine's paths everywhere in the payload; drop generated_at.
+
+    A payload committed as a record (#269's and #287's runs) must not carry the
+    operator's home directory or a scratch data_dir: the record is of the
+    *measurement*, not of the machine. Every metric is untouched — only path
+    strings are rewritten, and a `*_sha256` is never touched because it is a
+    digest of bytes, not a path. Each rewrite is reported on stderr so the edit
+    is visible rather than silent. `generated_at` is dropped for the same reason
+    `verify-r3` removes it before comparing two runs: it is the only field that
+    differs between two identical runs.
+    """
+    def walk(node):
+        if isinstance(node, dict):
+            return {
+                key: (
+                    value if key.endswith("_sha256")
+                    else walk(value)
+                )
+                for key, value in node.items()
+            }
+        if isinstance(node, list):
+            return [walk(item) for item in node]
+        if isinstance(node, str):
+            if node.startswith("/"):
+                stable = _stable_path(node)
+                if stable != node:
+                    print(f"scrub: {node} -> {stable}", file=sys.stderr)
+                return stable
+            return node
+        return node
+
+    payload.pop("generated_at", None)
+    return walk(payload)
+
+
 def _file_sha256(path: Path) -> str | None:
     """The file's sha256, or ``None`` when it cannot be read."""
     try:
@@ -1610,6 +1705,110 @@ def _file_sha256(path: Path) -> str | None:
 
 
 PARTITION_MEAN_FLOOR = 1.5
+
+
+PLAN_ROW_KEYS = frozenset({
+    "query", "query_idx", "query_sha256", "chosen_member", "chosen_document",
+    "score", "margin", "abstain", "abstain_reason", "weighting",
+    "rationale_sha256", "taxonomy_sha256", "candidates",
+})
+
+
+def load_scope_plan(path: str, queries: list[dict]) -> dict:
+    """Read arm 3's plan file and check it against the loaded golden set (#287).
+
+    The plan is the selector's recorded output (``tools/select_scope.py``). It
+    is refused — ``SystemExit``, no JSON written — when:
+
+    * it carries an ``expect`` key anywhere (the plan is a scope decision, and a
+      plan that also carries the answer is an oracle written down),
+    * its row list differs in length or order from the golden set,
+    * a row's ``query_sha256`` does not match the loaded query, or
+    * its ``rationale_sha256``/``taxonomy_sha256`` differ from the loaded files.
+
+    Returns ``{query_idx: member-or-None}`` plus the header fields the payload
+    records.
+    """
+    plan_path = Path(os.path.expanduser(path))
+    if not plan_path.is_file():
+        raise SystemExit(f"error: --scope-plan not found: {path}")
+    try:
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"error: --scope-plan is not JSON: {exc}")
+    if not isinstance(plan, dict):
+        raise SystemExit("error: --scope-plan must be a JSON object")
+    if "expect" in plan:
+        raise SystemExit(
+            "error: --scope-plan carries an 'expect' key: a plan that also "
+            "carries the expected file is an oracle in a new coat"
+        )
+    selections = plan.get("selections")
+    if not isinstance(selections, list):
+        raise SystemExit("error: --scope-plan has no 'selections' list")
+    if len(selections) != len(queries):
+        raise SystemExit(
+            f"error: --scope-plan has {len(selections)} rows, the golden set "
+            f"has {len(queries)}; the plan must cover the same rows in the "
+            "same order"
+        )
+
+    members: dict[int, str | None] = {}
+    for index, (selection, query) in enumerate(zip(selections, queries), start=1):
+        if not isinstance(selection, dict):
+            raise SystemExit(f"error: --scope-plan row {index} is not an object")
+        unknown = set(selection) - PLAN_ROW_KEYS
+        if unknown:
+            named = ", ".join(sorted(unknown))
+            raise SystemExit(
+                f"error: --scope-plan row {index} has unknown key(s) {named}"
+            )
+        if "expect" in selection:
+            raise SystemExit(
+                f"error: --scope-plan row {index} carries 'expect'; the plan "
+                "records a scope decision and must not carry the answer"
+            )
+        digest = hashlib.sha256(query["query"].encode("utf-8")).hexdigest()
+        if selection.get("query_sha256") != digest:
+            raise SystemExit(
+                f"error: --scope-plan row {index} does not match the golden "
+                f"set's query #{index}; the plan and the questions disagree"
+            )
+        if selection.get("abstain"):
+            members[index] = None
+            continue
+        chosen = selection.get("chosen_member")
+        if not isinstance(chosen, str) or not chosen.strip():
+            raise SystemExit(
+                f"error: --scope-plan row {index} is neither abstaining nor a "
+                "member id"
+            )
+        members[index] = chosen.strip()
+
+    golden_dir = Path(__file__).resolve().parent.parent / "benchmarks" / "fixture"
+    for key, filename in (
+        ("rationale_sha256", "domains.rationale.yaml"),
+        ("taxonomy_sha256", "domains.yaml"),
+    ):
+        recorded = plan.get(key)
+        if recorded is None:
+            continue
+        expected = _file_sha256(golden_dir / filename)
+        if expected is not None and recorded != expected:
+            raise SystemExit(
+                f"error: --scope-plan {key} {recorded} != the loaded "
+                f"{filename} {expected}; the plan was made against another "
+                "taxonomy or rationale"
+            )
+
+    return {
+        "path": str(plan_path),
+        "sha256": _file_sha256(plan_path),
+        "weighting": plan.get("weighting"),
+        "rows": len(selections),
+        "abstentions": sum(1 for value in members.values() if value is None),
+        "members": members,
+    }
 
 
 def _corpus_document_members(searcher) -> dict[str, list[frozenset[str]]]:
@@ -1646,6 +1845,7 @@ def partition_gate(
     searcher,
     queries: list[dict],
     flag_domains: list[str] | None,
+    scope_plan: dict | None = None,
 ) -> dict | None:
     """G3: refuse a partition that keeps exactly one document per row (#269).
 
@@ -1678,11 +1878,16 @@ def partition_gate(
         return None
 
     rows = []
-    for query in queries:
+    for q_index, query in enumerate(queries, start=1):
         if not query["expect"]:
             continue
         if flag_domains is not None:
             scope = list(flag_domains)
+        elif scope_plan is not None:
+            # Same precedence as the scoped search (#287): the flag, then the
+            # plan, then the row field. An abstaining plan row is unscoped.
+            member = scope_plan["members"].get(q_index)
+            scope = [member] if member is not None else None
         else:
             scope = query.get("domains")
         corpus_filter = query.get("corpus")
@@ -1749,6 +1954,7 @@ def _scope_provenance(
     queries_path: str,
     queries: list[dict],
     effective_modes: list[str],
+    scope_plan: dict | None = None,
 ) -> dict:
     """Identity of the snapshot and the partition a scoped run used (#269, T6).
 
@@ -1865,11 +2071,24 @@ def _scope_provenance(
         for query in queries
     ]
     golden_path = _canonical(queries_path)
+    # The arm's plan, when one decided the scope (#287): its path, digest and
+    # weighting, so the payload says which decision it measured.
+    plan_block = None
+    if scope_plan is not None:
+        plan_block = {
+            "path": scope_plan["path"],
+            "sha256": scope_plan["sha256"],
+            "weighting": scope_plan["weighting"],
+            "rows": scope_plan["rows"],
+            "abstentions": scope_plan["abstentions"],
+        }
+
     return {
         "corpora": corpora,
         "scope": {
             "taxonomy": taxonomy_block,
             "documents": scope_documents,
+            **({"plan": plan_block} if plan_block is not None else {}),
         },
         "golden_set": {
             "path": str(golden_path),
@@ -1914,6 +2133,16 @@ def main(argv: list[str] | None = None) -> int:
                          "passes the G3 gate, which can exit 1, and when it "
                          "refuses no table and no --json file are written — "
                          "see benchmarks/README.md")
+    ap.add_argument("--scope-plan", dest="scope_plan", default=None,
+                    help="Arm 3 (#287): a selector's recorded plan "
+                         "(tools/select_scope.py --json output). Each row's "
+                         "chosen_member becomes that row's scope; an "
+                         "abstaining row runs unscoped and says so. Refused "
+                         "(exit 1, no JSON) when the plan's rows differ from "
+                         "the golden set, when its rationale/taxonomy digest "
+                         "differs from the loaded files, when it carries "
+                         "'expect', or with bm25 — the same refusal --domains "
+                         "gets")
     ap.add_argument("--toc-rerank", action="store_true",
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
@@ -1933,6 +2162,13 @@ def main(argv: list[str] | None = None) -> int:
                     help="Write the answerable/1 report here "
                          f"(default: {DEFAULT_ANSWERABLE_JSON}); the checked-in "
                          "default is only replaced with --force")
+    ap.add_argument("--scrub-paths", action="store_true",
+                    help="Tokenise this machine's absolute paths (<repo>, "
+                         "<home>, <tmp>) everywhere in the --json payload and "
+                         "drop generated_at, so the payload can be committed "
+                         "as a record (#269's and #287's scope runs). Metrics "
+                         "and every *_sha256 are untouched; each rewrite is "
+                         "reported on stderr.")
     ap.add_argument("--force", action="store_true",
                     help="Allow --answerable-json to replace the checked-in "
                          "answerable report; this is the explicit re-record "
@@ -2191,11 +2427,31 @@ def main(argv: list[str] | None = None) -> int:
     # every corpus's existing index (that is how dimensions are checked). A
     # refused run therefore pays config load and warm-up (~0.6 s here) but
     # never the corpus build, and writes no --json file (#269, T5 §3.3, P9).
+    # The plan (#287 arm 3) is read and validated here, before any index work:
+    # a plan that disagrees with the questions must not cost a build.
+    scope_plan = None
+    if args.scope_plan is not None:
+        if args.domains is not None:
+            raise SystemExit(
+                "error: --scope-plan and --domains name two different scopes; "
+                "pass one of them"
+            )
+        scope_plan = load_scope_plan(args.scope_plan, queries)
+        row_scopes = any(q.get("domains") for q in queries or [])
+        if row_scopes:
+            raise SystemExit(
+                "error: --scope-plan and a golden row's own 'domains:' name two "
+                "different scopes; the arm's fixture must carry no domains:"
+            )
+
     row_scope_requested = any(q.get("domains") for q in queries or [])
-    scope_requested = flag_domains is not None or row_scope_requested
+    scope_requested = (
+        flag_domains is not None or row_scope_requested or scope_plan is not None
+    )
     if scope_requested and "bm25" in mode_specs:
         raise SystemExit(
-            "error: --domains cannot scope the bm25 mode: Searcher.search_bm25 "
+            f"error: {'--scope-plan' if scope_plan is not None else '--domains'} "
+            "cannot scope the bm25 mode: Searcher.search_bm25 "
             "takes no scope parameters, and filtering its results after the "
             "cutoff is not the scoped-search operation (narrowing happens "
             "before ranking). Drop bm25: --modes hybrid   or   --modes "
@@ -2301,6 +2557,7 @@ def main(argv: list[str] | None = None) -> int:
             budget=budget_chars,
             record_results=args.record_results,
             flag_domains=flag_domains,
+            scope_plan=scope_plan,
         )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
@@ -2378,7 +2635,7 @@ def main(argv: list[str] | None = None) -> int:
     # consumer of --json, because this is where a headline number is printed:
     # a partition that would measure a lookup never reaches the table.
     if scope_requested:
-        gate = partition_gate(searcher, queries, flag_domains)
+        gate = partition_gate(searcher, queries, flag_domains, scope_plan)
         if gate is None:
             print(
                 "G3 partition gate: not evaluated — the searcher holds no "
@@ -2465,6 +2722,7 @@ def main(argv: list[str] | None = None) -> int:
                 effective_modes=sorted(
                     {report["mode"].replace("+toc", "") for report in reports}
                 ),
+                scope_plan=scope_plan,
             )
             if scope_requested
             else None
@@ -2496,6 +2754,8 @@ def main(argv: list[str] | None = None) -> int:
             **({"provenance": provenance} if provenance is not None else {}),
             "reports": reports,
         }
+        if args.scrub_paths:
+            out = scrub_scope_paths(out)
         _write_json(args.json_out, out)
         print(f"\nWrote JSON: {args.json_out}")
 

@@ -1,0 +1,662 @@
+{
+  "abstentions": 6,
+  "cue_weight": 3,
+  "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+  "reason_weight": 0,
+  "rows": 25,
+  "selections": [
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 3
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "api_reference.md",
+      "chosen_member": "dom:reference@1",
+      "margin": 3,
+      "query": "EnablePelimNewLogic flag documentation",
+      "query_idx": 1,
+      "query_sha256": "88f476d2574e77038f41ef0720861962119b2f8f1af61e9e83919c24ddd57c8e",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 6
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "api_reference.md",
+      "chosen_member": "dom:reference@1",
+      "margin": 6,
+      "query": "E_RESTORE_77 error code meaning",
+      "query_idx": 2,
+      "query_sha256": "b9d0b751c37956e20b32976884ad389f0597c5b3f6dc44f652fc0227870064d2",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": true,
+      "abstain_reason": "no_tokens_matched",
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": null,
+      "chosen_member": null,
+      "margin": 0,
+      "query": "What is the EnablePelimNewLogic setting",
+      "query_idx": 3,
+      "query_sha256": "964cdeaa50d8df17fdbff60ad3993990e810d5c720c0a3999392967ae777de30",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 0,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 3
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "api_reference.md",
+      "chosen_member": "dom:reference@1",
+      "margin": 3,
+      "query": "Recovery mode triggered during partial failure code",
+      "query_idx": 4,
+      "query_sha256": "bc1642c78a1f6babc55b3609a188233c2003f21a587e73169d7d1d56ef3fa7e2",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 6
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "api_reference.md",
+      "chosen_member": "dom:reference@1",
+      "margin": 6,
+      "query": "trie-based resolver flag name",
+      "query_idx": 5,
+      "query_sha256": "aefe1b9580e9fce5d22ed064fc420f77cd84894eb3a2c2a476a15174eb62503b",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "config_guide.md",
+          "member": "dom:ops@1",
+          "score": 6
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": "config_guide.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 3,
+      "query": "Default port for the server",
+      "query_idx": 6,
+      "query_sha256": "d18e492e834239c8b396684c456ed62ac760b7fa4a300271798499bc9837b4ce",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "config_guide.md",
+          "member": "dom:ops@1",
+          "score": 6
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "config_guide.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 6,
+      "query": "Maximum request body size in bytes",
+      "query_idx": 7,
+      "query_sha256": "910fa197f74f7805d5285c3775e7db8b1155927e1c3c2825fc769c7f910d5ff8",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "config_guide.md",
+          "member": "dom:ops@1",
+          "score": 6
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": "config_guide.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 3,
+      "query": "Default number of worker threads",
+      "query_idx": 8,
+      "query_sha256": "2cc09921c48fb320b6b674757599a98513abe2d2fbe1ce71f82f5356146636b3",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "config_guide.md",
+          "member": "dom:ops@1",
+          "score": 6
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "config_guide.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 6,
+      "query": "Supported configuration field types",
+      "query_idx": 9,
+      "query_sha256": "77759b77c0140c82930278fb04d433596b90683a6152073b591ff4017f705ac6",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "config_guide.md",
+          "member": "dom:ops@1",
+          "score": 3
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "config_guide.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 3,
+      "query": "Upper limit for concurrent connections",
+      "query_idx": 10,
+      "query_sha256": "a4f909149d04155a979eed671ab0965111cfc860f275068068eea84dd2b3bfcc",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "faq.md",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "long_pdf.pdf",
+          "member": "dom:usage@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": "faq.md",
+      "chosen_member": "dom:usage@1",
+      "margin": 0,
+      "query": "Who do I contact for critical issues that cannot be resolved",
+      "query_idx": 11,
+      "query_sha256": "59b89fffe7a02a6438d90c52bb1908ce0fee1fd7499f9a29b6eec3aa9c7a0847",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": true,
+      "abstain_reason": "no_tokens_matched",
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": null,
+      "chosen_member": null,
+      "margin": 0,
+      "query": "What triggers a partial rebuild from the last known good snapshot",
+      "query_idx": 12,
+      "query_sha256": "bcdd38f5f18961dea747df2594332e6040a04b8a30d24d13ee082da8536297d9",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 0,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "long_pdf.pdf",
+          "member": "dom:usage@1",
+          "score": 9
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": "long_pdf.pdf",
+      "chosen_member": "dom:usage@1",
+      "margin": 6,
+      "query": "Where is the parameter defaults table documented",
+      "query_idx": 13,
+      "query_sha256": "ee51e663fe47b3e72e50eebe4cd664b644f3803d3372b77de4549466c41ec84e",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 9,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "long_pdf.pdf",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "long_pdf.pdf",
+      "chosen_member": "dom:usage@1",
+      "margin": 3,
+      "query": "How to run the installer script as root",
+      "query_idx": 14,
+      "query_sha256": "af83ad12ba908023026ac0fa90033c50509ac868d08da85a1a2c54a19dd68c00",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": true,
+      "abstain_reason": "no_tokens_matched",
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": null,
+      "chosen_member": null,
+      "margin": 0,
+      "query": "Periodic re-indexing recommendation",
+      "query_idx": 15,
+      "query_sha256": "574d721d4b6ceed791b5382f09174c3cb51db91612002b09a5e1b49ef6f7fb96",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 0,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": true,
+      "abstain_reason": "no_tokens_matched",
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": null,
+      "chosen_member": null,
+      "margin": 0,
+      "query": "command line operations and YAML syntax",
+      "query_idx": 16,
+      "query_sha256": "9c15b194f7546ec19495f5287511050005ae7284aab32e04eb0c314778979885",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 0,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "config_guide.md",
+          "member": "dom:ops@1",
+          "score": 6
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "config_guide.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 6,
+      "query": "worker thread count limits",
+      "query_idx": 17,
+      "query_sha256": "0a5c48ce841555677a87deb78ccf87c72bf557a9ed49ce6a8264527f199de960",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "long_pdf.pdf",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "long_pdf.pdf",
+      "chosen_member": "dom:usage@1",
+      "margin": 3,
+      "query": "curl installer script bash",
+      "query_idx": 18,
+      "query_sha256": "382689ab80c3f8d293e2c8a9433210cb21a1c4b42d7ee6c656000d16b6469ccb",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "faq.md",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "faq.md",
+      "chosen_member": "dom:usage@1",
+      "margin": 3,
+      "query": "how do I convert documents to markdown and chunk them",
+      "query_idx": 19,
+      "query_sha256": "6e0c18e5a6fb5a86fdb69d94972e12c7d049e8cb2fa69cbfb51126348e185550",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "faq.md",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "long_pdf.pdf",
+          "member": "dom:usage@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": "faq.md",
+      "chosen_member": "dom:usage@1",
+      "margin": 0,
+      "query": "why should I rebuild the index from scratch",
+      "query_idx": 20,
+      "query_sha256": "81767a9b106a6e0fb53394413957092bdca364ea50b175b4d6ee6cd1eaa1fe24",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "overview.md",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "overview.md",
+      "chosen_member": "dom:usage@1",
+      "margin": 3,
+      "query": "What are the main phases a document moves through to become searchable",
+      "query_idx": 21,
+      "query_sha256": "df12da5f54d48cc760859ae6872a564fdab8233a53588e13c2a631ce3403dd97",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": true,
+      "abstain_reason": "tie_across_members",
+      "candidates": [
+        {
+          "document": "faq.md",
+          "member": "dom:usage@1",
+          "score": 3
+        },
+        {
+          "document": "retention_policy.md",
+          "member": "dom:ops@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": null,
+      "chosen_member": null,
+      "margin": 0,
+      "query": "How do I turn off keyword search and rely only on vector search",
+      "query_idx": 22,
+      "query_sha256": "99cd23c39342821989c2150b5af1fa9f84b0853900b0a0e83d0653696b9fe550",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "troubleshooting.md",
+          "member": "dom:ops@1",
+          "score": 6
+        },
+        {
+          "document": "faq.md",
+          "member": "dom:usage@1",
+          "score": 3
+        }
+      ],
+      "chosen_document": "troubleshooting.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 3,
+      "query": "What should I check when search responses are slow",
+      "query_idx": 23,
+      "query_sha256": "ef180899fdcbbd6f3de18701eb29fa2f970dbbd92e9bd99598e542eb63d37f65",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 6,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": true,
+      "abstain_reason": "no_tokens_matched",
+      "candidates": [
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        },
+        {
+          "document": "changelog.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": null,
+      "chosen_member": null,
+      "margin": 0,
+      "query": "Can switching off the old routing behaviour be reversed later",
+      "query_idx": 24,
+      "query_sha256": "d7c98299a4430fb4b606a5ec4651ff87f8eed318add853094878377bb5af908b",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 0,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    },
+    {
+      "abstain": false,
+      "abstain_reason": null,
+      "candidates": [
+        {
+          "document": "retention_policy.md",
+          "member": "dom:ops@1",
+          "score": 3
+        },
+        {
+          "document": "api_reference.md",
+          "member": "dom:reference@1",
+          "score": 0
+        }
+      ],
+      "chosen_document": "retention_policy.md",
+      "chosen_member": "dom:ops@1",
+      "margin": 3,
+      "query": "How long does the system keep a record of searches",
+      "query_idx": 25,
+      "query_sha256": "67864b754798d5844f506e174b5bfcef1827657648456323d1885e4e69f8e5c8",
+      "rationale_sha256": "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
+      "score": 3,
+      "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+      "weighting": "B"
+    }
+  ],
+  "selector": "tools/select_scope.py",
+  "taxonomy_sha256": "b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d",
+  "weighting": "B"
+}
