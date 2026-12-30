@@ -25,12 +25,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
 import pytest
 
 from guaipeca.chunking import chunk_file
+from guaipeca.config import GuaipecaConfig
+from guaipeca.domains import taxonomy_path_for
+from guaipeca.search import Searcher
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "benchmarks" / "fixture-devdocs"
@@ -570,3 +574,149 @@ def test_tool_writes_the_committed_layout(tmp_path):
     assert (out / "flask-Example-class.md").is_file()
     assert not (out / "flask").exists()
     assert (out / "pandas" / "pandas-reference-api-pandas-Example-class.md").is_file()
+
+
+# ---- The baseline-reproduction guard (guaipeca#292, Task 1) ----------------
+#
+# ``probe-run.json`` is a record of an **unscoped** run. A ``domains.yaml``
+# beside ``config.yaml`` is a feature flip, not a quiet addition: the next index
+# run classifies the corpus, the payload gains ``provenance`` and
+# ``domain_taxonomy_version``, and the committed file stops being reproducible
+# while every other test stays green. These tests keep the record honest and
+# keep its precondition asserted, so a taxonomy landing here is a named red
+# rather than a silent shape change.
+#
+# None of them writes ``benchmarks/fixture-devdocs/probe-run.json``: the file is
+# opened read-only, and the one test that builds a ``Searcher`` only constructs
+# it (construction reads the deployment files; it indexes nothing) with
+# ``data_dir`` at ``tmp_path`` regardless.
+#
+# Red-before-green (guaipeca#292 §3.4): with a taxonomy placed beside this
+# config, ``test_config_carries_no_taxonomy`` fails on the live provider
+# assertion; without one, it passes.
+
+COMMITTED_PAYLOAD = FIXTURE / "probe-run.json"
+
+# The ten keys the committed payload carries — ``tools/eval_retrieval.py:2961-2976``
+# with ``provenance`` conditional on a scoped run (:2938) and ``generated_at``
+# dropped by ``--scrub-paths``, which is how this file was written. Stated once,
+# so a new key is a deliberate edit here and not a shape change nobody noticed.
+# A scoped run adds exactly one key to this set: ``provenance``.
+UNSCOPED_PAYLOAD_KEYS = {
+    "schema_version",
+    "golden_set",
+    "config",
+    "model",
+    "dimensions",
+    "cutoffs",
+    "budget",
+    "scored_queries",
+    "corpora",
+    "reports",
+}
+
+
+class _NoEmbed:
+    """An embedding service that must never be asked to embed.
+
+    ``Searcher.__init__`` and ``refresh_domain_assigners`` read the deployment
+    files and build the corpus objects; neither embeds. A test that is green
+    with this stub proves the guard needs no model, and a call is a red, not a
+    download.
+    """
+
+    dimensions = 384
+    model_name = "none"
+    preprocess = False
+
+    def embed(self, texts):
+        raise AssertionError("embed() called: the guard must not need a model")
+
+    def embed_query(self, text):
+        raise AssertionError("embed_query() called: the guard must not need a model")
+
+    def clear_cache(self):
+        pass
+
+
+class _NoConvert:
+    """A converter that must never be asked to read a document."""
+
+    def convert(self, path):
+        raise AssertionError(f"convert() called for {path}: the guard indexes nothing")
+
+
+def _searcher_for_fixture() -> Searcher:
+    config = GuaipecaConfig.from_yaml(str(FIXTURE / "config.yaml"))
+    return Searcher(config=config, embedding_service=_NoEmbed(), converter=_NoConvert())
+
+
+def test_config_carries_no_taxonomy():
+    """The precondition the committed payload depends on: the live provider is ``None``.
+
+    The first half is the cheap file check; the second is the real assertion —
+    the property the payload's shape follows from, which stays true only while
+    no ``domains.yaml`` sits beside this config. A future author can "fix" a
+    failing file check by moving the file; the provider assertion then still
+    fails, because what the payload depends on is the live provider.
+    """
+    assert not (FIXTURE / "domains.yaml").exists()
+
+    config = GuaipecaConfig.from_yaml(str(FIXTURE / "config.yaml"))
+    # The path the run WOULD install from, named so a failure says where it
+    # looked rather than only that a value was not ``None``.
+    assert taxonomy_path_for(config.config_path) == (FIXTURE / "domains.yaml")
+
+    searcher = _searcher_for_fixture()
+    assert all(
+        ix.domain_taxonomy_version is None for ix in searcher.corpora.values()
+    ), {
+        name: ix.domain_taxonomy_version for name, ix in searcher.corpora.items()
+    }
+
+
+def test_committed_payload_reproduces_the_unscoped_shape():
+    """The consequence: ``probe-run.json`` records a run with no scope at all."""
+    committed = json.loads(COMMITTED_PAYLOAD.read_text(encoding="utf-8"))
+    assert "provenance" not in committed
+    assert all("domain_taxonomy_version" not in c for c in committed["corpora"])
+    assert committed["schema_version"] == "1.6"
+    assert committed["scored_queries"] == 35
+    # The corpus the payload records is the corpus on disk.
+    assert committed["corpora"][0]["chunks"] == 482
+
+
+def test_unscoped_payload_shape_is_exactly_these_keys():
+    """The shape contract. A new key must be added here, deliberately."""
+    committed = json.loads(COMMITTED_PAYLOAD.read_text(encoding="utf-8"))
+    assert set(committed) == UNSCOPED_PAYLOAD_KEYS
+
+
+def test_committed_payload_pins_an_unclassified_generation():
+    """The payload's numbers came from a generation whose records carry no ``domains``.
+
+    ``probe-run.json`` records the corpus, not the index generation it read, so
+    "the file alone reproduces the numbers" holds only while the generation it
+    ran against is still unclassified. ``PROBE_RUN_GENERATION`` names one (the
+    README documents it); the generation is 8.7 MB of index artefacts and cannot
+    be committed, so this test is a **skip** on a machine that does not have it
+    and a **red** on a machine where the taxonomy has already reclassified it —
+    which is the failure mode worth catching.
+    """
+    generation = os.environ.get("PROBE_RUN_GENERATION")
+    if not generation:
+        pytest.skip("no pinned generation on this machine (PROBE_RUN_GENERATION)")
+    data_dir = os.environ.get("PROBE_RUN_DATA_DIR")
+    if not data_dir:
+        data_dir = GuaipecaConfig.from_yaml(
+            str(FIXTURE / "config.yaml")
+        ).indexing.data_dir
+    records_path = (
+        Path(data_dir) / "corpora" / "devdocs" / generation / "document_records.json"
+    )
+    if not records_path.exists():
+        pytest.skip(f"pinned generation not present: {records_path}")
+
+    records = json.loads(records_path.read_text(encoding="utf-8"))
+    assert len(records) == 340
+    assert all("domains" not in r for r in records.values())

@@ -349,3 +349,30 @@ files and 482 chunks. An earlier version of the config also carried a
 files a second time (305 duplicate chunks, 787 chunk entries across the two
 entries), and no golden row used it. It was removed. This directory does not
 touch `benchmarks/fixture/`.
+
+## `probe-run.json` is an unscoped record — and what keeps it honest
+
+`probe-run.json` was written by a run over `config.yaml` with **no
+`domains.yaml` beside it**: schema 1.6, 35 scored queries, 10 payload keys, and
+no `provenance`/`domain_taxonomy_version` anywhere. A taxonomy placed beside that
+config is a feature flip — the next index run classifies the corpus and the
+payload grows a `scope` block — so the file is **never regenerated or
+overwritten**. `tests/test_devdocs_supplement.py` holds the record's
+precondition (`test_config_carries_no_taxonomy`, which asserts the live provider
+is `None`) and its shape (`test_committed_payload_reproduces_the_unscoped_shape`,
+`test_unscoped_payload_shape_is_exactly_these_keys`).
+
+The fourth test, `test_committed_payload_pins_an_unclassified_generation`, names
+the index generation the committed numbers came from. That generation is 8.7 MB
+and cannot be committed, so the test **skips** on a machine that does not have
+it and fails on a machine where a taxonomy has reclassified it. To pin one:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m guaipeca --config benchmarks/fixture-devdocs/config.yaml index --force
+export PROBE_RUN_GENERATION="$(python3 -c "import json;print(json.load(open('$HOME/.guaipeca/devdocs-data/corpora/devdocs/current.json'))['generation'])")"
+```
+
+Set `PROBE_RUN_DATA_DIR` to read the generation from a data dir other than the
+config's own. Build it **before** any `domains.yaml` exists beside this config:
+a rebuild in place over a classified corpus replaces the unclassified generation
+this pin names.
