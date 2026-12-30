@@ -226,3 +226,97 @@ queries:
     kind: semantic
     notes: 'mixed-c; pandas arm, neutral. The search operation described by its job, with no framework name and no method name in the query. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 2/1'
 
+  # =========================================================================
+  # MIXED-B BATCH — 10 rows authored by the B.1 yield probe, issue #290.
+  #
+  # This block supersedes, for the current file, the batch-1 header note that
+  # said the mixed-b rows were absent: that note described batch 1 only.
+  #
+  # The batch size is the MEASURED yield, not a quota: 10 candidate rows were
+  # run one at a time against the 340-page index, and every row below has its
+  # wrong arm in top_files[:5] for at least one mode (ambiguity: MEASURED).
+  # The `against` rows are the evidence (the unaided index ranks the wrong arm
+  # above the expected one); the `favoured` rows are controls, not evidence.
+  #
+  # `must_not` names the plausible-wrong page, never a second expected answer:
+  # the eval reports its rank separately (`must_not_rank`) and a rank-1 wrong
+  # arm is a row-level failure listed in must_not_violations, never folded into
+  # hit@1. Full runs and ranks: the B.1 probe table in the run report.
+  #
+  # `guard: drafts/rejected` counts the authoring drafts against the 2-gram
+  # guard; `guard-shaped: yes` marks a row where the guard forced a rewording
+  # (three rows: 2 kept the same wrong arm, 1 moved it and is a control).
+  # Every row names a page in each family and therefore carries two licence
+  # lines and the two-notices sentence.
+  # -------------------------------------------------------------------------
+
+  - query: "how do I get the entries that share a prefix"
+    corpus: devdocs
+    expect: ["flask-Config-get_namespace().md"]
+    must_not: ["pandas-reference-api-pandas-dataframe-add_prefix-class.md"]
+    kind: semantic
+    notes: 'mixed-b; concept: prefix; arms: flask-Config-get_namespace().md | pandas-reference-api-pandas-dataframe-add_prefix-class.md; expect-is: flask-Config-get_namespace().md; wrong-arm: pandas-reference-api-pandas-dataframe-add_prefix-class.md; unaided-rank: dense 1 / bm25 2 / hybrid 1; ambiguity: MEASURED; disambiguator: "Returns a dictionary containing a subset of configuration options that match the specified namespace/prefix." (section 72317f05b3c1286d of flask-Config-get_namespace().md); attribution: dense expect 2 vs wrong 1; AGAINST; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I register my own class"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md"]
+    must_not: ["flask-blueprints-BlueprintSetupState-class.md"]
+    kind: semantic
+    notes: 'mixed-b; concept: register; arms: pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md | flask-blueprints-BlueprintSetupState-class.md; expect-is: pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md; wrong-arm: flask-blueprints-BlueprintSetupState-class.md; unaided-rank: dense 1 / bm25 null / hybrid 1; ambiguity: MEASURED; disambiguator: "This enables operations like .astype(name) for the name of the ExtensionDtype." (section cf7a6b11f34ce8d8 of pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md); attribution: dense expect 3 vs wrong 1; AGAINST; guard: 2/1; guard-shaped: yes (draft 1 shared the bigram register custom; the reword kept the same wrong arm at rank 1); licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I check if something is a file"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-types-is_file_like-class.md"]
+    must_not: ["flask-Blueprint-open_resource().md"]
+    kind: semantic
+    notes: 'mixed-b; concept: file; arms: pandas-reference-api-pandas-api-types-is_file_like-class.md | flask-Blueprint-open_resource().md; expect-is: pandas-reference-api-pandas-api-types-is_file_like-class.md; wrong-arm: flask-Blueprint-open_resource().md; unaided-rank: dense 4 / bm25 9 / hybrid 4; ambiguity: MEASURED; disambiguator: "For objects to be considered file-like, they must be an iterator AND have either a read and/or write method as an attribute." (section 975992a03c6cae11 of pandas-reference-api-pandas-api-types-is_file_like-class.md); attribution: dense expect 1 vs wrong 4; FAVOURED; note: first pass named flask-Flask-open_resource (6/8/6); the run showed the competing page is the blueprint sibling at 4/9/4, so the wrong arm is the page the index actually ranks, unchanged query; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I check if something is an iterator"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-types-is_iterator-class.md"]
+    must_not: ["flask-Response-get_app_iter().md"]
+    kind: semantic
+    notes: 'mixed-b; concept: iterator; arms: pandas-reference-api-pandas-api-types-is_iterator-class.md | flask-Response-get_app_iter().md; expect-is: pandas-reference-api-pandas-api-types-is_iterator-class.md; wrong-arm: flask-Response-get_app_iter().md; unaided-rank: dense 3 / bm25 null / hybrid 7; ambiguity: MEASURED; disambiguator: "This is intended for generators, not list-like objects." (section b5c3b1e750b47029 of pandas-reference-api-pandas-api-types-is_iterator-class.md); attribution: dense expect 1 vs wrong 3; FAVOURED; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I delete an item"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-categoricalindex-remove_categories-class.md"]
+    must_not: ["flask-Response-delete_cookie().md"]
+    kind: semantic
+    notes: 'mixed-b; concept: remove; arms: pandas-reference-api-pandas-categoricalindex-remove_categories-class.md | flask-Response-delete_cookie().md; expect-is: pandas-reference-api-pandas-categoricalindex-remove_categories-class.md; wrong-arm: flask-Response-delete_cookie().md; unaided-rank: dense 1 / bm25 6 / hybrid 1; ambiguity: MEASURED; disambiguator: "Remove the specified categories. removals must be included in the old categories." (section 80e937681c66c6c3 of pandas-reference-api-pandas-categoricalindex-remove_categories-class.md); attribution: dense expect 3 vs wrong 1; AGAINST; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I put a prefix in front of every name"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-dataframe-add_prefix-class.md"]
+    must_not: ["flask-Flask-register_blueprint().md"]
+    kind: semantic
+    notes: 'mixed-b; concept: prefix; arms: pandas-reference-api-pandas-dataframe-add_prefix-class.md | flask-Flask-register_blueprint().md; expect-is: pandas-reference-api-pandas-dataframe-add_prefix-class.md; wrong-arm: flask-Flask-register_blueprint().md; unaided-rank: dense 4 / bm25 null / hybrid null; ambiguity: MEASURED; disambiguator: "Prefix labels with string prefix." (section 8e88f892d8eb4bfa of pandas-reference-api-pandas-dataframe-add_prefix-class.md); attribution: dense expect 1 vs wrong 4; FAVOURED; guard: 2/1; guard-shaped: yes (draft 1 shared add prefix; the reword moved the wrong arm from get_namespace at rank 6 to register_blueprint at rank 4, so this row is a control, not evidence); licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I register a component"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-extensions-register_dataframe_accessor-class.md"]
+    must_not: ["flask-Blueprint-register().md"]
+    kind: semantic
+    notes: 'mixed-b; concept: register; arms: pandas-reference-api-pandas-api-extensions-register_dataframe_accessor-class.md | flask-Blueprint-register().md; expect-is: pandas-reference-api-pandas-api-extensions-register_dataframe_accessor-class.md; wrong-arm: flask-Blueprint-register().md; unaided-rank: dense 4 / bm25 null / hybrid 6; ambiguity: MEASURED; disambiguator: "Register a custom accessor on DataFrame objects." (section 02385b23a23e4a98 of pandas-reference-api-pandas-api-extensions-register_dataframe_accessor-class.md); attribution: dense expect 1 vs wrong 4; FAVOURED; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I map a value"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-categoricalindex-map-class.md"]
+    must_not: ["flask-Flask-class.md"]
+    kind: semantic
+    notes: 'mixed-b; concept: map; arms: pandas-reference-api-pandas-categoricalindex-map-class.md | flask-Flask-class.md; expect-is: pandas-reference-api-pandas-categoricalindex-map-class.md; wrong-arm: flask-Flask-class.md; unaided-rank: dense 3 / bm25 5 / hybrid 6; ambiguity: MEASURED; disambiguator: "Map values using input an input mapping or function." (section 77ed685daaf18413 of pandas-reference-api-pandas-categoricalindex-map-class.md); attribution: dense expect 1 vs wrong 3; FAVOURED; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I check if a collection is empty"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-arrays-intervalarray-is_empty-class.md"]
+    must_not: ["flask-Response-class.md"]
+    kind: semantic
+    notes: 'mixed-b; concept: empty; arms: pandas-reference-api-pandas-arrays-intervalarray-is_empty-class.md | flask-Response-class.md; expect-is: pandas-reference-api-pandas-arrays-intervalarray-is_empty-class.md; wrong-arm: flask-Response-class.md; unaided-rank: dense 5 / bm25 null / hybrid 10; ambiguity: MEASURED; disambiguator: "Indicates if an interval is empty, meaning it contains no points." (section ff1a68617290515e of pandas-reference-api-pandas-arrays-intervalarray-is_empty-class.md); attribution: dense expect 1 vs wrong 5; FAVOURED; guard: 1/0; guard-shaped: no; licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
+  - query: "how do I set one value"
+    corpus: devdocs
+    expect: ["flask-Response-set_cookie().md"]
+    must_not: ["pandas-reference-api-pandas-categoricalindex-categories-class.md"]
+    kind: semantic
+    notes: 'mixed-b; concept: set; arms: flask-Response-set_cookie().md | pandas-reference-api-pandas-categoricalindex-categories-class.md; expect-is: flask-Response-set_cookie().md; wrong-arm: pandas-reference-api-pandas-categoricalindex-categories-class.md; unaided-rank: dense 2 / bm25 10 / hybrid 2; ambiguity: MEASURED; disambiguator: "Sets a cookie. A warning is raised if the size of the cookie header exceeds max_cookie_size, but the header will still be set." (section b91bcfc70be2d60a of flask-Response-set_cookie().md); attribution: dense expect 3 vs wrong 2; AGAINST; guard: 2/1; guard-shaped: yes (draft 1 shared set value; the reword kept the same wrong-arm family at rank 1-2); licence: flask family — BSD 3-Clause, LICENCE §1; licence: pandas family — BSD 3-Clause, LICENCE §2; two families, two notices; neither is a derivative of the other'
+
