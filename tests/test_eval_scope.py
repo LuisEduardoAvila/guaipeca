@@ -817,3 +817,91 @@ def test_gate_accepts_the_run_and_refuses_a_mutated_taxonomy(tmp_path):
     problems = _gate_scope_integrity(payload)
     assert any("sha256 changed" in problem for problem in problems)
     assert any("taxonomy_version differs" in problem for problem in problems)
+
+
+# --- committed payloads (F7) -------------------------------------------------
+
+SCOPE_RUNS = ROOT / "benchmarks" / "scope-runs"
+
+# The report's §0 table, arm -> (hit@1, MRR@10, NDCG@10, R@5) from each
+# committed payload's reports[0].metrics. Pinned here so a clone can check
+# every published number without the scratch run directory.
+PUBLISHED_METRICS = {
+    "unscoped.json": (0.560, 0.750, 0.814, 1.000),
+    "oracle.json": (0.920, 0.960, 0.970, 1.000),
+    "wrong-ops.json": (0.280, 0.300, 0.305, 0.320),
+    "wrong-reference.json": (0.160, 0.160, 0.160, 0.160),
+    "wrong-usage.json": (0.480, 0.500, 0.505, 0.520),
+    "degenerate.json": (0.560, 0.750, 0.814, 1.000),
+    "sensitivity-2way.json": (0.760, 0.867, 0.901, 1.000),
+    "sensitivity-long-pdf-ops.json": (0.840, 0.920, 0.941, 1.000),
+    "sensitivity-changelog-usage.json": (0.920, 0.953, 0.965, 1.000),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PUBLISHED_METRICS))
+def test_committed_payload_matches_the_published_table(name):
+    payload = json.loads((SCOPE_RUNS / name).read_text(encoding="utf-8"))
+    metrics = payload["reports"][0]["metrics"]
+    hit1, mrr, ndcg, r5 = PUBLISHED_METRICS[name]
+    assert metrics["n_scored"] == 25
+    assert metrics["hit@1"] == pytest.approx(hit1)
+    # the report prints these to three decimals; compare at that precision
+    assert metrics["mrr@10"] == pytest.approx(mrr, abs=5e-4)
+    assert metrics["ndcg@10"] == pytest.approx(ndcg, abs=5e-4)
+    assert metrics["recall@5"] == pytest.approx(r5)
+
+
+def test_committed_payloads_carry_no_scratch_path():
+    for path in SCOPE_RUNS.glob("*.json"):
+        text = path.read_text(encoding="utf-8")
+        assert "/tmp/" not in text, path.name
+        assert "/home/" not in text, path.name
+
+
+def test_long_pdf_sensitivity_moves_only_the_nine_rows():
+    """The alternative the report publishes moves 9 rows and leaves the rest."""
+    oracle = json.loads((SCOPE_RUNS / "oracle.json").read_text(encoding="utf-8"))
+    moved = json.loads(
+        (SCOPE_RUNS / "sensitivity-long-pdf-ops.json").read_text(encoding="utf-8")
+    )
+    oracle_rows = oracle["reports"][0]["per_query"]
+    moved_rows = moved["reports"][0]["per_query"]
+    assert len(oracle_rows) == len(moved_rows) == 25
+    scoped = [
+        i
+        for i, (before, after) in enumerate(zip(oracle_rows, moved_rows), start=1)
+        if before["scope"]["domains"] != after["scope"]["domains"]
+    ]
+    assert scoped == [5, 11, 12, 13, 14, 15, 16, 18, 20]
+    assert all(moved_rows[i - 1]["scope"]["domains"] == ["dom:ops@1"] for i in scoped)
+    changed_ranks = [
+        (i, before["rank"], after["rank"])
+        for i, (before, after) in enumerate(zip(oracle_rows, moved_rows), start=1)
+        if before["rank"] != after["rank"]
+    ]
+    assert changed_ranks == [(9, 1, 2), (11, 1, 2), (15, 2, 1), (21, 1, 2)]
+    assert sum(1 for row in moved_rows if row["rank"] == 1) == 21
+
+
+def test_long_pdf_sensitivity_golden_keeps_the_questions():
+    """The new golden set differs from the oracle only in the 9 scope rows."""
+    oracle = er.load_golden_set(str(ROOT / "benchmarks" / "fixture" / "golden-domains.yaml"))
+    moved = er.load_golden_set(str(SCOPE_RUNS / "golden-long-pdf-ops.yaml"))
+    assert [row["query"] for row in oracle] == [row["query"] for row in moved]
+    assert [row["expect"] for row in oracle] == [row["expect"] for row in moved]
+    differs = [i for i, (a, b) in enumerate(zip(oracle, moved), start=1) if a["domains"] != b["domains"]]
+    assert differs == [5, 11, 12, 13, 14, 15, 16, 18, 20]
+
+
+def test_committed_override_is_the_headline_partition():
+    """The override committed with the payloads is the one the headline used."""
+    override = yaml.safe_load((SCOPE_RUNS / "domains.override.yaml").read_text(encoding="utf-8"))
+    rationale = yaml.safe_load(
+        (ROOT / "benchmarks" / "fixture" / "domains.rationale.yaml").read_text(encoding="utf-8")
+    )
+    assert set(override["documents"]) == {
+        f"benchmarks/fixture/corpus/{name}" for name in rationale["documents"]
+    }
+    for name, entry in rationale["documents"].items():
+        assert override["documents"][f"benchmarks/fixture/corpus/{name}"]["domains"] == entry["domains"]

@@ -299,14 +299,36 @@ scoped. `--answerable` is likewise refused with a scope, because the
 answerable pass has its own search dispatch and running it unscoped while a
 retrieval arm is scoped would report two different experiments.
 
+**G3 is refused too, before the table and before the JSON.** Every scoped run
+also passes a partition gate. Before printing the headline it counts, for each
+scored row, the documents in the pinned generation whose stored member
+intersects that row's effective scope (the `--domains` flag wins over the row's
+`domains:`, exactly as in scoring), and prints the histogram on one line:
+
+    G3 partition gate: in-scope documents per scored row: 2 documents: 4 rows; 3 documents: 21 rows; mean 2.84
+
+If *every* scored row keeps exactly one in-scope document, the run exits 1 with
+that histogram, a one-line reason (the scoped search has narrowed to the
+expected file itself, so the number measures a lookup, not a filter) and
+**no headline table and no `--json` file**. A partition that keeps two or more
+documents in even one row passes, and so does a run with an unscoped row; those
+must be judged from the published histogram, not from the gate. A mean below
+1.5 prints a second `warning:` line and does not refuse. The gate is reachable
+only through `main`; a caller that invokes `evaluate_mode` or
+`Searcher.search` directly gets no gate.
+
 A scoped `--json` payload claims `schema_version` `"1.5"` and adds a
 `provenance` block: per corpus the generation id, chunks/vectors, per-file
-`sha256`, the resolved `search.*` values read from the searcher, and the
+`sha256`, the other resolved `search.*` values in force, and the
 override path/digest; then the taxonomy path/digest/version, every stored
-`domains[]` entry per document, and the golden-set digest. `golden_set.rows_sha256`
-excludes the scope column, so `golden.yaml` and `golden-domains.yaml` can be
-shown to carry the same questions. A flag-off payload is unchanged: no
-`provenance` key and `schema_version` `"1.3"` (or `"1.4"` with recorded rows).
+`domains[]` entry per document, and the golden-set digest. `search.hybrid` and
+`search.modes` are the exception: they record the **effective per-call
+argument** of the reports the payload ran, not the configured default, so a
+dense run reads `"hybrid": false`, and a payload that ran both records
+`"hybrid": null`. `golden_set.rows_sha256` excludes the scope column, so
+`golden.yaml` and `golden-domains.yaml` can be shown to carry the same
+questions. A flag-off payload is unchanged: no `provenance` key and
+`schema_version` `"1.3"` (or `"1.4"` with recorded rows).
 
 A loader refuses `domains: []` (an empty scope selects nothing), a bare string,
 and any row key the harness does not consume (`domain:`, `targets:`), rather

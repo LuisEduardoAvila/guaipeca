@@ -1,7 +1,12 @@
 # Domain-scope arm — #269 report (domain leg only)
 
 **Branch** `feat/269-domain-scope-arm`, **base** `ef92f0a131c516c5fb8df51b5be4d0d625f43c62`.
-**Scope** Domain leg only. No target leg, no `src/guaipeca/` change, no bm25 scoping.
+**Scope** Arm 1 plus arm 2's domain leg of #269 — a **rank** experiment on a
+published partition. It answers none of the issue's go/no-go, and the
+table below says which of the issue's six acceptance criteria it meets.
+#269 stays open: this deliverable is `Part of #269`, not a close.
+**Payloads** the eight run payloads and the one extra golden set are committed
+under `benchmarks/scope-runs/` (§0.1).
 **Generated** 2026-12-30.
 
 The arm is a **rank** experiment, not a recall experiment. The unscoped hybrid
@@ -9,25 +14,44 @@ already returns every expected file in its top 5; the domain filter reorders a
 complete candidate set. The number below is a ceiling under an authored
 partition, and its value is the bracket around it.
 
+## Coverage against #269's acceptance criteria
+
+Read this before the numbers. The issue asks for four arms answering whether
+target/domain navigation improves **answer quality or retrieval efficiency**;
+what follows measures a **rank reorder** under an oracle scope, and nothing
+else. 1 met, 2 partial, 3 unmet — the go/no-go being one of the unmet ones.
+
+| #269 acceptance criterion | verdict | basis in this report |
+|---|---|---|
+| All arms run against the same annotated question set | **unmet** | arm 1 and arm 2's domain leg only; arms 3 (agent-selected) and 4 (iterative) are out by the human's decision, arm 2's target leg was dropped as a lookup. Same 25 queries throughout (`rows_sha256` equal across every payload). |
+| Report identifies corpus/index, model, config, prompt, budget, runner provenance | **met** (retrieval scope) | §0 and §9: generation, per-file sha map, chunks/vectors, model/dimensions, resolved `search.*`, budget and return mode. No prompt or answerer: no answerable pass ran. |
+| Per-query traces and aggregate metrics emitted | **partial** | aggregates and the per-row table (§8) are here; the per-query payloads are committed under `benchmarks/scope-runs/` (§0.1) and are not inlined. |
+| Quality, navigation accuracy, efficiency kept separate | **partial** | rank quality only. Navigation is **100 % by construction** — the scope is the oracle's, not a choice — and efficiency is unmeasured: no call counts, no tokens, no latency. Per-row delivered characters exist in the payloads; no dimension is built on them. |
+| Failure analysis attributes a miss to discovery/scope/retrieval/delivery/answering | **unmet** | three misses in 25 rows under the oracle partition, four under the §7.5 alternative (9, 11, 21, 25), all attributed to one stage — a co-domained competitor surviving a correct scope. Discovery, delivery and answering never occur under an oracle scope, so four of the five stages are unexercised, not classified. |
+| Documented go/no-go | **unmet, by this report's own words** | §10, "May not claim": unmeetable at n=25, 5 per kind, one corpus, one model, and no answerable pass. |
+
 ## 0. The bracket, first
 
-All main-bracket runs: `--modes hybrid --cutoffs 5,10`, config
-`/tmp/pl269impl/config.yaml` (a copy of `benchmarks/fixture/config.yaml` whose
-only semantic difference is `indexing.data_dir`), one index generation
+All main-bracket runs: `--modes hybrid --cutoffs 5,10`, a scratch config whose
+only semantic difference from `benchmarks/fixture/config.yaml` is
+`indexing.data_dir`, one index generation
 `gen-20261230t015539-281320-7c8d`, model `all-MiniLM-L6-v2` (384d), budget 8000.
 The degenerate and sensitivity controls each use their own index generation,
-named in §7. Every number is from the named JSON (`reports[0].metrics`).
+named in §7. Every number in this report is from a payload committed under
+`benchmarks/scope-runs/`; each row names its file, and the two §7.5 numbers
+name theirs (`sensitivity-2way.json`, `sensitivity-long-pdf-ops.json`).
 
-| arm | partition | hit@1 | MRR@10 | NDCG@10 | R@5 | R@budget |
-|---|---|---:|---:|---:|---:|---:|
-| unscoped | none | **0.560** | 0.750 | 0.814 | **1.000** | 1.000 |
-| oracle (the arm) | 3-way usage/reference/ops | **0.920** | 0.960 | 0.970 | **1.000** | 1.000 |
-| wrong domain: `dom:ops@1` | forced every row | **0.280** | 0.300 | 0.305 | 0.320 | 0.320 |
-| wrong domain: `dom:reference@1` | forced every row | **0.160** | 0.160 | 0.160 | 0.160 | 0.160 |
-| wrong domain: `dom:usage@1` | forced every row | **0.480** | 0.500 | 0.505 | 0.520 | 0.520 |
-| degenerate (one member) | all 8 documents in `dom:all@1` | **0.560** | 0.750 | 0.814 | **1.000** | 1.000 |
-| sensitivity: 2-way docs/ops | broader 2-way partition | **0.760** | 0.867 | 0.901 | 1.000 | 1.000 |
-| sensitivity: changelog→usage | one assignment moved | **0.920** | 0.953 | 0.965 | 1.000 | 1.000 |
+| arm | partition | hit@1 | MRR@10 | NDCG@10 | R@5 | R@budget | payload |
+|---|---|---:|---:|---:|---:|---:|---|
+| unscoped | none | **0.560** | 0.750 | 0.814 | **1.000** | 1.000 | `unscoped.json` |
+| oracle (the arm) | 3-way usage/reference/ops | **0.920** | 0.960 | 0.970 | **1.000** | 1.000 | `oracle.json` |
+| wrong domain: `dom:ops@1` | forced every row | **0.280** | 0.300 | 0.305 | 0.320 | 0.320 | `wrong-ops.json` |
+| wrong domain: `dom:reference@1` | forced every row | **0.160** | 0.160 | 0.160 | 0.160 | 0.160 | `wrong-reference.json` |
+| wrong domain: `dom:usage@1` | forced every row | **0.480** | 0.500 | 0.505 | 0.520 | 0.520 | `wrong-usage.json` |
+| degenerate (one member) | all 8 documents in `dom:all@1` | **0.560** | 0.750 | 0.814 | **1.000** | 1.000 | `degenerate.json` |
+| sensitivity: 2-way docs/ops | broader 2-way partition | **0.760** | 0.867 | 0.901 | 1.000 | 1.000 | `sensitivity-2way.json` |
+| sensitivity: `long_pdf.pdf`→ops | one assignment moved | **0.840** | 0.920 | 0.941 | 1.000 | 1.000 | `sensitivity-long-pdf-ops.json` |
+| ~~sensitivity: changelog→usage~~ | one assignment moved — **coarseness probe, not partition evidence** (§7.5) | 0.920 | 0.953 | 0.965 | 1.000 | 1.000 | `sensitivity-changelog-usage.json` |
 
 **Partition identity beside the headline:** taxonomy
 `sha256:b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d`
@@ -35,7 +59,9 @@ named in §7. Every number is from the named JSON (`reports[0].metrics`).
 `sha256:d3fae42d05975266de627eac73e667b85f86d221cc4a19bebd3d728d17142350`.
 The oracle number is 23/25 = 0.920, and its scoped ranks sum to 27
 (23 rows at rank 1, 2 rows at rank 2). The 2-way sensitivity gives 19/25 =
-0.760; the changelog move keeps 23/25 = 0.920 but lowers MRR/NDCG.
+0.760; moving the 9-row `long_pdf.pdf` to `ops` gives 21/25 = **0.840**.
+The changelog move keeps 23/25 = 0.920 but lowers MRR/NDCG, and it is published
+as a coarseness probe rather than as a partition (§7.5).
 
 The degenerate control is exactly the unscoped run: **0 of 25** per-row
 `top_files` lists differ, and every macro is equal. The filter was doing no work
@@ -47,6 +73,40 @@ tautology at document grain. The oracle partition keeps 2–3 documents in every
 row (histogram in §8), so the 0.920 above passes; an 8-member partition with one
 document per member is refused with exit 1 and no JSON.
 
+## 0.1 The committed payloads
+
+The eight main and control payloads, plus the golden set the `long_pdf.pdf`
+sensitivity used, are tracked beside `benchmarks/baseline-*.json`. They are
+`--json` output of `tools/eval_retrieval.py` with the host run directory
+rewritten to `<run>` so the tree carries no scratch path; nothing else was
+edited, and `generated_at` is the run's.
+
+| artifact | what it carries |
+|---|---|
+| `benchmarks/scope-runs/unscoped.json` | flag-off arm (`golden.yaml`), the pin |
+| `benchmarks/scope-runs/oracle.json` | the 3-way arm, full `per_query`, `provenance` |
+| `benchmarks/scope-runs/wrong-ops.json` | forced `dom:ops@1` |
+| `benchmarks/scope-runs/wrong-reference.json` | forced `dom:reference@1` |
+| `benchmarks/scope-runs/wrong-usage.json` | forced `dom:usage@1` |
+| `benchmarks/scope-runs/degenerate.json` | one-member `dom:all@1` |
+| `benchmarks/scope-runs/sensitivity-2way.json` | 2-way docs/ops |
+| `benchmarks/scope-runs/sensitivity-long-pdf-ops.json` | `long_pdf.pdf` → `dom:ops@1` |
+| `benchmarks/scope-runs/sensitivity-changelog-usage.json` | changelog → `usage`, coarseness probe |
+| `benchmarks/scope-runs/golden-long-pdf-ops.yaml` | the 25 rows with the 9 `long_pdf.pdf` scopes at `dom:ops@1` |
+
+Each payload's `reports[0].metrics` is the source of its row in the table above;
+§7 and §8 transcribe from them and name the file. An earlier draft of this
+report carried the JSON only in a scratch directory, so its §7.5 numbers named
+no payload; they now do.
+
+**One corpus across three generations is proven, not merely disclosed.** The
+non-headline `…b615` (degenerate), `…cdb8` (changelog move), `…a1b0` (2-way) and
+`…00dd` (`long_pdf.pdf`→ops) generations carry the identical per-file sha set
+(`a70867142fb6…`, 8 paths), 27/27 chunks/vectors, the same model/dimensions and
+the same resolved `search.*` as the headline `…7c8d` generation; only the
+stored domain metadata — and therefore the generation id — differs, which is the
+issue's "record unavoidable differences" case answered with a non-difference.
+
 ## 1. T1 — taxonomy
 
 `benchmarks/fixture/domains.yaml` (version 1; 3 non-reserved members + the
@@ -57,43 +117,18 @@ $ PYTHONPATH=src python -c "from guaipeca import domains; t=domains.load_taxonom
 1 ['dom:ops@1', 'dom:reference@1', 'dom:unknown@1', 'dom:usage@1']
 ```
 
-Verbatim:
+The file, in full, with its digest:
 
-```yaml
-# Deployment taxonomy for the benchmark fixture (#269).
-#
-# A domain is a query-side category: the member an agent could pick from the
-# query alone, before it has seen a result. Each non-reserved member carries a
-# positive membership rule; none is defined as "everything else". The reserved
-# dom:unknown@1 is the report for documents with no stored assignment and may
-# not be named by an override.
-taxonomy_version: 1
-domains:
-  - id: dom:usage@1
-    label: Usage and administration
-    description: >-
-      Documents a reader consults to use or run the product: the overview, the
-      FAQ, and the system administration manual. Positive rule: the document
-      explains what the product is, answers a how-do-I question, or walks an
-      administrator through installing, operating or maintaining it.
-  - id: dom:reference@1
-    label: API and release reference
-    description: >-
-      Documents a reader consults for exact names, signatures, error codes, or
-      version history: the API reference and the changelog. Positive rule: the
-      document is a lookup surface for the programmatic API or a record of what
-      changed between releases.
-  - id: dom:ops@1
-    label: Server operations and policy
-    description: >-
-      Documents a reader consults to configure, diagnose, or govern a running
-      deployment: the configuration guide, the troubleshooting guide, and the
-      data retention policy. Positive rule: the document states a server
-      parameter, a diagnostic step, or an operational policy.
-  - id: dom:unknown@1
-    label: Unclassified
-    reserved: true
-```
+| artifact | path | sha256 |
+|---|---|---|
+| taxonomy | `benchmarks/fixture/domains.yaml` | `b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d` |
+
+Its three member descriptions name documents (the FAQ, the API reference and
+changelog, the configuration and troubleshooting guides, the retention
+policy), so it is a human-readable taxonomy and **not a query-side selector**:
+an agent choosing a domain from its query alone has to select on the
+`cue` column of `domains.rationale.yaml` (§2), which is the query-side artifact
+this change produced. That is the handoff arm 3 would be built on.
 
 `sha256: b523367400406bbdec5cfb215ed9f981b81e011339816d52b0174aa80c2bec9d`.
 
@@ -136,95 +171,21 @@ non-reserved member of `domains.yaml`; every member used by at least one
 document; `reason`, `cue`, `rejected_because` non-empty; `alternative` present
 for the 7 documents that have one and `null` only for the forced
 `retention_policy.md`; and every row of the scoped golden set equals the
-rationale's assignment for its expected file. Verbatim file:
+rationale's assignment for its expected file. The file is not reproduced here;
+it is tracked and its identity is:
 
-```yaml
-schema:
-  taxonomy_version: 1
-  corpus: benchmark-docs
-documents:
-  api_reference.md:
-    domains: [dom:reference@1]
-    reason: >-
-      Reference for the public functions, flags and error codes: exact names,
-      signatures and values, no procedure.
-    cue: "function name, flag name, error code, parameter default"
-    alternative: dom:ops@1
-    rejected_because: >-
-      The ops member is about running the deployment; this file documents the
-      callable surface, so a query naming E_RESTORE_77 or EnablePelimNewLogic
-      points here.
-  changelog.md:
-    domains: [dom:reference@1]
-    reason: >-
-      Release history: what changed in each version of the product and its API.
-    cue: "version, release, added, fixed, changed"
-    alternative: dom:usage@1
-    rejected_because: >-
-      A changelog is not a how-to; a query asking what changed in 1.2.0 is
-      answered by release records, and grouping it with the manual would hide
-      that lookup.
-  config_guide.md:
-    domains: [dom:ops@1]
-    reason: >-
-      Server parameter tables and field types: the values an operator sets and
-      the limits the server enforces.
-    cue: "default port, worker count, request body limit, accepted field types"
-    alternative: dom:reference@1
-    rejected_because: >-
-      It is a table, but it configures a running server rather than describing
-      the API; the operational intent is the one a query uses.
-  faq.md:
-    domains: [dom:usage@1]
-    reason: >-
-      Question-and-answer guidance for using the product: supported models,
-      disabling BM25, retention of indexed documents, the migration flag.
-    cue: "can I, how do I, what happens if"
-    alternative: dom:ops@1
-    rejected_because: >-
-      The FAQ answers user questions rather than stating server policy or
-      diagnostics; only one of its answers is policy-adjacent.
-  long_pdf.pdf:
-    domains: [dom:usage@1]
-    reason: >-
-      System administration manual: install, configure, operate, maintain and
-      troubleshoot the platform, written as a guided manual.
-    cue: "installer, re-index, escalation contact, parameter defaults table"
-    alternative: dom:ops@1
-    rejected_because: >-
-      It overlaps operations, but its chapters are a guided manual for an
-      administrator, read as a whole; the overview and FAQ are the same
-      reader's entry points.
-  overview.md:
-    domains: [dom:usage@1]
-    reason: >-
-      Product overview and architecture: what the system is and the three
-      stages a document passes through.
-    cue: "what is, architecture, phases, pipeline, quick start"
-    alternative: dom:reference@1
-    rejected_because: >-
-      It explains concepts rather than listing exact values; a query about the
-      three-stage pipeline is answered by prose, not a table.
-  retention_policy.md:
-    domains: [dom:ops@1]
-    reason: >-
-      Data retention periods and the restoration procedure: an operational
-      policy for indexed corpora and their metadata.
-    cue: "how long kept, retention period, restoration, search logs"
-    alternative: null
-    rejected_because: >-
-      Forced: the document contains only policy and recovery content; no other
-      member's positive rule admits it.
-  troubleshooting.md:
-    domains: [dom:ops@1]
-    reason: >-
-      Diagnostic steps for common operating problems and the escalation path.
-    cue: "slow search, high memory, missing results, escalation"
-    alternative: dom:usage@1
-    rejected_because: >-
-      It is a diagnostic runbook for a running deployment, not a user how-to;
-      the ops rule names diagnostic steps.
-```
+| artifact | path | sha256 |
+|---|---|---|
+| rationale (the partition) | `benchmarks/fixture/domains.rationale.yaml` | `436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17` |
+
+Per document it records the member, the membership reason, the query-side
+`cue`, the defensible alternative and `rejected_because`; the inverse map above
+is the same 8 assignments. Each row of `golden-domains.yaml`
+(`b3c8069c6c504c754f945120a397c63db12865405d475850197c97a45e56cea9`) equals the
+rationale's assignment for its expected file, and the test cited above is what
+keeps a stale copy from surviving: the block that used to sit here asserted a
+digest that nothing verified, so an edit to the rationale would have left a
+wrong copy under a wrong digest. Read the file, not a quotation of it.
 
 The new tests (T2 fixture checks and T4/T5/T6 harness checks):
 
@@ -253,36 +214,18 @@ documents: 8
 paths: ['benchmarks/fixture/corpus/api_reference.md', ...]
 ```
 
-Override `sha256: d3fae42d05975266de627eac73e667b85f86d221cc4a19bebd3d728d17142350`:
+The override itself is committed — it is the only reproducible form of the
+partition that produced the headline, and it was previously untracked, which
+made the block that used to sit here the sole copy:
 
-```yaml
-taxonomy_version: 1
-documents:
-  benchmarks/fixture/corpus/api_reference.md:
-    domains:
-    - dom:reference@1
-  benchmarks/fixture/corpus/changelog.md:
-    domains:
-    - dom:reference@1
-  benchmarks/fixture/corpus/config_guide.md:
-    domains:
-    - dom:ops@1
-  benchmarks/fixture/corpus/faq.md:
-    domains:
-    - dom:usage@1
-  benchmarks/fixture/corpus/long_pdf.pdf:
-    domains:
-    - dom:usage@1
-  benchmarks/fixture/corpus/overview.md:
-    domains:
-    - dom:usage@1
-  benchmarks/fixture/corpus/retention_policy.md:
-    domains:
-    - dom:ops@1
-  benchmarks/fixture/corpus/troubleshooting.md:
-    domains:
-    - dom:ops@1
-```
+| artifact | path | sha256 |
+|---|---|---|
+| deployment override (3-way arm) | `benchmarks/scope-runs/domains.override.yaml` | `d3fae42d05975266de627eac73e667b85f86d221cc4a19bebd3d728d17142350` |
+
+It is 8 paths, one `domains:` entry each, keyed exactly as the scanner emits
+them; the committed copy is byte-identical to the one the headline run loaded,
+and a scoped payload records it by path and digest so a re-projection that
+reorders or reformats the keys is visible in `provenance` rather than silent.
 
 Index run:
 
@@ -606,7 +549,8 @@ hybrid   1.000  1.000  0.960  0.970  0.920  1.000  25
 
 G3 prints its histogram before the table and does not refuse: no row keeps
 only one document, so this is a filter over a 2–3-document candidate set, not a
-lookup. `hit@1 = 0.920` is inside the required [0.76, 0.92] band (at its top edge);
+lookup. `hit@1 = 0.920` sits at the top of the measured partition-dependence
+band 0.760–0.920 (§7.5), inside the premises' required [0.76, 0.92];
 `R@5 = 1.000` stays flat; `scope.source = row` on 25/25 rows. The arm is
 **not** a 1.000 lookup: 2 of 25 rows keep the expected file at rank 2, and the
 partition keeps 2–3 corpus files per row. The per-row table is §8.
@@ -627,29 +571,120 @@ published in full, not the best one. The worst case is the `reference` control
 at **0.160**; the `ops` control (0.280) is the closest to the triage's forced
 `dom:ops@1` figure of 0.32.
 
-### 7.5 Sensitivity runs (recommended; both published)
+**What these controls can and cannot establish.** Forcing every row into one
+member can only hit the rows whose expected file lives in that member — 4/25
+for `reference`, 13/25 for `usage`, 8/25 for `ops` — and the observed 0.160 /
+0.480 / 0.280 are 4/4, 12/13 and 7/8 of those ceilings. The three values
+therefore encode **member composition** and are not comparable to each other
+or to the 0.560 unscoped number across different denominators; a wrongness
+gradient cannot be read off them. What they do establish is the useful part:
+the R@5 collapse (1.000 → 0.160–0.520) when the scope excludes the expected
+document, and the per-member miss pattern. They do not measure "how much a
+wrong scope hurts" in any graded sense, and no re-run would: a per-row forced
+scope is the honest control, and its ceiling is a property of the fixture, not
+of the control.
 
-**2-way docs/ops** (broader partition): `dom:docs@1` = `api_reference.md`,
-`changelog.md`, `faq.md`, `long_pdf.pdf`, `overview.md`; `dom:ops@1` =
-`config_guide.md`, `retention_policy.md`, `troubleshooting.md`. Separate
-index generation `gen-20261230t015914-289998-a1b0`; scoped golden in the run
-folder.
+### 7.5 Sensitivity runs (the 9-row assignment measured)
+
+**The 2-way docs/ops coarsening** (broader partition): `dom:docs@1` =
+`api_reference.md`, `changelog.md`, `faq.md`, `long_pdf.pdf`, `overview.md`;
+`dom:ops@1` = `config_guide.md`, `retention_policy.md`,
+`troubleshooting.md`. Separate index generation
+`gen-20261230t015914-289998-a1b0`; scoped golden
+`/tmp/pl269impl-2way/golden-2way.yaml` (a run scratch file, not committed because
+it is not the partition this report measures; the member lists above fully
+determine it). Payload `benchmarks/scope-runs/sensitivity-2way.json`.
 
 ```
 hybrid   1.000  1.000  0.867  0.901  0.760  1.000  25
 ```
 
-**Changelog moved from `reference` to `usage`** (the documented alternative
-for `changelog.md`): same 3-way taxonomy otherwise, separate index generation
-`gen-20261230t015907-289655-cdb8`.
+**`long_pdf.pdf` moved from `usage` to `ops`** — the documented alternative for
+the file that is the expected document for **9 of 25 rows** (rows 5, 11, 12,
+13, 14, 15, 16, 18, 20), and the one assignment whose move carries that many
+rows. Same 3-way taxonomy otherwise, so the resulting members are
+`dom:usage@1` = {`faq.md`, `overview.md`} (2), `dom:reference@1` =
+{`api_reference.md`, `changelog.md`} (2), `dom:ops@1` = {`config_guide.md`,
+`retention_policy.md`, `troubleshooting.md`, `long_pdf.pdf`} (4). Separate index
+generation `gen-20261230t024356-388807-00dd`. Golden set
+`benchmarks/scope-runs/golden-long-pdf-ops.yaml` (the same 25 rows, the 9
+`long_pdf.pdf` scopes at `dom:ops@1`; `rows_sha256` equal to every other arm's,
+so the questions are unchanged). Payload
+`benchmarks/scope-runs/sensitivity-long-pdf-ops.json`.
 
 ```
-hybrid   1.000  1.000  0.953  0.965  0.920  1.000  25
+$ PYTHONPATH=src python tools/eval_retrieval.py --config /tmp/pl269impl-f2/config.yaml \
+    --queries /tmp/pl269impl-f2/golden-f2.yaml --modes hybrid \
+    --cutoffs 5,10 --json /tmp/pl269impl-f2/sensitivity-long-pdf-ops.json
+G3 partition gate: in-scope documents per scored row: 2 documents: 8 rows; 4 documents: 17 rows; mean 3.36
+hybrid   1.000  1.000  0.920  0.941  0.840  1.000  25
 ```
 
-The 2-way run lands at the bottom of the premise band (0.76); the changelog
-move keeps hit@1 at 0.92 but costs 0.007 MRR and 0.005 NDCG. The headline is
-therefore a measured 0.76–0.92 band, not a single tuned point.
+**Measured 21/25 = 0.840**, MRR 0.920, NDCG 0.941, R@5 1.000; mean in-scope
+3.36 and **no singleton rows**, so G3 passes on the histogram alone without
+printing its low-mean warning.
+
+**Against the prediction.** The adjudication, before this run, predicted
+**0.84–0.88 (21–22/25)**, mean in-scope **3.36**, no singletons. Measured:
+**0.840 (21/25)**, mean **3.36**, no singletons. The measurement is inside the
+predicted band and the partition shape matched exactly. The prediction is
+published here unchanged — it is not adjusted toward the result, and the fact
+that 0.840 sits at the low edge of it rather than at 0.88 is recorded as the
+one point where the re-derivation was optimistic. The mechanism was predicted
+from rows 11 and 20 (`troubleshooting.md`, `dom:ops@1`, their only removed
+competitor); the measurement puts one of them right and one of them wrong, and
+adds two rows the prediction did not name:
+
+| row | expected | oracle rank | this run's rank | what happened | predicted? |
+|---:|---|---:|---:|---|---|
+| 9 | `config_guide.md` | 1 | **2** | `long_pdf.pdf` was the row's remaining in-scope competitor; it now shares `ops` with the expected file, and a second `long_pdf.pdf` chunk outranks `config_guide.md` | no |
+| 11 | `long_pdf.pdf` | 1 | **2** | co-domained with `troubleshooting.md`; the filter no longer removes the competitor that already led the unscoped list | yes |
+| 15 | `long_pdf.pdf` | 2 | **1** | `faq.md` leaves the member, so the competitor that outranked it is gone — the one row that moves the other way, as predicted | yes |
+| 20 | `long_pdf.pdf` | 1 | **1** | still rank 1: the co-domained `troubleshooting.md` does not outrank it inside the narrowed set | no (predicted rank 2) |
+| 21 | `overview.md` | 1 | **2** | `faq.md` survives co-domained in `usage` and edges `overview.md` | no |
+| 25 | `retention_policy.md` | 2 | **2** | unchanged: `config_guide.md` still ranks 1 inside `ops` | — |
+
+Net: −1 (row 9), −1 (row 11), +1 (row 15), −1 (row 21) → 0.920 − 3/25 = **0.840**.
+The published band is therefore **0.760–0.920 across three measured partitions
+(2-way, oracle 3-way, `long_pdf.pdf`→ops)**; the headline sits inside it, and
+the alternative that carries 9/25 rows is no longer the unmeasured one.
+
+**The changelog move is published as a coarseness probe, not partition
+evidence.** `changelog.md` → `usage` (generation `…cdb8`, payload
+`benchmarks/scope-runs/sensitivity-changelog-usage.json`) keeps hit@1 at 0.920
+and lowers MRR to 0.953 and NDCG to 0.965; per row, only row 15 moves, rank
+2 → 3. It is not counted in the band, for two reasons that are properties of
+the partition rather than of the number:
+
+- It makes `dom:reference@1` a **singleton** (`api_reference.md` only), so rows
+  1, 2, 4 and 24 keep exactly one document — 4 of 25 rows (16 %) are the
+  document lookup G3 exists to catch, and their `hit@1` is 4/4 by construction.
+  The gate histogram is `1 document: 4 rows; 3 documents: 8 rows; 4 documents:
+  13 rows, mean 3.20` — no refusal on the all-rows-one rule, four singleton rows
+  published rather than hidden.
+- It **contradicts the shipped taxonomy**: `domains.yaml:21` says the reference
+  member holds "the API reference and the changelog", and the usage description
+  does not mention a changelog. A partition that contradicts the taxonomy it
+  ships with cannot be one of the taxonomy's points on a band.
+
+It is kept, not dropped, because it is the second documented alternative and
+because "0.920 unchanged" is a real reading — as a coarseness probe whose
+`hit@1` is not counted as partition evidence.
+
+**The taxonomy sentence this report owes.** The eight assignments were fixed
+before any run and none was revised after seeing a result; seven carry a
+documented alternative, and the one whose move can change the headline across
+nine rows is now measured. The weakest rule of the eight is
+`long_pdf.pdf → usage`: it is the expected file for 9 of 25 rows, both members'
+positive rules admit the document (usage's "walks an administrator through
+installing, operating or maintaining it" and ops's "configure, diagnose, or
+govern a running deployment" both fit a manual that does all four), and the
+tie-break on record is a reader-journey argument rather than a membership rule.
+Its documented alternative, `dom:ops@1`, scores **21/25 = 0.840** against
+23/25 = 0.920 here, so the headline is one side of a measured judgement, not
+the better of two untested ones. The partition is authored, defensible and
+published, but not thereby correct: nothing in this run distinguishes a
+partition that is right from one that happens to help.
 
 ## 8. T8 — the per-row table and the gates
 
@@ -738,7 +773,9 @@ Mean corpus files kept = (4×2 + 21×3)/25 = **2.84**; mean in-scope files
 present in the unscoped top-5 = (8×1 + 14×2 + 3×3)/25 = **1.80**, with
 **17/25** rows keeping at least 2. The latter reproduces premises P3 exactly.
 No row keeps exactly one file, so the gate does **not** refuse and `0.920` is
-headlined. The 2-way sensitivity keeps 3 or 5 files per row, so it also passes.
+headlined. The 2-way sensitivity keeps 3 or 5 files per row, and the
+`long_pdf.pdf`→ops sensitivity 2 or 4 with a mean of 3.36 (§7.5), so both pass
+the all-rows-one rule too.
 
 **The refusal, on the verifier's partition.** An 8-member taxonomy with one
 document per member, each golden row scoped to its expected file's member —
@@ -765,15 +802,18 @@ is aimed at.
 
 **What G3 checks and what it cannot see.** It checks one thing: the uniform
 all-rows-one-document case. It cannot see a partition that keeps one document
-in 24 rows and two in one — that passes, with mean 1.04, and the histogram is
-the only warning. It cannot see a row left unscoped: it refuses only when every
-scored row is scoped, and the harness prints a "not applicable" warning naming
-the unscoped rows. It counts documents, not chunks or their relevance, and it
-cannot tell whether a two-document scope is a genuine filter or a coin flip
-between the expected file and its only competitor. The `mean < 1.5` condition
-is a warning, not a refusal, as specified. This partiality is stated in the
-code's docstring and in the refusal message itself: a gate known to be partial
-is honest; a gate believed complete is not.
+in 24 rows and two in one — that passes, with mean 1.04, and two lines are
+printed: the histogram and, because 1.04 is below `PARTITION_MEAN_FLOOR = 1.5`,
+a second `warning: G3 flags this partition` line saying the number is
+published, not refused. It cannot see a row left unscoped: it refuses only when
+every scored row is scoped, and the harness prints a warning that **counts**
+those rows ("the unscoped 1 of 25 scored rows") without naming them — it never
+names a row. It counts documents, not chunks or their relevance, and it cannot
+tell whether a two-document scope is a genuine filter or a coin flip between
+the expected file and its only competitor. The `mean < 1.5` condition is a
+warning, not a refusal, as specified. This partiality is stated in the code's
+docstring and in the refusal message itself: a gate known to be partial is
+honest; a gate believed complete is not.
 
 ## 9. Provenance comparison (G1) and the scope-integrity gate (G2)
 
@@ -792,15 +832,22 @@ their blocks in their JSONs.
 | budget / return mode | 8000 chars / chunks | same | same | same | same |
 | golden `rows_sha256` | `17da8c337e77…` | `17da8c337e77…` | `17da8c337e77…` | `17da8c337e77…` | `17da8c337e77…` |
 | golden file sha | `55bdb8156ea8…` | `b3c8069c6c50…` | `55bdb8156ea8…` | `55bdb8156ea8…` | `55bdb8156ea8…` |
+| (sensitivities `…cdb8`, `…a1b0`, `…00dd`, degenerate `…b615`) | per-file sha set `a70867142fb6…`, 27/27, same model and `search.*` | | | | |
 
 The only difference between the unscoped and oracle rows is the scope column
 (and therefore the file digest of the fixture that carries it), which is the
 declared `varies: {scope}`. The wrong controls vary only `{scope}` from the
 unscoped run; their golden file is the same. The degenerate run varies
 `{taxonomy, override, generation}` — a different index by construction — and
-is compared only on the per-row results, where it is equal. The two sensitivity
-runs likewise vary `{taxonomy, override, generation}` and are reported as
-sensitivity, not as members of the main bracket.
+is compared only on the per-row results, where it is equal. The three
+sensitivity runs likewise vary `{taxonomy, override, generation}` and are
+reported as sensitivity, not as members of the main bracket. The last row is
+the answer to the issue's "do not compare across generations as if they were
+controlled": the four non-headline generations carry the identical per-file
+sha set (`a70867142fb6…`, 8 paths), 27/27 chunks/vectors, the same model and
+dimensions and the same resolved `search.*` as `…7c8d`. Only the stored domain
+metadata differs, which is the recorded unavoidable difference; the corpus is
+the same corpus, so the band compares partitions, not snapshots.
 
 **G2 scope-integrity gate (printed verbatim; run on the oracle payload):**
 
@@ -853,11 +900,15 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
   expected file.
 - The measured bracket: unscoped **0.560**, oracle **0.920**, wrong-scope
   family **0.160–0.480**, degenerate **0.560** (equal to unscoped), 2-way
-  sensitivity **0.760**. Each is labelled with its mode (`hybrid`) and
-  partition.
-- A partition-dependence band **0.76–0.92** across three defensible partitions
-  (the 3-way, the 2-way, and the changelog move), with the partitions
-  published.
+  sensitivity **0.760**, `long_pdf.pdf`→ops sensitivity **0.840**. Each is
+  labelled with its mode (`hybrid`), its partition and its committed payload
+  under `benchmarks/scope-runs/`.
+- A partition-dependence band **0.760–0.920** across three measured partitions
+  (the 3-way, the 2-way, and `long_pdf.pdf`→ops), with the partitions published
+  and the three non-headline generations shown to share the headline corpus.
+- That the alternative carrying the most rows was tested: `long_pdf.pdf`, the
+  expected document for 9 of 25 rows, moved to its documented `ops` member
+  scores 21/25, inside the band. See the taxonomy sentence below.
 - The mechanical facts in §8: 23/25 rank-1; 2 rank-2; 17/25 rows keep at least
   two in-scope files in the unscoped top-5; mean 1.80.
 - The degenerate-partition equality: a one-member partition reproduces the
@@ -868,14 +919,29 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
 - Any answer-quality improvement. R@5 is already 1.000; recall cannot improve
   where the candidate set is complete. The answerable pass was not run; no
   answer or judge was consulted.
-- Any adjudication inside the plateau: the 0.920-vs-0.760 spread, the 0.88
-  partition quoted in the premises, and the row-15 / row-25 misses are
-  single-query moves at n=5/kind (1/5 = 0.20 per kind, 0.04 macro). They are
-  published, not ranked.
+- Any adjudication inside the plateau: the 0.920-vs-0.760-vs-0.840 spread, the
+  0.88 partition quoted in the premises, and the row-9 / row-11 / row-15 /
+  row-21 / row-25 misses are single-query moves at n=5/kind (1/5 = 0.20 per
+  kind, 0.04 macro). They are published, not ranked.
 - The issue's go/no-go. It is unmeetable on n=25, n=5/kind, one corpus, one
   model; that is a fixture-size limit, carried here rather than dropped.
 - That the taxonomy is *right*. It is defensible, not correct; 7 of 8
-  assignments have a defensible alternative, recorded in the rationale.
+  assignments have a defensible alternative and the one that carries nine rows
+  is now measured, which moves it from unmeasured to measured, not from wrong
+  to right. **The eight assignments were fixed before any run and none was
+  revised after a result. The weakest rule is `long_pdf.pdf → usage`: it is the
+  expected file for 9 of 25 rows, both members' positive rules admit the
+  document, and the tie-break on record is a reader-journey argument rather
+  than a membership rule. Its alternative scores 0.840 against 0.920, so the
+  headline is one side of a measured judgement — and the partition is authored,
+  defensible and published, but not thereby correct; nothing in this run
+  distinguishes a partition that is right from one that happens to help.**
+- That the three wrong-domain controls form a wrongness gradient (§7.4): each
+  sits near its member-composition ceiling, so only the R@5 collapse and the
+  per-member miss are readable.
+- Anything about the changelog move as partition evidence (§7.5): it makes
+  `dom:reference@1` a singleton for four rows and contradicts `domains.yaml:21`.
+  Its `hit@1` is a coarseness reading, not a point on the band.
 - Anything about `top_k > 5` or generalisation beyond 8 documents and one
   model. The per-row delivered counts are in the JSON; no `top_k` claim is
   built on them.
@@ -885,12 +951,20 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
 - **`src/` diff empty.** `git diff --stat ef92f0a -- src/` is empty; only
   `tools/eval_retrieval.py`, `benchmarks/README.md`, the three new fixture
   files (`domains.yaml`, `domains.rationale.yaml`, `golden-domains.yaml`), the
-  two new test files and this report changed.
+  two new test files, the ten artifacts under `benchmarks/scope-runs/` and this
+  report changed.
 - **Unscoped pin:** `0.560 / 0.750 / 0.814 / R@5 1.000`, reproduced; the base
   harness payload is byte-identical after `generated_at` removal.
-- **Oracle:** `hit@1 = 0.920` in [0.76, 0.92]; `R@5 = 1.000`; not a 1.000
-  lookup. G3's histogram on the oracle run is printed above: 2 documents in 4
-  rows, 3 documents in 21 rows, mean 2.84, no refusal.
+- **Oracle:** `hit@1 = 0.920`, at the top of the measured 0.760–0.920 band
+  (§7.5); `R@5 = 1.000`; not a 1.000 lookup. G3's histogram on the oracle run is
+  printed above: 2 documents in 4 rows, 3 documents in 21 rows, mean 2.84, no
+  refusal.
+- **`long_pdf.pdf`→ops sensitivity:** 21/25 = 0.840, MRR 0.920, NDCG 0.941,
+  R@5 1.000; G3 histogram `2 documents: 8 rows; 4 documents: 17 rows, mean
+  3.36`, no singleton and no low-mean warning. Inside the prediction
+  (0.84–0.88) and the partition shape matched (mean 3.36, no singletons); the
+  per-row differences from the oracle are rows 9 (−1), 11 (−1), 15 (+1), 21
+  (−1). §7.5.
 - **Degenerate:** 0/25 rows differ from unscoped; all macros equal.
 - **G3 fires:** the 8-member one-document-per-member partition is refused with
   exit 1, the histogram `1 document: 25 rows; mean 1.00`, a message naming the
@@ -907,10 +981,15 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
   (`all-MiniLM-L6-v2`, 384d), 25 queries (5 per kind), one machine, scratch
   `data_dir`; the oracle is an authored partition, not an agent's choice; no
   target leg, no bm25 scope, no answerable pass.
-- The run config's `data_dir` is `/tmp/pl269impl/data`; the committed config's
-  is `~/.guaipeca/benchmark-data`. The committed taxonomy is byte-identical to
-  the one copied beside the run config (`sha256 b523…`). The override and the
-  run JSONs are deployment/run artifacts, not repository files.
+- The run config's `data_dir` is `/tmp/pl269impl/data` (and
+  `/tmp/pl269impl-f2/data` for the `long_pdf.pdf`→ops run); the committed
+  config's is `~/.guaipeca/benchmark-data`. The committed taxonomy is
+  byte-identical to the one copied beside the run config (`sha256 b523…`). The
+  scratch configs are not committed: each is the committed config with
+  `indexing.data_dir` repointed, so a re-run at any path reproduces them. The
+  override, the nine payloads and the one extra golden set **are** committed
+  under `benchmarks/scope-runs/` (§0.1); each payload's run directory is
+  rewritten to `<run>` and nothing else was edited.
 
 ## 12. Reproduction
 
@@ -955,6 +1034,26 @@ python tools/eval_retrieval.py --config <scratch>/config.yaml \
 #    file's member; the run exits 1 and writes no JSON.
 ```
 
-The committed fixture files and this report are the reviewable artifacts; the
-override, the run JSONs and the scratch configs are run data and are not
-committed.
+The committed fixture files, the payloads under `benchmarks/scope-runs/` and
+this report are the reviewable artifacts; the scratch configs are run data and
+are not committed. Every number in this report recomputes from a committed
+payload: `benchmarks/scope-runs/<arm>.json`, `reports[0].metrics` for the macro
+row and `reports[0].per_query[*].rank` for the per-row table.
+
+**The `long_pdf.pdf`→ops run (the one added in the fix round):**
+
+```bash
+# 1. Scratch config: the committed config with indexing.data_dir repointed;
+#    benchmarks/fixture/domains.yaml copied beside it (byte-identical).
+# 2. Override: benchmarks/scope-runs/domains.override.yaml (committed) with
+#    only long_pdf.pdf moved to dom:ops@1, written to
+#    <data_dir>/corpora/benchmark-docs/domains.override.yaml.
+# 3. Index:
+python -m guaipeca --config <f2>/config.yaml index --force
+# 4. Run against the committed golden set for that partition:
+python tools/eval_retrieval.py --config <f2>/config.yaml \
+  --queries benchmarks/scope-runs/golden-long-pdf-ops.yaml --modes hybrid \
+  --cutoffs 5,10 --json <run>/sensitivity-long-pdf-ops.json
+# => hybrid 1.000 1.000 0.920 0.941 0.840 1.000 25
+#    G3: 2 documents: 8 rows; 4 documents: 17 rows; mean 3.36
+```
