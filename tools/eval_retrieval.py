@@ -50,6 +50,23 @@ Golden set format (YAML or JSON)
 `expect` entries are matched by basename OR by substring of the result's
 source_path / location, case-insensitive.
 
+`must_not` (#290) is an OPTIONAL list of filenames naming the plausible-WRONG
+target of a mixed-family row -- the other family's page that a reader could
+land on. It has two jobs and both are kept:
+
+- **assertion** -- a must_not target at rank 1 is a ROW-LEVEL FAILURE of the
+  row's claim, listed in the mode report's `must_not_violations` and printed at
+  the end of the run. It is reported SEPARATELY from `hit@1` and never folded
+  into it: a row can be a hit (expect at rank 2) and still fail.
+- **admission** -- the wrong arm's rank is recorded per row as
+  `must_not_rank`, which is what the ambiguity split (`against` / `favoured`)
+  is read from. `null` means the wrong arm did not appear in the top-k.
+
+A must_not filename is NEVER scored: it is not an `expect`, and no metric
+reads `must_not_rank`. A row with `must_not` and the same row without it
+produce identical `hit@1`, `MRR` and recall. The exit code stays 0 -- this is a
+measurement tool; a violation is reported, not thrown.
+
 `kind` may be given explicitly, extracted from a ``kind:<value>`` token in
 ``notes``, or default to ``uncategorized``.
 
@@ -116,9 +133,11 @@ DEFAULT_EVIDENCE_GRAIN = "chunk"
 # field would turn a scoped run into an unscoped one without saying so. The
 # non-scope keys are already present in tracked fixtures and are carried
 # unchanged; `domains` is the only scope key this harness understands.
+# `must_not` (#290) is the plausible-wrong target for a mixed-family row: it is
+# reported and checked, never scored, so it is not an `expect`.
 QUERY_ROW_KEYS = frozenset({
     "query", "corpus", "corpora", "expect", "expected", "notes", "kind",
-    "domains",
+    "domains", "must_not",
     # Pre-existing fixture metadata, not consumed by the harness.
     "alternate", "anchor", "evidence", "caveat", "control", "dilution",
 })
@@ -169,8 +188,9 @@ def load_golden_set(path: str) -> list[dict]:
     """Load a golden query set from YAML or JSON.
 
     Returns a list of normalised query dicts:
-        {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
-         "kind": str, "evidence_grain": str, "domains": list[str]|None}
+        {"query": str, "corpus": str|None, "expect": list[str],
+         "must_not": list[str], "notes": str, "kind": str,
+         "evidence_grain": str, "domains": list[str]|None}
 
     ``domains`` is the per-row scope (#269): ``None`` when the key is absent,
     otherwise a non-empty list of domain ids. An empty list is refused because
@@ -283,11 +303,48 @@ def load_golden_set(path: str) -> list[dict]:
         if isinstance(expect, str):
             expect = [expect]
 
+        # `must_not` (#290) is OPTIONAL and defaults to empty. It is parsed with
+        # the same strictness as `domains` for the same reason: a malformed value
+        # that loaded as "no must_not" would silently drop the row's ambiguity
+        # check, i.e. a row that is supposed to fail would quietly pass.
+        raw_must_not = raw.get("must_not")
+        if raw_must_not is None:
+            must_not = []
+        elif isinstance(raw_must_not, str):
+            raise SystemExit(
+                f"error: query #{i} 'must_not' must be a list of filenames, "
+                f"not a string ({raw_must_not!r}); use must_not: [file.md]"
+            )
+        elif not isinstance(raw_must_not, list):
+            raise SystemExit(
+                f"error: query #{i} 'must_not' must be a list of filenames, "
+                f"got {raw_must_not!r}"
+            )
+        elif not raw_must_not:
+            raise SystemExit(
+                f"error: query #{i} 'must_not' is an empty list; omit the key "
+                "for a row that has no plausible-wrong target"
+            )
+        else:
+            must_not = []
+            for value in raw_must_not:
+                if not isinstance(value, str) or not value.strip():
+                    raise SystemExit(
+                        f"error: query #{i} 'must_not' entries must be "
+                        f"non-empty strings, got {value!r}"
+                    )
+                must_not.append(value.strip())
+            if len(set(must_not)) != len(must_not):
+                raise SystemExit(
+                    f"error: query #{i} 'must_not' lists a duplicate filename"
+                )
+
         normalised.append(
             {
                 "query": str(raw["query"]).strip(),
                 "corpus": raw.get("corpus") or raw.get("corpora"),
                 "expect": [str(e) for e in expect],
+                "must_not": must_not,
                 "notes": str(raw.get("notes", "")),
                 "kind": _extract_kind(raw),
                 "evidence_grain": grain,
@@ -350,6 +407,20 @@ def first_hit_rank(results: list[dict], expect: list[str]) -> int | None:
         if any(_matches(r, e) for e in expect):
             return rank
     return None
+
+
+def must_not_rank(results: list[dict], must_not: list[str]) -> int | None:
+    """1-based rank of the first result matching any ``must_not`` source, else None.
+
+    ``must_not`` (#290) names the plausible-WRONG page of a mixed-family row: the
+    other family's page a reader could land on if the retriever ranked by the
+    shared concept alone. It is a MEASUREMENT, not a target: this helper only
+    reads the ranking, and no metric consumes its return value, so a must_not
+    filename can never count as a hit.
+    """
+    if not must_not:
+        return None
+    return first_hit_rank(results, must_not)
 
 
 def compute_metrics(
@@ -605,6 +676,7 @@ def _evaluate_mode_inner(
         )
     ranks: list[int | None] = []
     budget_hits: list[bool] = []
+    must_not_rows: list[tuple[dict, int | None, int | None]] = []
     missing_total = 0
     missing_ids: list[str] = []
     per_query = []
@@ -678,6 +750,13 @@ def _evaluate_mode_inner(
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
+        # Admission (#290): the wrong arm's rank is RECORDED for the ambiguity
+        # split, next to -- not instead of -- the assertion below. Both are
+        # computed from `results` only; neither feeds `ranks`, so hit@1, MRR and
+        # every cutoff are identical with and without a must_not.
+        wrong_rank = must_not_rank(results, q.get("must_not") or [])
+        if q.get("must_not"):
+            must_not_rows.append((q, rank, wrong_rank))
         sizes, _, has_text = result_char_sizes(searcher, results)
         chars_to_expected, delivered_chars, budget_hit = budget_walk(
             results, q["expect"], sizes, budget, has_text=has_text
@@ -712,6 +791,16 @@ def _evaluate_mode_inner(
                 "top_files": [
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
+                # Present only on a row that carries `must_not`, so every
+                # existing row's payload stays byte-identical (#290).
+                **(
+                    {
+                        "must_not": list(q["must_not"]),
+                        "must_not_rank": wrong_rank,
+                    }
+                    if q.get("must_not")
+                    else {}
+                ),
                 "error": res.get("error"),
                 **(
                     {
@@ -806,6 +895,28 @@ def _evaluate_mode_inner(
         "macro": macro,
         "by_kind": by_kind_metrics,
         "budget_missing_chunks": missing_total,
+        # Assertion (#290): a must_not target that takes rank 1 is a ROW-LEVEL
+        # FAILURE of that row's claim -- the wrong family's page won -- and it is
+        # reported HERE, in its own key, never folded into hit@1 (a row can be a
+        # hit and still fail this: expect at rank 2, wrong arm at rank 1).
+        # Absent when no row in the set carries must_not, so every existing
+        # payload keeps its shape and the flag-off comparison is unaffected.
+        **(
+            {
+                "must_not_violations": [
+                    {
+                        "query": q["query"],
+                        "must_not": list(q["must_not"]),
+                        "must_not_rank": wrong_rank,
+                        "rank": rank,
+                    }
+                    for q, rank, wrong_rank in must_not_rows
+                    if wrong_rank == 1
+                ]
+            }
+            if must_not_rows
+            else {}
+        ),
         **(
             {"scoped_rows": sum(1 for pq in per_query if "scope" in pq)}
             if any("scope" in pq for pq in per_query)
@@ -1158,6 +1269,31 @@ def print_per_query(reports: list[dict]) -> None:
         print(f"  [{' '.join(f'{c:>3}' for c in rank_cells)}]  {q['query'][:52]}")
     print()
     print("  column order: " + " | ".join(rep["mode"] for rep in reports))
+
+
+def print_must_not_violations(reports: list[dict]) -> None:
+    """Report every must_not row whose wrong arm took rank 1 (#290).
+
+    Printed unconditionally (not under ``--verbose``) because a violation is the
+    row's claim failing, and a run that hides it is the failure the field exists
+    to prevent. Silent when no row in the set carries ``must_not``, so an
+    ordinary run prints exactly what it printed before.
+    """
+    rows = [
+        (rep["mode"], v) for rep in reports for v in rep.get("must_not_violations", [])
+    ]
+    if not rows:
+        return
+    print()
+    print("must_not violations (the wrong arm took rank 1; hit@1 is unaffected)")
+    print("-" * 64)
+    for mode, v in rows:
+        expect_rank = "." if v["rank"] is None else str(v["rank"])
+        print(
+            f"  FAIL {mode:<7} expect@{expect_rank:<3} "
+            f"must_not={','.join(v['must_not'])}  {v['query'][:44]}"
+        )
+    print()
 
 
 # ---------------------------------------------------------------------------
@@ -2775,6 +2911,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.verbose:
         print_per_query(reports)
 
+    print_must_not_violations(reports)
+
     if args.json_out:
         corpora_info = []
         for name, corpus_idx in searcher.corpora.items():
@@ -2788,12 +2926,18 @@ def main(argv: list[str] | None = None) -> int:
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
         # 1.4 names the per-result evidence record (#275); 1.5 names the scoped
-        # provenance block (#269). Each is claimed only when its content exists,
-        # so a flag-off run stays byte-identical and every existing 1.3 pin holds.
+        # provenance block (#269); 1.6 names the must_not record (#290). Each is
+        # claimed only when its content exists, so a flag-off run stays
+        # byte-identical and every existing 1.3 pin holds. A set with no
+        # `must_not` row emits neither the row key nor the mode key, so it is
+        # 1.4/1.3 exactly as before -- adding the field costs no existing pin.
         recorded = any(
             bool(pq.get("results"))
             for rep in reports
             for pq in rep.get("per_query", [])
+        )
+        must_not_reported = any(
+            "must_not_violations" in rep for rep in reports
         )
         provenance = (
             _scope_provenance(
@@ -2809,7 +2953,9 @@ def main(argv: list[str] | None = None) -> int:
             if scope_requested
             else None
         )
-        if provenance is not None:
+        if must_not_reported:
+            schema_version = "1.6"
+        elif provenance is not None:
             schema_version = "1.5"
         elif args.record_results and recorded:
             schema_version = "1.4"
