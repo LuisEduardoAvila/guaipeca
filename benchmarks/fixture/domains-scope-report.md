@@ -5,7 +5,7 @@
 published partition. It answers none of the issue's go/no-go, and the
 table below says which of the issue's six acceptance criteria it meets.
 #269 stays open: this deliverable is `Part of #269`, not a close.
-**Payloads** the eight run payloads and the one extra golden set are committed
+**Payloads** the ten run payloads and the one extra golden set are committed
 under `benchmarks/scope-runs/` (§0.1).
 **Generated** 2026-12-30.
 
@@ -37,9 +37,10 @@ only semantic difference from `benchmarks/fixture/config.yaml` is
 `indexing.data_dir`, one index generation
 `gen-20261230t015539-281320-7c8d`, model `all-MiniLM-L6-v2` (384d), budget 8000.
 The degenerate and sensitivity controls each use their own index generation,
-named in §7. Every number in this report is from a payload committed under
-`benchmarks/scope-runs/`; each row names its file, and the two §7.5 numbers
-name theirs (`sensitivity-2way.json`, `sensitivity-long-pdf-ops.json`).
+named in §7. The §0 table, §7.5's measured scores and §2's dense cross-check
+all come from payloads committed under `benchmarks/scope-runs/`; every table
+row names its file, and the prose scores name theirs (`dense-scoped-ops.json`
+in §2; `sensitivity-2way.json`, `sensitivity-long-pdf-ops.json` in §7.5).
 
 | arm | partition | hit@1 | MRR@10 | NDCG@10 | R@5 | R@budget | payload |
 |---|---|---:|---:|---:|---:|---:|---|
@@ -75,8 +76,8 @@ document per member is refused with exit 1 and no JSON.
 
 ## 0.1 The committed payloads
 
-The eight main and control payloads, plus the golden set the `long_pdf.pdf`
-sensitivity used, are tracked beside `benchmarks/baseline-*.json`. They are
+The ten payloads, plus the golden set the `long_pdf.pdf` sensitivity used, are
+tracked beside `benchmarks/baseline-*.json`. They are
 `--json` output of `tools/eval_retrieval.py` with the host run directory
 rewritten to `<run>` so the tree carries no scratch path; nothing else was
 edited, and `generated_at` is the run's.
@@ -92,10 +93,12 @@ edited, and `generated_at` is the run's.
 | `benchmarks/scope-runs/sensitivity-2way.json` | 2-way docs/ops |
 | `benchmarks/scope-runs/sensitivity-long-pdf-ops.json` | `long_pdf.pdf` → `dom:ops@1` |
 | `benchmarks/scope-runs/sensitivity-changelog-usage.json` | changelog → `usage`, coarseness probe |
+| `benchmarks/scope-runs/dense-scoped-ops.json` | dense-only `--domains dom:ops@1` cross-check (§2's 0.320); older provenance block — `hybrid` is the configured default, no `modes` |
 | `benchmarks/scope-runs/golden-long-pdf-ops.yaml` | the 25 rows with the 9 `long_pdf.pdf` scopes at `dom:ops@1` |
 
-Each payload's `reports[0].metrics` is the source of its row in the table above;
-§7 and §8 transcribe from them and name the file. An earlier draft of this
+Every row of the bracket table above is taken from that payload's
+`reports[0].metrics`; §2's dense 0.320 is `dense-scoped-ops.json`'s. §7 and §8
+transcribe from the payloads and name the file. An earlier draft of this
 report carried the JSON only in a scratch directory, so its §7.5 numbers named
 no payload; they now do.
 
@@ -103,7 +106,7 @@ no payload; they now do.
 non-headline `…b615` (degenerate), `…cdb8` (changelog move), `…a1b0` (2-way) and
 `…00dd` (`long_pdf.pdf`→ops) generations carry the identical per-file sha set
 (`a70867142fb6…`, 8 paths), 27/27 chunks/vectors, the same model/dimensions and
-the same resolved `search.*` as the headline `…7c8d` generation; only the
+the same resolved `search` values as the headline `…7c8d` generation; only the
 stored domain metadata — and therefore the generation id — differs, which is the
 issue's "record unavoidable differences" case answered with a non-difference.
 
@@ -141,7 +144,7 @@ $ TMPDIR=/tmp/pl269t PYTHONPATH=$PWD/src:$PWD/tests python -m pytest -q -p no:ca
 2549 passed, 4 skipped in 147.64s
 ```
 
-(The final run after the new tests were added is in §11; it is 2582 passed,
+(The final run after the new tests were added is in §11; it is 2595 passed,
 4 skipped.) No test changed verdict, so the taxonomy stays beside
 `benchmarks/fixture/config.yaml` and no scratch-config fallback is used. A
 taxonomy alone assigns nothing: without an override file, a document gets no
@@ -352,7 +355,8 @@ The keyword is passed only when a scope is resolved, at the one
 given it. A row records `scope: {source, domains}` only when scoped, and
 `reports[].scoped_rows` counts the narrowed rows. A dense-only run with
 `--domains dom:ops@1` also scoped 25/25 rows (`source: flag`) and returned
-0.320 hit@1, confirming the shared call site is scoped in both modes.
+0.320 hit@1 (`dense-scoped-ops.json`), confirming the shared call site is
+scoped in both modes.
 
 Check over the JSONs:
 
@@ -832,7 +836,7 @@ their blocks in their JSONs.
 | budget / return mode | 8000 chars / chunks | same | same | same | same |
 | golden `rows_sha256` | `17da8c337e77…` | `17da8c337e77…` | `17da8c337e77…` | `17da8c337e77…` | `17da8c337e77…` |
 | golden file sha | `55bdb8156ea8…` | `b3c8069c6c50…` | `55bdb8156ea8…` | `55bdb8156ea8…` | `55bdb8156ea8…` |
-| (sensitivities `…cdb8`, `…a1b0`, `…00dd`, degenerate `…b615`) | per-file sha set `a70867142fb6…`, 27/27, same model and `search.*` | | | | |
+| (sensitivities `…cdb8`, `…a1b0`, `…00dd`, degenerate `…b615`) | per-file sha set `a70867142fb6…`, 27/27, same model and `search` values | | | | |
 
 The only difference between the unscoped and oracle rows is the scope column
 (and therefore the file digest of the fixture that carries it), which is the
@@ -845,7 +849,8 @@ reported as sensitivity, not as members of the main bracket. The last row is
 the answer to the issue's "do not compare across generations as if they were
 controlled": the four non-headline generations carry the identical per-file
 sha set (`a70867142fb6…`, 8 paths), 27/27 chunks/vectors, the same model and
-dimensions and the same resolved `search.*` as `…7c8d`. Only the stored domain
+dimensions and the same resolved `search` values as `…7c8d` (the `…00dd`
+payload additionally records `modes`). Only the stored domain
 metadata differs, which is the recorded unavoidable difference; the corpus is
 the same corpus, so the band compares partitions, not snapshots.
 
@@ -951,8 +956,8 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
 - **`src/` diff empty.** `git diff --stat ef92f0a -- src/` is empty; only
   `tools/eval_retrieval.py`, `benchmarks/README.md`, the three new fixture
   files (`domains.yaml`, `domains.rationale.yaml`, `golden-domains.yaml`), the
-  two new test files, the ten artifacts under `benchmarks/scope-runs/` and this
-  report changed.
+  two new test files, the twelve artifacts under `benchmarks/scope-runs/` and
+  this report changed.
 - **Unscoped pin:** `0.560 / 0.750 / 0.814 / R@5 1.000`, reproduced; the base
   harness payload is byte-identical after `generated_at` removal.
 - **Oracle:** `hit@1 = 0.920`, at the top of the measured 0.760–0.920 band
@@ -975,8 +980,8 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
   load, converter construction, embedder warm-up and the existing-index open
   (`_preflight_dimensions`), before the corpus build; measured `0m0.606s`.
 - **Full suite with the committed taxonomy beside the config:** 2549 passed,
-  4 skipped (pre-new-test run); final run including the 33 new tests: **2582
-  passed, 4 skipped in 154.23s**. No stop condition triggered.
+  4 skipped (pre-new-test run); final run at HEAD: **2595 passed, 4 skipped
+  in 149.41s**. No stop condition triggered.
 - **Limits:** one corpus (8 documents, 27 chunks), one model
   (`all-MiniLM-L6-v2`, 384d), 25 queries (5 per kind), one machine, scratch
   `data_dir`; the oracle is an authored partition, not an agent's choice; no
@@ -987,7 +992,7 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
   byte-identical to the one copied beside the run config (`sha256 b523…`). The
   scratch configs are not committed: each is the committed config with
   `indexing.data_dir` repointed, so a re-run at any path reproduces them. The
-  override, the nine payloads and the one extra golden set **are** committed
+  override, the ten payloads and the one extra golden set **are** committed
   under `benchmarks/scope-runs/` (§0.1); each payload's run directory is
   rewritten to `<run>` and nothing else was edited.
 
@@ -1036,9 +1041,10 @@ python tools/eval_retrieval.py --config <scratch>/config.yaml \
 
 The committed fixture files, the payloads under `benchmarks/scope-runs/` and
 this report are the reviewable artifacts; the scratch configs are run data and
-are not committed. Every number in this report recomputes from a committed
-payload: `benchmarks/scope-runs/<arm>.json`, `reports[0].metrics` for the macro
-row and `reports[0].per_query[*].rank` for the per-row table.
+are not committed. The §0 table, §7.5's measured scores and §2's dense
+cross-check recompute from committed payloads: `benchmarks/scope-runs/<arm>.json`,
+`reports[0].metrics` for the macro row and `reports[0].per_query[*].rank` for the
+per-row table; the dense 0.320 is `dense-scoped-ops.json`'s `metrics.hit@1`.
 
 **The `long_pdf.pdf`→ops run (the one added in the fix round):**
 
