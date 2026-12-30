@@ -1908,8 +1908,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--domains", default=None,
                     help="Comma-separated domain ids applied to every query "
                          "(overrides each row's domains: field). Refused with "
-                         "the bm25 mode, which takes no scope parameters; "
-                         "use --modes dense,hybrid or --modes hybrid")
+                         "bm25, which takes no scope parameters and exits 1 "
+                         "with no table or --json written (use --modes "
+                         "dense,hybrid or --modes hybrid); a scoped run also "
+                         "passes the G3 gate, which can exit 1, and when it "
+                         "refuses no table and no --json file are written — "
+                         "see benchmarks/README.md")
     ap.add_argument("--toc-rerank", action="store_true",
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
