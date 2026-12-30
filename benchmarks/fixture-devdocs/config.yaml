@@ -1,0 +1,34 @@
+# Config for the flask (devdocs) corpus — mirrors benchmarks/fixture/config.yaml
+# so the two runs are comparable, but keeps its own index directory.
+corpora:
+  - name: devdocs
+    path: ./benchmarks/fixture-devdocs/corpus
+    extensions: [".md"]
+    weight: 1.0
+
+embedding:
+  model: all-MiniLM-L6-v2
+  dimensions: 384
+  cache_dir: ~/.guaipeca/models
+
+chunking:
+  max_size: 2000
+  overlap: 200
+  table_aware: true
+  split_on_headings: true
+
+indexing:
+  data_dir: ~/.guaipeca/devdocs-data
+  incremental: true
+  max_file_size: 52428800
+  exclude_dirs: [node_modules, .git, venv, __pycache__]
+
+search:
+  hybrid: true
+  bm25_weight: 1.0
+  dense_weight: 1.0
+  rrf_k: 60
+  max_chars: 8000
+  toc_rerank: false
+  toc_rerank_weight: 0.3
+  fusion_alpha: 0.3
