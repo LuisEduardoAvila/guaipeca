@@ -162,7 +162,7 @@ The correct page is not missing. It is **fragmented into two results that carry 
 headings**, and the page's own heading is third. A caller that dedupes by `section_id` — which is the whole point
 of having one — gets one result under `af450afbdfcc77ec` and is told the content begins under
 "MyResponseClass subclass.". New rule, same query: rank 1 is `flask-Response-force_type().md`, one section id, the
-real heading. **hit@1: 0/1 old, 1/1 new.** That is a probe that fails under the old rule, which is what a probe is
+real heading. **hit@1: 0/0 old, 1/1 new.** That is a probe that fails under the old rule, which is what a probe is
 supposed to do.
 
 **Row 2** moves the same way under hybrid (2 → 1) but not under bm25 (2 → 2). It is a real probe under one mode and
@@ -421,7 +421,7 @@ Both arms 1/1/1 — as at 100 pages. The chunk-level fact, re-measured on the gr
 
 | rule | section `2d3ee786bd9e3e84` (the page's own heading) | section `af450afbdfcc77ec` ("MyResponseClass subclass.") |
 |---|---|---|
-| **OLD** | 585 B — **does not contain the warning** | 593 chars / 597 B — contains it |
+| **OLD** | 585 chars / 585 B — **does not contain the warning** | 593 chars / 597 B — contains it |
 | **NEW** | 1179 chars / 1183 B — **contains the warning** | does not exist |
 
 Unchanged. A reader who fetched the correctly-named section under the old rule still did not get the sentence the
@@ -456,7 +456,7 @@ under the old rule. It is a witness (an anti-probe/mover), not evidence that a f
 
 **As strong on the probe, weaker as an aggregate, and harder to fake: two strong probes survive (row 1 by rank —
 OLD 1/2/2 vs NEW 1/1/1, the same split as at 100 pages — and row 6 at chunk level, where the old arm's own section
-is 585 B and misses the warning while the new arm's single 1179-char / 1183-B section contains it), one strong probe is lost
+is 585 chars / 585 B and misses the warning while the new arm's single 1179-char / 1183-B section contains it), one strong probe is lost
 (row 2 demoted, OLD 1/2/2 → NEW 3/2/1 because dense inverted), and the set's headline numbers no longer carry a
 clean chunker delta because 240 pandas pages moved dense hit@1 0.800 → 0.700 and bm25 0.700 → 0.800 while hybrid
 stayed 0.800 → 0.900.**
