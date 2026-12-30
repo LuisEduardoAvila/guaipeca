@@ -73,6 +73,14 @@ Every query has a non-empty `expect` list with real filenames from the corpus,
 so every query is scored. There are no distractor queries: the harness treats
 an empty `expect` as unscored, and the shape test requires `scored == total`.
 
+A query may also carry a `domains:` list, a scope applied to that row (#269).
+It is the only scope key the loader understands; `domains: []`, a bare string,
+and any unconsumed key such as `domain:` or `targets:` are refused rather than
+dropped. `--domains` overrides every row's list, and any scope refuses `bm25`
+and `--answerable` before the index build. A scoped run also passes the G3
+gate, which can exit 1 with no table and no `--json` file — see
+[Domain-scoped runs](#domain-scoped-runs-269) before scoping a new fixture.
+
 Each `semantic` query carries its evidence in `notes` — the concept asked, the
 answering sentence as `file:line`, and the near misses considered. A query
 whose answer is not unique in the corpus is replaced, not kept.
@@ -111,7 +119,9 @@ macro row answers "does retrieval work across the kinds I care about?" while
 the pooled row answers "what does an average query score?" The macro row is
 printed as its own block with a `k` column (a kind count) so it is never read
 as another query-count row. JSON schema 1.2 adds `reports[].macro`; schema 1.3
-adds the budget metric and provenance block described below.
+adds the budget metric and provenance block described below; schema 1.5 adds
+the scope provenance of a `--domains` run (see below), and 1.4 names
+`--record-results` rows.
 
 ### Recording per-result evidence identity
 
@@ -262,6 +272,87 @@ or search work.
 Macro changes reporting, not the ranking. On the previous 20-query set it
 kept BM25 ahead and widened the gap (MiniLM MRR@10: dense 0.615, bm25 0.900,
 hybrid 0.770 macro, against 0.631 / 0.875 / 0.750 pooled).
+
+### Domain-scoped runs (#269)
+
+A golden row may carry a `domains:` list, and `--domains` applies one list to
+every row. Both reach the same `searcher.search(...)` call; the flag wins over
+the row field, and a row records which source won under
+`per_query[].scope.source` (`flag` | `row`), with `reports[].scoped_rows`
+counting the narrowed rows. The keyword is passed only when a scope is
+resolved, so a flag-off call keeps its pre-existing argument list.
+
+    PYTHONPATH=src python tools/eval_retrieval.py \
+      --config benchmarks/fixture/config.yaml \
+      --queries benchmarks/fixture/golden-domains.yaml \
+      --modes hybrid \
+      --json /tmp/oracle.json
+
+`benchmarks/fixture/golden-domains.yaml` is the oracle fixture: the same 25
+rows as `golden.yaml`, each with the domain of its expected file. The unscoped
+arm uses `golden.yaml` and must stay unscoped.
+
+**bm25 is refused.** `Searcher.search_bm25` takes no scope parameters, and
+filtering its result list after the cutoff is a different operation from the
+scoped `search`, which narrows before ranking. A run that requests a scope
+(by flag or by any row's `domains:`) and asks for `bm25` exits 1 before the
+index-build loop and writes no `--json` file:
+
+    error: --domains cannot scope the bm25 mode: Searcher.search_bm25 takes no
+    scope parameters, and filtering its results after the cutoff is not the
+    scoped-search operation (narrowing happens before ranking). Drop bm25:
+    --modes hybrid   or   --modes dense,hybrid
+
+The default `--modes` is `dense,bm25,hybrid`, so `--domains` requires an
+explicit mode list. That is intended: the operator must say which modes were
+scoped. `--answerable` is likewise refused with a scope, because the
+answerable pass has its own search dispatch and running it unscoped while a
+retrieval arm is scoped would report two different experiments.
+
+**G3 is refused too, before the table and before the JSON.** Every scoped run
+also passes a partition gate. Before printing the headline it counts, for each
+scored row, the documents in the pinned generation whose stored member
+intersects that row's effective scope (the `--domains` flag wins over the row's
+`domains:`, exactly as in scoring), and prints the histogram on one line:
+
+    G3 partition gate: in-scope documents per scored row: 2 documents: 4 rows; 3 documents: 21 rows; mean 2.84
+
+If *every* scored row keeps exactly one in-scope document, the run exits 1 with
+that histogram, a one-line reason (the scoped search has narrowed to the
+expected file itself, so the number measures a lookup, not a filter) and
+**no headline table and no `--json` file**. A partition that keeps two or more
+documents in even one row passes, and so does a run with an unscoped row; those
+must be judged from the published histogram, not from the gate. A mean below
+1.5 prints a second `warning:` line and does not refuse. The gate is reachable
+only through `main`; a caller that invokes `evaluate_mode` or
+`Searcher.search` directly gets no gate.
+
+A scoped `--json` payload claims `schema_version` `"1.5"` and adds a
+`provenance` block: per corpus the generation id, chunks/vectors, per-file
+`sha256`, the other resolved `search.*` values in force, and the
+override path/digest; then the taxonomy path/digest/version, every stored
+`domains[]` entry per document, and the golden-set digest. `search.hybrid` and
+`search.modes` are the exception: they record the **effective per-call
+argument** of the reports the payload ran, not the configured default, so a
+dense run reads `"hybrid": false`, and a payload that ran both records
+`"hybrid": null`. `golden_set.rows_sha256` excludes the scope column, so
+`golden.yaml` and `golden-domains.yaml` can be shown to carry the same
+questions. A flag-off payload is unchanged: no `provenance` key and
+`schema_version` `"1.3"` (or `"1.4"` with recorded rows).
+
+A loader refuses `domains: []` (an empty scope selects nothing), a bare string,
+and any row key the harness does not consume (`domain:`, `targets:`), rather
+than dropping it. A silently dropped scope field would turn the oracle arm
+into the unscoped one.
+
+The recorded arms live under `benchmarks/scope-runs/`, one `--json` payload per
+run (`oracle.json`, `unscoped.json`, `dense-scoped-ops.json`, three
+`sensitivity-*.json`, three `wrong-*.json` controls, and `degenerate.json`),
+beside the override and extra golden set they ran. The results, and which of the
+issue's acceptance criteria this leg meets (the go/no-go is not among them),
+are in
+[`benchmarks/fixture/domains-scope-report.md`](fixture/domains-scope-report.md);
+this arm is `Part of #269` and does not close it.
 
 ### Budget-aware recall
 

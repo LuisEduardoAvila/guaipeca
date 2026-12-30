@@ -1,0 +1,33 @@
+# Deployment taxonomy for the benchmark fixture (#269).
+#
+# A domain is a query-side category: the member an agent could pick from the
+# query alone, before it has seen a result. Each non-reserved member carries a
+# positive membership rule; none is defined as "everything else". The reserved
+# dom:unknown@1 is the report for documents with no stored assignment and may
+# not be named by an override.
+taxonomy_version: 1
+domains:
+  - id: dom:usage@1
+    label: Usage and administration
+    description: >-
+      Documents a reader consults to use or run the product: the overview, the
+      FAQ, and the system administration manual. Positive rule: the document
+      explains what the product is, answers a how-do-I question, or walks an
+      administrator through installing, operating or maintaining it.
+  - id: dom:reference@1
+    label: API and release reference
+    description: >-
+      Documents a reader consults for exact names, signatures, error codes, or
+      version history: the API reference and the changelog. Positive rule: the
+      document is a lookup surface for the programmatic API or a record of what
+      changed between releases.
+  - id: dom:ops@1
+    label: Server operations and policy
+    description: >-
+      Documents a reader consults to configure, diagnose, or govern a running
+      deployment: the configuration guide, the troubleshooting guide, and the
+      data retention policy. Positive rule: the document states a server
+      parameter, a diagnostic step, or an operational policy.
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true

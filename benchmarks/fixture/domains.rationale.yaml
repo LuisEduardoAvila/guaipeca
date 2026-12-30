@@ -1,0 +1,85 @@
+schema:
+  taxonomy_version: 1
+  corpus: benchmark-docs
+documents:
+  api_reference.md:
+    domains: [dom:reference@1]
+    reason: >-
+      Reference for the public functions, flags and error codes: exact names,
+      signatures and values, no procedure.
+    cue: "function name, flag name, error code, parameter default"
+    alternative: dom:ops@1
+    rejected_because: >-
+      The ops member is about running the deployment; this file documents the
+      callable surface, so a query naming E_RESTORE_77 or EnablePelimNewLogic
+      points here.
+  changelog.md:
+    domains: [dom:reference@1]
+    reason: >-
+      Release history: what changed in each version of the product and its API.
+    cue: "version, release, added, fixed, changed"
+    alternative: dom:usage@1
+    rejected_because: >-
+      A changelog is not a how-to; a query asking what changed in 1.2.0 is
+      answered by release records, and grouping it with the manual would hide
+      that lookup.
+  config_guide.md:
+    domains: [dom:ops@1]
+    reason: >-
+      Server parameter tables and field types: the values an operator sets and
+      the limits the server enforces.
+    cue: "default port, worker count, request body limit, accepted field types"
+    alternative: dom:reference@1
+    rejected_because: >-
+      It is a table, but it configures a running server rather than describing
+      the API; the operational intent is the one a query uses.
+  faq.md:
+    domains: [dom:usage@1]
+    reason: >-
+      Question-and-answer guidance for using the product: supported models,
+      disabling BM25, retention of indexed documents, the migration flag.
+    cue: "can I, how do I, what happens if"
+    alternative: dom:ops@1
+    rejected_because: >-
+      The FAQ answers user questions rather than stating server policy or
+      diagnostics; only one of its answers is policy-adjacent.
+  long_pdf.pdf:
+    domains: [dom:usage@1]
+    reason: >-
+      System administration manual: install, configure, operate, maintain and
+      troubleshoot the platform, written as a guided manual.
+    cue: "installer, re-index, escalation contact, parameter defaults table"
+    alternative: dom:ops@1
+    rejected_because: >-
+      It overlaps operations, but its chapters are a guided manual for an
+      administrator, read as a whole; the overview and FAQ are the same
+      reader's entry points.
+  overview.md:
+    domains: [dom:usage@1]
+    reason: >-
+      Product overview and architecture: what the system is and the three
+      stages a document passes through.
+    cue: "what is, architecture, phases, pipeline, quick start"
+    alternative: dom:reference@1
+    rejected_because: >-
+      It explains concepts rather than listing exact values; a query about the
+      three-stage pipeline is answered by prose, not a table.
+  retention_policy.md:
+    domains: [dom:ops@1]
+    reason: >-
+      Data retention periods and the restoration procedure: an operational
+      policy for indexed corpora and their metadata.
+    cue: "how long kept, retention period, restoration, search logs"
+    alternative: null
+    rejected_because: >-
+      Forced: the document contains only policy and recovery content; no other
+      member's positive rule admits it.
+  troubleshooting.md:
+    domains: [dom:ops@1]
+    reason: >-
+      Diagnostic steps for common operating problems and the escalation path.
+    cue: "slow search, high memory, missing results, escalation"
+    alternative: dom:usage@1
+    rejected_because: >-
+      It is a diagnostic runbook for a running deployment, not a user how-to;
+      the ops rule names diagnostic steps.

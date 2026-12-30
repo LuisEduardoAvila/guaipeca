@@ -75,12 +75,14 @@ later if you want CI gating.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -102,6 +104,18 @@ SUPPORTED_SET_SUFFIXES = (".yaml", ".yml", ".json")
 # headerless fixture keeps loading unchanged (#275).
 EVIDENCE_GRAINS = ("chunk", "section", "file")
 DEFAULT_EVIDENCE_GRAIN = "chunk"
+
+# The row keys this harness consumes or knowingly carries (#269, T4). A key
+# outside this set is refused rather than silently dropped: a dropped scope
+# field would turn a scoped run into an unscoped one without saying so. The
+# non-scope keys are already present in tracked fixtures and are carried
+# unchanged; `domains` is the only scope key this harness understands.
+QUERY_ROW_KEYS = frozenset({
+    "query", "corpus", "corpora", "expect", "expected", "notes", "kind",
+    "domains",
+    # Pre-existing fixture metadata, not consumed by the harness.
+    "alternate", "anchor", "evidence", "caveat", "control", "dilution",
+})
 
 RECALL_BUDGET_KEY = "recall@budget"
 BUDGET_UNIT = "chars"
@@ -150,7 +164,13 @@ def load_golden_set(path: str) -> list[dict]:
 
     Returns a list of normalised query dicts:
         {"query": str, "corpus": str|None, "expect": list[str], "notes": str,
-         "kind": str, "evidence_grain": str}
+         "kind": str, "evidence_grain": str, "domains": list[str]|None}
+
+    ``domains`` is the per-row scope (#269): ``None`` when the key is absent,
+    otherwise a non-empty list of domain ids. An empty list is refused because
+    it selects nothing, and a bare string is refused because iterating it would
+    silently split an id into characters. An unknown row key is refused rather
+    than dropped.
 
     A top-level ``evidence_grain`` (``chunk`` | ``section`` | ``file``) is
     validated once and carried onto every dict; absent or ``null`` means
@@ -213,6 +233,45 @@ def load_golden_set(path: str) -> list[dict]:
                 f"error: query #{i} sets evidence_grain per query; declare it "
                 "once at the top level of the query file"
             )
+        unknown = set(raw) - QUERY_ROW_KEYS
+        if unknown:
+            named = ", ".join(sorted(unknown))
+            raise SystemExit(
+                f"error: query #{i} has unknown key(s) {named}; allowed row "
+                f"keys are {', '.join(sorted(QUERY_ROW_KEYS))}"
+            )
+
+        raw_domains = raw.get("domains")
+        if raw_domains is None:
+            domains = None
+        elif isinstance(raw_domains, str):
+            raise SystemExit(
+                f"error: query #{i} 'domains' must be a list of domain ids, "
+                f"not a string ({raw_domains!r}); use domains: [dom:...]"
+            )
+        elif not isinstance(raw_domains, list):
+            raise SystemExit(
+                f"error: query #{i} 'domains' must be a list of domain ids, "
+                f"got {raw_domains!r}"
+            )
+        elif not raw_domains:
+            raise SystemExit(
+                f"error: query #{i} 'domains' is an empty list; an empty "
+                "scope selects nothing. Omit the key for an unscoped row"
+            )
+        else:
+            domains = []
+            for value in raw_domains:
+                if not isinstance(value, str) or not value.strip():
+                    raise SystemExit(
+                        f"error: query #{i} 'domains' entries must be "
+                        f"non-empty strings, got {value!r}"
+                    )
+                domains.append(value.strip())
+            if len(set(domains)) != len(domains):
+                raise SystemExit(
+                    f"error: query #{i} 'domains' lists a duplicate domain id"
+                )
 
         expect = raw.get("expect") or raw.get("expected") or []
         if isinstance(expect, str):
@@ -226,6 +285,7 @@ def load_golden_set(path: str) -> list[dict]:
                 "notes": str(raw.get("notes", "")),
                 "kind": _extract_kind(raw),
                 "evidence_grain": grain,
+                "domains": domains,
             }
         )
     _require_single_grain(normalised)
@@ -457,6 +517,7 @@ def evaluate_mode(
     *,
     budget: int,
     record_results: bool = False,
+    flag_domains: list[str] | None = None,
 ) -> dict:
     """Run all queries in one mode; return aggregate metrics + per-query detail.
 
@@ -472,6 +533,12 @@ def evaluate_mode(
 
     ``record_results`` turns the per-result evidence record on (``--record-results``).
     It is off by default, and when off no ``results`` key is created at all.
+
+    ``flag_domains`` is the ``--domains`` value (#269, T5). ``None`` means the
+    flag was not given, so each row's own ``domains`` field decides; a list
+    wins over the row field. The resolved list is passed only to
+    ``searcher.search``; bm25 is refused in both layers (see
+    ``_evaluate_mode_inner``).
     """
     _validate_budget(budget)
     _require_single_grain(queries)
@@ -488,6 +555,7 @@ def evaluate_mode(
             cutoffs,
             budget=budget,
             record_results=record_results,
+            flag_domains=flag_domains,
         )
     finally:
         searcher.config.search.toc_rerank = original_toc
@@ -503,7 +571,21 @@ def _evaluate_mode_inner(
     *,
     budget: int,
     record_results: bool = False,
+    flag_domains: list[str] | None = None,
 ) -> dict:
+    # The second boundary for the bm25 refusal (#269, T5, §3.3): `main` refuses
+    # before the index loop, and this one catches a caller that bypasses it
+    # (a test, a notebook, a wrapper) so a post-filtered bm25 result cannot be
+    # produced by accident. The precedent is `_require_single_grain`.
+    row_scope_requested = any(q.get("domains") for q in queries)
+    if mode == "bm25" and (flag_domains is not None or row_scope_requested):
+        raise SystemExit(
+            "error: --domains cannot scope the bm25 mode: Searcher.search_bm25 "
+            "takes no scope parameters, and filtering its results after the "
+            "cutoff is not the scoped-search operation (narrowing happens "
+            "before ranking). Drop bm25: --modes hybrid   or   --modes "
+            "dense,hybrid"
+        )
     ranks: list[int | None] = []
     budget_hits: list[bool] = []
     missing_total = 0
@@ -532,13 +614,34 @@ def _evaluate_mode_inner(
         if mode == "bm25":
             # search_bm25 always returns chunk results; it has no return_mode.
             res = searcher.search_bm25(q["query"], top_k=max_k, corpora=corpora)
+            scope = None
+            scope_source = "none"
         else:
+            row_domains = q.get("domains")
+            if flag_domains is not None:
+                scope = flag_domains
+                scope_source = "flag"
+            elif row_domains:
+                scope = row_domains
+                scope_source = "row"
+            else:
+                scope = None
+                scope_source = "none"
+            # The flag wins over the row field (#269, T5): that is how the
+            # wrong-domain control forces every query into one member while
+            # the oracle arm runs from the row fields.
+            # The scope keyword is passed only when one was resolved: an
+            # unscoped call keeps the existing argument list, argument for
+            # argument, so every existing caller and test double keeps its
+            # shape (and the flag-off payload stays byte-identical).
+            narrowing = {"domains": scope} if scope is not None else {}
             res = searcher.search(
                 q["query"],
                 top_k=max_k,
                 corpora=corpora,
                 hybrid=(mode == "hybrid"),
                 return_mode=BUDGET_RETURN_MODE,
+                **narrowing,
             )
         results = res.get("results", [])
         rank = first_hit_rank(results, q["expect"])
@@ -577,6 +680,16 @@ def _evaluate_mode_inner(
                     os.path.basename(str(r.get("source_path", ""))) for r in results[:5]
                 ],
                 "error": res.get("error"),
+                **(
+                    {
+                        "scope": {
+                            "source": scope_source,
+                            "domains": list(scope),
+                        }
+                    }
+                    if scope is not None
+                    else {}
+                ),
                 **(
                     {
                         "results": [
@@ -655,6 +768,11 @@ def _evaluate_mode_inner(
         "macro": macro,
         "by_kind": by_kind_metrics,
         "budget_missing_chunks": missing_total,
+        **(
+            {"scoped_rows": sum(1 for pq in per_query if "scope" in pq)}
+            if any("scope" in pq for pq in per_query)
+            else {}
+        ),
         "per_query": per_query,
     }
 
@@ -1483,6 +1601,290 @@ def _preflight_dimensions(searcher) -> None:
                 )
 
 
+def _file_sha256(path: Path) -> str | None:
+    """The file's sha256, or ``None`` when it cannot be read."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+PARTITION_MEAN_FLOOR = 1.5
+
+
+def _corpus_document_members(searcher) -> dict[str, list[frozenset[str]]]:
+    """Stored member ids for every document, per corpus, in one read.
+
+    ``pinned_scope_snapshot`` is the same store the scoped search resolves
+    against, so the gate counts the documents the run could actually have
+    returned, not a re-read of the override file.
+    """
+    inventory: dict[str, list[frozenset[str]]] = {}
+    for name in sorted(searcher.corpora):
+        corpus_idx = searcher.corpora[name]
+        _snapshot, metadata = corpus_idx.pinned_scope_snapshot()
+        members: list[frozenset[str]] = []
+        for record in (metadata.get("records") or {}).values():
+            if not isinstance(record, dict):
+                continue
+            stored = record.get("domains")
+            ids = (
+                {
+                    entry.get("id")
+                    for entry in stored
+                    if isinstance(entry, dict) and entry.get("id")
+                }
+                if isinstance(stored, list)
+                else set()
+            )
+            members.append(frozenset(ids))
+        inventory[name] = members
+    return inventory
+
+
+def partition_gate(
+    searcher,
+    queries: list[dict],
+    flag_domains: list[str] | None,
+) -> dict | None:
+    """G3: refuse a partition that keeps exactly one document per row (#269).
+
+    G3's target is the target leg's tautology at document grain: when every
+    scored row's scope keeps exactly one corpus document, the scoped search is
+    not filtering candidates, it is selecting the expected file. The gate
+    counts documents from the generation the searcher has pinned (the
+    ``pinned_scope_snapshot`` records, not the override text) and resolves the
+    per-row scope exactly as ``_evaluate_mode_inner`` does: the flag wins over
+    the row field.
+
+    The gate is deliberately narrow, and the limit is stated here so it is not
+    mistaken for completeness: it refuses only when *all* scored rows keep
+    exactly one document. A partition that keeps two documents in even one
+    row, or leaves one row unscoped, passes and must be judged from the
+    published histogram. This is the honest boundary: a document count alone
+    cannot tell whether a two-document scope filters or is a coin flip between
+    the expected file and its only competitor, so the gate refuses the uniform
+    lookup a one-document-per-member taxonomy produces and reports every other
+    partition rather than certifying it.
+
+    Returns ``None`` when the searcher holds no stored document records, so the
+    caller can say the gate could not be evaluated instead of passing it
+    silently. Otherwise returns per-row counts, the histogram, the mean over
+    scoped rows, and ``fires``.
+    """
+    inventory = _corpus_document_members(searcher)
+    total_documents = sum(len(members) for members in inventory.values())
+    if total_documents == 0:
+        return None
+
+    rows = []
+    for query in queries:
+        if not query["expect"]:
+            continue
+        if flag_domains is not None:
+            scope = list(flag_domains)
+        else:
+            scope = query.get("domains")
+        corpus_filter = query.get("corpus")
+        if corpus_filter:
+            names = (
+                [c.strip() for c in corpus_filter.split(",")]
+                if isinstance(corpus_filter, str)
+                else list(corpus_filter)
+            )
+        else:
+            names = list(inventory)
+        if scope is None:
+            rows.append(
+                {"query": query["query"], "scope": None, "documents": None}
+            )
+            continue
+        wanted = set(scope)
+        count = sum(
+            1
+            for name in names
+            for members in inventory.get(name, [])
+            if members & wanted
+        )
+        rows.append(
+            {"query": query["query"], "scope": list(scope), "documents": count}
+        )
+
+    counts = [row["documents"] for row in rows if row["documents"] is not None]
+    histogram = Counter(counts)
+    mean = sum(counts) / len(counts) if counts else 0.0
+    fires = bool(rows) and len(counts) == len(rows) and all(
+        count == 1 for count in counts
+    )
+    return {
+        "rows": rows,
+        "histogram": dict(sorted(histogram.items())),
+        "mean": mean,
+        "scored_rows": len(rows),
+        "scoped_rows": len(counts),
+        "fires": fires,
+    }
+
+
+def format_partition_gate(gate: dict) -> str:
+    """One line: the G3 histogram and its mean, published either way."""
+    parts = []
+    for count, row_count in gate["histogram"].items():
+        document_word = "document" if count == 1 else "documents"
+        row_word = "row" if row_count == 1 else "rows"
+        parts.append(f"{count} {document_word}: {row_count} {row_word}")
+    if not parts:
+        return "G3 partition gate: no scored rows to judge"
+    return (
+        "G3 partition gate: in-scope documents per scored row: "
+        + "; ".join(parts)
+        + f"; mean {gate['mean']:.2f}"
+    )
+
+
+def _scope_provenance(
+    searcher,
+    *,
+    config_path: str,
+    queries_path: str,
+    queries: list[dict],
+    effective_modes: list[str],
+) -> dict:
+    """Identity of the snapshot and the partition a scoped run used (#269, T6).
+
+    Built only when a scope is active, so a flag-off ``--json`` payload stays
+    byte-identical. Everything here is read from the stores the search used:
+    ``pinned_scope_snapshot`` returns the generation's records with the chunk
+    snapshot. ``search.hybrid`` is the effective per-call ``hybrid=`` argument
+    of the reports that ran, not ``searcher.config.search.hybrid`` (the
+    configured default), and ``search.modes`` names those effective modes;
+    ``hybrid`` is ``None`` when they disagree, because a mixed dense/hybrid
+    payload has no single value and reporting the config default would
+    mislabel the dense arm. The other ``search.*`` fields are the resolved
+    config values in force. The golden-set digest is computed here on the
+    scoped path even without ``--answerable``; ``rows_sha256`` excludes the
+    per-row scope column so the unscoped and oracle fixtures can be shown to
+    carry the same questions.
+    """
+    from guaipeca.domains import (
+        OVERRIDE_FILENAME,
+        load_taxonomy,
+        taxonomy_path_for,
+    )
+
+    corpora: dict[str, dict] = {}
+    scope_documents: dict[str, dict[str, dict]] = {}
+    for name in sorted(searcher.corpora):
+        corpus_idx = searcher.corpora[name]
+        snapshot, metadata = corpus_idx.pinned_scope_snapshot()
+        chunks, faiss_index, _bm25 = snapshot
+        records = metadata.get("records") or {}
+        documents = metadata.get("documents") or {}
+        corpus_root = os.path.expanduser(str(corpus_idx.corpus.path))
+        files: dict[str, str | None] = {}
+        per_document: dict[str, dict] = {}
+        for handle, record in records.items():
+            if not isinstance(record, dict):
+                continue
+            stored_path = (
+                (documents.get(handle) or {}).get("path")
+                or record.get("source_path")
+            )
+            if not stored_path:
+                continue
+            try:
+                relative = os.path.relpath(str(stored_path), corpus_root)
+            except ValueError:
+                relative = str(stored_path)
+            files[relative] = record.get("sha256")
+            stored = record.get("domains")
+            per_document[relative] = {
+                "domains": [
+                    {
+                        "id": entry.get("id"),
+                        "taxonomy_version": entry.get("taxonomy_version"),
+                        "provenance": entry.get("provenance"),
+                    }
+                    for entry in stored
+                    if isinstance(entry, dict)
+                ]
+                if isinstance(stored, list)
+                else [],
+            }
+        override_path = corpus_idx.index_dir / OVERRIDE_FILENAME
+        corpora[name] = {
+            "generation": metadata.get("generation"),
+            "chunks": len(chunks),
+            "vectors": int(getattr(faiss_index, "ntotal", 0) or 0),
+            "search": {
+                "hybrid": (
+                    effective_modes[0] == "hybrid"
+                    if len(effective_modes) == 1
+                    else None
+                ),
+                "modes": list(effective_modes),
+                "bm25_weight": searcher.config.search.bm25_weight,
+                "dense_weight": searcher.config.search.dense_weight,
+                "rrf_k": searcher.config.search.rrf_k,
+                "toc_rerank": bool(searcher.config.search.toc_rerank),
+                "max_chars": searcher.config.search.max_chars,
+            },
+            "files_sha256": files,
+            "override": {
+                "path": str(override_path),
+                "sha256": _file_sha256(override_path),
+            },
+        }
+        scope_documents[name] = per_document
+
+    taxonomy_block = None
+    taxonomy_path = taxonomy_path_for(config_path)
+    if taxonomy_path is not None:
+        taxonomy_block = {
+            "path": str(taxonomy_path),
+            "sha256": _file_sha256(taxonomy_path),
+        }
+        if taxonomy_path.exists():
+            try:
+                taxonomy = load_taxonomy(taxonomy_path)
+            except Exception:
+                taxonomy = None
+            if taxonomy is not None:
+                taxonomy_block["version"] = taxonomy.version
+                taxonomy_block["ids"] = sorted(taxonomy.ids)
+
+    canonical_rows = [
+        {
+            "query": query["query"],
+            "corpus": query["corpus"],
+            "expect": query["expect"],
+            "notes": query["notes"],
+            "kind": query["kind"],
+            "evidence_grain": query["evidence_grain"],
+        }
+        for query in queries
+    ]
+    golden_path = _canonical(queries_path)
+    return {
+        "corpora": corpora,
+        "scope": {
+            "taxonomy": taxonomy_block,
+            "documents": scope_documents,
+        },
+        "golden_set": {
+            "path": str(golden_path),
+            "sha256": _file_sha256(golden_path),
+            "rows_sha256": hashlib.sha256(
+                json.dumps(
+                    canonical_rows,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest(),
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Measure Guaipeca retrieval quality (recall@k / MRR / NDCG).",
@@ -1503,6 +1905,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--modes", default="dense,bm25,hybrid",
                     help="Comma-separated modes: dense,bm25,hybrid "
                          "(default: dense,bm25,hybrid)")
+    ap.add_argument("--domains", default=None,
+                    help="Comma-separated domain ids applied to every query "
+                         "(overrides each row's domains: field). Refused with "
+                         "bm25, which takes no scope parameters and exits 1 "
+                         "with no table or --json written (use --modes "
+                         "dense,hybrid or --modes hybrid); a scoped run also "
+                         "passes the G3 gate, which can exit 1, and when it "
+                         "refuses no table and no --json file are written — "
+                         "see benchmarks/README.md")
     ap.add_argument("--toc-rerank", action="store_true",
                     help="Also evaluate with toc_rerank enabled")
     ap.add_argument("--json", dest="json_out", default=None,
@@ -1753,6 +2164,49 @@ def main(argv: list[str] | None = None) -> int:
     wants_dense = any(m in {"dense", "hybrid"} for m in mode_specs)
     wants_bm25 = any(m in {"bm25", "hybrid"} for m in mode_specs)
 
+    # --domains is parsed exactly like --modes: comma-separated, stripped and
+    # de-duplicated. An empty value is refused rather than read as "no scope":
+    # an empty scope selects nothing (#269, T4/T5).
+    flag_domains: list[str] | None = None
+    if args.domains is not None:
+        flag_domains = []
+        for value in args.domains.split(","):
+            value = value.strip()
+            if not value:
+                raise SystemExit(
+                    "error: --domains values must be non-empty domain ids"
+                )
+            if value not in flag_domains:
+                flag_domains.append(value)
+        if not flag_domains:
+            raise SystemExit(
+                "error: --domains needs at least one domain id"
+            )
+
+    # A scope may be requested by the flag or by a golden row's own `domains:`
+    # field. bm25 has no scope parameters and a post-filtered result is a
+    # different operation, so refuse before the index-build loop. This is not
+    # free: the refusal sits after GuaipecaConfig.from_yaml, the Converter, the
+    # embedder warm-up, Searcher(...) and _preflight_dimensions(), which opens
+    # every corpus's existing index (that is how dimensions are checked). A
+    # refused run therefore pays config load and warm-up (~0.6 s here) but
+    # never the corpus build, and writes no --json file (#269, T5 §3.3, P9).
+    row_scope_requested = any(q.get("domains") for q in queries or [])
+    scope_requested = flag_domains is not None or row_scope_requested
+    if scope_requested and "bm25" in mode_specs:
+        raise SystemExit(
+            "error: --domains cannot scope the bm25 mode: Searcher.search_bm25 "
+            "takes no scope parameters, and filtering its results after the "
+            "cutoff is not the scoped-search operation (narrowing happens "
+            "before ranking). Drop bm25: --modes hybrid   or   --modes "
+            "dense,hybrid"
+        )
+    if args.answerable and scope_requested:
+        raise SystemExit(
+            "error: --answerable is not supported with a domain scope in this "
+            "change; run the retrieval arm and the answerable pass separately"
+        )
+
     # Build any missing index component before evaluating. Refuse to touch a
     # corpus whose path is gone: force=True would overwrite a populated index
     # with an empty one.
@@ -1846,6 +2300,7 @@ def main(argv: list[str] | None = None) -> int:
             cutoffs=cutoffs,
             budget=budget_chars,
             record_results=args.record_results,
+            flag_domains=flag_domains,
         )
         rep["mode"] = mode  # preserve the +toc suffix in the report
         reports.append(rep)
@@ -1918,6 +2373,50 @@ def main(argv: list[str] | None = None) -> int:
                 + ", ".join(f"{item['query']!r}" for item in excluded)
             )
 
+    # G3 (#269, T8): print the partition histogram before the headline and
+    # refuse the all-rows-one-document lookup. The gate runs here, not in a
+    # consumer of --json, because this is where a headline number is printed:
+    # a partition that would measure a lookup never reaches the table.
+    if scope_requested:
+        gate = partition_gate(searcher, queries, flag_domains)
+        if gate is None:
+            print(
+                "G3 partition gate: not evaluated — the searcher holds no "
+                "stored document records",
+                file=sys.stderr,
+            )
+        else:
+            print(format_partition_gate(gate))
+            if gate["scoped_rows"] != gate["scored_rows"]:
+                print(
+                    f"warning: G3 is not applicable to the unscoped "
+                    f"{gate['scored_rows'] - gate['scoped_rows']} of "
+                    f"{gate['scored_rows']} scored rows: it refuses only when "
+                    "every scored row is scoped to one document",
+                    file=sys.stderr,
+                )
+            if gate["fires"]:
+                print(
+                    f"error: G3 refuses this run: all {gate['scored_rows']} "
+                    "scored rows keep exactly one in-scope document. That is "
+                    "the target leg's tautology at document grain: the scoped "
+                    "search narrows to the expected file itself, so the number "
+                    "measures a lookup, not a filter. G3 sees only this "
+                    "all-rows-one case; a partition that keeps two documents "
+                    "in even one row, or leaves a row unscoped, passes it and "
+                    "must be judged from the published histogram.",
+                    file=sys.stderr,
+                )
+                return 1
+            if gate["mean"] < PARTITION_MEAN_FLOOR:
+                print(
+                    f"warning: G3 flags this partition: mean in-scope "
+                    f"documents per row {gate['mean']:.2f} is below "
+                    f"{PARTITION_MEAN_FLOOR:.1f}; the number is published, "
+                    "not refused",
+                    file=sys.stderr,
+                )
+
     print_report(
         reports,
         scored_total=len(scored),
@@ -1949,16 +2448,35 @@ def main(argv: list[str] | None = None) -> int:
                 "vectors": corpus_idx._faiss_index.ntotal if corpus_idx._faiss_index else 0,
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
-        # 1.4 names the per-result evidence record (#275). It is claimed only
-        # when recording is on AND a row was actually written, so a flag-off
-        # run stays byte-identical and every existing 1.3 pin holds.
+        # 1.4 names the per-result evidence record (#275); 1.5 names the scoped
+        # provenance block (#269). Each is claimed only when its content exists,
+        # so a flag-off run stays byte-identical and every existing 1.3 pin holds.
         recorded = any(
             bool(pq.get("results"))
             for rep in reports
             for pq in rep.get("per_query", [])
         )
+        provenance = (
+            _scope_provenance(
+                searcher,
+                config_path=config_path,
+                queries_path=args.queries,
+                queries=queries,
+                effective_modes=sorted(
+                    {report["mode"].replace("+toc", "") for report in reports}
+                ),
+            )
+            if scope_requested
+            else None
+        )
+        if provenance is not None:
+            schema_version = "1.5"
+        elif args.record_results and recorded:
+            schema_version = "1.4"
+        else:
+            schema_version = "1.3"
         out = {
-            "schema_version": "1.4" if (args.record_results and recorded) else "1.3",
+            "schema_version": schema_version,
             "generated_at": datetime.now(UTC).isoformat(),
             "golden_set": args.queries,
             "config": config_path,
@@ -1975,6 +2493,7 @@ def main(argv: list[str] | None = None) -> int:
             },
             "scored_queries": len(scored),
             "corpora": corpora_info,
+            **({"provenance": provenance} if provenance is not None else {}),
             "reports": reports,
         }
         _write_json(args.json_out, out)

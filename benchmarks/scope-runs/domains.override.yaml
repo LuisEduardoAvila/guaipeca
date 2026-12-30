@@ -1,0 +1,26 @@
+taxonomy_version: 1
+documents:
+  benchmarks/fixture/corpus/api_reference.md:
+    domains:
+    - dom:reference@1
+  benchmarks/fixture/corpus/changelog.md:
+    domains:
+    - dom:reference@1
+  benchmarks/fixture/corpus/config_guide.md:
+    domains:
+    - dom:ops@1
+  benchmarks/fixture/corpus/faq.md:
+    domains:
+    - dom:usage@1
+  benchmarks/fixture/corpus/long_pdf.pdf:
+    domains:
+    - dom:usage@1
+  benchmarks/fixture/corpus/overview.md:
+    domains:
+    - dom:usage@1
+  benchmarks/fixture/corpus/retention_policy.md:
+    domains:
+    - dom:ops@1
+  benchmarks/fixture/corpus/troubleshooting.md:
+    domains:
+    - dom:ops@1
