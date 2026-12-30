@@ -1,0 +1,43 @@
+# Deployment taxonomy for the DevDocs corpus (guaipeca#292).
+#
+# A domain is a query-side category: the member an agent could pick from the
+# query alone, before it has seen a result. Each non-reserved member carries a
+# positive membership rule; none is defined as "everything else". The reserved
+# dom:unknown@1 is the report for documents with no stored assignment and may
+# not be named by an override.
+#
+# Two members, because this corpus has two documentation families and the
+# pandas half admits no concept axis of its own: its 240 pages share one
+# doc_id namespace, and its second level is a URL path (`core`, `api`,
+# `arrays`), not a concept a query could name. Every page of the flask family
+# is a component of an HTTP request or the application object that owns one;
+# every page of the pandas family is a data structure or an operation on one.
+# The per-page justification is in `domains.rationale.yaml`.
+#
+# This file must NOT sit beside `config.yaml`: a taxonomy there reclassifies
+# the corpus and the committed `probe-run.json` can never be reproduced again
+# (`tests/test_devdocs_supplement.py` asserts it is absent). The scoped run is
+# made from a scratch config with a copy of this file beside it.
+taxonomy_version: 1
+domains:
+  - id: dom:web-request@1
+    label: Web request/response and application structure
+    description: >-
+      Documents a developer consults to build or debug a web application's
+      request handling: an application or blueprint object, a route, a request
+      or response object, a view/context-hook registration, a session or cookie
+      operation, CLI entry points, and the extension protocol they plug into.
+      Positive rule: the document's subject is a component of an HTTP request
+      or response cycle, or of the application object that owns one.
+  - id: dom:data-array@1
+    label: Data structures, arrays and computation
+    description: >-
+      Documents a developer consults to compute over or reshape a data
+      structure: a DataFrame, Series, Index, array or categorical, and the
+      operations on them (aggregation, alignment, dtype and NaN handling,
+      missing-data fill, string and window operations). Positive rule: the
+      document's subject is a data structure or an operation on one, with no
+      HTTP request or response in it.
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
