@@ -1,0 +1,2382 @@
+{
+  "corpus": {
+    "devdocs": {
+      "chunks": 483,
+      "files": 340,
+      "section_ids": 342,
+      "generation": "gen-20261230t181857-2125588-e923"
+    },
+    "devdocs-pandas": {
+      "chunks": 305,
+      "files": 240,
+      "section_ids": 240,
+      "generation": "gen-20261230t181857-2125588-1e06"
+    }
+  },
+  "rows": [
+    {
+      "row": 1,
+      "query": "does force_type change the original response or return a new object",
+      "expect": [
+        "flask-Response-force_type().md"
+      ],
+      "kind": "semantic",
+      "notes": "probe-class-1: (strength: real \u2014 labelling, the strongest case) flask-Response-force_type() had 2 section ids under the ",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-process_response().md",
+              "section": "1c936c0d138cf15b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "pandas-reference-api-pandas-dataframe-apply-class.md",
+              "section": "64afc978906be19a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-dispatch_request().md",
+              "section": "478413c466ce1c7a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-freeze().md",
+              "section": "8a355754901e0c66",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "pandas-reference-api-pandas-dataframe-asfreq-class.md",
+              "section": "15008d426b732af8",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Flask-dispatch_request().md",
+              "section": "478413c466ce1c7a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-process_response().md",
+              "section": "1c936c0d138cf15b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "pandas-reference-api-pandas-dataframe-apply-class.md",
+              "section": "64afc978906be19a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 2,
+      "query": "which parameters does force_type accept when converting an application",
+      "expect": [
+        "flask-Response-force_type().md"
+      ],
+      "kind": "lexical",
+      "notes": "probe-class-1: (strength: real \u2014 labelling) same page, a second angle. Under OLD hybrid: 1=flask-Response-class.md 2=af4",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "pandas-reference-api-pandas-api-extensions-extensiondtype-construct_from_string-class.md",
+              "section": "b3edcd1fde6f6c94",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "pandas-reference-api-pandas-api-types-is_unsigned_integer_dtype-class.md",
+              "section": "44fe085205ea489e",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "pandas-reference-api-pandas-api-types-infer_dtype-class.md",
+              "section": "ad87bb7440600daa",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "pandas-reference-api-pandas-api-types-is_signed_integer_dtype-class.md",
+              "section": "eb2a6041e1168614",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "pandas-reference-api-pandas-api-extensions-extensiondtype-is_dtype-class.md",
+              "section": "5d6902d408766264",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md",
+              "section": "cf7a6b11f34ce8d8",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "pandas-reference-api-pandas-api-types-is_numeric_dtype-class.md",
+              "section": "ee4a0123d070ddf5",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Flask-app_context().md",
+              "section": "ab1f9043160d28c6",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "pandas-reference-api-pandas-categoricalindex-set_categories-class.md",
+              "section": "dce97aec8796293f",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-after_this_request-class.md",
+              "section": "4caafbd85be9ecde",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "pandas-reference-api-pandas-api-extensions-extensiondtype-construct_from_string-class.md",
+              "section": "b3edcd1fde6f6c94",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "pandas-reference-api-pandas-api-types-is_unsigned_integer_dtype-class.md",
+              "section": "44fe085205ea489e",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "pandas-reference-api-pandas-api-types-infer_dtype-class.md",
+              "section": "ad87bb7440600daa",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "pandas-reference-api-pandas-api-types-is_signed_integer_dtype-class.md",
+              "section": "eb2a6041e1168614",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "pandas-reference-api-pandas-api-extensions-extensiondtype-is_dtype-class.md",
+              "section": "5d6902d408766264",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md",
+              "section": "cf7a6b11f34ce8d8",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-app_context().md",
+              "section": "ab1f9043160d28c6",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 3,
+      "query": "what does from_app return and why set buffered to True",
+      "expect": [
+        "flask-Response-from_app().md",
+        "flask-Response-class.md"
+      ],
+      "kind": "semantic",
+      "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: flask-Response-",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-from_app().md",
+              "section": "54bed503bc3f7c1f",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-appcontext_pushed-class.md",
+              "section": "04bd270286c82540",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Request-get_data().md",
+              "section": "6c6c0122d3252772",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-do_teardown_appcontext().md",
+              "section": "9bfa5f9f321f5130",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-get_app_iter().md",
+              "section": "8d7ca78795258ceb",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Flask-do_teardown_request().md",
+              "section": "4be0e21364e77aa7",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-from_app().md",
+              "section": "54bed503bc3f7c1f",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Request-get_data().md",
+              "section": "6c6c0122d3252772",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-from_app().md",
+              "section": "54bed503bc3f7c1f",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Request-get_data().md",
+              "section": "6c6c0122d3252772",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-appcontext_pushed-class.md",
+              "section": "04bd270286c82540",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-do_teardown_appcontext().md",
+              "section": "9bfa5f9f321f5130",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 4,
+      "query": "make_conditional returns self so it can be chained and changes the object in place",
+      "expect": [
+        "flask-Response-make_conditional().md",
+        "flask-Response-class.md"
+      ],
+      "kind": "semantic",
+      "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: make_conditional",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Flask-make_response().md",
+              "section": "504b9894151813fc",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "pandas-reference-api-pandas-api-types-is_list_like-class.md",
+              "section": "4ba187d0f28bbeb1",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "pandas-reference-api-pandas-api-types-is_file_like-class.md",
+              "section": "975992a03c6cae11",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "pandas-reference-api-pandas-api-extensions-register_dataframe_accessor-class.md",
+              "section": "02385b23a23e4a98",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "pandas-reference-api-pandas-api-extensions-register_series_accessor-class.md",
+              "section": "7644f56bb9a371a3",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "pandas-reference-api-pandas-api-extensions-register_index_accessor-class.md",
+              "section": "e615387b220f8183",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-cli-AppGroup-class.md",
+              "section": "1a4de7f9d14f617c",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "pandas-reference-api-pandas-categoricalindex-set_categories-class.md",
+              "section": "dce97aec8796293f",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "pandas-reference-api-pandas-api-extensions-extensionarray-shift-class.md",
+              "section": "ab76fa3325f8652a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Flask-make_response().md",
+              "section": "504b9894151813fc",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "pandas-reference-api-pandas-api-types-is_list_like-class.md",
+              "section": "4ba187d0f28bbeb1",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "pandas-reference-api-pandas-api-types-is_file_like-class.md",
+              "section": "975992a03c6cae11",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 5,
+      "query": "why does get_wsgi_headers return a copy instead of modifying the response",
+      "expect": [
+        "flask-Response-get_wsgi_headers().md"
+      ],
+      "kind": "lexical",
+      "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: get_wsgi_headers",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-get_wsgi_response().md",
+              "section": "eff2dae472eb8d35",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-process_response().md",
+              "section": "1c936c0d138cf15b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-get_app_iter().md",
+              "section": "8d7ca78795258ceb",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Flask-errorhandler().md",
+              "section": "c1eb7479d526e22b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Blueprint-errorhandler().md",
+              "section": "736ed1a622320d98",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-get_json().md",
+              "section": "c86d6d52565c5c48",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-dispatch_request().md",
+              "section": "478413c466ce1c7a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-get_wsgi_response().md",
+              "section": "eff2dae472eb8d35",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-errorhandler().md",
+              "section": "c1eb7479d526e22b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Blueprint-errorhandler().md",
+              "section": "736ed1a622320d98",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-process_response().md",
+              "section": "1c936c0d138cf15b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-dispatch_request().md",
+              "section": "478413c466ce1c7a",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 6,
+      "query": "using force_type to post-process responses in the main dispatcher with subclass functionality",
+      "expect": [
+        "flask-Response-force_type().md"
+      ],
+      "kind": "semantic",
+      "notes": "probe-class-2: (strength: real \u2014 truncation, verified at chunk level) the warning this asks about, \"this will modify res",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-dispatch_request().md",
+              "section": "478413c466ce1c7a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-appcontext_pushed-class.md",
+              "section": "04bd270286c82540",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md",
+              "section": "cf7a6b11f34ce8d8",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Markup-class.md",
+              "section": "65b1594ba5fb0fa8",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "pandas-reference-api-pandas-core-resample-resampler-fillna-class.md",
+              "section": "7fbf70a399012a9f",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-cli-FlaskGroup-class.md",
+              "section": "c26c3ebe6b57ed94",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "pandas-reference-api-pandas-core-resample-resampler-bfill-class.md",
+              "section": "76e7b8ec9243a349",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-dispatch_request().md",
+              "section": "478413c466ce1c7a",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-appcontext_pushed-class.md",
+              "section": "04bd270286c82540",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Request-application().md",
+              "section": "05ab759ef53f36f3",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 7,
+      "query": "what header does get_wsgi_response return first and how is HEAD handled",
+      "expect": [
+        "flask-Response-get_wsgi_response().md",
+        "flask-Response-class.md"
+      ],
+      "kind": "lexical",
+      "notes": "probe-class-2: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: get_wsgi_respon",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-get_wsgi_response().md",
+              "section": "eff2dae472eb8d35",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Flask-process_response().md",
+              "section": "1c936c0d138cf15b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-get_app_iter().md",
+              "section": "8d7ca78795258ceb",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-force_type().md",
+              "section": "2d3ee786bd9e3e84",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-force_type().md",
+              "section": "af450afbdfcc77ec",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_wsgi_response().md",
+              "section": "eff2dae472eb8d35",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-freeze().md",
+              "section": "8a355754901e0c66",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "pandas-reference-api-pandas-core-groupby-groupby-head-class.md",
+              "section": "899df6324b9f0ba6",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_wsgi_response().md",
+              "section": "eff2dae472eb8d35",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-process_response().md",
+              "section": "1c936c0d138cf15b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 8,
+      "query": "what encoding does the response body use when text is returned",
+      "expect": [
+        "flask-Response-get_data().md",
+        "flask-Response-class.md"
+      ],
+      "kind": "semantic",
+      "notes": "probe-class-3: (control) flask-Response-get_data() has no column-0 \"#\" beyond its title, so the old and new rules produc",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-get_data().md",
+              "section": "20e3cb6e0b62d3d6",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Markup-class.md",
+              "section": "65b1594ba5fb0fa8",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Flask-make_response().md",
+              "section": "504b9894151813fc",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-get_data().md",
+              "section": "20e3cb6e0b62d3d6",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Markup-class.md",
+              "section": "65b1594ba5fb0fa8",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 9,
+      "query": "pickling a response requires the body buffered and a content length and etag computed",
+      "expect": [
+        "flask-Response-freeze().md"
+      ],
+      "kind": "lexical",
+      "notes": "probe-class-3: (control \u2014 but NOT inert, read \u00a74 of probe-report.md) flask-Response-freeze() has no column-0 \"#\" beyond ",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-freeze().md",
+              "section": "8a355754901e0c66",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-get_data().md",
+              "section": "20e3cb6e0b62d3d6",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Request-get_data().md",
+              "section": "6c6c0122d3252772",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 2,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-freeze().md",
+              "section": "8a355754901e0c66",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Request-class.md",
+              "section": "7ca2c3058e1dc0ab",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Request-get_data().md",
+              "section": "6c6c0122d3252772",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Response-freeze().md",
+              "section": "8a355754901e0c66",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Response-make_conditional().md",
+              "section": "e1d83b7e087163d9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Response-class.md",
+              "section": "115360b4944ee947",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Response-get_wsgi_headers().md",
+              "section": "b33f151e74dcc79c",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Request-get_data().md",
+              "section": "6c6c0122d3252772",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Response-class.md",
+              "section": "73995caa777e4fa9",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "row": 10,
+      "query": "Called by Flask.register_blueprint() to register all views and callbacks registered on the blueprint with the application",
+      "expect": [
+        "flask-Blueprint-register().md"
+      ],
+      "kind": "lexical",
+      "notes": "probe-class-3: (control, inert) flask-Blueprint-register() has one `##` and no column-0 \"#\" comment; the old and new rul",
+      "modes": {
+        "dense": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Blueprint-register().md",
+              "section": "5114e2973949da14",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Blueprint-url_value_preprocessors().md",
+              "section": "71f84e3c9f817e63",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-blueprints-BlueprintSetupState-class.md",
+              "section": "2216c96827d12069",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Blueprint-url_value_preprocessor().md",
+              "section": "a67f798bfc56b373",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Flask-url_value_preprocessors().md",
+              "section": "d061c7d62d90e5a0",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Blueprint-after_request_funcs().md",
+              "section": "fee16f80334b95bb",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "bm25": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Blueprint-register().md",
+              "section": "5114e2973949da14",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-Flask-register_blueprint().md",
+              "section": "7667249c6c5d59c3",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-blueprints-BlueprintSetupState-class.md",
+              "section": "2216c96827d12069",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Blueprint-url_value_preprocessor().md",
+              "section": "a67f798bfc56b373",
+              "heading": "",
+              "match": false
+            }
+          ]
+        },
+        "hybrid": {
+          "first_hit_rank": 1,
+          "candidates": [
+            {
+              "rank": 1,
+              "file": "flask-Blueprint-register().md",
+              "section": "5114e2973949da14",
+              "heading": "",
+              "match": true
+            },
+            {
+              "rank": 2,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 3,
+              "file": "flask-blueprints-BlueprintSetupState-class.md",
+              "section": "2216c96827d12069",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 4,
+              "file": "flask-Flask-register_blueprint().md",
+              "section": "7667249c6c5d59c3",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 5,
+              "file": "flask-Flask-class.md",
+              "section": "0f2d97e514185c09",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 6,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 7,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 8,
+              "file": "flask-Blueprint-class.md",
+              "section": "409aa23e77e86f5b",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 9,
+              "file": "flask-Blueprint-url_value_preprocessors().md",
+              "section": "71f84e3c9f817e63",
+              "heading": "",
+              "match": false
+            },
+            {
+              "rank": 10,
+              "file": "flask-Blueprint-url_value_preprocessor().md",
+              "section": "a67f798bfc56b373",
+              "heading": "",
+              "match": false
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,803 @@
+{
+  "budget": {
+    "evidence": "chunk_text",
+    "origin": "config",
+    "return_mode": "chunks",
+    "rule": "charge results in rank order by full chunk text length; a scored query is a budget hit iff the first result matching any expect is fully delivered (cumulative chars through that result <= value) and every charged result has retrievable text (a missing or empty chunk is a miss, not a 0-char delivery)",
+    "unit": "chars",
+    "value": 8000
+  },
+  "config": "benchmarks/fixture-devdocs/config.yaml",
+  "corpora": [
+    {
+      "bm25_available": true,
+      "chunks": 482,
+      "name": "devdocs",
+      "path": "./benchmarks/fixture-devdocs/corpus",
+      "vectors": 482,
+      "weight": 1.0
+    },
+    {
+      "bm25_available": true,
+      "chunks": 305,
+      "name": "devdocs-pandas",
+      "path": "./benchmarks/fixture-devdocs/corpus/pandas",
+      "vectors": 305,
+      "weight": 1.0
+    }
+  ],
+  "cutoffs": [
+    5,
+    10
+  ],
+  "dimensions": 384,
+  "generated_at": "2026-12-30T18:18:25.081118+00:00",
+  "golden_set": "benchmarks/fixture-devdocs/golden.yaml",
+  "model": "all-MiniLM-L6-v2",
+  "reports": [
+    {
+      "budget_missing_chunks": 0,
+      "by_kind": {
+        "lexical": {
+          "hit@1": 0.6,
+          "mrr@10": 0.7666666666666667,
+          "n_scored": 5,
+          "ndcg@10": 0.8261859507142916,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "recall@budget": 1.0
+        },
+        "semantic": {
+          "hit@1": 0.8,
+          "mrr@10": 0.9,
+          "n_scored": 5,
+          "ndcg@10": 0.9261859507142916,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "recall@budget": 1.0
+        }
+      },
+      "cutoffs": [
+        5,
+        10
+      ],
+      "macro": {
+        "hit@1": 0.7,
+        "mrr@10": 0.8333333333333334,
+        "n_kinds": 2,
+        "ndcg@10": 0.8761859507142915,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "recall@budget": 1.0
+      },
+      "max_k": 10,
+      "metrics": {
+        "hit@1": 0.7,
+        "mrr@10": 0.8333333333333334,
+        "n_scored": 10,
+        "ndcg@10": 0.8761859507142915,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "recall@budget": 1.0
+      },
+      "mode": "dense",
+      "per_query": [
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 15291,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: real \u2014 labelling, the strongest case) flask-Response-force_type() had 2 section ids under the old rule (2d3ee786bd9e3e84 + af450afbdfcc77ec, the second headed \"MyResponseClass subclass.\") and 1 under the new rule. Measured on the retrieval: under OLD, hybrid ranks 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84 \u2014 the page is split across two differently-headed results. Under NEW, hybrid rank 1 is flask-Response-force_type().md. Same question, same index build, same model: OLD hit@1 0/1, NEW 1/1. This is the row that answers \"would this have been mislabelled before?\" with a rank, not an argument.",
+          "query": "does force_type change the original response or return a new object",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "flask-Flask-process_response().md",
+            "flask-Flask-class.md",
+            "pandas-reference-api-pandas-dataframe-apply-class.md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 3509,
+          "delivered_chars": 10924,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-1: (strength: real \u2014 labelling) same page, a second angle. Under OLD hybrid: 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84; under NEW hybrid rank 1 is force_type. bm25 ranks it 2 under both rules \u2014 this row is honest about that: under bm25 it is a rank-2 probe, under hybrid it is a hit@1 probe. The Parameters list it asks about sat in the phantom section under OLD, so a reader following the section label would have been told the answer lives under \"MyResponseClass subclass.\".",
+          "query": "which parameters does force_type accept when converting an application",
+          "rank": 3,
+          "top_files": [
+            "pandas-reference-api-pandas-api-extensions-extensiondtype-construct_from_string-class.md",
+            "pandas-reference-api-pandas-api-types-is_unsigned_integer_dtype-class.md",
+            "flask-Response-force_type().md",
+            "pandas-reference-api-pandas-api-types-infer_dtype-class.md",
+            "pandas-reference-api-pandas-api-types-is_signed_integer_dtype-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 731,
+          "delivered_chars": 11705,
+          "error": null,
+          "expect": [
+            "flask-Response-from_app().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: flask-Response-from_app() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section 54bed503bc3f7c1f). Kept because its wording is what the row asks about and because flask-Response-class.md \u2014 which the old rule DID split \u2014 carries the same from_app section (second expect). It is a witness, not a probe: it will not distinguish the rules, and probe-report.md \u00a74 counts it that way.",
+          "query": "what does from_app return and why set buffered to True",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-from_app().md",
+            "flask-appcontext_pushed-class.md",
+            "flask-Request-class.md",
+            "flask-Request-get_data().md",
+            "flask-Flask-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 3645,
+          "delivered_chars": 14596,
+          "error": null,
+          "expect": [
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: make_conditional() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section e1d83b7e087163d9). The quoted sentence (\"returns self so that you can do return resp.make_conditional(req) but modifies the object in-place\") also appears verbatim inside flask.Response's make_conditional listing on flask-Response-class.md \u2014 the affected page \u2014 which is why that file is a second expect. See probe-report.md \u00a73.",
+          "query": "make_conditional returns self so it can be chained and changes the object in place",
+          "rank": 2,
+          "top_files": [
+            "flask-Flask-make_response().md",
+            "flask-Response-make_conditional().md",
+            "flask-Flask-class.md",
+            "pandas-reference-api-pandas-api-types-is_list_like-class.md",
+            "pandas-reference-api-pandas-api-types-is_file_like-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1076,
+          "delivered_chars": 12312,
+          "error": null,
+          "expect": [
+            "flask-Response-get_wsgi_headers().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: get_wsgi_headers() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section b33f151e74dcc79c). Relabelled from \"semantic\" to \"lexical\": the question reuses the page wording \"copy of the headers\". See probe-report.md \u00a73.",
+          "query": "why does get_wsgi_headers return a copy instead of modifying the response",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-get_wsgi_headers().md",
+            "flask-Response-class.md",
+            "flask-Response-get_wsgi_response().md",
+            "flask-Flask-class.md",
+            "flask-Flask-process_response().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 9558,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-2: (strength: real \u2014 truncation, verified at chunk level) the warning this asks about, \"this will modify response objects in place if possible\", sits at offset 939, AFTER the column-0 \"# MyResponseClass subclass.\" at 586. Measured with both chunkers: under OLD it is present ONLY in section af450afbdfcc77ec and ABSENT from the page own section 2d3ee786bd9e3e84; under NEW it is in 2d3ee786bd9e3e84. So under the old rule, fetching the correctly-named section of this page did NOT return the warning. This is the row that shows the truncation half of the defect, not only the labelling half.",
+          "query": "using force_type to post-process responses in the main dispatcher with subclass functionality",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "flask-Flask-dispatch_request().md",
+            "flask-appcontext_pushed-class.md",
+            "pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md",
+            "flask-Request-application().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1755,
+          "delivered_chars": 11269,
+          "error": null,
+          "expect": [
+            "flask-Response-get_wsgi_response().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-2: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: get_wsgi_response() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section eff2dae472eb8d35). The row exists because the get_wsgi_response section also sits on flask-Response-class.md, which the old rule did split; that file is the second expect. See probe-report.md \u00a73.",
+          "query": "what header does get_wsgi_response return first and how is HEAD handled",
+          "rank": 2,
+          "top_files": [
+            "flask-Response-get_wsgi_headers().md",
+            "flask-Response-get_wsgi_response().md",
+            "flask-Response-class.md",
+            "flask-Flask-class.md",
+            "flask-Flask-process_response().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 500,
+          "delivered_chars": 15427,
+          "error": null,
+          "expect": [
+            "flask-Response-get_data().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-3: (control) flask-Response-get_data() has no column-0 \"#\" beyond its title, so the old and new rules produce identical chunks (1 chunk, section 20e3cb6e0b62d3d6). Measured under both rules: dense 1, bm25 2, hybrid 1 \u2014 the row does not move, which is what a control is for. flask-Response-class.md is a declared second expect because it carries the same get_data() text; without it a correct ranking is scored as a miss for a reason unrelated to the chunker. See probe-report.md \u00a73.",
+          "query": "what encoding does the response body use when text is returned",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-get_data().md",
+            "flask-Response-class.md",
+            "flask-Request-class.md",
+            "flask-Response-class.md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 554,
+          "delivered_chars": 14942,
+          "error": null,
+          "expect": [
+            "flask-Response-freeze().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-3: (control \u2014 but NOT inert, read \u00a74 of probe-report.md) flask-Response-freeze() has no column-0 \"#\" beyond its title; its own chunk is identical under both rules (556 B, one chunk, section id 8a355754901e0c66). But this row is NOT inert: measured hybrid rank is 1 under OLD and 2 under NEW, because under OLD the class page flooded hybrid with three copies of a phantom section (73995caa777e4fa9) that rank 5-8, while under NEW it contributes one chunk at rank 1. The control row the change moves is a finding about hybrid, not a chunker regression \u2014 see the report.",
+          "query": "pickling a response requires the body buffered and a content length and etag computed",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-freeze().md",
+            "flask-Response-class.md",
+            "flask-Response-get_data().md",
+            "flask-Request-get_data().md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 550,
+          "delivered_chars": 11389,
+          "error": null,
+          "expect": [
+            "flask-Blueprint-register().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-3: (control, inert) flask-Blueprint-register() has one `##` and no column-0 \"#\" comment; the old and new rules yield the identical single section (section id 5114e2973949da14). Measured rank is 1/1/1 under both rules \u2014 this is the one row that is genuinely unmoved and so the one that would catch a change escaping the level-1 branch. It is also the only control outside the Response family.",
+          "query": "Called by Flask.register_blueprint() to register all views and callbacks registered on the blueprint with the application",
+          "rank": 1,
+          "top_files": [
+            "flask-Blueprint-register().md",
+            "flask-Blueprint-class.md",
+            "flask-Blueprint-class.md",
+            "flask-Blueprint-url_value_preprocessors().md",
+            "flask-blueprints-BlueprintSetupState-class.md"
+          ]
+        }
+      ],
+      "toc_rerank": false
+    },
+    {
+      "budget_missing_chunks": 0,
+      "by_kind": {
+        "lexical": {
+          "hit@1": 0.6,
+          "mrr@10": 0.8,
+          "n_scored": 5,
+          "ndcg@10": 0.8523719014285831,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "recall@budget": 1.0
+        },
+        "semantic": {
+          "hit@1": 1.0,
+          "mrr@10": 1.0,
+          "n_scored": 5,
+          "ndcg@10": 1.0,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "recall@budget": 1.0
+        }
+      },
+      "cutoffs": [
+        5,
+        10
+      ],
+      "macro": {
+        "hit@1": 0.8,
+        "mrr@10": 0.9,
+        "n_kinds": 2,
+        "ndcg@10": 0.9261859507142916,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "recall@budget": 1.0
+      },
+      "max_k": 10,
+      "metrics": {
+        "hit@1": 0.8,
+        "mrr@10": 0.9,
+        "n_scored": 10,
+        "ndcg@10": 0.9261859507142916,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "recall@budget": 1.0
+      },
+      "mode": "bm25",
+      "per_query": [
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 15471,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: real \u2014 labelling, the strongest case) flask-Response-force_type() had 2 section ids under the old rule (2d3ee786bd9e3e84 + af450afbdfcc77ec, the second headed \"MyResponseClass subclass.\") and 1 under the new rule. Measured on the retrieval: under OLD, hybrid ranks 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84 \u2014 the page is split across two differently-headed results. Under NEW, hybrid rank 1 is flask-Response-force_type().md. Same question, same index build, same model: OLD hit@1 0/1, NEW 1/1. This is the row that answers \"would this have been mislabelled before?\" with a rank, not an argument.",
+          "query": "does force_type change the original response or return a new object",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "flask-Response-class.md",
+            "flask-Flask-class.md",
+            "flask-Flask-dispatch_request().md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 2988,
+          "delivered_chars": 15524,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-1: (strength: real \u2014 labelling) same page, a second angle. Under OLD hybrid: 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84; under NEW hybrid rank 1 is force_type. bm25 ranks it 2 under both rules \u2014 this row is honest about that: under bm25 it is a rank-2 probe, under hybrid it is a hit@1 probe. The Parameters list it asks about sat in the phantom section under OLD, so a reader following the section label would have been told the answer lives under \"MyResponseClass subclass.\".",
+          "query": "which parameters does force_type accept when converting an application",
+          "rank": 2,
+          "top_files": [
+            "flask-Response-class.md",
+            "flask-Response-force_type().md",
+            "flask-Flask-app_context().md",
+            "pandas-reference-api-pandas-categoricalindex-set_categories-class.md",
+            "flask-Response-make_conditional().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 731,
+          "delivered_chars": 17120,
+          "error": null,
+          "expect": [
+            "flask-Response-from_app().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: flask-Response-from_app() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section 54bed503bc3f7c1f). Kept because its wording is what the row asks about and because flask-Response-class.md \u2014 which the old rule DID split \u2014 carries the same from_app section (second expect). It is a witness, not a probe: it will not distinguish the rules, and probe-report.md \u00a74 counts it that way.",
+          "query": "what does from_app return and why set buffered to True",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-from_app().md",
+            "flask-Response-class.md",
+            "flask-Request-get_data().md",
+            "flask-Request-class.md",
+            "flask-Flask-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1771,
+          "delivered_chars": 16431,
+          "error": null,
+          "expect": [
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: make_conditional() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section e1d83b7e087163d9). The quoted sentence (\"returns self so that you can do return resp.make_conditional(req) but modifies the object in-place\") also appears verbatim inside flask.Response's make_conditional listing on flask-Response-class.md \u2014 the affected page \u2014 which is why that file is a second expect. See probe-report.md \u00a73.",
+          "query": "make_conditional returns self so it can be chained and changes the object in place",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md",
+            "pandas-reference-api-pandas-api-extensions-register_dataframe_accessor-class.md",
+            "pandas-reference-api-pandas-api-extensions-register_series_accessor-class.md",
+            "pandas-reference-api-pandas-api-extensions-register_index_accessor-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1076,
+          "delivered_chars": 13076,
+          "error": null,
+          "expect": [
+            "flask-Response-get_wsgi_headers().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: get_wsgi_headers() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section b33f151e74dcc79c). Relabelled from \"semantic\" to \"lexical\": the question reuses the page wording \"copy of the headers\". See probe-report.md \u00a73.",
+          "query": "why does get_wsgi_headers return a copy instead of modifying the response",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-get_wsgi_headers().md",
+            "flask-Response-class.md",
+            "flask-Blueprint-errorhandler().md",
+            "flask-Flask-errorhandler().md",
+            "flask-Response-make_conditional().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 16165,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-2: (strength: real \u2014 truncation, verified at chunk level) the warning this asks about, \"this will modify response objects in place if possible\", sits at offset 939, AFTER the column-0 \"# MyResponseClass subclass.\" at 586. Measured with both chunkers: under OLD it is present ONLY in section af450afbdfcc77ec and ABSENT from the page own section 2d3ee786bd9e3e84; under NEW it is in 2d3ee786bd9e3e84. So under the old rule, fetching the correctly-named section of this page did NOT return the warning. This is the row that shows the truncation half of the defect, not only the labelling half.",
+          "query": "using force_type to post-process responses in the main dispatcher with subclass functionality",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "flask-Response-class.md",
+            "flask-Markup-class.md",
+            "flask-Blueprint-class.md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 679,
+          "delivered_chars": 17437,
+          "error": null,
+          "expect": [
+            "flask-Response-get_wsgi_response().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-2: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: get_wsgi_response() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section eff2dae472eb8d35). The row exists because the get_wsgi_response section also sits on flask-Response-class.md, which the old rule did split; that file is the second expect. See probe-report.md \u00a73.",
+          "query": "what header does get_wsgi_response return first and how is HEAD handled",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-get_wsgi_response().md",
+            "flask-Request-class.md",
+            "flask-Response-class.md",
+            "flask-Response-class.md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1993,
+          "delivered_chars": 18110,
+          "error": null,
+          "expect": [
+            "flask-Response-get_data().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-3: (control) flask-Response-get_data() has no column-0 \"#\" beyond its title, so the old and new rules produce identical chunks (1 chunk, section 20e3cb6e0b62d3d6). Measured under both rules: dense 1, bm25 2, hybrid 1 \u2014 the row does not move, which is what a control is for. flask-Response-class.md is a declared second expect because it carries the same get_data() text; without it a correct ranking is scored as a miss for a reason unrelated to the chunker. See probe-report.md \u00a73.",
+          "query": "what encoding does the response body use when text is returned",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-class.md",
+            "flask-Request-class.md",
+            "flask-Markup-class.md",
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 2501,
+          "delivered_chars": 15686,
+          "error": null,
+          "expect": [
+            "flask-Response-freeze().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-3: (control \u2014 but NOT inert, read \u00a74 of probe-report.md) flask-Response-freeze() has no column-0 \"#\" beyond its title; its own chunk is identical under both rules (556 B, one chunk, section id 8a355754901e0c66). But this row is NOT inert: measured hybrid rank is 1 under OLD and 2 under NEW, because under OLD the class page flooded hybrid with three copies of a phantom section (73995caa777e4fa9) that rank 5-8, while under NEW it contributes one chunk at rank 1. The control row the change moves is a finding about hybrid, not a chunker regression \u2014 see the report.",
+          "query": "pickling a response requires the body buffered and a content length and etag computed",
+          "rank": 2,
+          "top_files": [
+            "flask-Response-class.md",
+            "flask-Response-freeze().md",
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md",
+            "flask-Response-get_wsgi_headers().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 550,
+          "delivered_chars": 13845,
+          "error": null,
+          "expect": [
+            "flask-Blueprint-register().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-3: (control, inert) flask-Blueprint-register() has one `##` and no column-0 \"#\" comment; the old and new rules yield the identical single section (section id 5114e2973949da14). Measured rank is 1/1/1 under both rules \u2014 this is the one row that is genuinely unmoved and so the one that would catch a change escaping the level-1 branch. It is also the only control outside the Response family.",
+          "query": "Called by Flask.register_blueprint() to register all views and callbacks registered on the blueprint with the application",
+          "rank": 1,
+          "top_files": [
+            "flask-Blueprint-register().md",
+            "flask-Blueprint-class.md",
+            "flask-Flask-register_blueprint().md",
+            "flask-Flask-class.md",
+            "flask-blueprints-BlueprintSetupState-class.md"
+          ]
+        }
+      ],
+      "toc_rerank": false
+    },
+    {
+      "budget_missing_chunks": 0,
+      "by_kind": {
+        "lexical": {
+          "hit@1": 0.8,
+          "mrr@10": 0.9,
+          "n_scored": 5,
+          "ndcg@10": 0.9261859507142916,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "recall@budget": 1.0
+        },
+        "semantic": {
+          "hit@1": 1.0,
+          "mrr@10": 1.0,
+          "n_scored": 5,
+          "ndcg@10": 1.0,
+          "recall@10": 1.0,
+          "recall@5": 1.0,
+          "recall@budget": 1.0
+        }
+      },
+      "cutoffs": [
+        5,
+        10
+      ],
+      "macro": {
+        "hit@1": 0.9,
+        "mrr@10": 0.95,
+        "n_kinds": 2,
+        "ndcg@10": 0.9630929753571458,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "recall@budget": 1.0
+      },
+      "max_k": 10,
+      "metrics": {
+        "hit@1": 0.9,
+        "mrr@10": 0.95,
+        "n_scored": 10,
+        "ndcg@10": 0.9630929753571458,
+        "recall@10": 1.0,
+        "recall@5": 1.0,
+        "recall@budget": 1.0
+      },
+      "mode": "hybrid",
+      "per_query": [
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 15281,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: real \u2014 labelling, the strongest case) flask-Response-force_type() had 2 section ids under the old rule (2d3ee786bd9e3e84 + af450afbdfcc77ec, the second headed \"MyResponseClass subclass.\") and 1 under the new rule. Measured on the retrieval: under OLD, hybrid ranks 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84 \u2014 the page is split across two differently-headed results. Under NEW, hybrid rank 1 is flask-Response-force_type().md. Same question, same index build, same model: OLD hit@1 0/1, NEW 1/1. This is the row that answers \"would this have been mislabelled before?\" with a rank, not an argument.",
+          "query": "does force_type change the original response or return a new object",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "flask-Flask-class.md",
+            "flask-Response-class.md",
+            "flask-Flask-class.md",
+            "flask-Flask-process_response().md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 11669,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-1: (strength: real \u2014 labelling) same page, a second angle. Under OLD hybrid: 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84; under NEW hybrid rank 1 is force_type. bm25 ranks it 2 under both rules \u2014 this row is honest about that: under bm25 it is a rank-2 probe, under hybrid it is a hit@1 probe. The Parameters list it asks about sat in the phantom section under OLD, so a reader following the section label would have been told the answer lives under \"MyResponseClass subclass.\".",
+          "query": "which parameters does force_type accept when converting an application",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "pandas-reference-api-pandas-api-extensions-extensiondtype-construct_from_string-class.md",
+            "flask-Response-class.md",
+            "pandas-reference-api-pandas-api-types-is_unsigned_integer_dtype-class.md",
+            "pandas-reference-api-pandas-api-types-infer_dtype-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 731,
+          "delivered_chars": 14549,
+          "error": null,
+          "expect": [
+            "flask-Response-from_app().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: flask-Response-from_app() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section 54bed503bc3f7c1f). Kept because its wording is what the row asks about and because flask-Response-class.md \u2014 which the old rule DID split \u2014 carries the same from_app section (second expect). It is a witness, not a probe: it will not distinguish the rules, and probe-report.md \u00a74 counts it that way.",
+          "query": "what does from_app return and why set buffered to True",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-from_app().md",
+            "flask-Request-class.md",
+            "flask-Request-get_data().md",
+            "flask-Response-class.md",
+            "flask-appcontext_pushed-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1771,
+          "delivered_chars": 15936,
+          "error": null,
+          "expect": [
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: make_conditional() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section e1d83b7e087163d9). The quoted sentence (\"returns self so that you can do return resp.make_conditional(req) but modifies the object in-place\") also appears verbatim inside flask.Response's make_conditional listing on flask-Response-class.md \u2014 the affected page \u2014 which is why that file is a second expect. See probe-report.md \u00a73.",
+          "query": "make_conditional returns self so it can be chained and changes the object in place",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md",
+            "flask-Flask-make_response().md",
+            "flask-Flask-class.md",
+            "pandas-reference-api-pandas-api-types-is_list_like-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1076,
+          "delivered_chars": 13118,
+          "error": null,
+          "expect": [
+            "flask-Response-get_wsgi_headers().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-1: (strength: witness \u2014 does NOT distinguish the rules) the page is NOT affected. Measured: get_wsgi_headers() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section b33f151e74dcc79c). Relabelled from \"semantic\" to \"lexical\": the question reuses the page wording \"copy of the headers\". See probe-report.md \u00a73.",
+          "query": "why does get_wsgi_headers return a copy instead of modifying the response",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-get_wsgi_headers().md",
+            "flask-Response-class.md",
+            "flask-Response-get_wsgi_response().md",
+            "flask-Response-class.md",
+            "flask-Flask-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1179,
+          "delivered_chars": 10696,
+          "error": null,
+          "expect": [
+            "flask-Response-force_type().md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-2: (strength: real \u2014 truncation, verified at chunk level) the warning this asks about, \"this will modify response objects in place if possible\", sits at offset 939, AFTER the column-0 \"# MyResponseClass subclass.\" at 586. Measured with both chunkers: under OLD it is present ONLY in section af450afbdfcc77ec and ABSENT from the page own section 2d3ee786bd9e3e84; under NEW it is in 2d3ee786bd9e3e84. So under the old rule, fetching the correctly-named section of this page did NOT return the warning. This is the row that shows the truncation half of the defect, not only the labelling half.",
+          "query": "using force_type to post-process responses in the main dispatcher with subclass functionality",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-force_type().md",
+            "flask-Response-class.md",
+            "flask-Flask-dispatch_request().md",
+            "flask-appcontext_pushed-class.md",
+            "pandas-reference-api-pandas-api-extensions-register_extension_dtype-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 679,
+          "delivered_chars": 15886,
+          "error": null,
+          "expect": [
+            "flask-Response-get_wsgi_response().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-2: (strength: witness \u2014 does NOT distinguish the rules) this page is NOT affected. Measured: get_wsgi_response() has no column-0 \"#\" beyond its title and chunks identically under both rules (1 chunk, section eff2dae472eb8d35). The row exists because the get_wsgi_response section also sits on flask-Response-class.md, which the old rule did split; that file is the second expect. See probe-report.md \u00a73.",
+          "query": "what header does get_wsgi_response return first and how is HEAD handled",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-get_wsgi_response().md",
+            "flask-Response-class.md",
+            "flask-Response-get_wsgi_headers().md",
+            "flask-Request-class.md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 1993,
+          "delivered_chars": 15515,
+          "error": null,
+          "expect": [
+            "flask-Response-get_data().md",
+            "flask-Response-class.md"
+          ],
+          "kind": "semantic",
+          "notes": "probe-class-3: (control) flask-Response-get_data() has no column-0 \"#\" beyond its title, so the old and new rules produce identical chunks (1 chunk, section 20e3cb6e0b62d3d6). Measured under both rules: dense 1, bm25 2, hybrid 1 \u2014 the row does not move, which is what a control is for. flask-Response-class.md is a declared second expect because it carries the same get_data() text; without it a correct ranking is scored as a miss for a reason unrelated to the chunker. See probe-report.md \u00a73.",
+          "query": "what encoding does the response body use when text is returned",
+          "rank": 1,
+          "top_files": [
+            "flask-Response-class.md",
+            "flask-Request-class.md",
+            "flask-Response-get_data().md",
+            "flask-Response-class.md",
+            "flask-Flask-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 2501,
+          "delivered_chars": 15686,
+          "error": null,
+          "expect": [
+            "flask-Response-freeze().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-3: (control \u2014 but NOT inert, read \u00a74 of probe-report.md) flask-Response-freeze() has no column-0 \"#\" beyond its title; its own chunk is identical under both rules (556 B, one chunk, section id 8a355754901e0c66). But this row is NOT inert: measured hybrid rank is 1 under OLD and 2 under NEW, because under OLD the class page flooded hybrid with three copies of a phantom section (73995caa777e4fa9) that rank 5-8, while under NEW it contributes one chunk at rank 1. The control row the change moves is a finding about hybrid, not a chunker regression \u2014 see the report.",
+          "query": "pickling a response requires the body buffered and a content length and etag computed",
+          "rank": 2,
+          "top_files": [
+            "flask-Response-class.md",
+            "flask-Response-freeze().md",
+            "flask-Response-make_conditional().md",
+            "flask-Response-class.md",
+            "flask-Response-class.md"
+          ]
+        },
+        {
+          "budget_hit": true,
+          "chars_to_expected": 550,
+          "delivered_chars": 12124,
+          "error": null,
+          "expect": [
+            "flask-Blueprint-register().md"
+          ],
+          "kind": "lexical",
+          "notes": "probe-class-3: (control, inert) flask-Blueprint-register() has one `##` and no column-0 \"#\" comment; the old and new rules yield the identical single section (section id 5114e2973949da14). Measured rank is 1/1/1 under both rules \u2014 this is the one row that is genuinely unmoved and so the one that would catch a change escaping the level-1 branch. It is also the only control outside the Response family.",
+          "query": "Called by Flask.register_blueprint() to register all views and callbacks registered on the blueprint with the application",
+          "rank": 1,
+          "top_files": [
+            "flask-Blueprint-register().md",
+            "flask-Blueprint-class.md",
+            "flask-blueprints-BlueprintSetupState-class.md",
+            "flask-Flask-register_blueprint().md",
+            "flask-Flask-class.md"
+          ]
+        }
+      ],
+      "toc_rerank": false
+    }
+  ],
+  "schema_version": "1.3",
+  "scored_queries": 10
+}

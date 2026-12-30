@@ -8,22 +8,37 @@
 #
 # Probe classes (the first token of each `notes:` is the machine-readable class;
 # the parenthesised strength says whether the row actually distinguishes the
-# two rules — measured, not asserted, in probe-report.md §3):
+# two rules — measured, not asserted, in probe-report.md):
 #   probe-class-1  5 rows — a page the OLD rule chunked wrongly (a column-0
 #                  `# MyResponseClass subclass.` line opened a phantom section,
-#                  mislabelling everything after it). 2 rows are STRONG (they
-#                  move under the retrieval); 3 are witnesses that name an
-#                  unaffected page and are kept for wording, labelled as such.
+#                  mislabelling everything after it). 1 row is STRONG (it
+#                  moves under the retrieval); 4 are witnesses that name an
+#                  unaffected page or stopped moving, and are labelled so.
 #   probe-class-2  2 rows — the answer sits after a column-0 `#` comment.
 #                  1 row is STRONG (the answer exists ONLY in the phantom
 #                  section under the old rule); 1 is a witness.
-#   probe-class-3  3 rows — control. 2 are genuinely unmoved; 1 (`freeze`) is
+#   probe-class-3  3 rows — control. 1 is genuinely unmoved; 1 (`freeze`) is
 #                  moved by a hybrid dilution effect that is not a chunker
-#                  regression and is reported, not hidden.
+#                  regression and is reported, not hidden; 1 is inert.
 #
-# So of 10 rows, 3 are STRONG probes and 2 more move under one mode; the rest
-# are witnesses and controls. The set is honest about that split rather than
-# calling all ten probes. `expect:` names files that exist in corpus/.
+# MEASURED 2026-12-30 on the GROWN 340-page corpus (flask 100 + pandas/ 240),
+# both arms rebuilt from separate worktrees and separate index/data dirs
+# (probe-report.md §1, §3). The numbers below changed from the 100-page run and
+# the 100-page readings are preserved in probe-report.md §9 as retired:
+#   row 1  NEW 1/1/1  OLD 1/2/2  -> still moves under bm25 and hybrid
+#   row 2  NEW 3/2/1  OLD 1/2/2  -> RELABELLED to witness: hybrid still moves
+#          2 -> 1, but dense went 1 -> 3 (pandas pages now take ranks 1-2), so
+#          the rank movement no longer carries the labelling verdict the way it
+#          did at 100 pages. Kept, not deleted; see its `notes:`.
+#   row 6  NEW 1/1/1  OLD 1/1/1  -> ranks do not move; the probe is chunk-level
+#          and STILL holds (the warning is absent from the page's own section
+#          under OLD and present under NEW).
+#   row 9  NEW 1/2/2  OLD 1/2/1  -> hybrid 1 -> 2, i.e. the dilution effect
+#          that moved it at 100 pages is gone; now a plain witness.
+#
+# So of 10 rows, 2 are STRONG probes (row 1 by rank, row 6 at chunk level); the
+# rest are witnesses and controls. The set is honest about that split rather
+# than calling all ten probes. `expect:` names files that exist in corpus/.
 
 queries:
   # --- probe-class-1: pages the old rule mislabelled (flask-Response-*) ---
@@ -31,13 +46,13 @@ queries:
     corpus: devdocs
     expect: ["flask-Response-force_type().md"]
     kind: semantic
-    notes: 'probe-class-1: (strength: real — labelling, the strongest case) flask-Response-force_type() had 2 section ids under the old rule (2d3ee786bd9e3e84 + af450afbdfcc77ec, the second headed "MyResponseClass subclass.") and 1 under the new rule. Measured on the retrieval: under OLD, hybrid ranks 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84 — the page is split across two differently-headed results. Under NEW, hybrid rank 1 is flask-Response-force_type().md. Same question, same index build, same model: OLD hit@1 0/1, NEW 1/1. This is the row that answers "would this have been mislabelled before?" with a rank, not an argument.'
+    notes: 'probe-class-1: (strength: real — labelling, the strongest case; RE-CONFIRMED on the 340-page corpus) flask-Response-force_type() had 2 section ids under the old rule (2d3ee786bd9e3e84 + af450afbdfcc77ec, the second headed "MyResponseClass subclass.") and 1 under the new rule. Measured on the grown corpus (flask 100 + pandas/ 240), both arms rebuilt with separate index dirs: OLD 1/2/2, NEW 1/1/1. Under OLD bm25 and hybrid, rank 1 is flask-Response-class.md section 73995caa777e4fa9 (a phantom of the class page) and rank 2 is the phantom section af450afbdfcc77ec; the page own heading 2d3ee786bd9e3e84 is rank 3. Under NEW, bm25 and hybrid rank 1 is flask-Response-force_type().md section 2d3ee786bd9e3e84. hit@1 under bm25/hybrid: OLD 0/1, NEW 1/1. This is the row that answers "would this have been mislabelled before?" with a rank, not an argument, and it still answers it at 340 pages.'
 
   - query: "which parameters does force_type accept when converting an application"
     corpus: devdocs
     expect: ["flask-Response-force_type().md"]
     kind: lexical
-    notes: 'probe-class-1: (strength: real — labelling) same page, a second angle. Under OLD hybrid: 1=flask-Response-class.md 2=af450afbdfcc77ec 3=2d3ee786bd9e3e84; under NEW hybrid rank 1 is force_type. bm25 ranks it 2 under both rules — this row is honest about that: under bm25 it is a rank-2 probe, under hybrid it is a hit@1 probe. The Parameters list it asks about sat in the phantom section under OLD, so a reader following the section label would have been told the answer lives under "MyResponseClass subclass.".'
+    notes: 'probe-class-1: (strength: witness — RELABELLED 2026-12-30 on the 340-page corpus; was "real" at 100 pages) same page, a second angle. It still moves under one mode but no longer carries the labelling verdict. Measured on the grown corpus (flask 100 + pandas/ 240), both arms rebuilt: OLD 1/2/2, NEW 3/2/1. Hybrid moves 2 -> 1 (the mislabelled af450afbdfcc77ec result is deleted and 2d3ee786bd9e3e84 takes rank 1), but dense went 1 -> 3 because two pandas pages now outrank it — NEW dense 1=pandas-api-extensions(_from_iterator-class) 2=pandas-api-types(is_extension_type-class) 3=flask-Response-force_type(). Under OLD dense the phantom section af450afbdfcc77ec masked that competition by ranking 1, so the row read 1/— at 100 pages. bm25 is 2 under both rules. A row whose rank can both improve (hybrid) and degrade (dense) for reasons outside the level-1 rule is not a probe; it is a witness that records the competition. The chunk-level fact behind it is unchanged and is still proven by row 6. Kept, not deleted. See probe-report.md §3, §5.'
 
   - query: "what does from_app return and why set buffered to True"
     corpus: devdocs
@@ -62,7 +77,7 @@ queries:
     corpus: devdocs
     expect: ["flask-Response-force_type().md"]
     kind: semantic
-    notes: 'probe-class-2: (strength: real — truncation, verified at chunk level) the warning this asks about, "this will modify response objects in place if possible", sits at offset 939, AFTER the column-0 "# MyResponseClass subclass." at 586. Measured with both chunkers: under OLD it is present ONLY in section af450afbdfcc77ec and ABSENT from the page own section 2d3ee786bd9e3e84; under NEW it is in 2d3ee786bd9e3e84. So under the old rule, fetching the correctly-named section of this page did NOT return the warning. This is the row that shows the truncation half of the defect, not only the labelling half.'
+    notes: 'probe-class-2: (strength: real — truncation, verified at chunk level; RE-CONFIRMED on the 340-page corpus) the warning this asks about, "this will modify response objects in place if possible", sits at offset 929 of the 1179-B page, AFTER the column-0 "# MyResponseClass subclass." at 586. Measured with both chunkers on the grown corpus: under OLD, section 2d3ee786bd9e3e84 is 585 B and does NOT contain the warning, while af450afbdfcc77ec (593 B, headed "MyResponseClass subclass.") does; under NEW there is one section 2d3ee786bd9e3e84 (1179 B) and it contains the warning. So under the old rule, fetching the correctly-named section of this page did NOT return the warning. Its RANK does not move (both arms 1/1/1) — this is a chunk-level probe and must be read at chunk level, not from hit@1. This is the row that shows the truncation half of the defect, not only the labelling half.'
 
   - query: "what header does get_wsgi_response return first and how is HEAD handled"
     corpus: devdocs
@@ -81,7 +96,7 @@ queries:
     corpus: devdocs
     expect: ["flask-Response-freeze().md"]
     kind: lexical
-    notes: 'probe-class-3: (control — but NOT inert, read §4 of probe-report.md) flask-Response-freeze() has no column-0 "#" beyond its title; its own chunk is identical under both rules (556 B, one chunk, section id 8a355754901e0c66). But this row is NOT inert: measured hybrid rank is 1 under OLD and 2 under NEW, because under OLD the class page flooded hybrid with three copies of a phantom section (73995caa777e4fa9) that rank 5-8, while under NEW it contributes one chunk at rank 1. The control row the change moves is a finding about hybrid, not a chunker regression — see the report.'
+    notes: 'probe-class-3: (control — moved by hybrid at 100 pages, now a plain witness at 340) flask-Response-freeze() has no column-0 "#" beyond its title; its own chunk is identical under both rules (556 B, one chunk, section id 8a355754901e0c66). At 100 pages this row moved (hybrid 1 under OLD, 2 under NEW) because the class page flooded hybrid with three copies of a phantom section (73995caa777e4fa9). Re-measured on the grown 340-page corpus: OLD 1/2/1, NEW 1/2/2 — hybrid still moves 1 -> 2, but the cause is now a single honest class-page chunk (115360b4944ee947) at rank 1 under both arms, not a flood. So the dilution effect is gone and this row no longer distinguishes the rules; it is a witness. See probe-report.md §3, §5.'
 
   - query: "Called by Flask.register_blueprint() to register all views and callbacks registered on the blueprint with the application"
     corpus: devdocs
