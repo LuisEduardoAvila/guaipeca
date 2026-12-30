@@ -1,12 +1,12 @@
-flask and pandas documentation pages — two licences, two families
-===================================================================
+flask and pandas documentation pages — two families, two BSD 3-Clause notices
+=============================================================================
 
-This directory holds **two independent collections of documentation pages**
-under **two different licences** (issue #290):
+This directory holds **two independent collections of documentation pages**,
+each under its own **BSD 3-Clause** notice (issue #290):
 
 | subtree | family | licence | notice |
 |---|---|---|---|
-| `corpus/*.md` (100 pages) | flask documentation | **CC BY-SA 4.0** | `LICENCE` §1 |
+| `corpus/*.md` (100 pages) | flask documentation | **BSD 3-Clause** | `LICENCE` §1 |
 | `corpus/pandas/*.md` (240 pages) | pandas documentation | **BSD 3-Clause** | `LICENCE` §2 |
 
 None of these pages is covered by the repository's MIT licence.
@@ -14,24 +14,37 @@ None of these pages is covered by the repository's MIT licence.
 **Coexistence.** These two subtrees are collections of separate works, not
 derivatives of one another: each family's pages are adapted from that family's
 own upstream documentation, and neither was made from the other. Each subtree's
-notice governs its own pages. The CC BY-SA 4.0 share-alike clause applies to
-`corpus/*.md` (the flask family) only; the BSD 3-Clause pages in
-`corpus/pandas/` are **not** adapted material of the CC BY-SA work and are not
-placed under CC BY-SA by sitting in the same directory. A reader who wants to
-reuse one family should read that family's section below and nothing else.
+notice governs its own pages. **Both families are under the BSD 3-Clause
+License, which is permissive and carries no share-alike clause**; there is no
+CC BY-SA material in this directory and no copyleft obligation binding either
+subtree to the other. A reader who wants to reuse one family should read that
+family's section below and nothing else.
 
-The per-family sections keep two separate licences in one file because the
+**Correction (2026-12-30).** The previous version of this file said the flask
+documentation was CC BY-SA 4.0 and built a share-alike section on that premise.
+That claim was wrong. Flask's own documentation licence is BSD-3-Clause:
+`pallets/flask`'s `docs/license.rst` says "The BSD-3-Clause license applies to
+all files in the Flask repository and source distribution. This includes
+Flask's source code, the examples, and tests, as well as the documentation."
+(at 2.2.5, https://raw.githubusercontent.com/pallets/flask/2.2.5/docs/license.rst),
+and https://flask.palletsprojects.com/en/stable/license/ carries the same
+BSD-3-Clause text with "Copyright 2010 Pallets". The CC BY-SA 4.0 string is
+the HuggingFace dataset card's licence for the CodeRAG-Bench compilation, not
+the upstream Flask documentation licence. Both families' notices are therefore
+BSD-3-Clause, one per family; there is no share-alike to scope.
+
+The per-family sections keep two separate notices in one file because the
 shipped notice already had exactly this shape (creator / source / copyright /
-licence / disclaimer / modifications / share-alike / where it travels), and the
-two notices must travel together with the two subtrees.
+licence / disclaimer / modifications / redistribution / where it travels), and
+the two notices must travel together with the two subtrees.
 
 ---
 
-1. flask documentation pages — CC BY-SA 4.0
-------------------------------------------
+1. flask documentation pages — BSD 3-Clause
+-------------------------------------------
 
-Attribution (CC BY-SA 4.0, Section 3(a))
-----------------------------------------
+Attribution (BSD 3-Clause)
+--------------------------
 
 Creator / author of the original material
     The flask documentation, authored by the Pallets / Flask project
@@ -43,22 +56,51 @@ Source of this copy
     (https://github.com/code-rag-bench/code-rag-bench, file `library_docs.json`).
 
 Copyright notice
-    Copyright (c) the Flask / Pallets contributors. The original documentation
-    is distributed under CC BY-SA 4.0; the upstream site states the copyright.
+    Copyright 2010 Pallets. The Flask documentation is distributed under the
+    BSD 3-Clause License; the upstream `docs/license.rst` states that the
+    licence applies to all files in the Flask repository and source
+    distribution, including the documentation (pallets/flask 2.2.5,
+    https://raw.githubusercontent.com/pallets/flask/2.2.5/docs/license.rst).
     No per-page copyright statement is retained in the intermediate
     `library_docs.json`, so attribution is made at the directory level, by this
     file.
 
-Licence notice and link
-    This material is licensed under the Creative Commons
-    Attribution-ShareAlike 4.0 International licence. The full legal code is
-    at: https://creativecommons.org/licenses/by-sa/4.0/legalcode
-    A human-readable summary is at: https://creativecommons.org/licenses/by-sa/4.0/
+Licence notice and text
+    This material is licensed under the BSD 3-Clause License. The upstream
+    notice is reproduced in full:
 
-Disclaimer
-    The material is provided "as is", without warranties of any kind, to the
-    extent permitted by the licence (CC BY-SA 4.0, Section 5). See the legal
-    code for the exact disclaimer text retained by the licence.
+        Copyright 2010 Pallets
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are
+        met:
+
+        1.  Redistributions of source code must retain the above copyright
+            notice, this list of conditions and the following disclaimer.
+
+        2.  Redistributions in binary form must reproduce the above copyright
+            notice, this list of conditions and the following disclaimer in the
+            documentation and/or other materials provided with the distribution.
+
+        3.  Neither the name of the copyright holder nor the names of its
+            contributors may be used to endorse or promote products derived
+            from this software without specific prior written permission.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+        "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+        LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+        A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+        HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+        SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+        LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+        DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+        THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+        (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+        OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+    The licence is also published at
+    https://flask.palletsprojects.com/en/stable/license/ and
+    https://github.com/pallets/flask/blob/main/LICENSE.rst
 
 Modifications made
     Each body is reproduced byte-for-byte as it appears in the intermediate —
@@ -71,40 +113,35 @@ Modifications made
     deleted, reordered, or edited.
 
     The heading is required so that the corpus's section chunker
-    (`##`-delimited) can address each page; relative to the intermediate it is
-    the only modification this corpus makes.
-
-    This is the "indicate if modifications were made" requirement of Section
-    3(a)(1)(B). The modification is exactly one prepended heading line, and
+    (`##`-delimited) can address each page. BSD 3-Clause does not require a
+    modification statement; this one is provided for transparency, and
     `tests/test_devdocs_supplement.py` asserts byte-for-byte that every
     committed page body equals the intermediate's `doc_content`, against
     per-page SHA-256 hashes pinned in that test (no payload needed to run it).
 
-Share-alike of the flask family
---------------------------------
-Because the pages are Adapted Material (they are the Licensed Material with a
-heading prepended), the share-alike condition of CC BY-SA 4.0 applies to these
-pages: any redistribution of `corpus/*.md` must keep them under CC BY-SA 4.0 (or
-a compatible licence) with the attribution above. The rest of the Guaipeca
-repository is MIT; this directory is the one CC BY-SA 4.0 island in it. A future
-maintainer who wants to re-license the whole repository MIT must delete or
-licence-out this directory.
+Redistribution
+--------------
+BSD 3-Clause is **permissive, not share-alike**. A redistribution of
+`corpus/*.md` must retain the copyright notice above, this list of conditions
+and the disclaimer (condition 1), and must not use the Pallets name or the names
+of its contributors to endorse or promote the redistribution (condition 3).
+Adding the heading (the modification above) is permitted.
 
 Where the notice travels
 ------------------------
 This `LICENCE` file and the sibling `README.md` are the directory-level notice.
 They must travel with `corpus/*.md` when those files are redistributed. A
 per-file SPDX header is not required; a notice sitting adjacent to the corpus
-directory that holds the 100 pages is a reasonable manner of attribution under
-Section 3(a).
+directory that holds the 100 pages is a reasonable manner of retaining the
+notice in a source redistribution.
 
 ---
 
 2. pandas documentation pages — BSD 3-Clause
 
 The Markdown pages in `corpus/pandas/` (240 pages) are **not** covered by the
-repository's MIT licence and are **not** CC BY-SA 4.0. They are adapted material
-from the pandas documentation, used under the **BSD 3-Clause License**.
+repository's MIT licence. They are adapted material from the pandas
+documentation, used under the **BSD 3-Clause License**.
 
 Attribution (BSD 3-Clause)
 --------------------------
@@ -130,10 +167,27 @@ Copyright notice (reproduced from the upstream LICENSE, as BSD 3-Clause
     `library_docs.json`, so attribution is made at the directory level, by this
     file.
 
-Licence notice and link
-    This material is licensed under the BSD 3-Clause License. The full text is
-    at https://github.com/pandas-dev/pandas/blob/main/LICENSE and at
-    https://opensource.org/licenses/BSD-3-Clause
+Licence notice and text
+    This material is licensed under the BSD 3-Clause License. The conditions are
+    reproduced with the pandas copyright notice above as the retained notice:
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are
+        met:
+
+        1.  Redistributions of source code must retain the above copyright
+            notice, this list of conditions and the following disclaimer.
+
+        2.  Redistributions in binary form must reproduce the above copyright
+            notice, this list of conditions and the following disclaimer in the
+            documentation and/or other materials provided with the distribution.
+
+        3.  Neither the name of the copyright holder nor the names of its
+            contributors may be used to endorse or promote products derived
+            from this software without specific prior written permission.
+
+    The full text is at https://github.com/pandas-dev/pandas/blob/main/LICENSE
+    and at https://opensource.org/licenses/BSD-3-Clause
 
 Disclaimer
     THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"

@@ -76,12 +76,13 @@ The upstream payload is the provenance and stays outside the repository; only
 the script's output is committed. A rerun on the same payload reproduces the
 directory byte for byte.
 
-## Per-family bundles (issue #290)
+## Per-family output layout (issue #290)
 
-`--out` is a **parent** directory: the script writes one subdirectory per family
-(`<out>/flask/`, `<out>/pandas/`), because the two families carry different
-licences and each notice must sit beside its own pages. The subset rule, the
-slug scheme and the transform are unchanged; only the library/cap pair became a
+`--out` is the corpus root. The shipped `flask` bundle is written **flat** into
+`<out>/` (as it was before #290), and the `pandas` bundle into `<out>/pandas/`,
+because each family carries its own notice and the pandas pages sit beside
+`LICENCE` §2 in the committed tree. The subset rule, the slug scheme and the
+transform are unchanged; only the library/cap/subdirectory triple became a
 table (`BUNDLES`). The `flask` bundle is byte-identical to the single-family
 output this script wrote before #290: same payload, same floor, same cap, same
 sort, so the golden rows' target files and pinned body hashes do not move.
@@ -99,6 +100,10 @@ from pathlib import Path
 
 MIN_CHARS = 400
 
+# The pinned payload. Re-acquisition from any other file must fail before a
+# single page is written: a payload with the same counts could still differ.
+PAYLOAD_SHA256 = "340a9d88eef54ce96050633194e90994162ccf0204783586cef8cfe09761f1e9"
+
 # (library, cap, subdirectory under --out). Order is the write order.
 #
 # `flask` is the shipped bundle (unchanged: cap 100 of the 174 pages >= 400
@@ -106,7 +111,7 @@ MIN_CHARS = 400
 # that clears the distinctness gate (Test B, body-inside-any-other-page) at the
 # 0.90 line — measured 240/240 = 1.000 distinct, 305 chunks, `{1: 240}` sections.
 BUNDLES: tuple[tuple[str, int, str], ...] = (
-    ("flask", 100, "flask"),
+    ("flask", 100, ""),
     ("pandas", 240, "pandas"),
 )
 
@@ -116,7 +121,7 @@ BUNDLES: tuple[tuple[str, int, str], ...] = (
 # changed and the committed corpus would no longer be the subset measured.
 # Keyed by (library, subdir) -> the five figures.
 EXPECTED: dict[tuple[str, str], dict[str, int | float]] = {
-    ("flask", "flask"): {
+    ("flask", ""): {
         "available": 174,
         "selected": 100,
         "raw_bytes": 199_849,
@@ -223,13 +228,14 @@ def acquire(source: Path, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     stats = {}
     for library, cap, subdir, pages, available, selected in built:
-        target = out / subdir
+        target = out / subdir if subdir else out
         target.mkdir(parents=True, exist_ok=True)
         for stem, data in sorted(pages.items()):
             (target / f"{stem}.md").write_bytes(data)
         raw = sum(len(r["doc_content"].encode("utf-8")) for r in selected)
-        stats[subdir] = {
+        stats[library] = {
             "library": library,
+            "subdir": subdir,
             "cap": cap,
             "available": available,
             "selected": len(selected),
@@ -247,20 +253,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="corpus directory to write")
     args = parser.parse_args(argv)
 
+    payload_sha = hashlib.sha256(args.source.read_bytes()).hexdigest()
+    if payload_sha != PAYLOAD_SHA256:
+        print(
+            f"ERROR: payload sha256 {payload_sha} != pinned {PAYLOAD_SHA256} — "
+            "report, do not commit.",
+            file=sys.stderr,
+        )
+        return 1
+
     stats = acquire(args.source, args.out)
     mismatched = False
-    for subdir, family in stats.items():
-        expected = EXPECTED[(family["library"], subdir)]
-        print(f"[{subdir}] available: {family['available']} (expected {expected['available']})")
-        print(f"[{subdir}] selected:  {family['selected']} (expected {expected['selected']})")
-        print(f"[{subdir}] raw bytes: {family['raw_bytes']} (expected {expected['raw_bytes']})")
+    for library, family in stats.items():
+        expected = EXPECTED[(library, family["subdir"])]
+        label = family["subdir"] or library
+        print(f"[{label}] available: {family['available']} (expected {expected['available']})")
+        print(f"[{label}] selected:  {family['selected']} (expected {expected['selected']})")
+        print(f"[{label}] raw bytes: {family['raw_bytes']} (expected {expected['raw_bytes']})")
         print(
-            f"[{subdir}] transformed bytes: {family['transformed_bytes']}"
+            f"[{label}] transformed bytes: {family['transformed_bytes']}"
             f" (expected {expected['transformed_bytes']})"
         )
-        print(f"[{subdir}] median chars: {family['median_chars']} (expected {expected['median_chars']})")
+        print(f"[{label}] median chars: {family['median_chars']} (expected {expected['median_chars']})")
         digest = hashlib.sha256(b"".join(v for _, v in sorted(family["pages"].items()))).hexdigest()
-        print(f"[{subdir}] corpus sha256: {digest}")
+        print(f"[{label}] corpus sha256: {digest}")
         mismatched = mismatched or any(
             family[key] != expected[key]
             for key in ("available", "selected", "raw_bytes", "transformed_bytes", "median_chars")

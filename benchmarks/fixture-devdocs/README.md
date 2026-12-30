@@ -3,27 +3,27 @@
 This directory is a **340-page** subset of two documentation libraries — 100
 flask pages and 240 pandas pages — used as a second, larger retrieval corpus for
 the Guaipeca benchmark. It exists so the benchmark can measure `hit@1` over an
-outcome space wider than the 7-file `benchmarks/fixture/` set.
+outcome space wider than the 8-file `benchmarks/fixture/` set.
 
-## Licence: two families, two licences, **neither is MIT, and it is not all CC-BY-SA**
+## Licence: two families, two BSD 3-Clause notices, **neither is MIT**
 
-- `corpus/*.md` — **100 flask pages**, adapted material under **CC BY-SA 4.0**.
-  Redistributing them requires keeping them CC BY-SA 4.0 with that attribution.
+- `corpus/*.md` — **100 flask pages**, adapted material under **BSD 3-Clause**
+  (`Copyright 2010 Pallets`).
 - `corpus/pandas/*.md` — **240 pandas pages**, adapted material under
-  **BSD 3-Clause** (permissive, not share-alike).
+  **BSD 3-Clause** (pandas copyright).
 
 See `LICENCE` for the full attribution per family (creator, source, copyright
-notice, licence link, disclaimer, modification statement) and the
-**coexistence** paragraph that says which licence governs which subtree. The
-rest of the repository remains MIT; this directory holds documentation pages
-that are not.
+notice, licence text, disclaimer, modification statement) and the
+**coexistence** paragraph. The rest of the repository remains MIT; this
+directory holds documentation pages that are not.
 
-**The corpus is not all CC BY-SA.** The flask pages are; the pandas pages are
-not, and were never adapted material of the flask pages, so the share-alike
-clause of the flask family does not reach `corpus/pandas/`. When quoting or
-redistributing a statement about "the devdocs corpus's licence", say *which
-family*: "the corpus" has no single licence, and a blanket "CC BY-SA 4.0" over
-the whole directory is wrong.
+**The corpus is not MIT, and it is not CC BY-SA either.** Both families are
+BSD 3-Clause — permissive, with no share-alike clause. The previous version of
+this README said the flask pages were CC BY-SA 4.0; that was wrong. Flask's own
+documentation licence is BSD-3-Clause (`pallets/flask` `docs/license.rst`
+states that the licence covers the documentation), so the earlier share-alike
+claim had no premise. Each family's notice governs its own subtree, and both
+notices must travel with their pages.
 
 ## Provenance
 
@@ -37,7 +37,8 @@ the whole directory is wrong.
   Retrieval date: 2026-12-30.
 - **Acquisition:** reproducible and scripted, never a download into the repo.
   `tools/devdocs_supplement.py` reads the upstream payload from outside the
-  repository and writes one subdirectory per family below `--out`:
+  repository and writes the committed layout: the 100 flask pages flat into
+  `--out`, the 240 pandas pages into `--out/pandas/`:
 
   ```bash
   python tools/devdocs_supplement.py \
@@ -45,12 +46,12 @@ the whole directory is wrong.
       --out benchmarks/fixture-devdocs/corpus
   ```
 
-  A rerun on the same payload reproduces the directory byte for byte. (A rerun
-  into a non-empty target only overwrites the stems it writes; files from an
-  earlier run that the new subset does not produce are left in place, so point
-  `--out` at an empty directory.) The script pins the per-family counts
-  (`BUNDLES` / `EXPECTED`) and exits 1 rather than write a subset that does not
-  match them.
+  A rerun on the same payload into an empty directory reproduces the committed
+  tree byte for byte. (A rerun into a non-empty target only overwrites the
+  stems it writes; files from an earlier run that the new subset does not
+  produce are left in place, so point `--out` at an empty directory.) The
+  script checks the payload sha256, pins the per-family counts (`BUNDLES` /
+  `EXPECTED`) and exits 1 if the written subset does not match them.
 
 ## Subset rule
 
@@ -168,7 +169,7 @@ plan's "161 chunks" under-predicted. The family produces **177 chunks across
 100 pages**: 7 pages exceed `max_size: 2000` and split into sub-chunks, so 100
 section headings become 177 chunks. (An earlier count of 178 was the phantom
 `#` section described below, now fixed in the chunker.) (Indexing this
-directory's own `README.md` would add 13 more chunks at the committed settings —
+directory's own `README.md` would add 14 more chunks at the committed settings —
 which is exactly why the notice files live beside `corpus/`, not inside it; see
 Layout.)
 
@@ -223,9 +224,12 @@ there is one table to keep true. Three things in it are easy to misread:
   [`probe-report.md`](probe-report.md) §9.
 - **The probe set is not intact.** Two rows were demoted to `witness` in
   `golden.yaml` — **row 2** (hybrid improved 2 → 1 while dense inverted 1 → 3
-  as pandas pages outranked the flask page) and **row 9** (its dilution effect
-  is no longer observable). **Two strong rows survive:** row 1 at rank level
-  and row 6 at chunk level.
+  as pandas pages outranked the flask page) and **row 9** (the expected page
+  ranks 1 under OLD and 2 under NEW: the fix consolidates three phantom
+  class-page fragments into one longer chunk that outranks it, so the row never
+  fails under the old rule and the move is in the wrong direction for a
+  probe). **Two strong rows survive:** row 1 at rank level and row 6 at chunk
+  level.
 - **The pandas pages are competitors, not probes.** No golden row names a
   pandas page, so the set measures how flask answers survive 240 new
   distractors; it does not test pandas chunking.
@@ -259,9 +263,9 @@ defect the probe's row 1 and row 6 exist to catch.
 
 ```
 benchmarks/fixture-devdocs/
-  LICENCE               # §1 flask CC BY-SA 4.0, §2 pandas BSD-3-Clause, + coexistence
+  LICENCE               # §1 flask BSD 3-Clause, §2 pandas BSD 3-Clause, + coexistence
   README.md             # this file
-  config.yaml           # two corpora: `devdocs` (corpus/) and `devdocs-pandas` (corpus/pandas)
+  config.yaml           # one corpus: `devdocs` (corpus/, both families)
   golden.yaml           # the 10-row probe (all rows name flask pages)
   corpus/
     <stem>.md           # exactly 100 flask pages, each "## <doc_id>\n\n<body>"
@@ -281,21 +285,22 @@ redistribution.
 
 **Why `corpus/pandas/` and not a flat `corpus/`.** `_scan_files` recurses, so a
 flat directory would index the same 340 files. The nested directory exists for
-the **notice**: a BSD-3-Clause family must carry its own attribution beside its
-own pages, and the parent `LICENCE` §2 is that notice. It also keeps a future
-`flask` page from ever sharing a directory with a family under another licence
-without a reader noticing.
+the **notice**: each family has its own copyright holder and attribution, and
+`LICENCE` §2 is the pandas notice beside the pandas pages. It also keeps the
+two families' pages visibly separated even though both are under the same
+licence family.
 
 **What the nesting costs.** A section id is derived from the page's
-`source_path` (`chunking._make_section_id`), and `config.yaml` feeds the indexer
-`corpus/pandas`, so pandas section ids carry the `corpus/pandas/…` prefix. That
-is why the pandas family is its **own corpus entry** rather than a subtree of
-the `devdocs` entry: a separate entry makes the path explicit. The 10 golden
-rows all name flask pages, and `tools/eval_retrieval.py:_matches` tests both the
-full `source_path` and its basename, so the rows are unaffected by either
-family's path.
+`source_path` (`chunking._make_section_id`), so pandas section ids carry the
+`corpus/pandas/…` prefix. That prefix is harmless: the 10 golden rows all name
+flask pages, and `tools/eval_retrieval.py:_matches` tests both the full
+`source_path` and its basename, so the rows are unaffected by either family's
+path.
 
-`config.yaml` and `golden.yaml` load this directory as **two corpora**
-(`devdocs` over `corpus/`, `devdocs-pandas` over `corpus/pandas/`); the two
-entries together index 340 files and 482 chunks. This directory does not touch
-`benchmarks/fixture/`.
+`config.yaml` and `golden.yaml` load this directory as **one corpus**, `devdocs`,
+over `corpus/`; `_scan_files` recurses, so that single entry indexes all 340
+files and 482 chunks. An earlier version of the config also carried a
+`devdocs-pandas` entry over `corpus/pandas/`; it indexed the same 240 pandas
+files a second time (305 duplicate chunks, 787 chunk entries across the two
+entries), and no golden row used it. It was removed. This directory does not
+touch `benchmarks/fixture/`.

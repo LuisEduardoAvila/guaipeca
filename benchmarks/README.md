@@ -62,27 +62,25 @@ scores zero, which is not a retrieval result.
 A second, larger corpus sits beside the fixture: **340 documentation pages**
 (482 chunks at the committed `max_size: 2000`, `overlap: 200`), used to measure
 `hit@1` over an outcome space wider than the 8-file set above. It is a different
-corpus with **two families and two licences, and it is not all under one
-licence**:
+corpus with **two families, both under BSD 3-Clause**:
 
 | subtree | family | pages | licence |
 |---|---|---:|---|
-| `corpus/*.md` | flask documentation | 100 | **CC BY-SA 4.0** |
+| `corpus/*.md` | flask documentation | 100 | **BSD 3-Clause** |
 | `corpus/pandas/*.md` | pandas documentation | 240 | **BSD 3-Clause** |
 
-**Neither family is covered by the repository's MIT licence, and only the flask
-pages are CC BY-SA 4.0.** The share-alike clause reaches `corpus/*.md` only; the
-pandas pages are permissive BSD 3-Clause and are not placed under CC BY-SA by
-sitting in the same directory. Redistributing `corpus/*.md` requires keeping them
-CC BY-SA 4.0, and redistributing `corpus/pandas/*.md` requires keeping the pandas
-copyright notice and licence — both notices are in
+**Neither family is covered by the repository's MIT licence.** Both families are
+**BSD 3-Clause**, which is permissive and has **no share-alike clause**. Each
+family's copyright notice and licence text are in
 [`fixture-devdocs/LICENCE`](fixture-devdocs/LICENCE), one section per family, and
-must travel with the pages. The rest of the repository stays MIT.
+must travel with the pages. The previous text attributed the flask pages as
+CC BY-SA 4.0; that was wrong — Flask's own documentation licence is
+BSD-3-Clause (`pallets/flask` `docs/license.rst` states that the licence covers
+the documentation). The rest of the repository stays MIT.
 
-The corpus now carries a `config.yaml` (two entries, `devdocs` over `corpus/`
-and `devdocs-pandas` over `corpus/pandas/`) and a 10-row `golden.yaml`, so it
-loads through the same harness as the fixture, with the corpus's own config
-path:
+The corpus now carries a `config.yaml` (one entry, `devdocs`, over `corpus/`,
+which recurses into `corpus/pandas/`) and a 10-row `golden.yaml`, so it loads
+through the same harness as the fixture, with the corpus's own config path:
 
 ```bash
 PYTHONPATH=src python tools/eval_retrieval.py \
