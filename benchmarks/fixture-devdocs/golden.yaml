@@ -108,3 +108,121 @@ queries:
     expect: ["flask-Blueprint-register().md"]
     kind: lexical
     notes: 'probe-class-3: (control, inert) flask-Blueprint-register() has one `##` and no column-0 "#" comment; the old and new rules yield the identical single section (section id 5114e2973949da14). Measured rank is 1/1/1 under both rules — this is the one row that is genuinely unmoved and so the one that would catch a change escaping the level-1 branch. It is also the only control outside the Response family.'
+
+  # =========================================================================
+  # MIXED SET, batch 1 — 15 rows (mixed-a 8, mixed-c 7), issue #290.
+  #
+  # Labels are frozen BEFORE authoring, in the run folder's
+  # `t4m-labels-frozen.md`; the first token of every `notes:` below is its
+  # label, so the census is machine-countable. The 6 `mixed-b` rows are a
+  # second pass and are absent here on purpose: this pass is the first half.
+  #
+  # Every row carries one licence line naming its own family and deferring to
+  # the numbered section of `LICENCE` (flask §1, pandas §2). The repository's
+  # own licence does not cover this corpus, and neither family's notice carries
+  # a reciprocal-obligation clause: both are permissive BSD 3-Clause, one notice
+  # per family. A `mixed-b` row, when it lands, carries two licence lines
+  # because it names a page in each family.
+  #
+  # `guard: <drafts>/<rejected>` is the authoring cost actually paid against
+  # the 2-gram guard in tests/test_eval_semantic_guard.py (union over all 340
+  # files). Budget was ~9 drafts/row; the stop condition was 20.
+  # These rows score exactly like the ten above: `expect:` is a filename.
+  # -------------------------------------------------------------------------
+
+  # --- mixed-a: cross-family target (8) — one page in one family; the other
+  #     family's pages compete as ordinary distractors, and none is named. ---
+  - query: "how many intervals of a collection can the overlap check return flags for"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-arrays-intervalarray-overlaps-class.md"]
+    kind: semantic
+    notes: 'mixed-a; pandas arm. Asks for the return shape of the interval overlap check (one boolean flag per interval in the collection, positionally aligned) without naming the method or the page. The 100 flask pages are ordinary competition; no flask page is named as a wrong arm, so this is (a), not (b). Answered by the page''s "Boolean array positionally indicating where an overlap occurs" line. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 6/5'
+
+  - query: "why build a categorical straight from stored integer codes rather than letting the constructor perform the factorization"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-categorical-from_codes-class.md"]
+    kind: semantic
+    notes: 'mixed-a; pandas arm. Carries the page''s reason (the ordinary constructor must factorize; this path already has the codes) without the method name. Distractors are the 100 flask pages plus the other 239 pandas pages. Answered by the "does not need the (computation intensive) factorization step" clause. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 1/0'
+
+  - query: "what attribute lets a string spelling of a custom dtype be mapped back to its implementing class"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-extensions-extensiondtype-class.md"]
+    kind: semantic
+    notes: 'mixed-a; pandas arm. Asks which attribute resolves a printed type string back to the class without saying the attribute name, the base class, or construct_from_string. Answered by the page''s abstract-member list (type, name, construct_array_type). licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 3/2'
+
+  - query: "which groupwise method takes a frame and returns an arbitrary combination stitched together afterwards"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-core-groupby-groupby-apply-class.md"]
+    kind: semantic
+    notes: 'mixed-a; pandas arm. Asks for the flexible groupwise combine by its behaviour (frame in, arbitrary result out, stitched afterwards) rather than by name. A draft that paraphrased the page''s first sentence was rejected at the relabel check and re-drafted, so this is not a restatement. Answered by "combine the results together" plus the slower-than-specialised caveat. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 4/3'
+
+  - query: "why is the reply half of parsing body payloads not memoised while the request half is"
+    corpus: devdocs
+    expect: ["flask-Response-get_json().md"]
+    kind: semantic
+    notes: 'mixed-a; flask arm on a non-shadowed page, chosen so a pandas page is the plausible wrong answer. Asks the cached-vs-not difference without naming the method or the class. Answered by "Unlike Request.get_json(), the result is not cached." — the page states the contrast itself, which is what makes it answerable from this file alone. licence: flask family — BSD 3-Clause, LICENCE §1. guard: 1/0'
+
+  - query: "how do I teach the URL matcher a converter that splits a value on commas"
+    corpus: devdocs
+    expect: ["flask-Flask-url_map().md"]
+    kind: semantic
+    notes: 'mixed-a; flask arm on a non-shadowed page. Selected because 8 pandas pages carry the map token, so the wrong family is a measured competitor rather than a hypothetical one. Asks how to install a custom routing converter (subclass, register on the map''s converter table) without naming the attribute or the base class. Answered by the worked example. licence: flask family — BSD 3-Clause, LICENCE §1. guard: 2/1'
+
+  - query: "how do I pull a group of configuration keys sharing a common prefix into a dictionary with shortened lowercase keys"
+    corpus: devdocs
+    expect: ["flask-Config-get_namespace().md"]
+    kind: semantic
+    notes: 'mixed-a; flask arm on a non-shadowed page. Describes the three behaviours (prefix subset, trimmed, lowercased) without naming the method. Answered by the parameter descriptions and the worked example. licence: flask family — BSD 3-Clause, LICENCE §1. guard: 1/0'
+
+  - query: "how do I read a file that ships alongside my application module"
+    corpus: devdocs
+    expect: ["flask-Flask-open_resource().md"]
+    kind: semantic
+    notes: 'mixed-a; flask arm on a non-shadowed page, deliberately the shortest form of the question: the page-adjacent-file idiom is exactly where both families have surfaces (4 pandas pages carry open, 4 carry file). Answered by "relative to root_path". licence: flask family — BSD 3-Clause, LICENCE §1. guard: 2/1'
+
+
+  # --- mixed-c: genre-blind wording (7) — no framework name and no family cue
+  #     in the query, yet exactly one page answers it; the family is inferred
+  #     from the concept. The cost is answerability, not the guard. ---------
+  - query: "after a categorical has been built how do you change which values count as the allowed labels"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-categoricalindex-remove_categories-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral: the query names no framework and gives no family cue, and the concept (editing the allowed labels of an existing categorical) selects this page uniquely. Passed on the first draft, the shape §4.2 of the plan predicted for neutral wording. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 1/0'
+
+  - query: "what happens to unused levels when a categorical backed index is compressed"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-categoricalindex-remove_unused_categories-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral. Compressed avoids the method name while still selecting it; no other page describes dropping unused levels. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 1/0'
+
+  - query: "how do you confirm two custom array objects match element by element"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-extensions-extensionarray-equals-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral. The custom-array hook is described by behaviour (elementwise comparison) with no framework name and no method name. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 2/1'
+
+  - query: "which method reports the smallest number of bins needed to cover an interval collection"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-arrays-intervalarray-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral. RE-TARGETED during authoring: the row was first drafted against is_empty, which reports emptiness rather than a bin count, so the answer did not exist there. It is answered here by the class page''s description of how intervals are stored as contiguous bins. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 3/2'
+
+  - query: "which entries are omitted from storage in a sparsely stored array and how is the omitted scalar picked"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-arrays-sparsearray-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral. Asks the storage rule and the fill-value precedence order without naming the class or the parameter. RE-TARGETED during authoring: a first draft pointed at a to_dense method this page does not document, and the row was re-pointed before it was written. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 2/1'
+
+  - query: "what property signals that an interval collection was built from touching boundaries"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-arrays-intervalarray-set_closed-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral. The closed-endpoint convention is the property and this page is the only one that documents changing it. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 3/2'
+
+  - query: "how do I locate the insertion point in a sorted custom array for a query entry"
+    corpus: devdocs
+    expect: ["pandas-reference-api-pandas-api-extensions-extensionarray-searchsorted-class.md"]
+    kind: semantic
+    notes: 'mixed-c; pandas arm, neutral. The search operation described by its job, with no framework name and no method name in the query. licence: pandas family — BSD 3-Clause, LICENCE §2. guard: 2/1'
+
