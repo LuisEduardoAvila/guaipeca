@@ -41,6 +41,12 @@ The degenerate control is exactly the unscoped run: **0 of 25** per-row
 `top_files` lists differ, and every macro is equal. The filter was doing no work
 when the partition could not exclude anything, which is the wiring proof.
 
+**G3 is implemented, not prose** (§8). It refuses to print a headline when every
+scored row's scope keeps exactly one in-scope document — the target leg's
+tautology at document grain. The oracle partition keeps 2–3 documents in every
+row (histogram in §8), so the 0.920 above passes; an 8-member partition with one
+document per member is refused with exit 1 and no JSON.
+
 ## 1. T1 — taxonomy
 
 `benchmarks/fixture/domains.yaml` (version 1; 3 non-reserved members + the
@@ -100,7 +106,7 @@ $ TMPDIR=/tmp/pl269t PYTHONPATH=$PWD/src:$PWD/tests python -m pytest -q -p no:ca
 2549 passed, 4 skipped in 147.64s
 ```
 
-(The final run after the new tests were added is in §11; it is 2575 passed,
+(The final run after the new tests were added is in §11; it is 2582 passed,
 4 skipped.) No test changed verdict, so the taxonomy stays beside
 `benchmarks/fixture/config.yaml` and no scratch-config fallback is used. A
 taxonomy alone assigns nothing: without an override file, a document gets no
@@ -224,7 +230,7 @@ The new tests (T2 fixture checks and T4/T5/T6 harness checks):
 
 ```
 $ pytest -q -p no:cacheprovider tests/test_domains_fixture.py tests/test_eval_scope.py
-26 passed
+33 passed
 ```
 
 ## 3. T3 — deployment override, index and coverage
@@ -441,6 +447,18 @@ both wrote no JSON. The second boundary is
 `_evaluate_mode_inner`'s `mode == "bm25" and (flag_domains is not None or any
 row scope)` check, covered by two tests that assert no bm25 call ran.
 
+**Correction: the refusal is before the build, not before all index work.** It
+is placed after `GuaipecaConfig.from_yaml`, `Converter(...)` (which creates
+`converted/` and `corpora/<name>/`), the embedder warm-up, `Searcher(...)` and
+`_preflight_dimensions(searcher)`, which calls `corpus_idx._load()` for every
+corpus — i.e. the existing FAISS/BM25 index is opened so its dimensions can be
+checked before the refusal. A refused run therefore pays config load, converter
+construction, model warm-up and the existing-index open, but it never runs the
+corpus build and never writes a JSON. Measured here: `real 0m0.606s` against a
+populated index; an indexing run takes ~0.8 s for this 8-file corpus, more on a
+real one. The earlier comment that it `touches no index` was wrong about the
+open, right about the build.
+
 **Flag-off byte identity.** The base revision's harness was run against the
 same index and `golden.yaml`:
 
@@ -470,7 +488,8 @@ taxonomy is byte-identical):
       "generation": "gen-20261230t015539-281320-7c8d",
       "chunks": 27,
       "vectors": 27,
-      "search": {"hybrid": true, "bm25_weight": 1.0, "dense_weight": 1.0,
+      "search": {"hybrid": true, "modes": ["hybrid"],
+                 "bm25_weight": 1.0, "dense_weight": 1.0,
                  "rrf_k": 60, "toc_rerank": false, "max_chars": 8000},
       "files_sha256": {
         "api_reference.md": "176044b5c247fb422ea65fcbc74bb3911cffdd52bb6dc0eeee234dd1734a388b",
@@ -504,8 +523,14 @@ taxonomy is byte-identical):
 }
 ```
 
-`search.*` is read from `searcher.config.search`, not from the config file.
-The per-file map comes from the pinned generation's records
+`search.hybrid` is the **effective per-call argument** of the reports the
+payload ran, not `searcher.config.search.hybrid` (the configured default);
+`search.modes` names every effective mode that ran. A dense scoped run therefore
+records `"hybrid": false, "modes": ["dense"]` even though the config's default
+is `true`, and a payload that ran both dense and hybrid records `"hybrid": null`
+because no single boolean is true for it. The other `search.*` fields are the
+resolved config values in force (`toc_rerank` is false in every run reported
+here). The per-file map comes from the pinned generation's records
 (`pinned_scope_snapshot()`), so a rebuild between index and query cannot make
 the two disagree silently. `rows_sha256` is the digest of the normalised rows
 without `domains`; `golden.yaml` and `golden-domains.yaml` have the same
@@ -575,10 +600,13 @@ domains:
 $ python tools/eval_retrieval.py --config /tmp/pl269impl/config.yaml \
     --queries benchmarks/fixture/golden-domains.yaml --modes hybrid \
     --cutoffs 5,10 --json /tmp/pl269impl/oracle.json
+G3 partition gate: in-scope documents per scored row: 2 documents: 4 rows; 3 documents: 21 rows; mean 2.84
 hybrid   1.000  1.000  0.960  0.970  0.920  1.000  25
 ```
 
-`hit@1 = 0.920` is inside the required [0.76, 0.92] band (at its top edge);
+G3 prints its histogram before the table and does not refuse: no row keeps
+only one document, so this is a filter over a 2–3-document candidate set, not a
+lookup. `hit@1 = 0.920` is inside the required [0.76, 0.92] band (at its top edge);
 `R@5 = 1.000` stays flat; `scope.source = row` on 25/25 rows. The arm is
 **not** a 1.000 lookup: 2 of 25 rows keep the expected file at rank 2, and the
 partition keeps 2–3 corpus files per row. The per-row table is §8.
@@ -660,9 +688,15 @@ fixed.
 | 24 | api_reference.md | dom:reference@1 | 2 | 1 | 2 | 1 | faq.md (dom:usage@1) | — |
 | 25 | retention_policy.md | dom:ops@1 | 3 | 2 | 3 | 2 | faq.md (dom:usage@1); overview.md (dom:usage@1) | config_guide.md (dom:ops@1) ranks 1 — co-domained |
 
-**Arithmetic.** 23 rows at rank 1, 2 at rank 2 → hit@1 = 23/25 = 0.920. A
-reader who strikes any one assignment can recompute from the table: remove
-that row's count and recompute over 24.
+**Arithmetic.** 23 rows at rank 1, 2 at rank 2 → hit@1 = 23/25 = 0.920. The
+**count** is recomputable from the table: 23 rank-1 rows over 25. A
+counterfactual assignment is **not** recomputable by striking a row. The scoped
+search re-ranks inside the narrowed candidate set, so a row's scoped rank is not
+the unscoped order with competitors deleted. Row 5 is the proof: unscoped rank
+3; the filter removes `api_reference.md`; `long_pdf.pdf` then ranks 1 ahead of
+`faq.md`, which "strike the `reference` competitor" alone would put at rank 2.
+Changing an assignment needs a scoped re-run — the changelog→usage move (§7.5)
+was one, and its 0.920 / MRR 0.953 is measured, not derived.
 
 **Rows the filter cannot fix.** The measured misses are **row 15** (the
 `long_pdf.pdf` query whose rank-1 competitor `faq.md` is in the same `usage`
@@ -672,12 +706,29 @@ then ranks 1 in the narrowed set). The plan predicted rows 5 and 15 from the
 unscoped ordering; the actual scoped search re-ranks inside the narrowed
 candidate set, and **row 5 is fixed** (unscoped rank 3 → scoped rank 1). That
 prediction came from reordering the unscoped list rather than running the
-scoped search; the triage's measured `long_pdf` row (8/9 correct, one `faq`
-miss) agrees with row 15, and its retention row is recorded there as 0/1
-scoped, which is row 25. This report publishes the measured misses; it does
-not repeat the prediction.
+scoped search. **Triage's measured per-file table already had them right**: its
+rank list is `[1×14, 2 (row 15), 1×8, 2 (row 25)]` (`triage.md:210`), its
+`long_pdf` row is 8/9 correct with the one `faq` miss, and its retention row is
+recorded as 0/1 "still → config_guide.md". The derivation documents still carry
+5 and 15 — `premises.md` §2.3 and `plan.md` §5.3 item 6, with the P11 reference
+— and they are the coordinator's artifacts, not part of this branch. This
+report records the correction to **15 and 25** rather than silently rewriting
+that history. The measured misses are 15 and 25; the report does not repeat the
+prediction.
 
-**G3 partition gate.** Histogram over 25 rows:
+**G3 partition gate (implemented).** G3 lives in
+`tools/eval_retrieval.py:partition_gate` and is called by `main` before
+`print_report` — before the headline table is printed and before `--json` is
+written. That is the report generator in this deliverable: the markdown tables
+are transcribed from harness output, and a test over a published table would
+catch a bad table only after a run had already headlined a number. For each
+scored row the gate counts the documents in the generation the searcher has
+pinned whose stored member ids intersect the row's effective scope (the flag
+wins over the row field, exactly as in scoring). If every scored row keeps
+exactly one document, the run exits 1, prints the histogram and the reason, and
+prints no table and no JSON.
+
+Histogram over 25 rows:
 
 | in-scope corpus files | in-scope files in the unscoped top-5 |
 |---:|---:|
@@ -686,8 +737,43 @@ not repeat the prediction.
 Mean corpus files kept = (4×2 + 21×3)/25 = **2.84**; mean in-scope files
 present in the unscoped top-5 = (8×1 + 14×2 + 3×3)/25 = **1.80**, with
 **17/25** rows keeping at least 2. The latter reproduces premises P3 exactly.
-No row keeps exactly one file; the gate does **not** refuse. The 2-way
-sensitivity keeps 3 or 5 files per row, so it also passes.
+No row keeps exactly one file, so the gate does **not** refuse and `0.920` is
+headlined. The 2-way sensitivity keeps 3 or 5 files per row, so it also passes.
+
+**The refusal, on the verifier's partition.** An 8-member taxonomy with one
+document per member, each golden row scoped to its expected file's member —
+every row keeps exactly one document:
+
+```
+$ python tools/eval_retrieval.py --config /tmp/impl269/single/config.yaml \
+    --queries /tmp/impl269/single/golden-single.yaml --modes hybrid \
+    --cutoffs 5,10 --json /tmp/impl269/lookup.json
+Loaded 25 queries (25 scored) from /tmp/impl269/single/golden-single.yaml
+Config: /tmp/impl269/single/config.yaml
+G3 partition gate: in-scope documents per scored row: 1 document: 25 rows; mean 1.00
+error: G3 refuses this run: all 25 scored rows keep exactly one in-scope document. That is the target leg's tautology at document grain: the scoped search narrows to the expected file itself, so the number measures a lookup, not a filter. G3 sees only this all-rows-one case; a partition that keeps two documents in even one row, or leaves a row unscoped, passes it and must be judged from the published histogram.
+$ echo $?
+1
+$ ls /tmp/impl269/lookup.json
+ls: cannot access '/tmp/impl269/lookup.json': No such file or directory
+```
+
+Without the gate — `partition_gate` bypassed in a validation-only wrapper, not
+on the branch — the same partition printed
+`hybrid 1.000 1.000 1.000 1.000 1.000 1.000 25`. That is the lookup the refusal
+is aimed at.
+
+**What G3 checks and what it cannot see.** It checks one thing: the uniform
+all-rows-one-document case. It cannot see a partition that keeps one document
+in 24 rows and two in one — that passes, with mean 1.04, and the histogram is
+the only warning. It cannot see a row left unscoped: it refuses only when every
+scored row is scoped, and the harness prints a "not applicable" warning naming
+the unscoped rows. It counts documents, not chunks or their relevance, and it
+cannot tell whether a two-document scope is a genuine filter or a coin flip
+between the expected file and its only competitor. The `mean < 1.5` condition
+is a warning, not a refusal, as specified. This partiality is stated in the
+code's docstring and in the refusal message itself: a gate known to be partial
+is honest; a gate believed complete is not.
 
 ## 9. Provenance comparison (G1) and the scope-integrity gate (G2)
 
@@ -803,13 +889,20 @@ document's stored `taxonomy_version` equals the active version (8/8 authored,
 - **Unscoped pin:** `0.560 / 0.750 / 0.814 / R@5 1.000`, reproduced; the base
   harness payload is byte-identical after `generated_at` removal.
 - **Oracle:** `hit@1 = 0.920` in [0.76, 0.92]; `R@5 = 1.000`; not a 1.000
-  lookup.
+  lookup. G3's histogram on the oracle run is printed above: 2 documents in 4
+  rows, 3 documents in 21 rows, mean 2.84, no refusal.
 - **Degenerate:** 0/25 rows differ from unscoped; all macros equal.
+- **G3 fires:** the 8-member one-document-per-member partition is refused with
+  exit 1, the histogram `1 document: 25 rows; mean 1.00`, a message naming the
+  lookup, no headline table and no `--json`; without the gate the same run
+  reports `1.000`. Covered by five gate tests and one `main` wiring test.
 - **bm25 refusal:** exit 1, stated message, no `--json` file; also fires with
-  the default mode list and with row-scope input.
+  the default mode list and with row-scope input. The refusal is after config
+  load, converter construction, embedder warm-up and the existing-index open
+  (`_preflight_dimensions`), before the corpus build; measured `0m0.606s`.
 - **Full suite with the committed taxonomy beside the config:** 2549 passed,
-  4 skipped (pre-new-test run); final run including the 26 new tests: 2575
-  passed, 4 skipped. No stop condition triggered.
+  4 skipped (pre-new-test run); final run including the 33 new tests: **2582
+  passed, 4 skipped in 154.23s**. No stop condition triggered.
 - **Limits:** one corpus (8 documents, 27 chunks), one model
   (`all-MiniLM-L6-v2`, 384d), 25 queries (5 per kind), one machine, scratch
   `data_dir`; the oracle is an authored partition, not an agent's choice; no
@@ -855,6 +948,11 @@ python tools/eval_retrieval.py --config <degenerate>/config.yaml \
 python tools/eval_retrieval.py --config <scratch>/config.yaml \
   --queries benchmarks/fixture/golden.yaml --modes bm25 \
   --domains dom:ops@1 --json <run>/refused.json
+# 9. G3 runs automatically on every scoped invocation (steps 5-7): it prints
+#    the in-scope-document histogram and refuses when every scored row keeps
+#    exactly one document. To reproduce the refusal, build an 8-member taxonomy
+#    with one document per member and scope each golden row to its expected
+#    file's member; the run exits 1 and writes no JSON.
 ```
 
 The committed fixture files and this report are the reviewable artifacts; the

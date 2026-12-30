@@ -82,6 +82,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1608,20 +1609,159 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
+PARTITION_MEAN_FLOOR = 1.5
+
+
+def _corpus_document_members(searcher) -> dict[str, list[frozenset[str]]]:
+    """Stored member ids for every document, per corpus, in one read.
+
+    ``pinned_scope_snapshot`` is the same store the scoped search resolves
+    against, so the gate counts the documents the run could actually have
+    returned, not a re-read of the override file.
+    """
+    inventory: dict[str, list[frozenset[str]]] = {}
+    for name in sorted(searcher.corpora):
+        corpus_idx = searcher.corpora[name]
+        _snapshot, metadata = corpus_idx.pinned_scope_snapshot()
+        members: list[frozenset[str]] = []
+        for record in (metadata.get("records") or {}).values():
+            if not isinstance(record, dict):
+                continue
+            stored = record.get("domains")
+            ids = (
+                {
+                    entry.get("id")
+                    for entry in stored
+                    if isinstance(entry, dict) and entry.get("id")
+                }
+                if isinstance(stored, list)
+                else set()
+            )
+            members.append(frozenset(ids))
+        inventory[name] = members
+    return inventory
+
+
+def partition_gate(
+    searcher,
+    queries: list[dict],
+    flag_domains: list[str] | None,
+) -> dict | None:
+    """G3: refuse a partition that keeps exactly one document per row (#269).
+
+    G3's target is the target leg's tautology at document grain: when every
+    scored row's scope keeps exactly one corpus document, the scoped search is
+    not filtering candidates, it is selecting the expected file. The gate
+    counts documents from the generation the searcher has pinned (the
+    ``pinned_scope_snapshot`` records, not the override text) and resolves the
+    per-row scope exactly as ``_evaluate_mode_inner`` does: the flag wins over
+    the row field.
+
+    The gate is deliberately narrow, and the limit is stated here so it is not
+    mistaken for completeness: it refuses only when *all* scored rows keep
+    exactly one document. A partition that keeps two documents in even one
+    row, or leaves one row unscoped, passes and must be judged from the
+    published histogram. This is the honest boundary: a document count alone
+    cannot tell whether a two-document scope filters or is a coin flip between
+    the expected file and its only competitor, so the gate refuses the uniform
+    lookup a one-document-per-member taxonomy produces and reports every other
+    partition rather than certifying it.
+
+    Returns ``None`` when the searcher holds no stored document records, so the
+    caller can say the gate could not be evaluated instead of passing it
+    silently. Otherwise returns per-row counts, the histogram, the mean over
+    scoped rows, and ``fires``.
+    """
+    inventory = _corpus_document_members(searcher)
+    total_documents = sum(len(members) for members in inventory.values())
+    if total_documents == 0:
+        return None
+
+    rows = []
+    for query in queries:
+        if not query["expect"]:
+            continue
+        if flag_domains is not None:
+            scope = list(flag_domains)
+        else:
+            scope = query.get("domains")
+        corpus_filter = query.get("corpus")
+        if corpus_filter:
+            names = (
+                [c.strip() for c in corpus_filter.split(",")]
+                if isinstance(corpus_filter, str)
+                else list(corpus_filter)
+            )
+        else:
+            names = list(inventory)
+        if scope is None:
+            rows.append(
+                {"query": query["query"], "scope": None, "documents": None}
+            )
+            continue
+        wanted = set(scope)
+        count = sum(
+            1
+            for name in names
+            for members in inventory.get(name, [])
+            if members & wanted
+        )
+        rows.append(
+            {"query": query["query"], "scope": list(scope), "documents": count}
+        )
+
+    counts = [row["documents"] for row in rows if row["documents"] is not None]
+    histogram = Counter(counts)
+    mean = sum(counts) / len(counts) if counts else 0.0
+    fires = bool(rows) and len(counts) == len(rows) and all(
+        count == 1 for count in counts
+    )
+    return {
+        "rows": rows,
+        "histogram": dict(sorted(histogram.items())),
+        "mean": mean,
+        "scored_rows": len(rows),
+        "scoped_rows": len(counts),
+        "fires": fires,
+    }
+
+
+def format_partition_gate(gate: dict) -> str:
+    """One line: the G3 histogram and its mean, published either way."""
+    parts = []
+    for count, row_count in gate["histogram"].items():
+        document_word = "document" if count == 1 else "documents"
+        row_word = "row" if row_count == 1 else "rows"
+        parts.append(f"{count} {document_word}: {row_count} {row_word}")
+    if not parts:
+        return "G3 partition gate: no scored rows to judge"
+    return (
+        "G3 partition gate: in-scope documents per scored row: "
+        + "; ".join(parts)
+        + f"; mean {gate['mean']:.2f}"
+    )
+
+
 def _scope_provenance(
     searcher,
     *,
     config_path: str,
     queries_path: str,
     queries: list[dict],
+    effective_modes: list[str],
 ) -> dict:
     """Identity of the snapshot and the partition a scoped run used (#269, T6).
 
     Built only when a scope is active, so a flag-off ``--json`` payload stays
     byte-identical. Everything here is read from the stores the search used:
     ``pinned_scope_snapshot`` returns the generation's records with the chunk
-    snapshot, and ``searcher.config.search`` is the resolved setting in force,
-    not the config file's text. The golden-set digest is computed here on the
+    snapshot. ``search.hybrid`` is the effective per-call ``hybrid=`` argument
+    of the reports that ran, not ``searcher.config.search.hybrid`` (the
+    configured default), and ``search.modes`` names those effective modes;
+    ``hybrid`` is ``None`` when they disagree, because a mixed dense/hybrid
+    payload has no single value and reporting the config default would
+    mislabel the dense arm. The other ``search.*`` fields are the resolved
+    config values in force. The golden-set digest is computed here on the
     scoped path even without ``--answerable``; ``rows_sha256`` excludes the
     per-row scope column so the unscoped and oracle fixtures can be shown to
     carry the same questions.
@@ -1677,7 +1817,12 @@ def _scope_provenance(
             "chunks": len(chunks),
             "vectors": int(getattr(faiss_index, "ntotal", 0) or 0),
             "search": {
-                "hybrid": bool(searcher.config.search.hybrid),
+                "hybrid": (
+                    effective_modes[0] == "hybrid"
+                    if len(effective_modes) == 1
+                    else None
+                ),
+                "modes": list(effective_modes),
                 "bm25_weight": searcher.config.search.bm25_weight,
                 "dense_weight": searcher.config.search.dense_weight,
                 "rrf_k": searcher.config.search.rrf_k,
@@ -2036,8 +2181,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # A scope may be requested by the flag or by a golden row's own `domains:`
     # field. bm25 has no scope parameters and a post-filtered result is a
-    # different operation, so refuse before the index-build loop: a refused run
-    # touches no index and writes no --json file (#269, T5 §3.3, P9).
+    # different operation, so refuse before the index-build loop. This is not
+    # free: the refusal sits after GuaipecaConfig.from_yaml, the Converter, the
+    # embedder warm-up, Searcher(...) and _preflight_dimensions(), which opens
+    # every corpus's existing index (that is how dimensions are checked). A
+    # refused run therefore pays config load and warm-up (~0.6 s here) but
+    # never the corpus build, and writes no --json file (#269, T5 §3.3, P9).
     row_scope_requested = any(q.get("domains") for q in queries or [])
     scope_requested = flag_domains is not None or row_scope_requested
     if scope_requested and "bm25" in mode_specs:
@@ -2220,6 +2369,50 @@ def main(argv: list[str] | None = None) -> int:
                 + ", ".join(f"{item['query']!r}" for item in excluded)
             )
 
+    # G3 (#269, T8): print the partition histogram before the headline and
+    # refuse the all-rows-one-document lookup. The gate runs here, not in a
+    # consumer of --json, because this is where a headline number is printed:
+    # a partition that would measure a lookup never reaches the table.
+    if scope_requested:
+        gate = partition_gate(searcher, queries, flag_domains)
+        if gate is None:
+            print(
+                "G3 partition gate: not evaluated — the searcher holds no "
+                "stored document records",
+                file=sys.stderr,
+            )
+        else:
+            print(format_partition_gate(gate))
+            if gate["scoped_rows"] != gate["scored_rows"]:
+                print(
+                    f"warning: G3 is not applicable to the unscoped "
+                    f"{gate['scored_rows'] - gate['scoped_rows']} of "
+                    f"{gate['scored_rows']} scored rows: it refuses only when "
+                    "every scored row is scoped to one document",
+                    file=sys.stderr,
+                )
+            if gate["fires"]:
+                print(
+                    f"error: G3 refuses this run: all {gate['scored_rows']} "
+                    "scored rows keep exactly one in-scope document. That is "
+                    "the target leg's tautology at document grain: the scoped "
+                    "search narrows to the expected file itself, so the number "
+                    "measures a lookup, not a filter. G3 sees only this "
+                    "all-rows-one case; a partition that keeps two documents "
+                    "in even one row, or leaves a row unscoped, passes it and "
+                    "must be judged from the published histogram.",
+                    file=sys.stderr,
+                )
+                return 1
+            if gate["mean"] < PARTITION_MEAN_FLOOR:
+                print(
+                    f"warning: G3 flags this partition: mean in-scope "
+                    f"documents per row {gate['mean']:.2f} is below "
+                    f"{PARTITION_MEAN_FLOOR:.1f}; the number is published, "
+                    "not refused",
+                    file=sys.stderr,
+                )
+
     print_report(
         reports,
         scored_total=len(scored),
@@ -2265,6 +2458,9 @@ def main(argv: list[str] | None = None) -> int:
                 config_path=config_path,
                 queries_path=args.queries,
                 queries=queries,
+                effective_modes=sorted(
+                    {report["mode"].replace("+toc", "") for report in reports}
+                ),
             )
             if scope_requested
             else None
