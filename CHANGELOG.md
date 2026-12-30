@@ -19,6 +19,22 @@ Notable changes to Guaipeca. Format loosely follows
   A scoped payload claims `schema_version` `"1.5"` and adds a `provenance` block;
   a flag-off run is unchanged at `"1.3"` (or `"1.4"` with `--record-results`).
   See the domain-scoped runs section of `benchmarks/README.md`.
+- **Agent-selected scope and iterative navigation in the retrieval eval (arm 3
+  and arm 4, part of #269; neither closes #287).** `tools/eval_retrieval.py`
+  takes `--scope-plan`, which scopes each row by a recorded plan instead of a
+  given member and records `per_query[].scope.source` as `"plan"` (the existing
+  values `"flag"` and `"row"` still mean what they did), with
+  `--scrub-paths` writing a payload that names no machine-local path. New
+  `tools/select_scope.py` picks a member from the query text alone, or
+  abstains, and refuses an input row that carries `expect` or a scope field, so
+  it cannot be run as an oracle. New `tools/run_navigation.py` runs a
+  model-free discover → select → scoped-retrieve → refine loop
+  (`--discovery-stop` cuts it to the discovery search) and writes one JSONL
+  trace record per step plus a summary record. New `tools/check_baseline.py` is
+  G0: it re-hashes the committed payloads and fixture inputs and compares each
+  payload's metrics to the published table, exiting **2** rather than 1 when a
+  baseline moved, and writing nothing. All four arms and both #287 reports are
+  listed in the domain-scoped runs section of `benchmarks/README.md`.
 
 ### Fixed
 

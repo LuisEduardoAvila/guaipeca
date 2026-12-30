@@ -349,10 +349,55 @@ The recorded arms live under `benchmarks/scope-runs/`, one `--json` payload per
 run (`oracle.json`, `unscoped.json`, `dense-scoped-ops.json`, three
 `sensitivity-*.json`, three `wrong-*.json` controls, and `degenerate.json`),
 beside the override and extra golden set they ran. The results, and which of the
-issue's acceptance criteria this leg meets (the go/no-go is not among them),
+issue's acceptance criteria this arm meets (the go/no-go is not among them),
 are in
 [`benchmarks/fixture/domains-scope-report.md`](fixture/domains-scope-report.md);
 this arm is `Part of #269` and does not close it.
+
+There are four arms in this series, not one. This section's arm takes the
+scope as a given — from the `--domains` flag or a row's `domains:` list — and is
+the **oracle** arm: every row is told the right member, so it bounds what
+scoping could be worth rather than estimating it. A **second arm runs no scope
+at all** (`golden.yaml` with no flag), and is the `unscoped.json` pin above.
+The two later arms (`#287`) are recorded beside it, each with its own report
+that carries the numbers, the caveats on them and the command that produced
+them:
+
+| arm | what decides the scope | instrument and record |
+|---|---|---|
+| unscoped | nothing | `unscoped.json`; §"Domain-scoped runs" above |
+| **oracle** (this section) | the flag or the row's `domains:` field | `oracle.json` and the sensitivity/control payloads; [`fixture/domains-scope-report.md`](fixture/domains-scope-report.md) |
+| **3** — agent-selected scope | `tools/select_scope.py` picks the member from the query text alone, or **abstains** (6 of 25 rows); the plan is fed to the harness with `--scope-plan`, which records a third `per_query[].scope.source`, `"plan"`, beside the existing `"flag"` and `"row"` | `--scope-plan` on `tools/eval_retrieval.py`; `arm3-*.json`, `arm3-selection-*.json`; [`scope-runs/report-arm3.md`](scope-runs/report-arm3.md) |
+| **4** — iterative navigation | a discover → select → scoped-retrieve → refine loop that uses no model: every stop is a function of a tool response, and `--discovery-stop` cuts it to the discovery search | `tools/run_navigation.py`; `arm4-run.json`, `arm4-trace.jsonl` and their `arm4-discovery-stop*` pair; [`scope-runs/report-arm4.md`](scope-runs/report-arm4.md) |
+
+`--scope-plan` takes the selector's record and is the only way to run a scoped
+search on a scope that was *chosen* rather than given. It refuses a plan that
+carries an `expect` key and a plan whose row count differs from the golden set,
+so a plan cannot become an oracle and cannot silently misalign with the
+questions. `select_scope.py`'s own input is the query text only: it refuses a
+row carrying `expect` or a scope field (`golden.yaml` is refused; write a
+query-only file from it), because selecting from a row that names the answer
+would be the oracle arm in a new coat.
+
+All four arms are measured against the same 25 questions. `arm4-trace.jsonl`
+is a line-delimited run trace, not a `--json` payload: one record per loop step
+(`query_idx`, `step`, `decision`, `tool`, `args_sha256`, the cumulative
+`cum_call`/`cum_chars`/`cum_inspections`, `delivered_chars`, the returned
+documents and the `stop_reason`). `cum_chars` counts everything navigation
+fetched and discarded and may exceed `--budget-chars`; what is *delivered* never
+does.
+
+`tools/check_baseline.py` is the G0 gate these arms are measured from: it
+re-hashes the committed payloads and fixture inputs against
+`tests/test_scope_baseline_pins.py`, compares each payload's
+`reports[0].metrics` to the published table, and exits 0 (`G0: N artifacts
+match, 0 differences`) or **2** — never 1, because a moved baseline is "refuse
+to measure", not "the arm could not run". It writes nothing. Run it before
+quoting an arm-3 or arm-4 number.
+
+`#287` is not closed by its reports either, and neither is `#269`: the whole
+series is `Part of #269`, and saying an arm is measured is not saying its issue
+is done.
 
 ### Budget-aware recall
 
