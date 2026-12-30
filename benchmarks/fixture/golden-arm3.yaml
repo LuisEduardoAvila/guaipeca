@@ -1,0 +1,169 @@
+queries:
+- query: EnablePelimNewLogic flag documentation
+  corpus: benchmark-docs
+  expect:
+  - api_reference.md
+  kind: exact_identifier
+  domains:
+  - dom:reference@1
+- query: E_RESTORE_77 error code meaning
+  corpus: benchmark-docs
+  expect:
+  - api_reference.md
+  kind: exact_identifier
+  domains:
+  - dom:reference@1
+- query: What is the EnablePelimNewLogic setting
+  corpus: benchmark-docs
+  expect:
+  - faq.md
+  kind: exact_identifier
+- query: Recovery mode triggered during partial failure code
+  corpus: benchmark-docs
+  expect:
+  - api_reference.md
+  kind: exact_identifier
+  domains:
+  - dom:reference@1
+- query: trie-based resolver flag name
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: exact_identifier
+  domains:
+  - dom:reference@1
+- query: Default port for the server
+  corpus: benchmark-docs
+  expect:
+  - config_guide.md
+  kind: table
+  domains:
+  - dom:ops@1
+- query: Maximum request body size in bytes
+  corpus: benchmark-docs
+  expect:
+  - config_guide.md
+  kind: table
+  domains:
+  - dom:ops@1
+- query: Default number of worker threads
+  corpus: benchmark-docs
+  expect:
+  - config_guide.md
+  kind: table
+  domains:
+  - dom:ops@1
+- query: Supported configuration field types
+  corpus: benchmark-docs
+  expect:
+  - config_guide.md
+  kind: table
+  domains:
+  - dom:ops@1
+- query: Upper limit for concurrent connections
+  corpus: benchmark-docs
+  expect:
+  - config_guide.md
+  kind: table
+  domains:
+  - dom:ops@1
+- query: Who do I contact for critical issues that cannot be resolved
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: long_pdf
+  domains:
+  - dom:usage@1
+- query: What triggers a partial rebuild from the last known good snapshot
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: long_pdf
+- query: Where is the parameter defaults table documented
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: long_pdf
+  domains:
+  - dom:usage@1
+- query: How to run the installer script as root
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: long_pdf
+  domains:
+  - dom:usage@1
+- query: Periodic re-indexing recommendation
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: long_pdf
+- query: command line operations and YAML syntax
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: lexical
+- query: worker thread count limits
+  corpus: benchmark-docs
+  expect:
+  - config_guide.md
+  kind: lexical
+  domains:
+  - dom:ops@1
+- query: curl installer script bash
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: lexical
+  domains:
+  - dom:usage@1
+- query: how do I convert documents to markdown and chunk them
+  corpus: benchmark-docs
+  expect:
+  - overview.md
+  kind: lexical
+  domains:
+  - dom:usage@1
+- query: why should I rebuild the index from scratch
+  corpus: benchmark-docs
+  expect:
+  - long_pdf.pdf
+  kind: lexical
+  domains:
+  - dom:usage@1
+- query: What are the main phases a document moves through to become searchable
+  corpus: benchmark-docs
+  expect:
+  - overview.md
+  kind: semantic
+  notes: 'concept: the stages a document passes through before it can be searched; answer: overview.md:10-16 "The pipeline consists of three stages: Ingestion — documents are converted to Markdown and chunked. Indexing — each chunk is embedded and stored in FAISS; BM25 is built from the raw chunk texts. Search — queries are embedded and searched across all configured corpora with optional hybrid fusion."; near misses: changelog.md:5-7 mentions hybrid search and chunking but not the pipeline order; long_pdf.pdf chapters 4-5 describe indexing and searching separately, not a three-stage pipeline'
+  domains:
+  - dom:usage@1
+- query: How do I turn off keyword search and rely only on vector search
+  corpus: benchmark-docs
+  expect:
+  - faq.md
+  kind: semantic
+  notes: 'concept: switching off the keyword/sparse half of search; answer: faq.md:11 "Yes. Set search.hybrid: false in your configuration to use dense search only."; near misses: overview.md:13-16 mentions BM25/hybrid fusion but not how to disable it; retention_policy.md:13 lists a BM25 index but not a switch'
+- query: What should I check when search responses are slow
+  corpus: benchmark-docs
+  expect:
+  - troubleshooting.md
+  kind: semantic
+  notes: 'concept: what to check when searches are slow; answer: troubleshooting.md:12-13 "Check that the FAISS index file exists and that the corpus has been indexed. If BM25 is slow, ensure bm25s is installed."; near misses: config_guide.md:14 defines a request timeout but gives no diagnosis; overview.md:15-16 says queries are searched but not what to do when slow'
+  domains:
+  - dom:ops@1
+- query: Can switching off the old routing behaviour be reversed later
+  corpus: benchmark-docs
+  expect:
+  - api_reference.md
+  kind: semantic
+  notes: 'concept: whether disabling the old routing behaviour can be undone; answer: api_reference.md:29 "Permanently disables the legacy mode. This operation cannot be undone."; near misses: faq.md:18-21 describes the flag purpose and default but not irreversibility; long_pdf.pdf page 10 repeats the flag/resolver but not irreversibility'
+- query: How long does the system keep a record of searches
+  corpus: benchmark-docs
+  expect:
+  - retention_policy.md
+  kind: semantic
+  notes: 'concept: how long search history is kept; answer: retention_policy.md:14 "Search logs | 30 days | Rotated daily"; near misses: faq.md:13-16 covers retention of indexed documents, not search history; retention_policy.md:12-13 covers index rebuild periods, not logs'
+  domains:
+  - dom:ops@1

@@ -1282,6 +1282,24 @@ def _statically_protected_paths() -> dict[Path, str]:
         ANSWERER_PROMPT_PATH: "the answerer prompt",
         JUDGE_PROMPT_PATH: "the judge prompt",
     }
+    # The pinned baseline payloads (#287 F7): G0 checks them before a run, but
+    # --json must not be able to replace one at write time either. Named here
+    # so the refusal does not depend on git being able to list tracked files.
+    for name in (
+        "unscoped.json",
+        "oracle.json",
+        "wrong-ops.json",
+        "wrong-reference.json",
+        "wrong-usage.json",
+        "degenerate.json",
+        "sensitivity-2way.json",
+        "sensitivity-long-pdf-ops.json",
+        "sensitivity-changelog-usage.json",
+        "dense-scoped-ops.json",
+    ):
+        candidates[_REPO_ROOT / "benchmarks" / "scope-runs" / name] = (
+            f"the pinned baseline payload {name}"
+        )
     return {path.resolve(): label for path, label in candidates.items()}
 
 
@@ -1724,7 +1742,12 @@ def load_scope_plan(path: str, queries: list[dict]) -> dict:
       plan that also carries the answer is an oracle written down),
     * its row list differs in length or order from the golden set,
     * a row's ``query_sha256`` does not match the loaded query, or
-    * its ``rationale_sha256``/``taxonomy_sha256`` differ from the loaded files.
+    * its ``rationale_sha256``/``taxonomy_sha256`` are absent or differ from the
+      loaded files, or
+    * a row is not the selector's decision for that query under the plan's
+      weighting: every ``chosen_member``, ``score``, ``margin`` and abstention
+      is recomputed from the query text and the rationale, so a hand-written
+      plan cannot substitute its own members (review F4).
 
     Returns ``{query_idx: member-or-None}`` plus the header fields the payload
     records.
@@ -1786,19 +1809,78 @@ def load_scope_plan(path: str, queries: list[dict]) -> dict:
         members[index] = chosen.strip()
 
     golden_dir = Path(__file__).resolve().parent.parent / "benchmarks" / "fixture"
-    for key, filename in (
-        ("rationale_sha256", "domains.rationale.yaml"),
-        ("taxonomy_sha256", "domains.yaml"),
+    rationale_path = golden_dir / "domains.rationale.yaml"
+    taxonomy_path = golden_dir / "domains.yaml"
+    for key, filename, expected_path in (
+        ("rationale_sha256", "domains.rationale.yaml", rationale_path),
+        ("taxonomy_sha256", "domains.yaml", taxonomy_path),
     ):
         recorded = plan.get(key)
-        if recorded is None:
-            continue
-        expected = _file_sha256(golden_dir / filename)
+        if not isinstance(recorded, str):
+            raise SystemExit(
+                f"error: --scope-plan has no {key}; the plan must be bound to "
+                f"the loaded {filename} by digest"
+            )
+        expected = _file_sha256(expected_path)
         if expected is not None and recorded != expected:
             raise SystemExit(
                 f"error: --scope-plan {key} {recorded} != the loaded "
                 f"{filename} {expected}; the plan was made against another "
                 "taxonomy or rationale"
+            )
+
+    # The digests above bind the plan to the questions and the rationale, but
+    # a plan that carries the right digests can still *assert* any member. The
+    # selector is deterministic, so the binding is completed by recomputation:
+    # every decision must equal select_scope's output for the same query text,
+    # rationale and weighting. A hand-written all-oracle plan is refused here.
+    import select_scope
+
+    weighting = plan.get("weighting")
+    if weighting not in select_scope.WEIGHTINGS:
+        raise SystemExit(
+            f"error: --scope-plan weighting {weighting!r} is not one of the "
+            f"selector's weightings {sorted(select_scope.WEIGHTINGS)}; the "
+            "plan cannot be verified against a selector run"
+        )
+    if plan.get("selector") not in (None, "tools/select_scope.py"):
+        raise SystemExit(
+            f"error: --scope-plan selector {plan.get('selector')!r} is not "
+            "'tools/select_scope.py'; a scope plan must be the lexical "
+            "selector's output"
+        )
+    try:
+        rationale = select_scope.load_rationale(rationale_path)
+        member_labels = select_scope.load_taxonomy_labels(taxonomy_path)
+    except select_scope.Refusal as exc:
+        raise SystemExit(f"error: cannot verify --scope-plan: {exc}")
+
+    for index, (selection, query) in enumerate(zip(selections, queries), start=1):
+        chosen = selection.get("chosen_member")
+        if chosen is not None and chosen not in member_labels:
+            raise SystemExit(
+                f"error: --scope-plan row {index} names {chosen!r}, which is "
+                "not a non-reserved member id in the loaded taxonomy"
+            )
+        expected = select_scope.select(query["query"], rationale, weighting)
+        recorded_choice = None if selection.get("abstain") else chosen
+        if (
+            recorded_choice != expected["chosen_member"]
+            or bool(selection.get("abstain")) != expected["abstain"]
+            or selection.get("score") != expected["score"]
+            or selection.get("margin") != expected["margin"]
+            or selection.get("abstain_reason") != expected["abstain_reason"]
+        ):
+            raise SystemExit(
+                f"error: --scope-plan row {index} is not the selector's "
+                "decision for this query and rationale: the plan says "
+                f"chosen_member={chosen!r} abstain="
+                f"{bool(selection.get('abstain'))} (score "
+                f"{selection.get('score')!r}), tools/select_scope.py with "
+                f"weighting {weighting} returns chosen_member="
+                f"{expected['chosen_member']!r} abstain={expected['abstain']} "
+                f"(score {expected['score']}). A plan is bound to the query "
+                "text and the rationale, not trusted as a table."
             )
 
     return {

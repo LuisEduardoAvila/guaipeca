@@ -3,10 +3,11 @@
 Arm 3 must not be able to move the shipped baseline, and that has to be a
 refusal, not a promise. Two layers:
 
-* **T1** pins the twelve committed artifacts by ``sha256`` and asserts the
-  published metric table (``test_eval_scope.PUBLISHED_METRICS``) still holds.
-  A change to any of them fails the suite.
-* **T2** is ``G0``: a gate that reads the same twelve files and compares them
+* **T1** pins the twenty-four committed artifacts by ``sha256`` — the ten
+  payloads, the fixture inputs and the corpus — and asserts the published
+  metric table (``test_eval_scope.PUBLISHED_METRICS``) still holds. A change
+  to any of them fails the suite.
+* **T2** is ``G0``: a gate that reads the same twenty-four files and compares them
   to the same expectations, **exits 2** naming the file and field, and prints
   no number. A test that only ever passes is a gate nobody has seen close, so
   ``test_g0_fires_on_a_flipped_hit_at_1`` drives it red on purpose and
@@ -66,24 +67,67 @@ PINNED_SHA256: dict[str, str] = {
         "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
     "benchmarks/scope-runs/domains.override.yaml":
         "d3fae42d05975266de627eac73e667b85f86d221cc4a19bebd3d728d17142350",
+    # The substrate the payloads were measured on (review F8): a corpus edit
+    # moves retrieval without touching a payload.
+    "benchmarks/fixture/config.yaml":
+        "f6562b8ebbf189c582d2fab6b7b3f8e9657ff6bf2fafe4c89ed819f5289d96f7",
+    "benchmarks/fixture/corpus/api_reference.md":
+        "176044b5c247fb422ea65fcbc74bb3911cffdd52bb6dc0eeee234dd1734a388b",
+    "benchmarks/fixture/corpus/changelog.md":
+        "e648a7f43c9c2257bb3ef793961f7676b27c74976166a6db681e92ecc8ae5a7d",
+    "benchmarks/fixture/corpus/config_guide.md":
+        "68daf35c9e9e3089242521f3c1ae7f16358c68d005ff0c41c6a15783eb0f4fe5",
+    "benchmarks/fixture/corpus/faq.md":
+        "0042a4c82407e3e66ecd0d16ee8e428cc590cce3886a44f28ce006bda8a275bf",
+    "benchmarks/fixture/corpus/long_pdf.pdf":
+        "8cfa5c028fccaf400e5f48584d846e00b836e0289446f3cd9bcb36eca2f6d9ee",
+    "benchmarks/fixture/corpus/overview.md":
+        "6e6e74be11b6149b9817bd494d33760c6612eb4d296963025628193dc9a26908",
+    "benchmarks/fixture/corpus/retention_policy.md":
+        "1a708292cf6361544c59a9d83c24d1f397f5203b454c451d7e119774b9645388",
+    "benchmarks/fixture/corpus/troubleshooting.md":
+        "d983fcd73e14f1a8309d993215a7036e75e2b216d1ba2977ab29c3a91b793c90",
 }
 
-# The published table (domains-scope-report.md §0). G0 also compares the
-# payload's own metrics against it, so flipping a metric fails the gate even
-# when the file's digest table was regenerated to match.
+# The published table (domains-scope-report.md §0), every metric. G0 also
+# compares the payload's own metrics against it, so flipping a metric fails the
+# gate even when the file's digest table was regenerated to match. All four
+# metrics are checked (#287 review F7); the dense cross-check publishes hit@1.
 PUBLISHED_METRICS: dict[str, dict[str, float]] = {
-    "unscoped.json": {"hit@1": 0.560},
-    "oracle.json": {"hit@1": 0.920},
-    "wrong-ops.json": {"hit@1": 0.280},
-    "wrong-reference.json": {"hit@1": 0.160},
-    "wrong-usage.json": {"hit@1": 0.480},
-    "degenerate.json": {"hit@1": 0.560},
-    "sensitivity-2way.json": {"hit@1": 0.760},
-    "sensitivity-long-pdf-ops.json": {"hit@1": 0.840},
-    "sensitivity-changelog-usage.json": {"hit@1": 0.920},
+    "unscoped.json": {
+        "hit@1": 0.560, "mrr@10": 0.750, "ndcg@10": 0.814, "recall@5": 1.000,
+    },
+    "oracle.json": {
+        "hit@1": 0.920, "mrr@10": 0.960, "ndcg@10": 0.970, "recall@5": 1.000,
+    },
+    "wrong-ops.json": {
+        "hit@1": 0.280, "mrr@10": 0.300, "ndcg@10": 0.305, "recall@5": 0.320,
+    },
+    "wrong-reference.json": {
+        "hit@1": 0.160, "mrr@10": 0.160, "ndcg@10": 0.160, "recall@5": 0.160,
+    },
+    "wrong-usage.json": {
+        "hit@1": 0.480, "mrr@10": 0.500, "ndcg@10": 0.505, "recall@5": 0.520,
+    },
+    "degenerate.json": {
+        "hit@1": 0.560, "mrr@10": 0.750, "ndcg@10": 0.814, "recall@5": 1.000,
+    },
+    "sensitivity-2way.json": {
+        "hit@1": 0.760, "mrr@10": 0.867, "ndcg@10": 0.901, "recall@5": 1.000,
+    },
+    "sensitivity-long-pdf-ops.json": {
+        "hit@1": 0.840, "mrr@10": 0.920, "ndcg@10": 0.941, "recall@5": 1.000,
+    },
+    "sensitivity-changelog-usage.json": {
+        "hit@1": 0.920, "mrr@10": 0.953, "ndcg@10": 0.965, "recall@5": 1.000,
+    },
+    "dense-scoped-ops.json": {"hit@1": 0.320},
 }
 
 ROWS_SHA256 = "17da8c337e775831c561e932f37092fbdda8fad891b6857b58e79086f567f89d"
+ARM3_SELECTION_A_SHA256 = (
+    "a9ff297471b1846e6f11a01bc1c379fefb853e3461c7ea1be28fddc6d95e45b1"
+)
 
 
 def _sha256(path: Path) -> str:
@@ -135,13 +179,26 @@ def test_rows_digest_is_unchanged():
     assert rows == ROWS_SHA256
 
 
+def test_arm3_rows_digest_is_unchanged():
+    """Arm 3's payload carries the same questions as every other arm (F11)."""
+    payload = json.loads((SCOPE_RUNS / "arm3-A.json").read_text(encoding="utf-8"))
+    rows = payload["provenance"]["golden_set"]["rows_sha256"]
+    assert rows == ROWS_SHA256
+
+
+def test_arm3_selection_record_is_pinned():
+    """The scope plan is one committed decision, not an editable table (F4)."""
+    path = SCOPE_RUNS / "arm3-selection-A.json"
+    assert _sha256(path) == ARM3_SELECTION_A_SHA256
+
+
 # ---- T2: the gate, green on the committed tree ---------------------------
 
 
 def test_g0_passes_on_the_committed_tree():
     code, output = run_g0()
     assert code == 0, output
-    assert "G0: 15 artifacts match, 0 differences" in output
+    assert "G0: 24 artifacts match, 0 differences" in output
 
 
 def test_g0_names_every_pinned_artifact():
@@ -182,6 +239,45 @@ def test_g0_fires_on_a_flipped_hit_at_1(tmp_path):
     assert "hit@1" in output
     # A refused gate prints no pass line.
     assert "0 differences" not in output
+
+
+def test_g0_fires_on_a_flipped_mrr(tmp_path):
+    """The value layer checks all four metrics, not only hit@1 (review F7)."""
+    import shutil
+
+    for relative in PINNED_SHA256:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO_ROOT / relative, target)
+
+    oracle_path = tmp_path / "benchmarks" / "scope-runs" / "oracle.json"
+    original = json.loads(oracle_path.read_text(encoding="utf-8"))
+    original["reports"][0]["metrics"]["mrr@10"] = 0.959
+    oracle_path.write_text(json.dumps(original, indent=2), encoding="utf-8")
+
+    code, output = run_g0(tmp_path)
+    assert code == 2, output
+    assert "mrr@10" in output
+    assert "0 differences" not in output
+
+
+def test_g0_fires_on_a_flipped_dense_hit_at_1(tmp_path):
+    import shutil
+
+    for relative in PINNED_SHA256:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO_ROOT / relative, target)
+
+    dense_path = tmp_path / "benchmarks" / "scope-runs" / "dense-scoped-ops.json"
+    original = json.loads(dense_path.read_text(encoding="utf-8"))
+    original["reports"][0]["metrics"]["hit@1"] = 0.319
+    dense_path.write_text(json.dumps(original, indent=2), encoding="utf-8")
+
+    code, output = run_g0(tmp_path)
+    assert code == 2, output
+    assert "dense-scoped-ops.json" in output
+    assert "hit@1" in output
 
 
 def test_g0_fires_on_a_digest_only_change(tmp_path):
@@ -225,9 +321,32 @@ def test_the_shipped_payload_table_still_holds():
     """Belt and braces: the table G0 compares against is the published one."""
     from tests.test_eval_scope import PUBLISHED_METRICS as SHIPPED
 
+    metrics = ("hit@1", "mrr@10", "ndcg@10", "recall@5")
     for name, expected in PUBLISHED_METRICS.items():
-        shipped_hit1 = SHIPPED[name][0]
-        assert shipped_hit1 == pytest.approx(expected["hit@1"]), name
+        if name == "dense-scoped-ops.json":
+            continue
+        for position, metric in enumerate(metrics):
+            assert SHIPPED[name][position] == pytest.approx(expected[metric]), (
+                name, metric
+            )
+
+
+def test_json_cannot_replace_a_pinned_payload():
+    """The write path refuses a pinned payload, not just G0 before a run (F7)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools"))
+    import eval_retrieval as er
+
+    protected = er._statically_protected_paths()
+    assert (SCOPE_RUNS / "oracle.json").resolve() in protected
+    with pytest.raises(SystemExit, match="pinned baseline payload"):
+        er.check_output_paths(
+            queries=None,
+            config=str(FIXTURE / "config.yaml"),
+            json_out=str(SCOPE_RUNS / "oracle.json"),
+            answerable_json=None,
+            answers=None,
+            cache_dir=None,
+        )
 
 
 def test_rationale_columns_are_readable():

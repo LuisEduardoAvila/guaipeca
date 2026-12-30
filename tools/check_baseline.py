@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """G0 — the baseline identity gate for #287.
 
-Run before an arm-3 report prints any number. Reads the committed payloads and
-fixture inputs, compares each to the digest recorded in
-``tests/test_scope_baseline_pins.py`` **and** each payload's ``reports[0].metrics``
-to the published table, and
+Run before an arm-3 report prints any number. Reads the committed payloads,
+the fixture inputs and the corpus, compares each to the digest recorded in
+``tests/test_scope_baseline_pins.py`` **and** each payload's
+``reports[0].metrics`` to the published table, and
 
 * exit 0 with ``G0: N artifacts match, 0 differences`` when nothing moved,
 * exit 2, naming the file and the field, when anything did.
@@ -59,19 +59,62 @@ PINNED_SHA256: dict[str, str] = {
         "436f0432003a7370c120271e3f235d2da7a094d4bcc8deea3ee954b11c621d17",
     "benchmarks/scope-runs/domains.override.yaml":
         "d3fae42d05975266de627eac73e667b85f86d221cc4a19bebd3d728d17142350",
+    # The substrate the payloads were measured on (#287 review F8): an edit to
+    # a corpus document moves retrieval without touching a payload, and the
+    # eval config names the corpus, the model and the data dir.
+    "benchmarks/fixture/config.yaml":
+        "f6562b8ebbf189c582d2fab6b7b3f8e9657ff6bf2fafe4c89ed819f5289d96f7",
+    "benchmarks/fixture/corpus/api_reference.md":
+        "176044b5c247fb422ea65fcbc74bb3911cffdd52bb6dc0eeee234dd1734a388b",
+    "benchmarks/fixture/corpus/changelog.md":
+        "e648a7f43c9c2257bb3ef793961f7676b27c74976166a6db681e92ecc8ae5a7d",
+    "benchmarks/fixture/corpus/config_guide.md":
+        "68daf35c9e9e3089242521f3c1ae7f16358c68d005ff0c41c6a15783eb0f4fe5",
+    "benchmarks/fixture/corpus/faq.md":
+        "0042a4c82407e3e66ecd0d16ee8e428cc590cce3886a44f28ce006bda8a275bf",
+    "benchmarks/fixture/corpus/long_pdf.pdf":
+        "8cfa5c028fccaf400e5f48584d846e00b836e0289446f3cd9bcb36eca2f6d9ee",
+    "benchmarks/fixture/corpus/overview.md":
+        "6e6e74be11b6149b9817bd494d33760c6612eb4d296963025628193dc9a26908",
+    "benchmarks/fixture/corpus/retention_policy.md":
+        "1a708292cf6361544c59a9d83c24d1f397f5203b454c451d7e119774b9645388",
+    "benchmarks/fixture/corpus/troubleshooting.md":
+        "d983fcd73e14f1a8309d993215a7036e75e2b216d1ba2977ab29c3a91b793c90",
 }
 
-# The published table (domains-scope-report.md §0): hit@1 per payload.
-PUBLISHED_HIT_AT_1: dict[str, float] = {
-    "unscoped.json": 0.560,
-    "oracle.json": 0.920,
-    "wrong-ops.json": 0.280,
-    "wrong-reference.json": 0.160,
-    "wrong-usage.json": 0.480,
-    "degenerate.json": 0.560,
-    "sensitivity-2way.json": 0.760,
-    "sensitivity-long-pdf-ops.json": 0.840,
-    "sensitivity-changelog-usage.json": 0.920,
+# The published table (domains-scope-report.md §0), every metric the payloads
+# carry. The value layer used to compare hit@1 only; MRR@10, NDCG@10 and R@5
+# move independently when the ranking moves, so all four are compared (#287
+# review F7). The dense payload is a cross-check and only publishes hit@1.
+PUBLISHED_METRICS: dict[str, dict[str, float]] = {
+    "unscoped.json": {
+        "hit@1": 0.560, "mrr@10": 0.750, "ndcg@10": 0.814, "recall@5": 1.000,
+    },
+    "oracle.json": {
+        "hit@1": 0.920, "mrr@10": 0.960, "ndcg@10": 0.970, "recall@5": 1.000,
+    },
+    "wrong-ops.json": {
+        "hit@1": 0.280, "mrr@10": 0.300, "ndcg@10": 0.305, "recall@5": 0.320,
+    },
+    "wrong-reference.json": {
+        "hit@1": 0.160, "mrr@10": 0.160, "ndcg@10": 0.160, "recall@5": 0.160,
+    },
+    "wrong-usage.json": {
+        "hit@1": 0.480, "mrr@10": 0.500, "ndcg@10": 0.505, "recall@5": 0.520,
+    },
+    "degenerate.json": {
+        "hit@1": 0.560, "mrr@10": 0.750, "ndcg@10": 0.814, "recall@5": 1.000,
+    },
+    "sensitivity-2way.json": {
+        "hit@1": 0.760, "mrr@10": 0.867, "ndcg@10": 0.901, "recall@5": 1.000,
+    },
+    "sensitivity-long-pdf-ops.json": {
+        "hit@1": 0.840, "mrr@10": 0.920, "ndcg@10": 0.941, "recall@5": 1.000,
+    },
+    "sensitivity-changelog-usage.json": {
+        "hit@1": 0.920, "mrr@10": 0.953, "ndcg@10": 0.965, "recall@5": 1.000,
+    },
+    "dense-scoped-ops.json": {"hit@1": 0.320},
 }
 
 
@@ -93,7 +136,7 @@ def check(root: Path) -> list[str]:
                 f"{relative}: sha256 {actual} != pinned {expected}"
             )
 
-    for name, expected_hit1 in sorted(PUBLISHED_HIT_AT_1.items()):
+    for name, expected_metrics in sorted(PUBLISHED_METRICS.items()):
         path = root / "benchmarks" / "scope-runs" / name
         if not path.is_file():
             differences.append(f"benchmarks/scope-runs/{name}: MISSING")
@@ -107,12 +150,13 @@ def check(root: Path) -> list[str]:
                 f"({type(exc).__name__})"
             )
             continue
-        actual_hit1 = metrics.get("hit@1")
-        if actual_hit1 is None or abs(actual_hit1 - expected_hit1) > 5e-4:
-            differences.append(
-                f"benchmarks/scope-runs/{name}: hit@1 {actual_hit1} != "
-                f"published {expected_hit1}"
-            )
+        for metric, expected in sorted(expected_metrics.items()):
+            actual = metrics.get(metric)
+            if actual is None or abs(actual - expected) > 5e-4:
+                differences.append(
+                    f"benchmarks/scope-runs/{name}: {metric} {actual} != "
+                    f"published {expected}"
+                )
     return differences
 
 

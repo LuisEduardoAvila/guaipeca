@@ -222,6 +222,91 @@ def test_the_weighting_is_one_of_the_four_the_plan_measured():
     assert select_scope.COMMITTED_WEIGHTING == "A"
 
 
+# ---- variant C: the labels-only falsifier (review F3) --------------------
+
+
+def test_labels_only_is_the_plan_variant_c(tmp_path):
+    """The taxonomy labels alone pick almost nothing: 1/25, not 7/25.
+
+    The first report called the ``reason``-only weighting "C (labels alone)";
+    it was reason-only. This is the plan's C: the member ``label`` string is
+    the only text the selector sees.
+    """
+    path = write_rows(tmp_path, query_only_rows())
+    proc = run_selector("--queries", str(path), "--selector", "labels")
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+
+    assert payload["selector"] == "tools/select_scope.py --selector labels"
+    assert payload["weighting"] == "labels"
+    assert payload["rows"] == 25
+    assert payload["abstentions"] == 23
+    picks = {
+        record["query_idx"]: record["chosen_member"]
+        for record in payload["selections"]
+        if not record["abstain"]
+    }
+    assert picks == {6: "dom:ops@1", 16: "dom:ops@1"}
+
+    # Joined to the answers after selection: row 6 is right, row 16 is wrong.
+    golden = yaml.safe_load(GOLDEN.read_text(encoding="utf-8"))["queries"]
+    rationale = yaml.safe_load(RATIONALE.read_text(encoding="utf-8"))
+    correct = [
+        index
+        for index, member in picks.items()
+        if member
+        == rationale["documents"][golden[index - 1]["expect"][0]]["domains"][0]
+    ]
+    assert correct == [6]
+
+
+def test_labels_only_reads_no_reason_or_cue_text(tmp_path):
+    """Changing every cue/reason string leaves the labels-only picks intact."""
+    data = yaml.safe_load(RATIONALE.read_text(encoding="utf-8"))
+    for entry in data["documents"].values():
+        entry["cue"] = "zzz cue text that matches nothing"
+        entry["reason"] = "zzz reason text that matches nothing"
+    rationale_path = tmp_path / "rationale.yaml"
+    rationale_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    path = write_rows(tmp_path, query_only_rows())
+
+    baseline = json.loads(
+        run_selector("--queries", str(path), "--selector", "labels").stdout
+    )
+    altered = json.loads(
+        run_selector(
+            "--queries", str(path),
+            "--selector", "labels",
+            "--rationale", str(rationale_path),
+        ).stdout
+    )
+
+    assert altered["selections"] == baseline["selections"]
+
+
+def test_labels_only_never_reads_a_member_description(tmp_path):
+    """The label is a name; the description is prose that names documents."""
+    import copy
+
+    data = yaml.safe_load(
+        (FIXTURE / "domains.yaml").read_text(encoding="utf-8")
+    )
+    labels = select_scope.load_taxonomy_labels(FIXTURE / "domains.yaml")
+    assert labels == {
+        "dom:usage@1": "Usage and administration",
+        "dom:reference@1": "API and release reference",
+        "dom:ops@1": "Server operations and policy",
+    }
+    assert "dom:unknown@1" not in labels
+
+    altered = copy.deepcopy(data)
+    for entry in altered["domains"]:
+        entry["description"] = "zzz prose naming every document"
+    altered_path = tmp_path / "domains.yaml"
+    altered_path.write_text(yaml.safe_dump(altered), encoding="utf-8")
+    assert select_scope.load_taxonomy_labels(altered_path) == labels
+
+
 def test_selector_reads_no_ground_truth_source():
     """The module imports no loader of the golden set or the taxonomy prose.
 

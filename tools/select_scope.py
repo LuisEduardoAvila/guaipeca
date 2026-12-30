@@ -31,6 +31,12 @@ document maps to its member via the rationale's ``domains`` list. The committed
 arm weighting is ``cue x3 + reason x1`` (variant A); ``--weighting`` selects one
 of the four the plan measured.
 
+``--selector labels`` is the plan's variant C falsifier, not a weighting: it
+scores each *member* by the query's token overlap with the taxonomy's
+``label`` string only, and never reads the ``cue`` or ``reason`` columns or a
+member ``description``. It answers "do the fixture's own labels select the
+member?", which is the question the arm's anti-triviality claim rests on.
+
 ``abstain`` is true when ``score == 0`` for every document, or when the top two
 documents are in *different* members and their scores tie. An abstaining row is
 unscoped — the unscoped arm's behaviour on that row — not an error.
@@ -59,6 +65,8 @@ WEIGHTINGS: dict[str, tuple[int, int]] = {
     "D": (1, 1),  # cue x1 + reason x1
 }
 COMMITTED_WEIGHTING = "A"
+
+SELECTOR_MODES = ("lexical", "labels")
 
 # Words a query and a cue share far too often to be evidence of anything. The
 # plan says "drop stopwords of <=3 chars"; the four long ones below are added
@@ -241,6 +249,85 @@ def select(
     }
 
 
+def load_taxonomy_labels(path: Path) -> dict[str, str]:
+    """Non-reserved member id -> label, read from the taxonomy (#287 variant C).
+
+    Only the ``label`` string is read. The ``description`` beside it names
+    documents and is the answer in prose, which is exactly what a labels-only
+    falsifier must not see.
+    """
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    entries = data.get("domains") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise Refusal(f"{path}: no 'domains' list")
+    labels: dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise Refusal(f"{path}: a taxonomy entry is not a mapping")
+        if entry.get("reserved"):
+            continue
+        member = entry.get("id")
+        label = entry.get("label")
+        if not isinstance(member, str) or not isinstance(label, str):
+            raise Refusal(
+                f"{path}: a member has no 'id'/'label' string; the labels "
+                "selector reads 'label' and nothing else"
+            )
+        labels[member] = label
+    if not labels:
+        raise Refusal(f"{path}: no non-reserved member labels")
+    return labels
+
+
+def select_by_labels(query: str, labels: dict[str, str]) -> dict:
+    """Variant C: pick a member by token overlap with its taxonomy label.
+
+    This is the plan's labels-only falsifier, the ``list_targets(query=)``
+    shape reduced to its lexical core. ``chosen_document`` is always ``None``
+    — a label names a member, not a document — and the candidates are members.
+    """
+    query_tokens = set(tokenize(query))
+    scored = [
+        {
+            "member": member,
+            "label": label,
+            "score": len(query_tokens & set(tokenize(label))),
+        }
+        for member, label in sorted(labels.items())
+    ]
+    scored.sort(key=lambda row: (-row["score"], row["member"]))
+    top = scored[0]
+    runner_up = scored[1] if len(scored) > 1 else None
+    margin = top["score"] - runner_up["score"] if runner_up else top["score"]
+
+    abstain = False
+    reason = None
+    if top["score"] == 0:
+        abstain = True
+        reason = "no_tokens_matched"
+    elif runner_up is not None and margin < 1:
+        abstain = True
+        reason = "tie_across_members"
+
+    return {
+        "query_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
+        "chosen_member": None if abstain else top["member"],
+        "chosen_document": None,
+        "score": top["score"],
+        "margin": margin,
+        "abstain": abstain,
+        "abstain_reason": reason,
+        "weighting": "labels",
+        "rationale_sha256": None,
+        "taxonomy_sha256": _digest(TAXONOMY_PATH),
+        "candidates": [
+            {"member": row["member"], "label": row["label"],
+             "score": row["score"]}
+            for row in scored[:2]
+        ],
+    }
+
+
 def load_rationale(path: Path) -> dict:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -274,6 +361,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--weighting", default=COMMITTED_WEIGHTING,
                     choices=sorted(WEIGHTINGS),
                     help=f"selector variant (default: {COMMITTED_WEIGHTING})")
+    ap.add_argument("--selector", default="lexical", choices=SELECTOR_MODES,
+                    help="lexical reads cue/reason; labels reads the taxonomy "
+                         "member labels only (the plan's variant C falsifier)")
     ap.add_argument("--json", dest="json_out", default=None,
                     help="Write the selection record here (default: stdout)")
     args = ap.parse_args(argv)
@@ -283,6 +373,11 @@ def main(argv: list[str] | None = None) -> int:
         rationale = load_rationale(RATIONALE_PATH)
         rows = load_rows(Path(args.queries))
         check_inputs(rows, rationale)
+        labels = (
+            load_taxonomy_labels(TAXONOMY_PATH)
+            if args.selector == "labels"
+            else None
+        )
     except Refusal as exc:
         print(f"error: select_scope refuses this input: {exc}", file=sys.stderr)
         return 1
@@ -290,26 +385,54 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    cue_weight, reason_weight = WEIGHTINGS[args.weighting]
-    records = [
-        {
-            "query": row["query"],
-            "query_idx": index,
-            **select(row["query"], rationale, args.weighting),
+    if args.selector == "labels":
+        records = [
+            {
+                "query": row["query"],
+                "query_idx": index,
+                **select_by_labels(row["query"], labels),
+            }
+            for index, row in enumerate(rows, start=1)
+        ]
+        payload = {
+            "selector": "tools/select_scope.py --selector labels",
+            "weighting": "labels",
+            "cue_weight": 0,
+            "reason_weight": 0,
+            "label_source": "benchmarks/fixture/domains.yaml#domains[*].label",
+            "rationale_sha256": None,
+            "taxonomy_sha256": (
+                records[0]["taxonomy_sha256"] if records else None
+            ),
+            "rows": len(records),
+            "abstentions": sum(1 for record in records if record["abstain"]),
+            "selections": records,
         }
-        for index, row in enumerate(rows, start=1)
-    ]
-    payload = {
-        "selector": "tools/select_scope.py",
-        "weighting": args.weighting,
-        "cue_weight": cue_weight,
-        "reason_weight": reason_weight,
-        "rationale_sha256": records[0]["rationale_sha256"] if records else None,
-        "taxonomy_sha256": records[0]["taxonomy_sha256"] if records else None,
-        "rows": len(records),
-        "abstentions": sum(1 for record in records if record["abstain"]),
-        "selections": records,
-    }
+    else:
+        cue_weight, reason_weight = WEIGHTINGS[args.weighting]
+        records = [
+            {
+                "query": row["query"],
+                "query_idx": index,
+                **select(row["query"], rationale, args.weighting),
+            }
+            for index, row in enumerate(rows, start=1)
+        ]
+        payload = {
+            "selector": "tools/select_scope.py",
+            "weighting": args.weighting,
+            "cue_weight": cue_weight,
+            "reason_weight": reason_weight,
+            "rationale_sha256": (
+                records[0]["rationale_sha256"] if records else None
+            ),
+            "taxonomy_sha256": (
+                records[0]["taxonomy_sha256"] if records else None
+            ),
+            "rows": len(records),
+            "abstentions": sum(1 for record in records if record["abstain"]),
+            "selections": records,
+        }
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     if args.json_out:
         Path(args.json_out).write_text(text, encoding="utf-8")
