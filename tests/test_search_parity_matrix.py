@@ -15,15 +15,18 @@ mandates (``target_id``, ``domains``, and the conditional ``domain_match``),
 which is stripped before comparison — that is why this test can be written
 before the change and stays green after it.
 
-Float-valued keys are compared within ``_FLOAT_TOLERANCE_ULP`` (24) float32 ULP
-of the recorded value, not exactly.  The multiple is measured for this
-fixture, not derived from the pipeline's arithmetic: one raw ULP moves a
-compared score by at most 10.477 ULP over the matrix's replayed rows, and the
-recorded CI failure is 1.11 raw ULP, so a correct rule needs more than 11.6.
-It costs a detection floor of about 7.2e-07 absolute (2.80e-06 relative) at
+Float-valued keys are compared within ``_FLOAT_TOLERANCE_ULP`` (12) float32 ULP
+of the recorded value, not exactly.  The multiple is derived for this fixture,
+not from the pipeline's arithmetic: within one result list a raw ULP moves a
+compared score by exactly ``alpha`` times the raw's own spacing, which is at
+most 4.8 ULP of the compared score over the matrix's fused rows
+(``max_distance=0.760417``, ``alpha:ade3097d28c2540d``), and the recorded CI
+failure is 1.11 raw ULP.  A perturbation of ``search.fusion_alpha`` by 1e-7
+moves the largest compared score by 4.55 ULP.
+It costs a detection floor of about 3.6e-07 absolute (1.40e-06 relative) at
 0.255: a value regression smaller than that is indistinguishable from
 reduction-order noise.  Row order, the row key set and the envelope stay exact
-and are the regression guard; the tolerance only pins values.  Re-measure the
+and are the regression guard; the tolerance only pins values.  Re-derive the
 multiple if the fixture, the corpus set or the fusion config changes.
 
 The matrix is valid only with ``cwd`` = the repository root and the
@@ -59,15 +62,16 @@ MATRIX_PATH = (
 # so it is stripped as well: an unscoped call must never carry it.
 ADDITIVE_ROW_KEYS = {"target_id", "domains", "domain_match"}
 
-# 24 float32 ULP at the compared value.  Measured, not derived: a single raw
-# ULP moves one compared score by at most 10.477 ULP over this matrix's
-# replayed rows (cell `max_distance=0.760417`, call 0,
-# `alpha:ade3097d28c2540d`), and the one recorded failure is 1.11 raw ULP, so
-# a correct rule needs more than 11.6.  24 keeps the positive control at 0.65
-# of the tolerance and the 32-ULP negative control at 1.33x it.  Sufficient for
-# *this* fixture, measured; re-measure if the fixture, the corpus set or the
-# fusion config changes.
-_FLOAT_TOLERANCE_ULP = 24
+# 12 float32 ULP at the compared value.  Derived, not measured: a raw ULP of an
+# interior dense row moves that row's score by exactly `alpha` times the raw's
+# own spacing, which is at most 4.8 ULP of the compared score over this
+# matrix's fused rows (cell `max_distance=0.760417`, call 0,
+# `alpha:ade3097d28c2540d`); the list minimum that row is at has a zero
+# derivative, so no raw movement reaches it.  12 keeps the positive control at
+# 0.38 of the tolerance and the 32-ULP negative control at 2.67x it.
+# Sufficient for *this* fixture, derived; re-derive if the fixture, the corpus
+# set or the fusion config changes.
+_FLOAT_TOLERANCE_ULP = 12
 
 
 def _float_tolerance(want: float) -> float:
@@ -186,3 +190,190 @@ def test_the_defaults_cell_equals_the_trusted_single_cell_fixture():
         for row, item in zip(rows, expected):
             assert row["source_path"] == item["source_path"]
             assert abs(row["score"] - item["score"]) <= 1e-9
+
+
+# ``search.fusion_alpha`` is a coefficient *outside* ``_normalize``, so a
+# shift of it reaches every ``score`` that ``_rrf_fuse`` builds.  A common
+# query- or vector-scale shift cancels in the min-max normalisation and does
+# not; one coefficient in one direction is the perturbation this fixture
+# admits.
+_ALPHA_SHIFT = 1e-7
+
+# The matrix's only exact adjacent ``score`` tie -- ``alpha:328af33c515f73c3``
+# and ``beta:ea1453a52677778e``, both ``0.6229508196721312``.  Its order is
+# asserted by the fixture replay, not by the perturbation: an exact
+# ``chunk_id`` comparison is outside the float branch, and this control must
+# not stake the run on a float tie.
+_TIE_CELL = "corpora=[alpha,beta]"
+_TARGET_CELL = "max_distance=0.760417"
+_TARGET_ROW = "alpha:79e476546ff68b37"  # interior row: raw and alpha both reach it
+_RANK_ONLY_ROW = "alpha:ade3097d28c2540d"  # list minimum: its score is rank-only
+
+
+def _ulp_movement(got: float, want: float) -> float:
+    """Signed float32 ULP distance from ``want`` to ``got``."""
+    return (got - want) / float(np.spacing(np.float32(abs(want))))
+
+
+def test_a_fusion_alpha_perturbation_inside_the_tolerance(
+    tmp_path, monkeypatch, embedder
+):
+    """A +1e-7 shift of ``search.fusion_alpha`` moves scores the rule absorbs.
+
+    ``fusion_alpha`` enters a fused score as a coefficient, not as an input
+    whose common scale cancels in ``_normalize``, so this perturbation reaches
+    the compared keys through ``_normalize`` and ``_rrf_fuse`` on the real
+    ``Searcher``.  One index and one process: the plain and injected passes
+    differ only by the coefficient, and it is restored in a ``finally``.
+
+    Row order and every non-float value must stay exact (A1, A2); the
+    perturbation is the coefficient only, so ``raw_score`` and ``distance``
+    cannot move (A6); the injected pass still satisfies the fixture's
+    tolerance rule at every compared float (A3); the interior target row
+    moves by ``3.0``-``0.8*m`` ULP (A4); the rank-only row, whose ``score`` is
+    an exact ratio of small integers, moves down by at most ``2`` ULP (A5);
+    and the shift reaches at least ``80`` of the ``85`` compared scores (A7).
+    Non-vacuity is asserted on the same numbers the flat ``1e-9`` gate used:
+    the largest movement must exceed it (PC-3).
+
+    ``_TIE_CELL`` does not carry the order assertion.  It holds the matrix's
+    only exact adjacent ``score`` tie, and that equality is an exact
+    ``chunk_id`` comparison outside the float branch: a control that staked
+    the run on it would be diagnosing its own harness, not the tolerance
+    rule.  The rule is not widened for it -- the parity test still replays
+    the cell unchanged -- and the other 20 calls carry the order assertion.
+    """
+    matrix = _matrix()
+    searcher = _build(tmp_path, monkeypatch, embedder, matrix)
+    calls = [
+        (cell["id"], cell["call"]["kwargs"], entry)
+        for cell in matrix["cells"]
+        for entry in cell["calls"]
+    ]
+    assert _TIE_CELL in {cell_id for cell_id, _, _ in calls}, _TIE_CELL
+
+    def identity(row: dict):
+        key = row.get("chunk_id") or row.get("section_id") or row.get("source_path")
+        assert key, sorted(row)
+        return key
+
+    def rows_by_identity(results: list[dict]) -> dict:
+        mapping: dict = {}
+        for row in results:
+            key = identity(row)
+            assert key not in mapping, key
+            mapping[key] = row
+        return mapping
+
+    def replay() -> list[dict]:
+        return [
+            searcher.search(entry["query"], **kwargs)
+            for _, kwargs, entry in calls
+        ]
+
+    plain = replay()
+    baseline_alpha = searcher.config.search.fusion_alpha
+    searcher.config.search.fusion_alpha = baseline_alpha + _ALPHA_SHIFT
+    try:
+        injected = replay()
+    finally:
+        searcher.config.search.fusion_alpha = baseline_alpha
+
+    # A1: no row moves position on any call whose order is in scope.
+    for (cell_id, _, _), before, after in zip(calls, plain, injected):
+        if cell_id == _TIE_CELL:
+            continue
+        assert [identity(r) for r in after["results"]] == [
+            identity(r) for r in before["results"]
+        ], (cell_id, [identity(r) for r in after["results"]])
+
+    # A2: every non-float row value and every envelope key is bit-identical.
+    for (cell_id, _, _), before, after in zip(calls, plain, injected):
+        before_envelope, after_envelope = dict(before), dict(after)
+        before_rows = before_envelope.pop("results")
+        after_rows = after_envelope.pop("results")
+        assert after_envelope == before_envelope, (
+            cell_id,
+            after_envelope,
+            before_envelope,
+        )
+        assert len(after_rows) == len(before_rows), cell_id
+        for before_row, after_row in zip(before_rows, after_rows):
+            assert set(after_row) == set(before_row), (cell_id, sorted(after_row))
+            for key, value in before_row.items():
+                if isinstance(value, float):
+                    continue
+                assert after_row[key] == value, (cell_id, key)
+
+    # A3: the injected pass still passes the rule against the fixture.
+    for (cell_id, _, entry), got in zip(calls, injected):
+        got_rows = rows_by_identity(got["results"])
+        assert set(got_rows) == {identity(r) for r in entry["rows"]}, cell_id
+        for want_row in entry["rows"]:
+            got_row = got_rows[identity(want_row)]
+            for key, expected in want_row.items():
+                if isinstance(expected, float):
+                    _assert_same_value(cell_id, key, got_row[key], expected)
+
+    # A4/A5: the row the shift must reach, and the row it must not.
+    target = next(
+        index
+        for index, (cell_id, _, _) in enumerate(calls)
+        if cell_id == _TARGET_CELL
+    )
+    plain_rows = rows_by_identity(plain[target]["results"])
+    injected_rows = rows_by_identity(injected[target]["results"])
+    target_delta = _ulp_movement(
+        injected_rows[_TARGET_ROW]["score"], plain_rows[_TARGET_ROW]["score"]
+    )
+    rank_only_delta = _ulp_movement(
+        injected_rows[_RANK_ONLY_ROW]["score"], plain_rows[_RANK_ONLY_ROW]["score"]
+    )
+    assert 3.0 <= target_delta <= 0.8 * _FLOAT_TOLERANCE_ULP, (
+        _TARGET_ROW,
+        target_delta,
+        0.8 * _FLOAT_TOLERANCE_ULP,
+    )
+    assert -2.0 <= rank_only_delta < 0.0, (_RANK_ONLY_ROW, rank_only_delta)
+
+    # A6: the coefficient reaches score and nothing else.
+    for (cell_id, _, _), before, after in zip(calls, plain, injected):
+        before_rows = rows_by_identity(before["results"])
+        after_rows = rows_by_identity(after["results"])
+        assert set(after_rows) == set(before_rows), cell_id
+        for key, before_row in before_rows.items():
+            for field in ("raw_score", "distance"):
+                if field in before_row:
+                    assert after_rows[key][field] == before_row[field], (
+                        cell_id,
+                        key,
+                        field,
+                    )
+
+    # A7: the shift reaches the fused scores, not a corner of the matrix.
+    compared = moved = 0
+    for (_, kwargs, _), before, after in zip(calls, plain, injected):
+        if kwargs.get("hybrid") is False:
+            continue
+        before_rows = rows_by_identity(before["results"])
+        after_rows = rows_by_identity(after["results"])
+        for key, before_row in before_rows.items():
+            compared += 1
+            if after_rows[key]["score"] != before_row["score"]:
+                moved += 1
+    assert compared == 85, compared
+    assert moved >= 80, (moved, compared)
+
+    # PC-3: the same injected pass reds the flat 1e-9 gate it replaces.
+    worst_delta, worst_at = 0.0, None
+    for (cell_id, _, entry), got in zip(calls, injected):
+        got_rows = rows_by_identity(got["results"])
+        for want_row in entry["rows"]:
+            got_row = got_rows[identity(want_row)]
+            for key, expected in want_row.items():
+                if isinstance(expected, float):
+                    delta = abs(got_row[key] - expected)
+                    if delta > worst_delta:
+                        worst_delta = delta
+                        worst_at = (cell_id, identity(want_row), key)
+    assert worst_delta > 1e-9, (worst_delta, worst_at)
