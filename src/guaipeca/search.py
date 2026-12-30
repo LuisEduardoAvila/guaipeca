@@ -2188,6 +2188,14 @@ class Searcher:
         assigner = self._domain_assigners.get(corpus_name)
         if assigner is None:
             return
+        index = self.corpora[corpus_name]
+        if index.domain_config_error is not None:
+            # The build refused this run (a broken deployment file, or an
+            # override whose keys the walk did not emit). The refusal names the
+            # cause with examples; a second warning per unmatched key would
+            # restate it as a log line, which is exactly what the key-form
+            # guard exists to stop being the only signal.
+            return
         scanned = self.corpora[corpus_name].scanned_paths
         if scanned is None:
             # The run never reached its scan (a refused deployment file or

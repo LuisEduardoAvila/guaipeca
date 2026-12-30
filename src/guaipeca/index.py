@@ -1638,6 +1638,23 @@ class CorpusIndex:
             self._lock_held = False
             self._release_lock()
 
+    def _check_override_keys(self, files: list[str]):
+        """Pre-flight the loaded override's keys against this run's scan.
+
+        ``None`` when the feature is off or the override covers the scan; the
+        :class:`~guaipeca.domains.DomainConfigError` otherwise. The provider is
+        the seam's own ``DomainAssigner``; a provider without ``overrides`` is
+        not an override file reader (a test double), so nothing is compared.
+        """
+        provider = self.chunk_metadata_provider
+        overrides = getattr(provider, "overrides", None)
+        if overrides is None:
+            return None
+        mismatch = domains.check_override_keys(overrides, self.corpus.path, files)
+        if mismatch is None:
+            return None
+        return domains.override_key_refusal(overrides, self.corpus.path, mismatch)
+
     def _scan_yields_no_chunks(self, files: list[str], known_hashes: dict) -> bool:
         """True when *no* scanned file can produce a chunk on this run.
 
@@ -1718,6 +1735,50 @@ class CorpusIndex:
 
         files = self._scan_files()
         self.scanned_paths = set(files)
+        # The coverage warning runs after this build, against the scan above; it
+        # reads ``domain_config_error``, so a guard refusal set here is what
+        # keeps it from restating the same typo as a log line.
+        self.domain_config_error = None
+
+        # Key-form guard (guaipeca#292). The deployment files are read before
+        # this run and every document is classified from an override keyed by
+        # path; a key form the walk did not emit matches nothing, and without
+        # this check that is a log line while the run publishes an index whose
+        # every scoped query returns zero. Refused here — after the scan, before
+        # the registry, the chunk loop or any artefact — with the same shape as
+        # the refused-*deployment* path above, so nothing is published and the
+        # live generation is untouched.
+        keys_error = self._check_override_keys(files)
+        if keys_error is not None:
+            # Recorded on the corpus as well as returned: ``refresh_domain_assigners``
+            # clears this on its next refresh, so it describes *this* run and the
+            # coverage warning it suppresses is this run's.
+            self.domain_config_error = str(keys_error)
+            return {
+                "corpus": self.corpus.name,
+                "published": False,
+                "error": f"domain configuration refused: {keys_error}",
+                "refused_reason": "domain_config",
+                "generation": None,
+                "previous_generation": (
+                    self.generation_dir.name
+                    if self.generation_dir is not None
+                    else None
+                ),
+            }
+
+        # Empty-scan guard (guaipeca#193, H2, widened by F7). A build that
+            live = self.generation_dir
+            return {
+                "corpus": self.corpus.name,
+                "published": False,
+                "error": f"domain configuration refused: {keys_error}",
+                "refused_reason": "domain_config",
+                "generation": None,
+                "previous_generation": (
+                    live.name if live is not None else None
+                ),
+            }
 
         # Empty-scan guard (guaipeca#193, H2, widened by F7). A build that
         # would publish *zero chunks* is only benign when there is nothing to
