@@ -20,8 +20,10 @@ Source of this copy
 
 Copyright notice
     Copyright (c) the Flask / Pallets contributors. The original documentation
-    is distributed under CC BY-SA 4.0; see the upstream site for the exact
-    copyright statement retained with each page.
+    is distributed under CC BY-SA 4.0; the upstream site states the copyright.
+    No per-page copyright statement is retained in the intermediate
+    `library_docs.json`, so attribution is made at the directory level, by this
+    file.
 
 Licence notice and link
     This material is licensed under the Creative Commons
@@ -35,15 +37,24 @@ Disclaimer
     code for the exact disclaimer text retained by the licence.
 
 Modifications made
-    **Each page has a single level-2 Markdown heading `## <doc_id>` prepended at
-    the top of the file, followed by one blank line. The original body text is
-    otherwise byte-identical.** No text was deleted, reordered, or edited.
-    The prepended heading is required so that the corpus's section chunker
-    (`##`-delimited) can address each page; it is the only modification.
+    Each body is reproduced byte-for-byte as it appears in the intermediate —
+    `doc_content` in CodeRAG-Bench's `library_docs.json`, which is devdocs.io's
+    normalised extraction of the flask documentation. That intermediate is
+    **not** the rendered flask documentation: code fences and the original line
+    structure were removed upstream, and this corpus neither adds nor restores
+    them. Relative to that intermediate the only change is the single prepended
+    level-2 heading `## <doc_id>`, followed by one blank line; no text was
+    deleted, reordered, or edited.
+
+    The heading is required so that the corpus's section chunker
+    (`##`-delimited) can address each page; relative to the intermediate it is
+    the only modification this corpus makes.
 
     This is the "indicate if modifications were made" requirement of Section
-    3(a)(1)(B). The modification is exactly one prepended heading line and is
-    proved byte-for-byte by the `body byte-identical` transform test.
+    3(a)(1)(B). The modification is exactly one prepended heading line, and
+    `tests/test_devdocs_supplement.py` asserts byte-for-byte that every
+    committed page body equals the intermediate's `doc_content`, against
+    per-page SHA-256 hashes pinned in that test (no payload needed to run it).
 
 Share-alike
 ------------

@@ -9,13 +9,14 @@ of `{doc_id, doc_content}` records), selects the binding subset from
     \\n
     <doc_content, byte-identical>
 
-The heading is level 2 because `_split_on_headings` treats `#` as the document
-title and only `##` opens a section (`src/guaipeca/chunking.py:230-232`); a
-level-1 heading would leave every page unstructured. The transform is exactly
-one prepended heading line and one blank line — the body is not touched, which
-is also the licence proof (`plan-devdocs.md:§7.4`).
+The heading is level 2 because `_split_on_headings` only splits on `##` and
+treats a later `#` line as content (`src/guaipeca/chunking.py`); a level-1
+heading would leave every page unstructured. The transform is exactly one
+prepended heading line and one blank line — the body is not touched, which is
+also the licence proof, enforced by `tests/test_devdocs_supplement.py` against
+pinned per-page hashes (`plan-devdocs.md:§7.4`).
 
-## Filename scheme — flat stem, provably substring-free
+## Filename scheme — flat stem, substring-free for Python doc ids
 
 `tools/eval_retrieval.py:_matches` is a **plain substring test on the
 basename**, so a golden row expecting page A also matches page B whenever A is
@@ -37,7 +38,7 @@ proper dotted prefix, so `flask.cli.FlaskGroup` is a class despite the dot in
     member page:  <lib>-<dotted owner, '.'→'-'>-<member>() e.g. flask-Blueprint-route()
                                                           flask-cli-FlaskGroup-main()
 
-Why it is substring-free:
+Why it is substring-free (for this id shape):
 
 - A class stem ends in `-class`; every member stem ends in `()`. Neither marker
   occurs inside the other (`()` is never an interior substring of `-class`,
@@ -48,7 +49,16 @@ Why it is substring-free:
   in `request()` and the longer in `request_funcs()`, and `)` breaks the prefix.
 - Within one owner group the readable `<lib>-<owner>-` prefix is shared; the
   distinct `-class`/`<member>()` tail makes the full stems distinct, which is
-  checked exhaustively at the bottom of this file (`assert_no_substring_relations`).
+  checked exhaustively by `acquire` (`assert_no_substring_relations`).
+
+Precondition, stated rather than assumed: the rule is collision-free for Python
+anchor ids, not by construction. A member named literally `class`
+(`flask.Owner.class` → `flask-Owner-class()`) would put the class stem
+`flask-Owner-class` inside the member stem; and because `.` and `-` both flatten
+to `-`, `flask.a.b` and `flask.a-b` would share one stem. Neither can occur for
+doc ids — `class` is a keyword and anchor names carry no hyphen — and both are
+fail-safe here: the stem map is built and checked before `--out` is created or
+written, so a collision exits before anything reaches disk.
 
 The `##` heading keeps the **real `doc_id`** (`flask.Blueprint.route`), so the
 page stays human-identifiable and the section id is derived from the upstream
@@ -89,7 +99,9 @@ EXPECTED_SELECTED = 100
 EXPECTED_RAW_BYTES = 199_849
 EXPECTED_TRANSFORMED_BYTES = 204_686
 EXPECTED_MEDIAN_CHARS = 620
-EXPECTED_CHUNKS = 178
+# Chunk count is deliberately not pinned here: it depends on the chunker's
+# heading semantics, not on the payload, and it is enforced against the
+# committed tree by `tests/test_devdocs_supplement.py`.
 
 
 def library_of(doc_id: str) -> str:

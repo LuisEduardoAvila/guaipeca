@@ -9,7 +9,7 @@ benchmark can measure `hit@1` over an outcome space wider than the 8-file
 
 The pages in `corpus/` are **adapted material from the flask documentation,
 licensed under CC BY-SA 4.0 — not the repository's MIT licence.** See
-`corpus/LICENCE` for the full attribution (creator, source, copyright notice,
+`LICENCE` for the full attribution (creator, source, copyright notice,
 licence link, disclaimer, share-alike note) and the modification statement.
 Redistributing `corpus/*.md` requires keeping them CC BY-SA 4.0 with that
 attribution. The rest of the repository remains MIT; this directory is the one
@@ -33,7 +33,10 @@ CC BY-SA 4.0 island in it.
       --out benchmarks/fixture-devdocs/corpus
   ```
 
-  A rerun on the same payload reproduces the directory byte for byte.
+  A rerun on the same payload reproduces the directory byte for byte. (A rerun
+  into a non-empty target only overwrites the stems it writes; files from an
+  earlier run that the new subset does not produce are left in place, so point
+  `--out` at an empty directory.)
 
 ## Subset rule
 
@@ -47,8 +50,12 @@ Each page is the upstream `doc_content` with exactly one line prepended:
 ```
 ## <doc_id>
 <blank line>
-<doc_content, byte-identical>
+<doc_content, byte-identical to the payload>
 ```
+
+The body is byte-identical **to the payload** — devdocs.io's normalised
+`doc_content`, not the rendered flask documentation (see `LICENCE`,
+"Modifications made").
 
 The heading is level-2 because the section chunker only splits on `##`
 (`src/guaipeca/chunking.py:230-232`); a level-1 heading would leave the page
@@ -78,6 +85,23 @@ ends in `()`, and neither marker occurs inside the other. Two member stems that
 would collide differ only by a prefix member name (`after_request` vs
 `after_request_funcs`); the trailing `)` of the shorter one breaks the prefix.
 
+**Precondition — the rule is collision-free for *these* ids, not by
+construction.** Two things break it, both reproduced against the real
+`slug()` and both impossible for Python doc ids:
+
+- A member named literally `class` (`flask.Owner.class`) yields the stem
+  `flask-Owner-class()`, and the class page `flask.Owner` yields
+  `flask-Owner-class` — a proper prefix of it. `class` is a Python keyword, so no
+  doc id can carry it.
+- Dots and hyphens both flatten to `-`, so `flask.a.b` and `flask.a-b` are one
+  stem `flask-a-b-class`. Python anchor names contain no hyphens.
+
+Both are fail-safe in code: `acquire` builds the whole stem map and calls
+`assert_no_substring_relations` before it creates or writes `--out`, and an
+duplicate stem aborts with `SystemExit` at the `if stem in pages` check. So a
+collision stops the run with nothing written, rather than producing an
+ambiguous corpus.
+
 **Proof (run on this directory):** 100 × 100 lowercased substring check → **0
 relations**; 100-vs-8 check against the existing fixture basenames → **0
 relations** (both directions). `tools/devdocs_supplement.py` also asserts this
@@ -99,14 +123,26 @@ figures for this corpus are:
 | raw bytes | **199,849 B** | 198,711 (chars) |
 | transformed bytes (with `##` heading) | **204,686 B** | 203,548 (chars) |
 | median page length (chars) | **620** | 616 |
-| chunks at `max_size: 2000`, `split_on_headings: true` | **178** (100 pages) | 161 |
+| chunks at `max_size: 2000`, `split_on_headings: true` | **177** (100 pages) | 161 |
 
 Note: the plan's byte figures were **character** counts; 79 of 100 pages carry
 non-ASCII, so measured in bytes throughout they are 199,849 → 204,686. The
-plan's "161 chunks" under-predicted: 8 pages split above `max_size: 2000`,
-giving 178 for the 100 pages. (Indexing this directory's own `README.md` would
-add 9 more chunks — which is exactly why the notice files live beside
-`corpus/`, not inside it; see Layout.)
+plan's "161 chunks" under-predicted. The corpus produces **177 chunks across
+100 pages**: 7 pages exceed `max_size: 2000` and split into sub-chunks, so 100
+section headings become 177 chunks. (An earlier count of 178 was the phantom
+`#` section described below, now fixed in the chunker.) (Indexing this
+directory's own `README.md` would add 9 more chunks — which is exactly why the
+notice files live beside `corpus/`, not inside it; see Layout.)
+
+## One section per page
+
+After the level-1 heading rule (`src/guaipeca/chunking.py`), a page yields
+**exactly one section**, whose heading is the page's `doc_id` — so the corpus
+produces **100 section ids for 100 pages**, and no chunk carries a heading
+derived from a `#` comment inside the flattened body. A column-0 `#` line
+(`# MyResponseClass subclass.` in two flask pages) is document title only until
+a `##` has opened; after that it is content. `tests/test_devdocs_supplement.py`
+enforces the per-page invariant against the committed files.
 
 ## Layout
 
