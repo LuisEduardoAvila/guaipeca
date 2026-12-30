@@ -18,11 +18,21 @@ before the change and stays green after it.
 Float-valued keys are compared within ``_FLOAT_TOLERANCE_ULP`` (12) float32 ULP
 of the recorded value, not exactly.  The multiple is derived for this fixture,
 not from the pipeline's arithmetic: within one result list a raw ULP moves a
-compared score by exactly ``alpha`` times the raw's own spacing, which is at
-most 4.8 ULP of the compared score over the matrix's fused rows
-(``max_distance=0.760417``, ``alpha:ade3097d28c2540d``), and the recorded CI
-failure is 1.11 raw ULP.  A perturbation of ``search.fusion_alpha`` by 1e-7
+compared score by ``alpha * spacing32(raw) / (rng * spacing32(score))``, whose
+maximum over the matrix's interior fused rows is 2.6192 ULP of the compared
+score (cell ``max_distance=0.760417``, call 0, ``alpha:79e476546ff68b37``).
+That bound is measured, not just derived: shifting that row's dense
+``raw_score`` by exactly one float32 ULP moves its ``score`` by 2.6192 of its
+own ULP, and ``12`` sits at 4.58x over it.
+The recorded CI failure is 1.126 ULP of the compared score -- inverting that
+call's fusion puts it at 1.11 ULP of the ``0.5717`` ``raw_score`` beneath it --
+not 1.11 raw ULP of score.  A perturbation of ``search.fusion_alpha`` by 1e-7
 moves the largest compared score by 4.55 ULP.
+The comparison is ``<=`` on purpose: a shift of exactly
+``12 * spacing32(want)`` is accepted, while the first rejected fixture shift
+is that band plus one float64 ULP, so in whole-float32-ULP steps the guard's
+resolution is 13 ULP.  A ``<`` band would silently be 11 ULP wide while the
+constant says 12.
 It costs a detection floor of about 3.6e-07 absolute (1.40e-06 relative) at
 0.255: a value regression smaller than that is indistinguishable from
 reduction-order noise.  Row order, the row key set and the envelope stay exact
@@ -62,15 +72,16 @@ MATRIX_PATH = (
 # so it is stripped as well: an unscoped call must never carry it.
 ADDITIVE_ROW_KEYS = {"target_id", "domains", "domain_match"}
 
-# 12 float32 ULP at the compared value.  Derived, not measured: a raw ULP of an
-# interior dense row moves that row's score by exactly `alpha` times the raw's
-# own spacing, which is at most 4.8 ULP of the compared score over this
-# matrix's fused rows (cell `max_distance=0.760417`, call 0,
-# `alpha:ade3097d28c2540d`); the list minimum that row is at has a zero
-# derivative, so no raw movement reaches it.  12 keeps the positive control at
-# 0.38 of the tolerance and the 32-ULP negative control at 2.67x it.
-# Sufficient for *this* fixture, derived; re-derive if the fixture, the corpus
-# set or the fusion config changes.
+# 12 float32 ULP at the compared value.  A raw ULP of an interior dense row
+# moves that row's score by `alpha * spacing32(raw) / (rng * spacing32(score))`,
+# and the maximum over this matrix's interior fused rows is 2.6192 ULP (cell
+# `max_distance=0.760417`, call 0, `alpha:79e476546ff68b37`).  That number is
+# measured, not just derived: shifting that row's dense raw by exactly one
+# float32 ULP through the real `_rrf_fuse` moves its score by 2.6192 of its own
+# ULP, so 12 sits at 4.58x over it.  12 keeps the alpha control at 0.38 of the
+# tolerance and the 32-ULP negative control at 2.67x it.  Sufficient for *this*
+# fixture; re-derive if the fixture, the corpus set or the fusion config
+# changes.
 _FLOAT_TOLERANCE_ULP = 12
 
 
@@ -80,6 +91,12 @@ def _float_tolerance(want: float) -> float:
     ``abs`` is required: ``np.spacing`` of a negative float32 is negative, and
     the fixture carries one negative compared value (``raw_score``
     ``-0.05775574594736099``, ``defaults`` call 2 row 5).
+
+    Known limit: ``np.spacing(np.float32(0.0))`` is the smallest denormal, so
+    ``_float_tolerance(0.0)`` is ``1.68e-44`` -- effectively exact equality.
+    No compared value in this fixture is zero, so the collapse is latent, not
+    triggered; a future fixture with a legitimate ``0.0`` would need the rule
+    revisited.
     """
     return _FLOAT_TOLERANCE_ULP * float(np.spacing(np.float32(abs(want))))
 
@@ -377,3 +394,83 @@ def test_a_fusion_alpha_perturbation_inside_the_tolerance(
                         worst_delta = delta
                         worst_at = (cell_id, identity(want_row), key)
     assert worst_delta > 1e-9, (worst_delta, worst_at)
+
+
+def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
+    tmp_path, monkeypatch, embedder
+):
+    """One float32 ULP of one dense ``raw_score`` moves the score 2.62 ULP.
+
+    The recorded failure is a last-bit difference in a dense ``raw_score``
+    (``embedding -> faiss -> float(score)``), so this is the only control in
+    the suite tied to the real reduction-order mechanism: the wrapper below
+    bumps one dense input to ``_rrf_fuse`` by exactly one float32 ULP and the
+    real ``Searcher`` does everything else.  A plain pass and the injected
+    pass differ only in that one raw.  The target's ``score`` moves 2.62 of
+    its own ULP (measured 2.6192, the matrix's maximum), which is 0.218 of
+    the 12-ULP band, so ``m = 12`` absorbs the mechanism with 4.58x headroom;
+    order must not change, and no other row may move.
+
+    The alpha control stays alongside this one: that is an amplitude bound at
+    4.55 ULP, this reproduces the mechanism at 2.62 ULP, and at 0.218 of the
+    band this one cannot distinguish ``m = 3`` from ``m = 12`` -- the bite that
+    pins 12 is the negative control and the 4.58x arithmetic.
+    """
+    matrix = _matrix()
+    searcher = _build(tmp_path, monkeypatch, embedder, matrix)
+    cell = next(c for c in matrix["cells"] if c["id"] == _TARGET_CELL)
+    assert cell["call"]["kwargs"].get("corpora") == ["alpha"], cell["call"]["kwargs"]
+    entry = cell["calls"][0]
+
+    plain = searcher.search(entry["query"], **cell["call"]["kwargs"])
+    plain_rows = {row["chunk_id"]: row for row in plain["results"]}
+    assert _TARGET_ROW in plain_rows, sorted(plain_rows)
+
+    original_fuse = searcher._rrf_fuse
+    bumped: dict = {}
+
+    def bump_one_raw_ulp(dense_results, sparse_results, *args, **kwargs):
+        for row in dense_results:
+            if row.get("chunk_id") == _TARGET_ROW:
+                before = row["raw_score"]
+                after = float(np.nextafter(np.float32(before), np.float32(np.inf)))
+                bumped["before"], bumped["after"] = before, after
+                row["raw_score"] = after
+                break
+        else:
+            raise AssertionError("target row not in the dense results")
+        return original_fuse(dense_results, sparse_results, *args, **kwargs)
+
+    monkeypatch.setattr(searcher, "_rrf_fuse", bump_one_raw_ulp)
+    injected = searcher.search(entry["query"], **cell["call"]["kwargs"])
+
+    # The wrapper bit: exactly one float32 ULP of that row's dense raw.
+    raw_ulp = (bumped["after"] - bumped["before"]) / float(
+        np.spacing(np.float32(abs(bumped["before"])))
+    )
+    assert raw_ulp == 1.0, raw_ulp
+    injected_rows = {row["chunk_id"]: row for row in injected["results"]}
+
+    # The score moves 2.62 of its own ULP and stays inside the 12-ULP band.
+    movement = _ulp_movement(
+        injected_rows[_TARGET_ROW]["score"], plain_rows[_TARGET_ROW]["score"]
+    )
+    assert 2.5 <= movement <= 2.75, movement
+    want_row = next(r for r in entry["rows"] if r["chunk_id"] == _TARGET_ROW)
+    tolerance = _float_tolerance(want_row["score"])
+    delta = abs(injected_rows[_TARGET_ROW]["score"] - want_row["score"])
+    assert delta <= tolerance, (delta, tolerance)
+    margin = delta / tolerance
+    assert 0.20 <= margin <= 0.24, margin
+
+    # A last-bit raw change is not allowed to reorder or to move anything else:
+    # the row is interior, so the list's lo/hi, the other scores and this row's
+    # distance are untouched.
+    assert [row["chunk_id"] for row in injected["results"]] == [
+        row["chunk_id"] for row in plain["results"]
+    ]
+    for chunk_id, row in plain_rows.items():
+        if chunk_id != _TARGET_ROW:
+            assert injected_rows[chunk_id]["score"] == row["score"], chunk_id
+    assert injected_rows[_TARGET_ROW]["distance"] == plain_rows[_TARGET_ROW]["distance"]
+    assert injected_rows[_TARGET_ROW]["raw_score"] == bumped["after"]
