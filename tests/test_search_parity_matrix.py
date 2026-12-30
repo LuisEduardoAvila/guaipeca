@@ -403,18 +403,23 @@ def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
 
     The recorded failure is a last-bit difference in a dense ``raw_score``
     (``embedding -> faiss -> float(score)``), so this is the only control in
-    the suite tied to the real reduction-order mechanism: the wrapper below
-    bumps one dense input to ``_rrf_fuse`` by exactly one float32 ULP and the
-    real ``Searcher`` does everything else.  A plain pass and the injected
-    pass differ only in that one raw.  The target's ``score`` moves 2.62 of
-    its own ULP (measured 2.6192, the matrix's maximum), which is 0.218 of
-    the 12-ULP band, so ``m = 12`` absorbs the mechanism with 4.58x headroom;
-    order must not change, and no other row may move.
+    the suite that perturbs a raw before fusion -- one stage downstream of
+    the embedder, so it reproduces the mechanism's effect on ``raw_score``,
+    not the embedder's own reduction order.  The wrapper below bumps one
+    dense input to ``_rrf_fuse`` by exactly one float32 ULP and the real
+    ``Searcher`` does everything else.  A plain pass and the injected pass
+    differ only in that one raw.  The target's ``score`` moves 2.62 of its
+    own ULP (measured 2.6192, the maximum over this matrix's interior fused
+    rows), which is 0.218 of the 12-ULP band, so ``m = 12`` absorbs the
+    mechanism with 4.58x headroom; order must not change, and no other row
+    may move.
 
     The alpha control stays alongside this one: that is an amplitude bound at
     4.55 ULP, this reproduces the mechanism at 2.62 ULP, and at 0.218 of the
-    band this one cannot distinguish ``m = 3`` from ``m = 12`` -- the bite that
-    pins 12 is the negative control and the 4.58x arithmetic.
+    band the margin admits only ``m`` in ``{11, 12, 13}`` -- it reds at
+    ``m = 3`` (measured 0.873), ``m = 10`` (0.262) and ``m = 14`` (0.187),
+    so this control does distinguish 3 from 12, and the 4.58x headroom above,
+    not this band, fixes the constant at 12 within the three.
     """
     matrix = _matrix()
     searcher = _build(tmp_path, monkeypatch, embedder, matrix)
