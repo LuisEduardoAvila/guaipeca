@@ -221,14 +221,33 @@ content
 
 
 # ===========================================================================
-# Multiple H1 headings (edge case)
+# Multiple H1 headings
 # ===========================================================================
 
 class TestMultipleH1:
-    """Multiple H1 headings should each contribute to heading_path."""
+    """A second H1 is the title only until a ## section opens; after that it is content.
+
+    RULE CHANGE — decided, not drifted.  This class originally asserted the
+    opposite: that every column-0 ``#`` line re-titles the sections after it, so
+    a second ``# Title Two`` produced ``["Title Two", "Section B"]``.  The human
+    ruled (see the adjudication at
+    ``coordinator/shared/close-issue/LuisEduardoAvila/guaipeca/benchmark-scale/adjudication.md``
+    §6) on 2026-12-30 that a level-1 heading is the document title *only while no
+    ``##`` section has opened*, and every later ``#`` line is ordinary content.
+
+    The reason is mechanical, not stylistic: vertically flattened source carries
+    ``# comment`` lines at column 0, and under the old rule each one opened a
+    phantom section named after the comment.  On the devdocs supplement corpus
+    that produced 9 of 178 chunks under the heading ``MyResponseClass subclass.``
+    and 102 section ids for 100 pages; under the ruled semantics, 0 and 100.
+
+    The original purpose of this file — ``heading_path`` must not be corrupted by
+    deeper headings — is kept alive below by
+    ``test_deep_headings_under_second_h1_do_not_corrupt_path``.
+    """
 
     def test_two_h1_then_h2(self):
-        """Second H1 should update the path for subsequent sections."""
+        """A second H1 is content of the open section, not a new title."""
         md = """\
 # Title One
 ## Section A
@@ -243,6 +262,63 @@ content
         assert paths["Section A"] == ["Title One", "Section A"], (
             f"Section A path wrong: {paths['Section A']}"
         )
-        assert paths["Section B"] == ["Title Two", "Section B"], (
+        assert paths["Section B"] == ["Title One", "Section B"], (
             f"Section B path wrong: {paths['Section B']}"
+        )
+
+        # The ruled count: pre-section chunk + Section A + Section B.  Under the
+        # old rule this was 4, because `# Title Two` split its own section out.
+        assert len(sections) == 3, (
+            f"expected 3 sections, got {len(sections)}: {[h for h, _, _, _ in sections]}"
+        )
+
+        # `# Title Two` did not vanish — it is body text of Section A.
+        section_a_text = next(t for h, t, _, _ in sections if h == "Section A")
+        assert "# Title Two" in section_a_text, (
+            f"`# Title Two` should be Section A content, got {section_a_text!r}"
+        )
+
+    def test_deep_headings_under_second_h1_do_not_corrupt_path(self):
+        """The bug this file exists for, exercised across a second H1.
+
+        Deeper headings that trail a now-content ``#`` line still belong to the
+        section that is open, so they must not reach ``heading_path``.  If the
+        level-1 rule and the frozen-path rule ever disagree again, one of these
+        paths picks up ``Title Two``, ``Deep A1``, ``Deeper A2`` or ``Deep B1``.
+        """
+        md = """\
+# Title One
+## Section A
+prelude text
+# Title Two
+### Deep A1
+deep text
+#### Deeper A2
+deeper text
+## Section B
+### Deep B1
+body
+# Title Three
+"""
+        sections = _split_on_headings(md)
+        paths = {h: p for h, _, _, p in sections}
+
+        assert paths["Section A"] == ["Title One", "Section A"], (
+            f"Section A path corrupted: {paths['Section A']}"
+        )
+        assert paths["Section B"] == ["Title One", "Section B"], (
+            f"Section B path corrupted: {paths['Section B']}"
+        )
+
+        deep = {"Title Two", "Title Three", "Deep A1", "Deeper A2", "Deep B1"}
+        for heading, _, _, path in sections:
+            leaked = deep & set(path)
+            assert not leaked, (
+                f"content-level heading(s) {sorted(leaked)} leaked into path {path} "
+                f"for section {heading!r}"
+            )
+
+        # And the trailing content H1s stay inside the section they follow.
+        assert len(sections) == 3, (
+            f"expected 3 sections, got {len(sections)}: {[h for h, _, _, _ in sections]}"
         )
