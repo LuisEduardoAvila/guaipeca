@@ -97,6 +97,11 @@ def _float_tolerance(want: float) -> float:
     No compared value in this fixture is zero, so the collapse is latent, not
     triggered; a future fixture with a legitimate ``0.0`` would need the rule
     revisited.
+
+    Binade edge: within half a float32 ULP of a power of two the band doubles
+    and is non-monotone in ``want`` (``np.spacing`` returns the next binade's
+    spacing for a value that rounds up across the boundary); latent here (0
+    of 320 values change binade) and conservative when it fires.
     """
     return _FLOAT_TOLERANCE_ULP * float(np.spacing(np.float32(abs(want))))
 
@@ -416,10 +421,12 @@ def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
 
     The alpha control stays alongside this one: that is an amplitude bound at
     4.55 ULP, this reproduces the mechanism at 2.62 ULP, and at 0.218 of the
-    band the margin admits only ``m`` in ``{11, 12, 13}`` -- it reds at
+    band the headroom admits only ``m`` in ``{11, 12, 13}`` -- it reds at
     ``m = 3`` (measured 0.873), ``m = 10`` (0.262) and ``m = 14`` (0.187),
     so this control does distinguish 3 from 12, and the 4.58x headroom above,
-    not this band, fixes the constant at 12 within the three.
+    not this band, fixes the constant at 12 within the three.  Re-derive
+    ``2.6192`` and this paragraph's ratios and pin if the fixture, the corpus
+    set or the fusion config changes.
     """
     matrix = _matrix()
     searcher = _build(tmp_path, monkeypatch, embedder, matrix)
@@ -456,7 +463,7 @@ def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
     assert raw_ulp == 1.0, raw_ulp
     injected_rows = {row["chunk_id"]: row for row in injected["results"]}
 
-    # The score moves 2.62 of its own ULP and stays inside the 12-ULP band.
+    # The score moves 2.62 of its own ULP.
     movement = _ulp_movement(
         injected_rows[_TARGET_ROW]["score"], plain_rows[_TARGET_ROW]["score"]
     )
@@ -465,8 +472,10 @@ def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
     tolerance = _float_tolerance(want_row["score"])
     delta = abs(injected_rows[_TARGET_ROW]["score"] - want_row["score"])
     assert delta <= tolerance, (delta, tolerance)
-    margin = delta / tolerance
-    assert 0.20 <= margin <= 0.24, margin
+    # A constant pin, not a run measurement: both sides are run-relative and
+    # the fixture cancels, so this admits only `m` in {11, 12, 13}.
+    headroom = movement / _FLOAT_TOLERANCE_ULP
+    assert 0.20 <= headroom <= 0.24, headroom
 
     # A last-bit raw change is not allowed to reorder or to move anything else:
     # the row is interior, so the list's lo/hi, the other scores and this row's
