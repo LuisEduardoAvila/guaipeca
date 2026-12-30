@@ -319,7 +319,9 @@ the pipeline actually delivers: **0.917 dense, 0.917 bm25, 0.958 hybrid** over t
 unambiguous queries (0.920 / 0.880 / 0.960 counting the one ambiguous gold). NDCG here is
 document-level binary with one relevant target per query, which makes it a monotone transform of
 first-hit rank. Methods, baselines, the macro definition and the semantic-query guard:
-[`benchmarks/README.md`](benchmarks/README.md).
+[`benchmarks/README.md`](benchmarks/README.md), which also lists the four arms of the scoping
+experiment (unscoped, oracle, agent-selected scope, iterative navigation), their records and
+what each one can and cannot show.
 
 > **Note:** `dedup_sections` is **not** an MCP tool argument. It is an option on the internal `Searcher.search()` method (`dedup_sections=true`), available when using Guaipeca as a Python library — it collapses results sharing a `section_id`, keeping only the best-scoring chunk per section. It is not exposed over MCP, and the `search` tool does not accept it.
 
