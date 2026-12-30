@@ -35,6 +35,34 @@ Notable changes to Guaipeca. Format loosely follows
   payload's metrics to the published table, exiting **2** rather than 1 when a
   baseline moved, and writing nothing. All four arms and both #287 reports are
   listed in the domain-scoped runs section of `benchmarks/README.md`.
+- **The `fixture-devdocs` corpus grows to 340 pages across two families and two
+  licences (issue #290).** `benchmarks/fixture-devdocs/` now holds **240 pandas
+  pages beside the 100 flask pages** (340 pages, **482 chunks**, 340 section
+  ids, 60 pages split), indexed as two corpus entries — `devdocs` over
+  `corpus/` and `devdocs-pandas` over `corpus/pandas/`. This is `Added`
+  rather than `Changed` for the same reason #286/#287 logged their new arms
+  under `Added`: what appears is a new, separately licensed collection and a
+  config/golden set that did not exist, while the 100 flask pages stay
+  byte-identical. Nothing a user of `src/` runs behaves differently; the
+  corpus is benchmark data and the harness is unchanged.
+
+  **The pandas family is BSD 3-Clause, not CC BY-SA 4.0.** The corpus now
+  carries two licences and no single one applies to it: `corpus/*.md` is
+  CC BY-SA 4.0 and `corpus/pandas/*.md` is BSD 3-Clause. `LICENCE` gains a §2
+  for the pandas family and a coexistence paragraph that scopes the
+  share-alike clause to the flask subtree; both notices must travel with their
+  pages on redistribution.
+
+  **The probe was re-proved, and its hybrid `hit@1` of `0.900` does not
+  reproduce — the composition changed even though the number did not.** The
+  grown corpus measures hybrid `hit@1 0.900` again, but rows 1 and 9 both hit
+  rank 1 at 100 pages while only row 1 does now (row 9 moves 1 → 2); dense
+  `hit@1` fell 0.800 → 0.700 and bm25 rose 0.700 → 0.800. Do not read the equal
+  aggregate as "nothing changed". **Two rows were demoted to `witness`** (row 2
+  — dense inverted 1 → 3 — and row 9), leaving **two strong rows** (row 1 at
+  rank level, row 6 at chunk level). See
+  `benchmarks/fixture-devdocs/probe-report.md` §9–§10 and
+  `benchmarks/fixture-devdocs/README.md`.
 
 ### Fixed
 

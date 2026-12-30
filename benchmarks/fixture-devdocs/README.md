@@ -5,7 +5,7 @@ flask pages and 240 pandas pages — used as a second, larger retrieval corpus f
 the Guaipeca benchmark. It exists so the benchmark can measure `hit@1` over an
 outcome space wider than the 7-file `benchmarks/fixture/` set.
 
-## Licence: two families, two licences, **neither is MIT**
+## Licence: two families, two licences, **neither is MIT, and it is not all CC-BY-SA**
 
 - `corpus/*.md` — **100 flask pages**, adapted material under **CC BY-SA 4.0**.
   Redistributing them requires keeping them CC BY-SA 4.0 with that attribution.
@@ -17,6 +17,13 @@ notice, licence link, disclaimer, modification statement) and the
 **coexistence** paragraph that says which licence governs which subtree. The
 rest of the repository remains MIT; this directory holds documentation pages
 that are not.
+
+**The corpus is not all CC BY-SA.** The flask pages are; the pandas pages are
+not, and were never adapted material of the flask pages, so the share-alike
+clause of the flask family does not reach `corpus/pandas/`. When quoting or
+redistributing a statement about "the devdocs corpus's licence", say *which
+family*: "the corpus" has no single licence, and a blanket "CC BY-SA 4.0" over
+the whole directory is wrong.
 
 ## Provenance
 
@@ -137,10 +144,14 @@ so their stems are long but still flat and still terminate with the role marker
 They are allowed to differ because `_matches` matches on basenames and never on
 headings — the heading is free-form and only feeds the section id.
 
-## Corrected figures (measured 2026-12-30; supersede the plan's estimates)
+## Corrected figures (flask measured 2026-12-30; pandas and the totals added in #290)
 
 `plan-devdocs.md` carried mixed-unit and over-predicted numbers. The measured
-figures for this corpus are:
+figures for this corpus are below. **All of them were re-counted against the
+committed tree at `f7f3e2e`; the probe's retrieval figures are not here — they
+live in [`probe-report.md`](probe-report.md).**
+
+The `flask` family (100 pages, unchanged by #290):
 
 | property | corrected figure | plan's stale figure |
 |---|---|---|
@@ -148,27 +159,38 @@ figures for this corpus are:
 | selected (cap 100, `doc_id` sort) | **100** | 100 |
 | raw bytes | **199,849 B** | 198,711 (chars) |
 | transformed bytes (with `##` heading) | **204,686 B** | 203,548 (chars) |
-| median page length (chars) | **620** | 616 |
+| median page length (chars, body only) | **620** | 616 |
 | chunks at `max_size: 2000`, `split_on_headings: true` | **177** (100 pages) | 161 |
 
 Note: the plan's byte figures were **character** counts; 79 of 100 pages carry
 non-ASCII, so measured in bytes throughout they are 199,849 → 204,686. The
-plan's "161 chunks" under-predicted. The corpus produces **177 chunks across
+plan's "161 chunks" under-predicted. The family produces **177 chunks across
 100 pages**: 7 pages exceed `max_size: 2000` and split into sub-chunks, so 100
 section headings become 177 chunks. (An earlier count of 178 was the phantom
 `#` section described below, now fixed in the chunker.) (Indexing this
-directory's own `README.md` would add 9 more chunks — which is exactly why the
-notice files live beside `corpus/`, not inside it; see Layout.)
+directory's own `README.md` would add 13 more chunks at the committed settings —
+which is exactly why the notice files live beside `corpus/`, not inside it; see
+Layout.)
 
-The `pandas` family, measured the same way (`pandas@240`, issue #290):
+The `pandas` family and the two families together, measured the same way
+(`pandas@240`, issue #290):
 
 | property | pandas (240 pages) | both families |
 |---|---:|---:|
 | raw bytes | **370,276 B** | 570,125 B |
-| transformed bytes | **385,431 B** | 590,117 B |
-| median page length (chars) | **1,081** | — |
+| transformed bytes (with `##` heading) | **385,431 B** | 590,117 B |
+| median page length (chars, body only) | **1,081** | — |
+| pages carrying non-ASCII | **83** | 162 |
 | chunks at the committed chunking settings | **305** | **482** |
-| pages that split into > 1 chunk | **53** | 60 |
+| pages that split into > 1 chunk | **53** | **60** |
+
+**Totals: 340 pages, 482 chunks, 340 section ids, 60 pages split.** The
+split counts add exactly (7 + 53 = 60). `transformed bytes` is the on-disk
+size of every page under `corpus/` (590,117 B); `raw bytes` subtracts the
+`## <doc_id>` heading line and its blank line from each page (570,125 B), so a
+reader can reproduce it by stripping the first two lines of every file.
+`median page length` is the page body in characters, excluding that heading —
+counting the whole file instead gives 676 (flask) and 1,152 (pandas).
 
 **Distinctness (issue #290).** Measured with the whitespace-normalised
 body-inside-any-other-page test (Test B, the strict form):
@@ -183,6 +205,30 @@ body-inside-any-other-page test (Test B, the strict form):
 the flask pages that sit inside a `*-class` page. **The corpus's shadow rate
 does not improve by adding a clean family** — the distinct **count** does, 14 →
 254 (18×). Report the count, not the rate.
+
+## What the probe reads on this corpus — and what did not stay the same
+
+The 10-row `golden.yaml` probe was re-proved on the grown corpus in both arms
+(new rule vs the rule at `f2335c3`), and **`probe-report.md` §9–§10 is the only
+place those retrieval figures live**. It is deliberately not restated here, so
+there is one table to keep true. Three things in it are easy to misread:
+
+- **Hybrid `hit@1 0.900` is not a reproduction.** The first version of the
+  report measured hybrid `hit@1 0.900` on the 100-page flask-only corpus, and
+  the grown corpus measures hybrid `hit@1 0.900` again. **The composition
+  changed even though the number did not:** rows 1 and 9 both hit rank 1 under
+  hybrid at 100 pages; on 340 pages row 1 still does and **row 9 moves 1 → 2** —
+  the two changes offset. Every other aggregate moved (dense `hit@1` 0.800 →
+  0.700, bm25 0.700 → 0.800). The full mapping from each 100-page figure is
+  [`probe-report.md`](probe-report.md) §9.
+- **The probe set is not intact.** Two rows were demoted to `witness` in
+  `golden.yaml` — **row 2** (hybrid improved 2 → 1 while dense inverted 1 → 3
+  as pandas pages outranked the flask page) and **row 9** (its dilution effect
+  is no longer observable). **Two strong rows survive:** row 1 at rank level
+  and row 6 at chunk level.
+- **The pandas pages are competitors, not probes.** No golden row names a
+  pandas page, so the set measures how flask answers survive 240 new
+  distractors; it does not test pandas chunking.
 
 ## One section per page
 
@@ -202,8 +248,12 @@ DevDocs' `doc_content` carries no `##` of its own. This corpus therefore does
 340 pages, 60 of which split — which is selection *within* a page. See issue
 #290 for the decision to drop section grain rather than claim it.
 
-The `pandas` bodies carry **no** column-0 `#` line at all (0 of 240); only the
-two flask pages above do, and they carry the probe's defect.
+The `pandas` bodies carry **no** column-0 `#` line at all (0 of 240), and neither
+do the other 99 flask pages: the only two pages in the corpus with a column-0
+`#` line are the two flask `Response` pages named above (`flask-Response-class.md`,
+`flask-Response-force_type().md`), each carrying `# MyResponseClass subclass.`
+and `# convert any WSGI application into a response object`. They are the
+defect the probe's row 1 and row 6 exist to catch.
 
 ## Layout
 

@@ -294,7 +294,7 @@ quotes a number from an earlier draft can see exactly what replaced it and why.
 | **delta: bm25 hit@1 +0.1, MRR +0.05; hybrid hit@1 +0.1, MRR +0.05** | **bm25 hit@1 +0.1 (0.700 → 0.800), MRR +0.05; hybrid hit@1 +0.1 (0.800 → 0.900), MRR +0.05; dense hit@1 −0.1** | superseded | The bm25 delta survives, the hybrid delta survives but comes from different rows, and dense gained a *negative* delta it did not have before. |
 | rows 1, 2 "real" hybrid probes | row 1 real, **row 2 relabelled witness** | **relabelled** | §10.2, §10.3. |
 | row 6 "real", chunk-level | **row 6 real, chunk-level — still holds** | re-confirmed | §10.3. |
-| row 9 "moved by hybrid dilution" | **moves again (hybrid 1 → 2) but for the opposite reason** | re-labelled witness in `golden.yaml` | §10.3. |
+| row 9 "moved by hybrid dilution" (the 100-page reading) | **plain `witness` — hybrid still moves 1 → 2, but not from dilution** | **relabelled `witness` in `golden.yaml`** | §10.3. What it used to show: at 100 pages the old arm flooded hybrid with three copies of the phantom class-page section, and row 9 moved 1 → 2 when the fix removed that flood and one honest class-page chunk took rank 1. Why that stopped being observable: on 340 pages OLD 1/2/1 → NEW 1/2/2, but `freeze` wins rank 1 in the old arm anyway, and the new arm's rank 2 is a single honest class-page chunk — the flood no longer decides the verdict, so the row no longer demonstrates dilution. The history stays in §4.3; it is not a current probe. |
 
 The old-rule bm25 change is **row 8** (`flask-Response-get_data()`, "what encoding does the response body use"),
 bm25 rank 2 at 100 pages, 1 on the grown corpus, in the old arm. Both arms now read 1/1/1 for it, so it is not a

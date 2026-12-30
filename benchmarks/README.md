@@ -59,18 +59,55 @@ scores zero, which is not a retrieval result.
 
 ### Second corpus: `benchmarks/fixture-devdocs/`
 
-A second, larger corpus sits beside the fixture: **100 flask documentation
-pages** (177 chunks at `max_size: 2000`), used to measure `hit@1` over an
-outcome space wider than the 8-file set above. It is a different corpus with a
-**different licence**: the pages are adapted from the flask documentation under
-**CC BY-SA 4.0, not the repository's MIT licence**. Redistributing its
-`corpus/*.md` requires keeping them CC BY-SA 4.0 with the attribution in
-[`fixture-devdocs/LICENCE`](fixture-devdocs/LICENCE); the rest of the repository
-stays MIT.
+A second, larger corpus sits beside the fixture: **340 documentation pages**
+(482 chunks at the committed `max_size: 2000`, `overlap: 200`), used to measure
+`hit@1` over an outcome space wider than the 8-file set above. It is a different
+corpus with **two families and two licences, and it is not all under one
+licence**:
 
-The corpus carries **no `config.yaml` or `golden.yaml` yet**, so none of the
-commands above load it. Provenance, the subset rule, the `## doc_id` transform,
-the filename scheme, the measured figures and the layout are documented in
+| subtree | family | pages | licence |
+|---|---|---:|---|
+| `corpus/*.md` | flask documentation | 100 | **CC BY-SA 4.0** |
+| `corpus/pandas/*.md` | pandas documentation | 240 | **BSD 3-Clause** |
+
+**Neither family is covered by the repository's MIT licence, and only the flask
+pages are CC BY-SA 4.0.** The share-alike clause reaches `corpus/*.md` only; the
+pandas pages are permissive BSD 3-Clause and are not placed under CC BY-SA by
+sitting in the same directory. Redistributing `corpus/*.md` requires keeping them
+CC BY-SA 4.0, and redistributing `corpus/pandas/*.md` requires keeping the pandas
+copyright notice and licence — both notices are in
+[`fixture-devdocs/LICENCE`](fixture-devdocs/LICENCE), one section per family, and
+must travel with the pages. The rest of the repository stays MIT.
+
+The corpus now carries a `config.yaml` (two entries, `devdocs` over `corpus/`
+and `devdocs-pandas` over `corpus/pandas/`) and a 10-row `golden.yaml`, so it
+loads through the same harness as the fixture, with the corpus's own config
+path:
+
+```bash
+PYTHONPATH=src python tools/eval_retrieval.py \
+  --config benchmarks/fixture-devdocs/config.yaml \
+  --queries benchmarks/fixture-devdocs/golden.yaml \
+  --modes dense,bm25,hybrid --model all-MiniLM-L6-v2
+```
+
+That set is a **regression probe for the level-1 heading rule, not a
+benchmark**: all 10 rows name flask pages, so the pandas pages are competitors
+that test how flask answers survive 240 distractors, not probes of pandas
+chunking. On the grown corpus (new rule) it reads hybrid `hit@1 0.900`,
+`MRR@10 0.950`; the first version of that report measured **the same hybrid
+`hit@1 0.900` on the 100-page flask-only corpus**, and it does not reproduce:
+**the composition changed even though the number did not.** Rows 1 and 9 both
+hit rank 1 under hybrid at 100 pages; on 340 pages row 1 does and row 9 does
+not, and the two offset. Do not read the equal aggregate as "nothing changed".
+The probe is also not intact: row 2 and row 9 were demoted to `witness` in
+`golden.yaml`, leaving two strong rows — row 1 at rank level and row 6 at chunk
+level. The current figures, the per-row ranks of both arms and the mapping from
+every 100-page number are in
+[`fixture-devdocs/probe-report.md`](fixture-devdocs/probe-report.md) §9–§10;
+this overview does not restate them. Provenance, the subset rule, the
+`## doc_id` transform, the filename scheme, the measured corpus figures and the
+layout are documented in
 [`fixture-devdocs/README.md`](fixture-devdocs/README.md) — read that file before
 wiring it in.
 
