@@ -5,6 +5,21 @@ Notable changes to Guaipeca. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- **Domain-scoped retrieval eval (`--domains`, part of #269).**
+  `tools/eval_retrieval.py` can narrow a search to one or more domain ids, by
+  the `--domains` flag (applied to every row) or by a new per-query `domains:`
+  list in the golden set; the flag wins over the row field, and each row records
+  which won under `per_query[].scope.source`. A scoped run prints a G3 partition
+  histogram before the headline and **exits 1 with no table and no `--json`
+  file** when every scored row keeps exactly one in-scope document; a mean below
+  1.5 prints a warning and does not refuse. A scope is refused, before the index
+  build, with `bm25` (which takes no scope parameters) and with `--answerable`.
+  A scoped payload claims `schema_version` `"1.5"` and adds a `provenance` block;
+  a flag-off run is unchanged at `"1.3"` (or `"1.4"` with `--record-results`).
+  See the domain-scoped runs section of `benchmarks/README.md`.
+
 ### Fixed
 
 - **A document whose path contains `#` is returned by `documents` mode and by a

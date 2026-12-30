@@ -73,6 +73,14 @@ Every query has a non-empty `expect` list with real filenames from the corpus,
 so every query is scored. There are no distractor queries: the harness treats
 an empty `expect` as unscored, and the shape test requires `scored == total`.
 
+A query may also carry a `domains:` list, a scope applied to that row (#269).
+It is the only scope key the loader understands; `domains: []`, a bare string,
+and any unconsumed key such as `domain:` or `targets:` are refused rather than
+dropped. `--domains` overrides every row's list, and any scope refuses `bm25`
+and `--answerable` before the index build. A scoped run also passes the G3
+gate, which can exit 1 with no table and no `--json` file — see
+[Domain-scoped runs](#domain-scoped-runs-269) before scoping a new fixture.
+
 Each `semantic` query carries its evidence in `notes` — the concept asked, the
 answering sentence as `file:line`, and the near misses considered. A query
 whose answer is not unique in the corpus is replaced, not kept.
@@ -111,7 +119,9 @@ macro row answers "does retrieval work across the kinds I care about?" while
 the pooled row answers "what does an average query score?" The macro row is
 printed as its own block with a `k` column (a kind count) so it is never read
 as another query-count row. JSON schema 1.2 adds `reports[].macro`; schema 1.3
-adds the budget metric and provenance block described below.
+adds the budget metric and provenance block described below; schema 1.5 adds
+the scope provenance of a `--domains` run (see below), and 1.4 names
+`--record-results` rows.
 
 ### Recording per-result evidence identity
 
@@ -334,6 +344,15 @@ A loader refuses `domains: []` (an empty scope selects nothing), a bare string,
 and any row key the harness does not consume (`domain:`, `targets:`), rather
 than dropping it. A silently dropped scope field would turn the oracle arm
 into the unscoped one.
+
+The recorded arms live under `benchmarks/scope-runs/`, one `--json` payload per
+run (`oracle.json`, `unscoped.json`, `dense-scoped-ops.json`, three
+`sensitivity-*.json`, three `wrong-*.json` controls, and `degenerate.json`),
+beside the override and extra golden set they ran. The results, and which of the
+issue's acceptance criteria this leg meets (the go/no-go is not among them),
+are in
+[`benchmarks/fixture/domains-scope-report.md`](fixture/domains-scope-report.md);
+this arm is `Part of #269` and does not close it.
 
 ### Budget-aware recall
 
