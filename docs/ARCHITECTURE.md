@@ -76,7 +76,7 @@ Location: `chunking.py`
 
 ### Structure-aware splitting
 
-- **Split on `##` (level 2) headings** — Level 1 (`#`) is treated as document title (included in first chunk). Level 3+ (`###`, `####`) stay with their parent `##` section.
+- **Split on `##` (level 2) headings** — Level 1 (`#`) is the document title, and it counts as a title **only until the first `##` section opens**. Once a `##` has opened, every later column-0 `#` line is kept as chunk content, not treated as a new title or section (flattened source carries `# comment` lines at column 0, and those must not open phantom sections). Level 3+ (`###`, `####`) stay with their parent `##` section.
 - **Table-aware** — Pipe-delimited markdown tables are extracted and replaced with placeholders before chunking, then restored. Tables are never split across chunks.
 - **Code-block-aware** — Fenced code blocks (``` or ~~~) are never split mid-block. A code block exceeding `max_size` is kept as one chunk (even if oversized). Closing fence must have ≥ opening fence length (CommonMark spec compliance).
 - **Paragraph fallback** — When a section exceeds `max_size`, it is split by paragraph boundaries (respecting code blocks).
@@ -742,7 +742,7 @@ Guaipeca implements five STAIR-inspired features that leverage document structur
 
 Each chunk stores a `heading_path: list[str]` tracking the hierarchy of headings from the document title down to the chunk's section. This is computed during chunking in `_split_on_headings()` by maintaining a heading stack as lines are processed.
 
-- Level 1 (`#`) headings are document titles, included in the path
+- Level 1 (`#`) headings are document titles, included in the path — but **only before the first `##` section**. After a `##` has opened, a `#` line is content, not a title, and is not added to the path
 - Level 2 (`##`) headings are section boundaries, included in the path
 - Level 3+ (`###`, `####`) stay with their parent section but are included in the path
 - Non-structured documents (no headings): `heading_path = []`
