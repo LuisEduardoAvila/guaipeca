@@ -1,0 +1,64 @@
+flask documentation pages — CC BY-SA 4.0
+=========================================
+
+The Markdown pages in this directory (`corpus/*.md`) are **not** covered by the
+repository's MIT licence. They are adapted material from the flask
+documentation, used under **Creative Commons Attribution-ShareAlike 4.0
+International (CC BY-SA 4.0)**.
+
+Attribution (CC BY-SA 4.0, Section 3(a))
+----------------------------------------
+
+Creator / author of the original material
+    The flask documentation, authored by the Pallets / Flask project
+    contributors and published by the Flask project at https://flask.palletsprojects.com/
+
+Source of this copy
+    devdocs.io's bundled flask documentation (https://devdocs.io/flask/), as
+    redistributed in the CodeRAG-Bench "library-documentation" dataset
+    (https://github.com/code-rag-bench/code-rag-bench, file `library_docs.json`).
+
+Copyright notice
+    Copyright (c) the Flask / Pallets contributors. The original documentation
+    is distributed under CC BY-SA 4.0; see the upstream site for the exact
+    copyright statement retained with each page.
+
+Licence notice and link
+    This material is licensed under the Creative Commons
+    Attribution-ShareAlike 4.0 International licence. The full legal code is
+    at: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+    A human-readable summary is at: https://creativecommons.org/licenses/by-sa/4.0/
+
+Disclaimer
+    The material is provided "as is", without warranties of any kind, to the
+    extent permitted by the licence (CC BY-SA 4.0, Section 5). See the legal
+    code for the exact disclaimer text retained by the licence.
+
+Modifications made
+    **Each page has a single level-2 Markdown heading `## <doc_id>` prepended at
+    the top of the file, followed by one blank line. The original body text is
+    otherwise byte-identical.** No text was deleted, reordered, or edited.
+    The prepended heading is required so that the corpus's section chunker
+    (`##`-delimited) can address each page; it is the only modification.
+
+    This is the "indicate if modifications were made" requirement of Section
+    3(a)(1)(B). The modification is exactly one prepended heading line and is
+    proved byte-for-byte by the `body byte-identical` transform test.
+
+Share-alike
+------------
+Because the pages are Adapted Material (they are the Licensed Material with a
+heading prepended), the share-alike condition of CC BY-SA 4.0 applies to these
+pages: any redistribution of `corpus/*.md` must keep them under CC BY-SA 4.0 (or
+a compatible licence) with the attribution above. The rest of the Guaipeca
+repository is MIT; this directory is the one CC BY-SA 4.0 island in it. A future
+maintainer who wants to re-license the whole repository MIT must delete or
+licence-out this directory.
+
+Where the notice travels
+------------------------
+This `LICENCE` file and the sibling `README.md` are the directory-level notice.
+They must travel with `corpus/*.md` when those files are redistributed. A
+per-file SPDX header is not required; a notice sitting adjacent to the corpus
+directory that holds the 100 pages is a reasonable manner of attribution under
+Section 3(a).
