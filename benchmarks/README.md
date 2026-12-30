@@ -79,7 +79,7 @@ BSD-3-Clause (`pallets/flask` `docs/license.rst` states that the licence covers
 the documentation). The rest of the repository stays MIT.
 
 The corpus now carries a `config.yaml` (one entry, `devdocs`, over `corpus/`,
-which recurses into `corpus/pandas/`) and a 10-row `golden.yaml`, so it loads
+which recurses into `corpus/pandas/`) and a 35-row `golden.yaml`, so it loads
 through the same harness as the fixture, with the corpus's own config path:
 
 ```bash
@@ -110,6 +110,25 @@ this overview does not restate them. Provenance, the subset rule, the
 layout are documented in
 [`fixture-devdocs/README.md`](fixture-devdocs/README.md) — read that file before
 wiring it in.
+
+### The mixed-family rows (#290)
+
+25 of the 35 rows put a flask page and a pandas page in the same top-k; ten of
+them (`mixed-b`) carry a `must_not` naming the wrong arm. Measured on the
+committed payloads, both arms: **3 `against` / 6 `favoured` / 9 `mixed-b`**, and
+the wrong arm takes **rank 1 on three rows** — `how do I get the entries that
+share a prefix`, `how do I register my own class` and `how do I delete an
+item` — in dense and hybrid, none in bm25, identically in both arms
+(`must_not_violations` in `probe-run.json` / `probe-run-old-rule.json`). Those
+three are **not** the same three `against` rows: `how do I set one value` is
+`against` with the wrong arm at rank 2 and violates nothing, and one violation
+row carries no `split`.
+
+**The ten candidates were selected on observed retrieval ranks — the row
+exists only because the wrong arm ranked top-5 in at least one mode — so
+`3 of 9` describes a challenge set and must not be read as a failure rate.**
+The per-row ranks are in
+[`fixture-devdocs/README.md`](fixture-devdocs/README.md).
 
 ## Golden queries
 

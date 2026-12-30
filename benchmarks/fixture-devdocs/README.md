@@ -207,6 +207,51 @@ the flask pages that sit inside a `*-class` page. **The corpus's shadow rate
 does not improve by adding a clean family** — the distinct **count** does, 14 →
 254 (18×). Report the count, not the rate.
 
+## The mixed-family rows — and why `3 of 9` is not a failure rate
+
+`golden.yaml` carries **35 rows**: the ten flask probe rows above, and 25
+mixed-family rows added in #290 that put a flask page and a pandas page in the
+same top-k. Ten of the 25 are **mixed-b**: one query whose plausible answer
+sits on a same-named page in each family (both are named in the row's `arms:`, the
+wrong one in `must_not:`). The other 15 rows are counted elsewhere — eight
+`mixed-a` (a flask target with a pandas distractor) and seven `mixed-c`
+(neutral queries naming neither family) — because only `mixed-b` carries a
+`must_not`.
+
+Measured on the committed payloads, both arms, default top-10:
+
+| split | rows | what it means |
+|---|---:|---|
+| `against` | **3** | the wrong arm ranks **above** the expected page |
+| `favoured` | **6** | the expected page ranks **above** the wrong arm, which is still in the top-10 |
+
+`must_not` is an assertion as well as an admission: a wrong arm at **rank 1** is
+a row-level failure, listed in `must_not_violations`. Per mode the
+**new-rule arm** reports:
+
+| mode | violations | rows (wrong arm at rank 1) |
+|---|---:|---|
+| dense | 3 | `prefix` (expect @2), `register` (expect @3), `remove`/"delete" (expect @3) |
+| hybrid | 3 | the same three rows (expect @4, @3, @5) |
+| bm25 | 0 | — |
+
+The **same three rows in both arms** (`probe-run-old-rule.json` reports the
+identical six dense/hybrid violations), so the violations are a property of the
+mixed-family corpus, not of either chunking rule.
+
+**The caveat, stated where the number is. The ten `mixed-b` candidates were
+selected on observed retrieval ranks** — the row exists only because the wrong
+arm ranked top-5 in at least one mode — **so `3 of 9` describes a challenge set
+and must not be read as a failure rate.** (Nine is the count of rows that carry
+a `split`; the tenth, `how do I delete an item`, was relabelled `mixed-a` in
+`940101c` because its query says "delete" while the expected page says
+"remove", so it is a favoured control at best.) The three `against` rows are
+**not** the violation rows: `how do I set one value` is `against` with the wrong
+arm at rank 2, never rank 1, and therefore violates nothing; and `how do I
+delete an item`, though the query says "delete", is one of the three row-level
+failures while carrying no `split`. A rate would also be counted over rows the
+corpus was never sampled to represent.
+
 ## What the probe reads on this corpus — and what did not stay the same
 
 The 10-row `golden.yaml` probe was re-proved on the grown corpus in both arms
@@ -266,7 +311,7 @@ benchmarks/fixture-devdocs/
   LICENCE               # §1 flask BSD 3-Clause, §2 pandas BSD 3-Clause, + coexistence
   README.md             # this file
   config.yaml           # one corpus: `devdocs` (corpus/, both families)
-  golden.yaml           # the 10-row probe (all rows name flask pages)
+  golden.yaml           # 35 rows: the 10 flask probe rows + 25 mixed-family rows
   corpus/
     <stem>.md           # exactly 100 flask pages, each "## <doc_id>\n\n<body>"
     pandas/
@@ -292,10 +337,10 @@ licence family.
 
 **What the nesting costs.** A section id is derived from the page's
 `source_path` (`chunking._make_section_id`), so pandas section ids carry the
-`corpus/pandas/…` prefix. That prefix is harmless: the 10 golden rows all name
-flask pages, and `tools/eval_retrieval.py:_matches` tests both the full
-`source_path` and its basename, so the rows are unaffected by either family's
-path.
+`corpus/pandas/…` prefix. That prefix is harmless: `tools/eval_retrieval.py:_matches`
+tests both the full `source_path` and its basename, so every golden row is
+unaffected by either family's path — including the 25 mixed-family rows, whose
+`expect` and `must_not` entries are bare basenames.
 
 `config.yaml` and `golden.yaml` load this directory as **one corpus**, `devdocs`,
 over `corpus/`; `_scan_files` recurses, so that single entry indexes all 340
