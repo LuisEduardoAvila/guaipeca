@@ -35,6 +35,40 @@ Notable changes to Guaipeca. Format loosely follows
   payload's metrics to the published table, exiting **2** rather than 1 when a
   baseline moved, and writing nothing. All four arms and both #287 reports are
   listed in the domain-scoped runs section of `benchmarks/README.md`.
+- **The `fixture-devdocs` corpus grows to 340 pages across two families under
+  BSD 3-Clause (issue #290).** `benchmarks/fixture-devdocs/` now holds **240
+  pandas pages beside the 100 flask pages** (340 pages, **482 chunks**, 340
+  section ids, 60 pages split), indexed as one `devdocs` corpus entry over
+  `corpus/`, which recurses into `corpus/pandas/`. This is `Added`
+  rather than `Changed` for the same reason #286/#287 logged their new arms
+  under `Added`: what appears is a new, separately licensed collection and a
+  config/golden set that did not exist, while the 100 flask pages stay
+  byte-identical. Nothing a user of `src/` runs behaves differently; the
+  corpus is benchmark data and the harness is unchanged.
+
+  **Both families are BSD 3-Clause; the earlier CC BY-SA 4.0 attribution for
+  flask was wrong.** `corpus/*.md` (flask) and `corpus/pandas/*.md` (pandas)
+  are each adapted material under the BSD 3-Clause License, with their own
+  copyright notice in `LICENCE` §1/§2. Flask's own documentation licence is
+  BSD-3-Clause (`pallets/flask` `docs/license.rst` states that it covers the
+  documentation), not CC BY-SA 4.0; the earlier claim came from the dataset
+  card, not the upstream docs. There is no share-alike clause, and the
+  coexistence paragraph now says so; both notices must travel with their pages
+  on redistribution.
+
+  **The probe was re-proved, and its hybrid `hit@1` of `0.900` is a genuine
+  reproduction — the composition changed even though the hybrid number did
+  not.** The grown corpus measures hybrid `hit@1 0.900` again with an identical
+  hybrid rank vector: no hybrid row moves, and row 9 is rank 2 at both sizes.
+  The movement is in the other modes: dense `hit@1` fell 0.800 → 0.700 (row 2
+  inverts 1 → 3) and bm25 rose 0.700 → 0.800 (row 8 improves 2 → 1). Do not
+  read the equal hybrid aggregate as "nothing changed". **Two rows were
+  demoted to `witness`** (row 2 — dense inverted 1 → 3 — and row 9 — the
+  expected page ranks 1 under OLD and 2 under NEW because the fix consolidates
+  three phantom class-page fragments into one longer chunk that outranks it),
+  leaving **two strong rows** (row 1 at rank level, row 6 at chunk level). See
+  `benchmarks/fixture-devdocs/probe-report.md` §9–§10 and
+  `benchmarks/fixture-devdocs/README.md`.
 
 ### Fixed
 

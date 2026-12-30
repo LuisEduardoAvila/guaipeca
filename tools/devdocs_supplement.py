@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Acquire the DevDocs `flask` supplement corpus from CodeRAG-Bench.
+"""Acquire the DevDocs supplement corpus (`flask` + `pandas`) from CodeRAG-Bench.
 
 Reads `code-rag-bench/library-documentation` (`library_docs.json`: a JSON list
 of `{doc_id, doc_content}` records), selects the binding subset from
-`plan-devdocs.md:§6.1`, and writes one Markdown page per record:
+`plan-devdocs.md:§6.1` — one bundle per entry of `BUNDLES` (issue #290 added
+`pandas` beside the shipped `flask`) — and writes one Markdown page per record:
 
     ## <doc_id>\\n
     \\n
@@ -74,6 +75,17 @@ Usage:
 The upstream payload is the provenance and stays outside the repository; only
 the script's output is committed. A rerun on the same payload reproduces the
 directory byte for byte.
+
+## Per-family output layout (issue #290)
+
+`--out` is the corpus root. The shipped `flask` bundle is written **flat** into
+`<out>/` (as it was before #290), and the `pandas` bundle into `<out>/pandas/`,
+because each family carries its own notice and the pandas pages sit beside
+`LICENCE` §2 in the committed tree. The subset rule, the slug scheme and the
+transform are unchanged; only the library/cap/subdirectory triple became a
+table (`BUNDLES`). The `flask` bundle is byte-identical to the single-family
+output this script wrote before #290: same payload, same floor, same cap, same
+sort, so the golden rows' target files and pinned body hashes do not move.
 """
 
 from __future__ import annotations
@@ -86,19 +98,44 @@ import statistics
 import sys
 from pathlib import Path
 
-LIBRARY = "flask"
 MIN_CHARS = 400
-CAP = 100
 
-# Measured this retry (T1/T2) on the same `/tmp/library_docs.json`: raw and
-# transformed byte counts, and the chunk count, are all in **bytes/chars as
+# The pinned payload. Re-acquisition from any other file must fail before a
+# single page is written: a payload with the same counts could still differ.
+PAYLOAD_SHA256 = "340a9d88eef54ce96050633194e90994162ccf0204783586cef8cfe09761f1e9"
+
+# (library, cap, subdirectory under --out). Order is the write order.
+#
+# `flask` is the shipped bundle (unchanged: cap 100 of the 174 pages >= 400
+# chars). `pandas` is the #290 addition: at cap 240 it is the only candidate
+# that clears the distinctness gate (Test B, body-inside-any-other-page) at the
+# 0.90 line — measured 240/240 = 1.000 distinct, 305 chunks, `{1: 240}` sections.
+BUNDLES: tuple[tuple[str, int, str], ...] = (
+    ("flask", 100, ""),
+    ("pandas", 240, "pandas"),
+)
+
+# Measured on `/tmp/library_docs.json`, sha256 `340a9d88…6f1e9`: raw and
+# transformed byte counts and the chunk count are in **bytes/chars as
 # measured**, not the plan's mixed-unit estimates. A mismatch means the payload
 # changed and the committed corpus would no longer be the subset measured.
-EXPECTED_AVAILABLE = 174
-EXPECTED_SELECTED = 100
-EXPECTED_RAW_BYTES = 199_849
-EXPECTED_TRANSFORMED_BYTES = 204_686
-EXPECTED_MEDIAN_CHARS = 620
+# Keyed by (library, subdir) -> the five figures.
+EXPECTED: dict[tuple[str, str], dict[str, int | float]] = {
+    ("flask", ""): {
+        "available": 174,
+        "selected": 100,
+        "raw_bytes": 199_849,
+        "transformed_bytes": 204_686,
+        "median_chars": 620,
+    },
+    ("pandas", "pandas"): {
+        "available": 1_056,
+        "selected": 240,
+        "raw_bytes": 370_276,
+        "transformed_bytes": 385_431,
+        "median_chars": 1_081,
+    },
+}
 # Chunk count is deliberately not pinned here: it depends on the chunker's
 # heading semantics, not on the payload, and it is enforced against the
 # committed tree by `tests/test_devdocs_supplement.py`.
@@ -109,18 +146,18 @@ def library_of(doc_id: str) -> str:
     return doc_id.split(".", 1)[0]
 
 
-def select(records: list[dict]) -> tuple[list[dict], int]:
+def select(records: list[dict], library: str, cap: int) -> tuple[list[dict], int]:
     """Return (selected records, available count) per the plan's subset rule.
 
-    `len >= 400` on the raw payload and a cap of 100 applied after a `doc_id`
-    sort, so the cap keeps the lowest ids deterministically.
+    `len >= 400` on the raw payload and a cap applied after a `doc_id` sort, so
+    the cap keeps the lowest ids deterministically.
     """
-    flask = sorted(
-        (r for r in records if library_of(r["doc_id"]) == LIBRARY),
+    bundle = sorted(
+        (r for r in records if library_of(r["doc_id"]) == library),
         key=lambda r: r["doc_id"],
     )
-    available = [r for r in flask if len(r["doc_content"]) >= MIN_CHARS]
-    return available[:CAP], len(available)
+    available = [r for r in bundle if len(r["doc_content"]) >= MIN_CHARS]
+    return available[:cap], len(available)
 
 
 def slug(doc_id: str, anchors: collection_abc.Set[str] | None = None) -> str:
@@ -161,35 +198,53 @@ def assert_no_substring_relations(stems: list[str]) -> None:
                 raise SystemExit(f"substring collision: {a!r} is inside {b!r}")
 
 
-def acquire(source: Path, out: Path) -> dict:
-    """Write the subset to `out` and return the measured counts."""
-    records = json.loads(source.read_text(encoding="utf-8"))
-    anchors = {r["doc_id"].split("#", 1)[1] for r in records if "#" in r["doc_id"]}
-    selected, available = select(records)
-
-    pages = {}
+def build_pages(
+    records: list[dict], anchors: set[str], library: str, cap: int
+) -> tuple[dict[str, bytes], int, list[dict]]:
+    """Render one bundle into {stem: page bytes}, in memory; nothing written."""
+    selected, available = select(records, library, cap)
+    pages: dict[str, bytes] = {}
     for record in selected:
         stem = slug(record["doc_id"], anchors)
         if stem in pages:
             raise SystemExit(f"basename collision: {stem} from {record['doc_id']}")
         pages[stem] = render(record)
-
     assert_no_substring_relations(list(pages))
+    return pages, available, selected
+
+
+def acquire(source: Path, out: Path) -> dict:
+    """Write every bundle to `<out>/<family>/` and return per-family counts."""
+    records = json.loads(source.read_text(encoding="utf-8"))
+    anchors = {r["doc_id"].split("#", 1)[1] for r in records if "#" in r["doc_id"]}
+
+    # Build every bundle first: a collision in the second bundle must not leave
+    # the first one written (`--out` stays empty on abort).
+    built = []
+    for library, cap, subdir in BUNDLES:
+        pages, available, selected = build_pages(records, anchors, library, cap)
+        built.append((library, cap, subdir, pages, available, selected))
 
     out.mkdir(parents=True, exist_ok=True)
-    for stem, data in sorted(pages.items()):
-        (out / f"{stem}.md").write_bytes(data)
-
-    raw = sum(len(r["doc_content"].encode("utf-8")) for r in selected)
-    transformed = sum(len(data) for data in pages.values())
-    return {
-        "available": available,
-        "selected": len(selected),
-        "raw_bytes": raw,
-        "transformed_bytes": transformed,
-        "median_chars": statistics.median(len(r["doc_content"]) for r in selected),
-        "pages": pages,
-    }
+    stats = {}
+    for library, cap, subdir, pages, available, selected in built:
+        target = out / subdir if subdir else out
+        target.mkdir(parents=True, exist_ok=True)
+        for stem, data in sorted(pages.items()):
+            (target / f"{stem}.md").write_bytes(data)
+        raw = sum(len(r["doc_content"].encode("utf-8")) for r in selected)
+        stats[library] = {
+            "library": library,
+            "subdir": subdir,
+            "cap": cap,
+            "available": available,
+            "selected": len(selected),
+            "raw_bytes": raw,
+            "transformed_bytes": sum(len(data) for data in pages.values()),
+            "median_chars": statistics.median(len(r["doc_content"]) for r in selected),
+            "pages": pages,
+        }
+    return stats
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,22 +253,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="corpus directory to write")
     args = parser.parse_args(argv)
 
-    stats = acquire(args.source, args.out)
-    print(f"available: {stats['available']} (expected {EXPECTED_AVAILABLE})")
-    print(f"selected:  {stats['selected']} (expected {EXPECTED_SELECTED})")
-    print(f"raw bytes: {stats['raw_bytes']} (expected {EXPECTED_RAW_BYTES})")
-    print(f"transformed bytes: {stats['transformed_bytes']} (expected {EXPECTED_TRANSFORMED_BYTES})")
-    print(f"median chars: {stats['median_chars']} (expected {EXPECTED_MEDIAN_CHARS})")
-    digest = hashlib.sha256(b"".join(v for _, v in sorted(stats["pages"].items()))).hexdigest()
-    print(f"corpus sha256: {digest}")
+    payload_sha = hashlib.sha256(args.source.read_bytes()).hexdigest()
+    if payload_sha != PAYLOAD_SHA256:
+        print(
+            f"ERROR: payload sha256 {payload_sha} != pinned {PAYLOAD_SHA256} — "
+            "report, do not commit.",
+            file=sys.stderr,
+        )
+        return 1
 
-    mismatched = (
-        stats["available"] != EXPECTED_AVAILABLE
-        or stats["selected"] != EXPECTED_SELECTED
-        or stats["raw_bytes"] != EXPECTED_RAW_BYTES
-        or stats["transformed_bytes"] != EXPECTED_TRANSFORMED_BYTES
-        or stats["median_chars"] != EXPECTED_MEDIAN_CHARS
-    )
+    stats = acquire(args.source, args.out)
+    mismatched = False
+    for library, family in stats.items():
+        expected = EXPECTED[(library, family["subdir"])]
+        label = family["subdir"] or library
+        print(f"[{label}] available: {family['available']} (expected {expected['available']})")
+        print(f"[{label}] selected:  {family['selected']} (expected {expected['selected']})")
+        print(f"[{label}] raw bytes: {family['raw_bytes']} (expected {expected['raw_bytes']})")
+        print(
+            f"[{label}] transformed bytes: {family['transformed_bytes']}"
+            f" (expected {expected['transformed_bytes']})"
+        )
+        print(f"[{label}] median chars: {family['median_chars']} (expected {expected['median_chars']})")
+        digest = hashlib.sha256(b"".join(v for _, v in sorted(family["pages"].items()))).hexdigest()
+        print(f"[{label}] corpus sha256: {digest}")
+        mismatched = mismatched or any(
+            family[key] != expected[key]
+            for key in ("available", "selected", "raw_bytes", "transformed_bytes", "median_chars")
+        )
     if mismatched:
         print("ERROR: counts do not reproduce the measured subset — report, do not commit.", file=sys.stderr)
         return 1

@@ -1,5 +1,16 @@
-# Config for the flask (devdocs) corpus — mirrors benchmarks/fixture/config.yaml
+# Config for the devdocs corpus — mirrors benchmarks/fixture/config.yaml
 # so the two runs are comparable, but keeps its own index directory.
+#
+# One corpus, two documentation families (issue #290): the flask pages live
+# flat in `corpus/` and the pandas pages in `corpus/pandas/`, both under
+# BSD 3-Clause with a per-family notice in `LICENCE`. `_scan_files` recurses,
+# so the single `devdocs` entry below indexes all 340 pages (482 chunks).
+# The notice files sit beside `corpus/`, never inside it, so they cannot be
+# indexed as pseudo-pages.
+#
+# Every golden row carries `corpus: devdocs` and `tools/eval_retrieval.py`
+# matches on the basename of `source_path`, which is the same for a page under
+# either family's path.
 corpora:
   - name: devdocs
     path: ./benchmarks/fixture-devdocs/corpus

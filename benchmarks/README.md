@@ -59,20 +59,76 @@ scores zero, which is not a retrieval result.
 
 ### Second corpus: `benchmarks/fixture-devdocs/`
 
-A second, larger corpus sits beside the fixture: **100 flask documentation
-pages** (177 chunks at `max_size: 2000`), used to measure `hit@1` over an
-outcome space wider than the 8-file set above. It is a different corpus with a
-**different licence**: the pages are adapted from the flask documentation under
-**CC BY-SA 4.0, not the repository's MIT licence**. Redistributing its
-`corpus/*.md` requires keeping them CC BY-SA 4.0 with the attribution in
-[`fixture-devdocs/LICENCE`](fixture-devdocs/LICENCE); the rest of the repository
-stays MIT.
+A second, larger corpus sits beside the fixture: **340 documentation pages**
+(482 chunks at the committed `max_size: 2000`, `overlap: 200`), used to measure
+`hit@1` over an outcome space wider than the 8-file set above. It is a different
+corpus with **two families, both under BSD 3-Clause**:
 
-The corpus carries **no `config.yaml` or `golden.yaml` yet**, so none of the
-commands above load it. Provenance, the subset rule, the `## doc_id` transform,
-the filename scheme, the measured figures and the layout are documented in
+| subtree | family | pages | licence |
+|---|---|---:|---|
+| `corpus/*.md` | flask documentation | 100 | **BSD 3-Clause** |
+| `corpus/pandas/*.md` | pandas documentation | 240 | **BSD 3-Clause** |
+
+**Neither family is covered by the repository's MIT licence.** Both families are
+**BSD 3-Clause**, which is permissive and has **no share-alike clause**. Each
+family's copyright notice and licence text are in
+[`fixture-devdocs/LICENCE`](fixture-devdocs/LICENCE), one section per family, and
+must travel with the pages. The previous text attributed the flask pages as
+CC BY-SA 4.0; that was wrong — Flask's own documentation licence is
+BSD-3-Clause (`pallets/flask` `docs/license.rst` states that the licence covers
+the documentation). The rest of the repository stays MIT.
+
+The corpus now carries a `config.yaml` (one entry, `devdocs`, over `corpus/`,
+which recurses into `corpus/pandas/`) and a 35-row `golden.yaml`, so it loads
+through the same harness as the fixture, with the corpus's own config path:
+
+```bash
+PYTHONPATH=src python tools/eval_retrieval.py \
+  --config benchmarks/fixture-devdocs/config.yaml \
+  --queries benchmarks/fixture-devdocs/golden.yaml \
+  --modes dense,bm25,hybrid --model all-MiniLM-L6-v2
+```
+
+That set is a **regression probe for the level-1 heading rule, not a
+benchmark**: all 10 rows name flask pages, so the pandas pages are competitors
+that test how flask answers survive 240 distractors, not probes of pandas
+chunking. On the grown corpus (new rule) it reads hybrid `hit@1 0.900`,
+`MRR@10 0.950`; the first version of that report measured **the same hybrid
+`hit@1 0.900` on the 100-page flask-only corpus**, and it **is a genuine
+reproduction: the hybrid rank vector is identical at both sizes** — no hybrid
+row moves, and row 9 is rank 2 at both. **The composition still changed in the
+other modes:** dense `hit@1` fell 0.800 → 0.700 (row 2 inverts 1 → 3) and bm25
+rose 0.700 → 0.800 (row 8 improves 2 → 1). Do not read the equal aggregate as
+"nothing changed".
+The probe is also not intact: row 2 and row 9 were demoted to `witness` in
+`golden.yaml`, leaving two strong rows — row 1 at rank level and row 6 at chunk
+level. The current figures, the per-row ranks of both arms and the mapping from
+every 100-page number are in
+[`fixture-devdocs/probe-report.md`](fixture-devdocs/probe-report.md) §9–§10;
+this overview does not restate them. Provenance, the subset rule, the
+`## doc_id` transform, the filename scheme, the measured corpus figures and the
+layout are documented in
 [`fixture-devdocs/README.md`](fixture-devdocs/README.md) — read that file before
 wiring it in.
+
+### The mixed-family rows (#290)
+
+25 of the 35 rows put a flask page and a pandas page in the same top-k; ten of
+them (`mixed-b`) carry a `must_not` naming the wrong arm. Measured on the
+committed payloads, both arms: **3 `against` / 6 `favoured` / 9 `mixed-b`**, and
+the wrong arm takes **rank 1 on three rows** — `how do I get the entries that
+share a prefix`, `how do I register my own class` and `how do I delete an
+item` — in dense and hybrid, none in bm25, identically in both arms
+(`must_not_violations` in `probe-run.json` / `probe-run-old-rule.json`). Those
+three are **not** the same three `against` rows: `how do I set one value` is
+`against` with the wrong arm at rank 2 and violates nothing, and one violation
+row carries no `split`.
+
+**The ten candidates were selected on observed retrieval ranks — the row
+exists only because the wrong arm ranked top-5 in at least one mode — so
+`3 of 9` describes a challenge set and must not be read as a failure rate.**
+The per-row ranks are in
+[`fixture-devdocs/README.md`](fixture-devdocs/README.md).
 
 ## Golden queries
 

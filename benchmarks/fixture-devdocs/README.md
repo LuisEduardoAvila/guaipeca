@@ -1,31 +1,44 @@
-# flask documentation supplement corpus (fixture-devdocs)
+# flask + pandas documentation supplement corpus (fixture-devdocs)
 
-This directory is a **100-page** subset of the flask documentation, used as a
-second, larger retrieval corpus for the Guaipeca benchmark. It exists so the
-benchmark can measure `hit@1` over an outcome space wider than the 8-file
-`benchmarks/fixture/` set.
+This directory is a **340-page** subset of two documentation libraries — 100
+flask pages and 240 pandas pages — used as a second, larger retrieval corpus for
+the Guaipeca benchmark. It exists so the benchmark can measure `hit@1` over an
+outcome space wider than the 8-file `benchmarks/fixture/` set.
 
-## Licence: CC BY-SA 4.0, **not MIT**
+## Licence: two families, two BSD 3-Clause notices, **neither is MIT**
 
-The pages in `corpus/` are **adapted material from the flask documentation,
-licensed under CC BY-SA 4.0 — not the repository's MIT licence.** See
-`LICENCE` for the full attribution (creator, source, copyright notice,
-licence link, disclaimer, share-alike note) and the modification statement.
-Redistributing `corpus/*.md` requires keeping them CC BY-SA 4.0 with that
-attribution. The rest of the repository remains MIT; this directory is the one
-CC BY-SA 4.0 island in it.
+- `corpus/*.md` — **100 flask pages**, adapted material under **BSD 3-Clause**
+  (`Copyright 2010 Pallets`).
+- `corpus/pandas/*.md` — **240 pandas pages**, adapted material under
+  **BSD 3-Clause** (pandas copyright).
+
+See `LICENCE` for the full attribution per family (creator, source, copyright
+notice, licence text, disclaimer, modification statement) and the
+**coexistence** paragraph. The rest of the repository remains MIT; this
+directory holds documentation pages that are not.
+
+**The corpus is not MIT, and it is not CC BY-SA either.** Both families are
+BSD 3-Clause — permissive, with no share-alike clause. The previous version of
+this README said the flask pages were CC BY-SA 4.0; that was wrong. Flask's own
+documentation licence is BSD-3-Clause (`pallets/flask` `docs/license.rst`
+states that the licence covers the documentation), so the earlier share-alike
+claim had no premise. Each family's notice governs its own subtree, and both
+notices must travel with their pages.
 
 ## Provenance
 
-- **Original material:** the flask documentation (Flask / Pallets contributors),
-  https://flask.palletsprojects.com/
-- **Copy used:** devdocs.io's flask documentation, redistributed in the
+- **Original material:** the flask documentation (Flask / Pallets contributors,
+  https://flask.palletsprojects.com/) and the pandas documentation (pandas
+  development team, https://pandas.pydata.org/docs/).
+- **Copy used:** devdocs.io's flask and pandas documentation, redistributed in the
   CodeRAG-Bench `library-documentation` dataset
-  (`library_docs.json`, https://github.com/code-rag-bench/code-rag-bench).
+  (`library_docs.json`, https://github.com/code-rag-bench/code-rag-bench,
+  sha256 `340a9d88eef54ce96050633194e90994162ccf0204783586cef8cfe09761f1e9`).
   Retrieval date: 2026-12-30.
 - **Acquisition:** reproducible and scripted, never a download into the repo.
   `tools/devdocs_supplement.py` reads the upstream payload from outside the
-  repository and writes `corpus/`:
+  repository and writes the committed layout: the 100 flask pages flat into
+  `--out`, the 240 pandas pages into `--out/pandas/`:
 
   ```bash
   python tools/devdocs_supplement.py \
@@ -33,15 +46,29 @@ CC BY-SA 4.0 island in it.
       --out benchmarks/fixture-devdocs/corpus
   ```
 
-  A rerun on the same payload reproduces the directory byte for byte. (A rerun
-  into a non-empty target only overwrites the stems it writes; files from an
-  earlier run that the new subset does not produce are left in place, so point
-  `--out` at an empty directory.)
+  A rerun on the same payload into an empty directory reproduces the committed
+  tree byte for byte. (A rerun into a non-empty target only overwrites the
+  stems it writes; files from an earlier run that the new subset does not
+  produce are left in place, so point `--out` at an empty directory.) The
+  script checks the payload sha256, pins the per-family counts (`BUNDLES` /
+  `EXPECTED`) and exits 1 if the written subset does not match them.
 
 ## Subset rule
 
-`flask` pages with `len(doc_content) >= 400`, sorted by `doc_id` and capped at
-100. Measured on the 2026-12-30 payload: **174 available · 100 selected**.
+Per family, pages with `len(doc_content) >= 400`, sorted by `doc_id` and capped.
+Measured on the 2026-12-30 payload:
+
+| family | available (≥400 chars) | cap | selected | why the cap |
+|---|---:|---:|---:|---|
+| `flask` | 174 | 100 | **100** | load-bearing: at 174 the stems collide (`flask-Request-class` ⊂ `flask-request-class`) |
+| `pandas` | 1,056 | 240 | **240** | the cap that clears the distinctness gate with room; the 240th `doc_id` is `pandas.reference.api.pandas.dataframe.asfreq` |
+
+**The cap is a `doc_id` prefix, not a sample.** The 240 `pandas` pages are the
+lowest 240 ids, which biases the set toward `pandas.api.extensions`,
+`pandas.api.index` and `pandas.api.interchange` before it reaches
+`pandas.api.dataframe`. Stated here because a reader who wants an even spread
+needs a different rule (stratified selection), which is a tool change, not a
+corpus change.
 
 ## The `## doc_id` transform
 
@@ -102,19 +129,30 @@ duplicate stem aborts with `SystemExit` at the `if stem in pages` check. So a
 collision stops the run with nothing written, rather than producing an
 ambiguous corpus.
 
-**Proof (run on this directory):** 100 × 100 lowercased substring check → **0
-relations**; 100-vs-8 check against the existing fixture basenames → **0
+**Proof (run on this directory):** 340 × 340 lowercased substring check → **0
+relations**; 340-vs-7 check against the existing fixture basenames → **0
 relations** (both directions). `tools/devdocs_supplement.py` also asserts this
-on every run (`assert_no_substring_relations`).
+on every run (`assert_no_substring_relations`), per family and before it writes
+anything. The flask and pandas stems cannot collide with each other either: both
+families prefix with their library name, and `flask-…` is not a substring of
+`pandas-…`.
+
+The `pandas` ids nest deeply (`pandas.reference.api.pandas.api.extensions.…`),
+so their stems are long but still flat and still terminate with the role marker
+(`…-class` / `…()`).
 
 **Heading vs stem:** the heading is the real `doc_id`; the filename is the stem.
 They are allowed to differ because `_matches` matches on basenames and never on
 headings — the heading is free-form and only feeds the section id.
 
-## Corrected figures (measured 2026-12-30; supersede the plan's estimates)
+## Corrected figures (flask measured 2026-12-30; pandas and the totals added in #290)
 
 `plan-devdocs.md` carried mixed-unit and over-predicted numbers. The measured
-figures for this corpus are:
+figures for this corpus are below. **All of them were re-counted against the
+committed tree at `f7f3e2e`; the probe's retrieval figures are not here — they
+live in [`probe-report.md`](probe-report.md).**
+
+The `flask` family (100 pages, unchanged by #290):
 
 | property | corrected figure | plan's stale figure |
 |---|---|---|
@@ -122,48 +160,192 @@ figures for this corpus are:
 | selected (cap 100, `doc_id` sort) | **100** | 100 |
 | raw bytes | **199,849 B** | 198,711 (chars) |
 | transformed bytes (with `##` heading) | **204,686 B** | 203,548 (chars) |
-| median page length (chars) | **620** | 616 |
+| median page length (chars, body only) | **620** | 616 |
 | chunks at `max_size: 2000`, `split_on_headings: true` | **177** (100 pages) | 161 |
 
 Note: the plan's byte figures were **character** counts; 79 of 100 pages carry
 non-ASCII, so measured in bytes throughout they are 199,849 → 204,686. The
-plan's "161 chunks" under-predicted. The corpus produces **177 chunks across
+plan's "161 chunks" under-predicted. The family produces **177 chunks across
 100 pages**: 7 pages exceed `max_size: 2000` and split into sub-chunks, so 100
 section headings become 177 chunks. (An earlier count of 178 was the phantom
 `#` section described below, now fixed in the chunker.) (Indexing this
-directory's own `README.md` would add 9 more chunks — which is exactly why the
-notice files live beside `corpus/`, not inside it; see Layout.)
+directory's own `README.md` would add 14 more chunks at the committed settings —
+which is exactly why the notice files live beside `corpus/`, not inside it; see
+Layout.)
+
+The `pandas` family and the two families together, measured the same way
+(`pandas@240`, issue #290):
+
+| property | pandas (240 pages) | both families |
+|---|---:|---:|
+| raw bytes | **370,276 B** | 570,125 B |
+| transformed bytes (with `##` heading) | **385,431 B** | 590,117 B |
+| median page length (chars, body only) | **1,081** | — |
+| pages carrying non-ASCII | **83** | 162 |
+| chunks at the committed chunking settings | **305** | **482** |
+| pages that split into > 1 chunk | **53** | **60** |
+
+**Totals: 340 pages, 482 chunks, 340 section ids, 60 pages split.** The
+split counts add exactly (7 + 53 = 60). `transformed bytes` is the on-disk
+size of every page under `corpus/` (590,117 B); `raw bytes` subtracts the
+`## <doc_id>` heading line and its blank line from each page (570,125 B), so a
+reader can reproduce it by stripping the first two lines of every file.
+`median page length` is the page body in characters, excluding that heading —
+counting the whole file instead gives 676 (flask) and 1,152 (pandas).
+
+**Distinctness (issue #290).** Measured with the whitespace-normalised
+body-inside-any-other-page test (Test B, the strict form):
+
+| set | pages | distinct bodies | rate |
+|---|---:|---:|---:|
+| flask alone (the shipped corpus) | 100 | **14** | 0.140 |
+| pandas alone | 240 | **240** | **1.000** |
+| both families | 340 | **254** | 0.747 |
+
+`pandas` contributes 240 distinct bodies and shadows none; the shadowed 86 are
+the flask pages that sit inside a `*-class` page. **The corpus's shadow rate
+does not improve by adding a clean family** — the distinct **count** does, 14 →
+254 (18×). Report the count, not the rate.
+
+## The mixed-family rows — and why `3 of 9` is not a failure rate
+
+`golden.yaml` carries **35 rows**: the ten flask probe rows above, and 25
+mixed-family rows added in #290 that put a flask page and a pandas page in the
+same top-k. Ten of the 25 are **mixed-b**: one query whose plausible answer
+sits on a same-named page in each family (both are named in the row's `arms:`, the
+wrong one in `must_not:`). The other 15 rows are counted elsewhere — eight
+`mixed-a` (a flask target with a pandas distractor) and seven `mixed-c`
+(neutral queries naming neither family) — because only `mixed-b` carries a
+`must_not`.
+
+Measured on the committed payloads, both arms, default top-10:
+
+| split | rows | what it means |
+|---|---:|---|
+| `against` | **3** | the wrong arm ranks **above** the expected page |
+| `favoured` | **6** | the expected page ranks **above** the wrong arm, which is still in the top-10 |
+
+`must_not` is an assertion as well as an admission: a wrong arm at **rank 1** is
+a row-level failure, listed in `must_not_violations`. Per mode the
+**new-rule arm** reports:
+
+| mode | violations | rows (wrong arm at rank 1) |
+|---|---:|---|
+| dense | 3 | `prefix` (expect @2), `register` (expect @3), `remove`/"delete" (expect @3) |
+| hybrid | 3 | the same three rows (expect @4, @3, @5) |
+| bm25 | 0 | — |
+
+The **same three rows in both arms** (`probe-run-old-rule.json` reports the
+identical six dense/hybrid violations), so the violations are a property of the
+mixed-family corpus, not of either chunking rule.
+
+**The caveat, stated where the number is. The ten `mixed-b` candidates were
+selected on observed retrieval ranks** — the row exists only because the wrong
+arm ranked top-5 in at least one mode — **so `3 of 9` describes a challenge set
+and must not be read as a failure rate.** (Nine is the count of rows that carry
+a `split`; the tenth, `how do I delete an item`, was relabelled `mixed-a` in
+`940101c` because its query says "delete" while the expected page says
+"remove", so it is a favoured control at best.) The three `against` rows are
+**not** the violation rows: `how do I set one value` is `against` with the wrong
+arm at rank 2, never rank 1, and therefore violates nothing; and `how do I
+delete an item`, though the query says "delete", is one of the three row-level
+failures while carrying no `split`. A rate would also be counted over rows the
+corpus was never sampled to represent.
+
+## What the probe reads on this corpus — and what did not stay the same
+
+The 10-row `golden.yaml` probe was re-proved on the grown corpus in both arms
+(new rule vs the rule at `f2335c3`), and **`probe-report.md` §9–§10 is the only
+place those retrieval figures live**. It is deliberately not restated here, so
+there is one table to keep true. Three things in it are easy to misread:
+
+- **Hybrid `hit@1 0.900` is a genuine reproduction.** The first version of the
+  report measured hybrid `hit@1 0.900` on the 100-page flask-only corpus, and
+  the grown corpus measures hybrid `hit@1 0.900` again with **an identical
+  hybrid rank vector — no hybrid row moves; row 9 is rank 2 at both sizes**.
+  **The composition still changed in the other modes:** dense `hit@1` 0.800 →
+  0.700 (row 2 inverts 1 → 3) and bm25 0.700 → 0.800 (row 8 improves 2 → 1).
+  The full mapping from each 100-page figure is
+  [`probe-report.md`](probe-report.md) §9.
+- **The probe set is not intact.** Two rows were demoted to `witness` in
+  `golden.yaml` — **row 2** (hybrid improved 2 → 1 while dense inverted 1 → 3
+  as pandas pages outranked the flask page) and **row 9** (the expected page
+  ranks 1 under OLD and 2 under NEW: the fix consolidates three phantom
+  class-page fragments into one longer chunk that outranks it, so the row never
+  fails under the old rule and the move is in the wrong direction for a
+  probe). **Two strong rows survive:** row 1 at rank level and row 6 at chunk
+  level.
+- **The pandas pages are competitors, not probes.** No golden row names a
+  pandas page, so the set measures how flask answers survive 240 new
+  distractors; it does not test pandas chunking.
 
 ## One section per page
 
 After the level-1 heading rule (`src/guaipeca/chunking.py`), a page yields
 **exactly one section**, whose heading is the page's `doc_id` — so the corpus
-produces **100 section ids for 100 pages**, and no chunk carries a heading
+produces **340 section ids for 340 pages**, and no chunk carries a heading
 derived from a `#` comment inside the flattened body. A column-0 `#` line
 (`# MyResponseClass subclass.` in two flask pages) is document title only until
 a `##` has opened; after that it is content. `tests/test_devdocs_supplement.py`
 enforces the per-page invariant against the committed files.
 
+**Section grain is `{1: N}` and is not a property this source can give.**
+Every DevDocs library measured (flask, werkzeug, numpy, pandas, django) yields
+one section per page, because the transform writes exactly one `##` per page and
+DevDocs' `doc_content` carries no `##` of its own. This corpus therefore does
+**not** deliver section grain; what it adds is **chunk grain** — 482 chunks over
+340 pages, 60 of which split — which is selection *within* a page. See issue
+#290 for the decision to drop section grain rather than claim it.
+
+The `pandas` bodies carry **no** column-0 `#` line at all (0 of 240), and neither
+do the other 99 flask pages: the only two pages in the corpus with a column-0
+`#` line are the two flask `Response` pages named above (`flask-Response-class.md`,
+`flask-Response-force_type().md`), each carrying `# MyResponseClass subclass.`
+and `# convert any WSGI application into a response object`. They are the
+defect the probe's row 1 and row 6 exist to catch.
+
 ## Layout
 
 ```
 benchmarks/fixture-devdocs/
-  LICENCE               # CC BY-SA 4.0 attribution + modification statement
+  LICENCE               # §1 flask BSD 3-Clause, §2 pandas BSD 3-Clause, + coexistence
   README.md             # this file
+  config.yaml           # one corpus: `devdocs` (corpus/, both families)
+  golden.yaml           # 35 rows: the 10 flask probe rows + 25 mixed-family rows
   corpus/
-    <stem>.md           # exactly 100 pages, each "## <doc_id>\n\n<body>"
+    <stem>.md           # exactly 100 flask pages, each "## <doc_id>\n\n<body>"
+    pandas/
+      <stem>.md         # exactly 240 pandas pages, same transform
 ```
 
-The notice files sit **beside** `corpus/`, not inside it. The indexer walks the
+The notice files sit **beside** `corpus/`, not inside it, and not inside
+`corpus/pandas/` either. The indexer walks the
 configured `corpus/` path and indexes every `.md` it finds
 (`src/guaipeca/index.py:_scan_files`, `os.walk` + extension filter with
 `.md` in `extensions`); a `README.md` inside `corpus/` would be indexed as a
-ninth-chunk pseudo-page and inflate the chunk count and the document set. Keeping
+pseudo-page and inflate the chunk count and the document set. Keeping
 the notice adjacent to `corpus/` avoids that while still travelling with the
-pages — the `LICENCE` and this `README.md` are what must accompany `corpus/*.md`
-on redistribution.
+pages — the `LICENCE` and this `README.md` are what must accompany the pages on
+redistribution.
 
-A future `benchmarks/fixture-devdocs/config.yaml` and `golden.yaml` load this
-corpus as a single `devdocs` corpus (`path: ./benchmarks/fixture-devdocs/corpus`).
-This directory adds only the corpus and its notice; it does not touch
-`benchmarks/fixture/`.
+**Why `corpus/pandas/` and not a flat `corpus/`.** `_scan_files` recurses, so a
+flat directory would index the same 340 files. The nested directory exists for
+the **notice**: each family has its own copyright holder and attribution, and
+`LICENCE` §2 is the pandas notice beside the pandas pages. It also keeps the
+two families' pages visibly separated even though both are under the same
+licence family.
+
+**What the nesting costs.** A section id is derived from the page's
+`source_path` (`chunking._make_section_id`), so pandas section ids carry the
+`corpus/pandas/…` prefix. That prefix is harmless: `tools/eval_retrieval.py:_matches`
+tests both the full `source_path` and its basename, so every golden row is
+unaffected by either family's path — including the 25 mixed-family rows, whose
+`expect` and `must_not` entries are bare basenames.
+
+`config.yaml` and `golden.yaml` load this directory as **one corpus**, `devdocs`,
+over `corpus/`; `_scan_files` recurses, so that single entry indexes all 340
+files and 482 chunks. An earlier version of the config also carried a
+`devdocs-pandas` entry over `corpus/pandas/`; it indexed the same 240 pandas
+files a second time (305 duplicate chunks, 787 chunk entries across the two
+entries), and no golden row used it. It was removed. This directory does not
+touch `benchmarks/fixture/`.
