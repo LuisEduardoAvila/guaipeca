@@ -1,31 +1,36 @@
-# flask documentation supplement corpus (fixture-devdocs)
+# flask + pandas documentation supplement corpus (fixture-devdocs)
 
-This directory is a **100-page** subset of the flask documentation, used as a
-second, larger retrieval corpus for the Guaipeca benchmark. It exists so the
-benchmark can measure `hit@1` over an outcome space wider than the 8-file
-`benchmarks/fixture/` set.
+This directory is a **340-page** subset of two documentation libraries — 100
+flask pages and 240 pandas pages — used as a second, larger retrieval corpus for
+the Guaipeca benchmark. It exists so the benchmark can measure `hit@1` over an
+outcome space wider than the 7-file `benchmarks/fixture/` set.
 
-## Licence: CC BY-SA 4.0, **not MIT**
+## Licence: two families, two licences, **neither is MIT**
 
-The pages in `corpus/` are **adapted material from the flask documentation,
-licensed under CC BY-SA 4.0 — not the repository's MIT licence.** See
-`LICENCE` for the full attribution (creator, source, copyright notice,
-licence link, disclaimer, share-alike note) and the modification statement.
-Redistributing `corpus/*.md` requires keeping them CC BY-SA 4.0 with that
-attribution. The rest of the repository remains MIT; this directory is the one
-CC BY-SA 4.0 island in it.
+- `corpus/*.md` — **100 flask pages**, adapted material under **CC BY-SA 4.0**.
+  Redistributing them requires keeping them CC BY-SA 4.0 with that attribution.
+- `corpus/pandas/*.md` — **240 pandas pages**, adapted material under
+  **BSD 3-Clause** (permissive, not share-alike).
+
+See `LICENCE` for the full attribution per family (creator, source, copyright
+notice, licence link, disclaimer, modification statement) and the
+**coexistence** paragraph that says which licence governs which subtree. The
+rest of the repository remains MIT; this directory holds documentation pages
+that are not.
 
 ## Provenance
 
-- **Original material:** the flask documentation (Flask / Pallets contributors),
-  https://flask.palletsprojects.com/
-- **Copy used:** devdocs.io's flask documentation, redistributed in the
+- **Original material:** the flask documentation (Flask / Pallets contributors,
+  https://flask.palletsprojects.com/) and the pandas documentation (pandas
+  development team, https://pandas.pydata.org/docs/).
+- **Copy used:** devdocs.io's flask and pandas documentation, redistributed in the
   CodeRAG-Bench `library-documentation` dataset
-  (`library_docs.json`, https://github.com/code-rag-bench/code-rag-bench).
+  (`library_docs.json`, https://github.com/code-rag-bench/code-rag-bench,
+  sha256 `340a9d88eef54ce96050633194e90994162ccf0204783586cef8cfe09761f1e9`).
   Retrieval date: 2026-12-30.
 - **Acquisition:** reproducible and scripted, never a download into the repo.
   `tools/devdocs_supplement.py` reads the upstream payload from outside the
-  repository and writes `corpus/`:
+  repository and writes one subdirectory per family below `--out`:
 
   ```bash
   python tools/devdocs_supplement.py \
@@ -36,12 +41,26 @@ CC BY-SA 4.0 island in it.
   A rerun on the same payload reproduces the directory byte for byte. (A rerun
   into a non-empty target only overwrites the stems it writes; files from an
   earlier run that the new subset does not produce are left in place, so point
-  `--out` at an empty directory.)
+  `--out` at an empty directory.) The script pins the per-family counts
+  (`BUNDLES` / `EXPECTED`) and exits 1 rather than write a subset that does not
+  match them.
 
 ## Subset rule
 
-`flask` pages with `len(doc_content) >= 400`, sorted by `doc_id` and capped at
-100. Measured on the 2026-12-30 payload: **174 available · 100 selected**.
+Per family, pages with `len(doc_content) >= 400`, sorted by `doc_id` and capped.
+Measured on the 2026-12-30 payload:
+
+| family | available (≥400 chars) | cap | selected | why the cap |
+|---|---:|---:|---:|---|
+| `flask` | 174 | 100 | **100** | load-bearing: at 174 the stems collide (`flask-Request-class` ⊂ `flask-request-class`) |
+| `pandas` | 1,056 | 240 | **240** | the cap that clears the distinctness gate with room; the 240th `doc_id` is `pandas.reference.api.pandas.dataframe.asfreq` |
+
+**The cap is a `doc_id` prefix, not a sample.** The 240 `pandas` pages are the
+lowest 240 ids, which biases the set toward `pandas.api.extensions`,
+`pandas.api.index` and `pandas.api.interchange` before it reaches
+`pandas.api.dataframe`. Stated here because a reader who wants an even spread
+needs a different rule (stratified selection), which is a tool change, not a
+corpus change.
 
 ## The `## doc_id` transform
 
@@ -102,10 +121,17 @@ duplicate stem aborts with `SystemExit` at the `if stem in pages` check. So a
 collision stops the run with nothing written, rather than producing an
 ambiguous corpus.
 
-**Proof (run on this directory):** 100 × 100 lowercased substring check → **0
-relations**; 100-vs-8 check against the existing fixture basenames → **0
+**Proof (run on this directory):** 340 × 340 lowercased substring check → **0
+relations**; 340-vs-7 check against the existing fixture basenames → **0
 relations** (both directions). `tools/devdocs_supplement.py` also asserts this
-on every run (`assert_no_substring_relations`).
+on every run (`assert_no_substring_relations`), per family and before it writes
+anything. The flask and pandas stems cannot collide with each other either: both
+families prefix with their library name, and `flask-…` is not a substring of
+`pandas-…`.
+
+The `pandas` ids nest deeply (`pandas.reference.api.pandas.api.extensions.…`),
+so their stems are long but still flat and still terminate with the role marker
+(`…-class` / `…()`).
 
 **Heading vs stem:** the heading is the real `doc_id`; the filename is the stem.
 They are allowed to differ because `_matches` matches on basenames and never on
@@ -134,36 +160,92 @@ section headings become 177 chunks. (An earlier count of 178 was the phantom
 directory's own `README.md` would add 9 more chunks — which is exactly why the
 notice files live beside `corpus/`, not inside it; see Layout.)
 
+The `pandas` family, measured the same way (`pandas@240`, issue #290):
+
+| property | pandas (240 pages) | both families |
+|---|---:|---:|
+| raw bytes | **370,276 B** | 570,125 B |
+| transformed bytes | **385,431 B** | 590,117 B |
+| median page length (chars) | **1,081** | — |
+| chunks at the committed chunking settings | **305** | **482** |
+| pages that split into > 1 chunk | **53** | 60 |
+
+**Distinctness (issue #290).** Measured with the whitespace-normalised
+body-inside-any-other-page test (Test B, the strict form):
+
+| set | pages | distinct bodies | rate |
+|---|---:|---:|---:|
+| flask alone (the shipped corpus) | 100 | **14** | 0.140 |
+| pandas alone | 240 | **240** | **1.000** |
+| both families | 340 | **254** | 0.747 |
+
+`pandas` contributes 240 distinct bodies and shadows none; the shadowed 86 are
+the flask pages that sit inside a `*-class` page. **The corpus's shadow rate
+does not improve by adding a clean family** — the distinct **count** does, 14 →
+254 (18×). Report the count, not the rate.
+
 ## One section per page
 
 After the level-1 heading rule (`src/guaipeca/chunking.py`), a page yields
 **exactly one section**, whose heading is the page's `doc_id` — so the corpus
-produces **100 section ids for 100 pages**, and no chunk carries a heading
+produces **340 section ids for 340 pages**, and no chunk carries a heading
 derived from a `#` comment inside the flattened body. A column-0 `#` line
 (`# MyResponseClass subclass.` in two flask pages) is document title only until
 a `##` has opened; after that it is content. `tests/test_devdocs_supplement.py`
 enforces the per-page invariant against the committed files.
 
+**Section grain is `{1: N}` and is not a property this source can give.**
+Every DevDocs library measured (flask, werkzeug, numpy, pandas, django) yields
+one section per page, because the transform writes exactly one `##` per page and
+DevDocs' `doc_content` carries no `##` of its own. This corpus therefore does
+**not** deliver section grain; what it adds is **chunk grain** — 482 chunks over
+340 pages, 60 of which split — which is selection *within* a page. See issue
+#290 for the decision to drop section grain rather than claim it.
+
+The `pandas` bodies carry **no** column-0 `#` line at all (0 of 240); only the
+two flask pages above do, and they carry the probe's defect.
+
 ## Layout
 
 ```
 benchmarks/fixture-devdocs/
-  LICENCE               # CC BY-SA 4.0 attribution + modification statement
+  LICENCE               # §1 flask CC BY-SA 4.0, §2 pandas BSD-3-Clause, + coexistence
   README.md             # this file
+  config.yaml           # two corpora: `devdocs` (corpus/) and `devdocs-pandas` (corpus/pandas)
+  golden.yaml           # the 10-row probe (all rows name flask pages)
   corpus/
-    <stem>.md           # exactly 100 pages, each "## <doc_id>\n\n<body>"
+    <stem>.md           # exactly 100 flask pages, each "## <doc_id>\n\n<body>"
+    pandas/
+      <stem>.md         # exactly 240 pandas pages, same transform
 ```
 
-The notice files sit **beside** `corpus/`, not inside it. The indexer walks the
+The notice files sit **beside** `corpus/`, not inside it, and not inside
+`corpus/pandas/` either. The indexer walks the
 configured `corpus/` path and indexes every `.md` it finds
 (`src/guaipeca/index.py:_scan_files`, `os.walk` + extension filter with
 `.md` in `extensions`); a `README.md` inside `corpus/` would be indexed as a
-ninth-chunk pseudo-page and inflate the chunk count and the document set. Keeping
+pseudo-page and inflate the chunk count and the document set. Keeping
 the notice adjacent to `corpus/` avoids that while still travelling with the
-pages — the `LICENCE` and this `README.md` are what must accompany `corpus/*.md`
-on redistribution.
+pages — the `LICENCE` and this `README.md` are what must accompany the pages on
+redistribution.
 
-A future `benchmarks/fixture-devdocs/config.yaml` and `golden.yaml` load this
-corpus as a single `devdocs` corpus (`path: ./benchmarks/fixture-devdocs/corpus`).
-This directory adds only the corpus and its notice; it does not touch
+**Why `corpus/pandas/` and not a flat `corpus/`.** `_scan_files` recurses, so a
+flat directory would index the same 340 files. The nested directory exists for
+the **notice**: a BSD-3-Clause family must carry its own attribution beside its
+own pages, and the parent `LICENCE` §2 is that notice. It also keeps a future
+`flask` page from ever sharing a directory with a family under another licence
+without a reader noticing.
+
+**What the nesting costs.** A section id is derived from the page's
+`source_path` (`chunking._make_section_id`), and `config.yaml` feeds the indexer
+`corpus/pandas`, so pandas section ids carry the `corpus/pandas/…` prefix. That
+is why the pandas family is its **own corpus entry** rather than a subtree of
+the `devdocs` entry: a separate entry makes the path explicit. The 10 golden
+rows all name flask pages, and `tools/eval_retrieval.py:_matches` tests both the
+full `source_path` and its basename, so the rows are unaffected by either
+family's path.
+
+`config.yaml` and `golden.yaml` load this directory as **two corpora**
+(`devdocs` over `corpus/`, `devdocs-pandas` over `corpus/pandas/`); the two
+entries together index 340 files and 482 chunks. This directory does not touch
 `benchmarks/fixture/`.

@@ -1,10 +1,34 @@
-flask documentation pages — CC BY-SA 4.0
-=========================================
+flask and pandas documentation pages — two licences, two families
+===================================================================
 
-The Markdown pages in this directory (`corpus/*.md`) are **not** covered by the
-repository's MIT licence. They are adapted material from the flask
-documentation, used under **Creative Commons Attribution-ShareAlike 4.0
-International (CC BY-SA 4.0)**.
+This directory holds **two independent collections of documentation pages**
+under **two different licences** (issue #290):
+
+| subtree | family | licence | notice |
+|---|---|---|---|
+| `corpus/*.md` (100 pages) | flask documentation | **CC BY-SA 4.0** | `LICENCE` §1 |
+| `corpus/pandas/*.md` (240 pages) | pandas documentation | **BSD 3-Clause** | `LICENCE` §2 |
+
+None of these pages is covered by the repository's MIT licence.
+
+**Coexistence.** These two subtrees are collections of separate works, not
+derivatives of one another: each family's pages are adapted from that family's
+own upstream documentation, and neither was made from the other. Each subtree's
+notice governs its own pages. The CC BY-SA 4.0 share-alike clause applies to
+`corpus/*.md` (the flask family) only; the BSD 3-Clause pages in
+`corpus/pandas/` are **not** adapted material of the CC BY-SA work and are not
+placed under CC BY-SA by sitting in the same directory. A reader who wants to
+reuse one family should read that family's section below and nothing else.
+
+The per-family sections keep two separate licences in one file because the
+shipped notice already had exactly this shape (creator / source / copyright /
+licence / disclaimer / modifications / share-alike / where it travels), and the
+two notices must travel together with the two subtrees.
+
+---
+
+1. flask documentation pages — CC BY-SA 4.0
+------------------------------------------
 
 Attribution (CC BY-SA 4.0, Section 3(a))
 ----------------------------------------
@@ -56,8 +80,8 @@ Modifications made
     committed page body equals the intermediate's `doc_content`, against
     per-page SHA-256 hashes pinned in that test (no payload needed to run it).
 
-Share-alike
-------------
+Share-alike of the flask family
+--------------------------------
 Because the pages are Adapted Material (they are the Licensed Material with a
 heading prepended), the share-alike condition of CC BY-SA 4.0 applies to these
 pages: any redistribution of `corpus/*.md` must keep them under CC BY-SA 4.0 (or
@@ -73,3 +97,77 @@ They must travel with `corpus/*.md` when those files are redistributed. A
 per-file SPDX header is not required; a notice sitting adjacent to the corpus
 directory that holds the 100 pages is a reasonable manner of attribution under
 Section 3(a).
+
+---
+
+2. pandas documentation pages — BSD 3-Clause
+
+The Markdown pages in `corpus/pandas/` (240 pages) are **not** covered by the
+repository's MIT licence and are **not** CC BY-SA 4.0. They are adapted material
+from the pandas documentation, used under the **BSD 3-Clause License**.
+
+Attribution (BSD 3-Clause)
+--------------------------
+
+Creator / author of the original material
+    The pandas documentation, authored by the pandas development team and
+    published at https://pandas.pydata.org/docs/
+
+Source of this copy
+    devdocs.io's bundled pandas documentation, as redistributed in the
+    CodeRAG-Bench "library-documentation" dataset
+    (https://github.com/code-rag-bench/code-rag-bench, file `library_docs.json`,
+    sha256 `340a9d88eef54ce96050633194e90994162ccf0204783586cef8cfe09761f1e9`).
+    Retrieval date: 2026-12-30.
+
+Copyright notice (reproduced from the upstream LICENSE, as BSD 3-Clause
+§1 requires in redistributions that retain the notice)
+    Copyright (c) 2008-2011, AQR Capital Management, LLC, Lambda Foundry, Inc.
+    and PyData Development Team. All rights reserved.
+    Copyright (c) 2011-2026, open source contributors.
+
+    No per-page copyright statement is retained in the intermediate
+    `library_docs.json`, so attribution is made at the directory level, by this
+    file.
+
+Licence notice and link
+    This material is licensed under the BSD 3-Clause License. The full text is
+    at https://github.com/pandas-dev/pandas/blob/main/LICENSE and at
+    https://opensource.org/licenses/BSD-3-Clause
+
+Disclaimer
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+    ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+    LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+    SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE.
+
+Modifications made
+    Each body is reproduced byte-for-byte as it appears in the intermediate —
+    `doc_content` in CodeRAG-Bench's `library_docs.json`, which is devdocs.io's
+    normalised extraction of the pandas documentation. Relative to that
+    intermediate the only change is the single prepended level-2 heading
+    `## <doc_id>`, followed by one blank line; no text was deleted, reordered,
+    or edited. `tests/test_devdocs_supplement.py` asserts this byte-for-byte
+    against per-page SHA-256 hashes pinned in that test.
+
+Share-alike / redistribution
+    BSD 3-Clause is **permissive, not share-alike**. Redistribution of
+    `corpus/pandas/*.md` must keep the copyright notice above, this licence text
+    (or a link to it where the notice permits), and must not use the pandas
+    names or the names of its contributors to endorse the redistribution (§3).
+    Adding a heading (the modification above) is permitted (§1).
+
+Where the notice travels
+    This section, in this `LICENCE` file, and the sibling `README.md` are the
+    directory-level notice for the pandas family. They must travel with
+    `corpus/pandas/*.md` when those files are redistributed. The notice is kept
+    in `benchmarks/fixture-devdocs/`, beside `corpus/`, and never inside an
+    indexed corpus directory: the indexer walks `.md` files and would index a
+    notice placed there as a pseudo-page.
