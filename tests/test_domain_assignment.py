@@ -623,6 +623,25 @@ def doc_target(index, docs: Path, filename: str) -> str:
     return f"gpc://{index.corpus.name}/document/{handle}"
 
 
+# The sentinel distinguishes "the report is absent" from every possible report,
+# so a leg that loses the key fails on the value, not on a KeyError inside the
+# assertion (T5.1's base-run failure).
+ABSENT = "<no domains key>"
+
+
+def rebuild(searcher: Searcher) -> Searcher:
+    """A reader over the same corpus after the deployment files changed."""
+    return Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+
+
+def reported_domains(searcher: Searcher, target: str):
+    """The ``domains`` a read reports for *target*, or ``ABSENT``."""
+    read = searcher.corpora["alpha"].read_document_record(target)
+    return read.get("domains", ABSENT)
+
+
 def chunk_id_for(index, filename: str) -> str:
     record = next(
         record
@@ -712,6 +731,217 @@ def test_the_record_reader_with_no_taxonomy_returns_the_twelve_keys(tmp_path):
         "target_id",
         "text",
     ]
+
+
+# ---------------------------------------------------------------------------
+# #262 — the report is the record's, not the deployment file's parse state.
+# ---------------------------------------------------------------------------
+
+
+def test_the_unclassified_report_is_the_same_in_every_deployment_state(tmp_path):
+    """AC1: broken, fixed or removed, without a reindex, one answer (T5.1)."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    target = doc_target(index, tmp_path / "docs", "b.md")
+
+    expected = [{"id": "dom:unknown@1", "provenance": "default"}]
+    assert reported_domains(searcher, target) == expected
+
+    taxonomy_path = tmp_path / "domains.yaml"
+    original = taxonomy_path.read_text(encoding="utf-8")
+
+    # Broken: an id outside the grammar, the way a hand edit breaks the file.
+    taxonomy_path.write_text(
+        TAXONOMY.replace("dom:finance@1", "NOT-A-DOMAIN-ID"), encoding="utf-8"
+    )
+    broken = rebuild(searcher)
+    assert reported_domains(broken, target) == expected
+
+    # Fixed again.
+    taxonomy_path.write_text(original, encoding="utf-8")
+    restored = rebuild(searcher)
+    assert reported_domains(restored, target) == expected
+
+    # Removed entirely.
+    taxonomy_path.unlink()
+    removed = rebuild(searcher)
+    assert reported_domains(removed, target) == expected
+
+
+def test_a_record_indexed_without_a_taxonomy_does_not_adopt_a_new_one(tmp_path):
+    """Corner (b): the arrival of a taxonomy does not change the answer (T5.2)."""
+    searcher = deployment(tmp_path, {"a.md": PLAIN})
+    taxonomy = (tmp_path / "domains.yaml").read_text(encoding="utf-8")
+    (tmp_path / "domains.yaml").unlink()
+    searcher = rebuild(searcher)
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    assert index.domain_taxonomy_version is None
+    target = doc_target(index, tmp_path / "docs", "a.md")
+    assert reported_domains(searcher, target) == ABSENT
+
+    (tmp_path / "domains.yaml").write_text(taxonomy, encoding="utf-8")
+    arrived = rebuild(searcher)
+    assert arrived.corpora["alpha"].domain_taxonomy_version == 1
+    assert reported_domains(arrived, target) == ABSENT
+
+    (tmp_path / "domains.yaml").write_text(
+        TAXONOMY.replace("dom:finance@1", "NOT-A-DOMAIN-ID"), encoding="utf-8"
+    )
+    broken = rebuild(arrived)
+    assert reported_domains(broken, target) == ABSENT
+
+
+def test_a_record_written_before_the_version_field_converges_on_the_next_run(
+    tmp_path,
+):
+    """A pre-field record is absent until one incremental run stamps it (T5.3)."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    target = doc_target(index, tmp_path / "docs", "b.md")
+
+    # What the previous code wrote: the fingerprint is there, the version is
+    # not, so the absent key is the only trace of the older writer.
+    gen_dir = layout.live_generation_dir(index.index_dir)
+    assert gen_dir is not None
+    path = gen_dir / "document_records.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    handle = registry(index)["paths"][str(tmp_path / "docs" / "b.md")]
+    stored[handle].pop("domain_taxonomy_version", None)
+    path.write_text(json.dumps(stored), encoding="utf-8")
+
+    assert reported_domains(searcher, target) == ABSENT
+
+    # Unchanged content and unchanged overrides: the record is carried, not
+    # reclassified, so the version can only come from the stamp.
+    assert searcher.index_corpus("alpha")["published"] is True
+    assert reported_domains(searcher, target) == [
+        {"id": "dom:unknown@1", "provenance": "default"}
+    ]
+
+
+def test_a_record_without_a_fingerprint_is_reindexed_not_stamped(tmp_path):
+    """T3 criterion 4: no fingerprint means no carry, so no stamp either."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    handle = registry(index)["paths"][str(tmp_path / "docs" / "b.md")]
+
+    gen_dir = layout.live_generation_dir(index.index_dir)
+    assert gen_dir is not None
+    path = gen_dir / "document_records.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    stored[handle].pop("domain_taxonomy_version", None)
+    stored[handle].pop("assignment_fingerprint", None)
+    path.write_text(json.dumps(stored), encoding="utf-8")
+
+    stats = searcher.index_corpus("alpha")
+    assert stats["files_indexed"] == 1
+    assert stats["files_skipped"] == 1
+    assert records(index)[handle]["domain_taxonomy_version"] == 1
+
+
+def test_the_refusal_is_at_index_time_and_the_read_stays_silent(
+    tmp_path, caplog
+):
+    """AC2: the breakage is reported by the run, and never on the read (T5.4)."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    taxonomy_path = tmp_path / "domains.yaml"
+    taxonomy_path.write_text(
+        TAXONOMY.replace("dom:finance@1", "NOT-A-DOMAIN-ID"), encoding="utf-8"
+    )
+    broken = rebuild(searcher)
+    stats = broken.index_corpus("alpha")
+    assert stats["published"] is False
+    assert stats["refused_reason"] == "domain_config"
+    assert str(taxonomy_path) in stats["error"]
+
+    index = broken.corpora["alpha"]
+    target = doc_target(index, tmp_path / "docs", "a.md")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        read = index.read_document_record(target)
+
+    # The stored list still answers; the read itself emits nothing.
+    assert [entry["id"] for entry in read["domains"]] == ["dom:finance@1"]
+    assert caplog.records == []
+
+
+def test_a_stored_list_survives_every_deployment_state(tmp_path):
+    """A stored list is returned as stored, never rebuilt (T5.5)."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"),
+             ["dom:finance@1", "dom:ops.procurement@1"])
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    target = doc_target(index, tmp_path / "docs", "a.md")
+    expected = record_of(index, tmp_path / "docs", "a.md")["domains"]
+    assert reported_domains(searcher, target) == expected
+
+    taxonomy_path = tmp_path / "domains.yaml"
+    original = taxonomy_path.read_text(encoding="utf-8")
+    taxonomy_path.write_text(
+        TAXONOMY.replace("dom:finance@1", "NOT-A-DOMAIN-ID"), encoding="utf-8"
+    )
+    assert reported_domains(rebuild(searcher), target) == expected
+
+    taxonomy_path.write_text(original, encoding="utf-8")
+    assert reported_domains(rebuild(searcher), target) == expected
+
+    taxonomy_path.unlink()
+    assert reported_domains(rebuild(searcher), target) == expected
+
+
+def test_every_record_carries_the_version_it_was_indexed_under(tmp_path):
+    """T1: the version is written per record, only when one is active."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN, "c.md": "# C\n\ntext\n"},
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"), ["dom:finance@1"]),
+            (str(tmp_path / "docs" / "c.md"), []),
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+
+    stored = records(index)
+    assert len(stored) == 3
+    assert {
+        record["domain_taxonomy_version"] for record in stored.values()
+    } == {1}
+    assert {
+        "assignment_fingerprint" in record for record in stored.values()
+    } == {True}
+
+    assert record_of(index, tmp_path / "docs", "a.md")["domains"]
+    assert record_of(index, tmp_path / "docs", "c.md")["domains"] == []
+    assert "domains" not in record_of(index, tmp_path / "docs", "b.md")
 
 
 def test_get_chunk_returns_the_inherited_metadata(tmp_path):
