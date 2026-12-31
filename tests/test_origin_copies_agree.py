@@ -46,12 +46,15 @@ from guaipeca.mcp_sdk.http import (
     _matched_origin,
     _security_settings,
 )
-from guaipeca.mcp_server import _origin_allowed
+from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed
 from guaipeca.origin_policy import (
     LOOPBACK,
+    LOOPBACK_AUTHORITIES,
+    LOOPBACK_HOSTNAMES,
     WILDCARD,
     classify_bind,
     loopback_host_patterns,
+    loopback_origin_patterns,
     parse_origin,
 )
 from guaipeca.ui.security import is_same_origin_post
@@ -314,3 +317,68 @@ def test_loopback_origin_with_a_different_host_netloc_is_refused():
         raw=[(b"host", b"127.0.0.1:8000"), (b"origin", b"http://127.0.0.1:9000")]
     )
     assert is_same_origin_post(refused) is False
+
+
+def test_every_loopback_hostname_reaches_the_predicate_and_the_sdk_patterns():
+    """One loopback seed: an alias cannot move only one layer (#211 AC1).
+
+    ``LOOPBACK_HOSTNAMES`` is derived from ``LOOPBACK_AUTHORITIES``. On the
+    pre-fix structure the two were independent literals, so adding a hostname
+    to ``LOOPBACK_HOSTNAMES`` alone left the predicate accepting it while the
+    SDK pattern lists did not -- and the suite stayed green. The subset check
+    below reddens for that edit; the per-hostname checks pin that the single
+    source reaches both the runtime predicate and the SDK matcher.
+    """
+    assert set(LOOPBACK_HOSTNAMES) <= set(LOOPBACK_AUTHORITIES)
+    sdk = TransportSecurityMiddleware(_security_settings("127.0.0.1", None))
+    for hostname in LOOPBACK_HOSTNAMES:
+        assert classify_bind(hostname) == LOOPBACK, hostname
+        assert f"http://{hostname}:*" in loopback_origin_patterns(), hostname
+        assert f"{hostname}:*" in loopback_host_patterns(), hostname
+        assert sdk._validate_origin(f"http://{hostname}:3000") is True, hostname
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "127.0.0.1",
+        "127.0.0.2",
+        "::1",
+        "0.0.0.0",
+        "::",
+        "192.168.1.10",
+        "example.com",
+        "",
+    ],
+)
+def test_bind_refusal_agrees_with_the_shared_classifier(host):
+    """The bind refusal's own IP branch answers as ``classify_bind`` does (#211 F2).
+
+    AC6's counted ``import ipaddress`` clause forbids full delegation (see the
+    F2 note in the PR body's Known limits), so the IP branch stays written
+    twice; this pins the two copies to one verdict. A change to either IP
+    branch that the other does not follow reddens here instead of drifting
+    silently.
+    """
+    assert _is_non_loopback_host(host) == (classify_bind(host) != LOOPBACK), host
+
+
+def test_https_loopback_origin_is_in_the_sdk_pattern_list():
+    """AC3's scheme rule is observable on the pattern-list call site.
+
+    With ``ORIGIN_SCHEMES = ("http",)`` this assertion fails, so the
+    pattern-list leg has a committed witness alongside the predicate
+    (``test_loopback_origins_allowed``) and the UI
+    (``test_ui_accepts_an_https_same_origin_post``).
+    """
+    assert "https://localhost:*" in _allowed_origin_patterns(None)
+
+
+def test_cors_middleware_accepts_an_https_loopback_origin():
+    """AC3's scheme rule is observable on the ``_CorsMiddleware`` call site.
+
+    The https loopback Origin with no allowlist answers 200; under
+    ``ORIGIN_SCHEMES = ("http",)`` it answers 403, which is the fourth leg.
+    """
+    response = _cors_response({"Origin": "https://localhost:3000"}, None)
+    assert response.status_code == 200
