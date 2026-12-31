@@ -169,9 +169,14 @@ plan's "161 chunks" under-predicted. The family produces **177 chunks across
 100 pages**: 7 pages exceed `max_size: 2000` and split into sub-chunks, so 100
 section headings become 177 chunks. (An earlier count of 178 was the phantom
 `#` section described below, now fixed in the chunker.) (Indexing this
-directory's own `README.md` would add 14 more chunks at the committed settings —
-which is exactly why the notice files live beside `corpus/`, not inside it; see
-Layout.)
+directory's own `README.md` would add **21 chunks at the committed
+`max_size: 2000`** (`config.yaml:26`) — measured at `ad9b82d`, where this file
+is 476 lines. It was **16** at `5315eca`, where this note was written and the
+file was 351 lines, so the `14` it used to quote was never the committed
+setting's count at either commit: `14` is what this file yields at
+`max_size: 8000` at `ad9b82d` (`12` at `5315eca`), a setting this fixture never
+runs. The count rises whenever this file grows, which is exactly why the notice
+files live beside `corpus/`, not inside it; see Layout.)
 
 The `pandas` family and the two families together, measured the same way
 (`pandas@240`, issue #290):
@@ -211,12 +216,12 @@ does not improve by adding a clean family** — the distinct **count** does, 14 
 
 `golden.yaml` carries **35 rows**: the ten flask probe rows above, and 25
 mixed-family rows added in #290 that put a flask page and a pandas page in the
-same top-k. Ten of the 25 are **mixed-b**: one query whose plausible answer
+same top-k. Nine of the 25 are **mixed-b**: one query whose plausible answer
 sits on a same-named page in each family (both are named in the row's `arms:`, the
-wrong one in `must_not:`). The other 15 rows are counted elsewhere — eight
+wrong one in `must_not:`). The other 16 rows are counted elsewhere — nine
 `mixed-a` (a flask target with a pandas distractor) and seven `mixed-c`
-(neutral queries naming neither family) — because only `mixed-b` carries a
-`must_not`.
+(neutral queries naming neither family). `must_not` is not a `mixed-b` marker
+alone: ten rows carry one, including the relabelled `how do I delete an item`.
 
 Measured on the committed payloads, both arms, default top-10:
 
@@ -259,25 +264,24 @@ The 10-row `golden.yaml` probe was re-proved on the grown corpus in both arms
 place those retrieval figures live**. It is deliberately not restated here, so
 there is one table to keep true. Three things in it are easy to misread:
 
-- **Hybrid `hit@1 0.900` is a genuine reproduction.** The first version of the
-  report measured hybrid `hit@1 0.900` on the 100-page flask-only corpus, and
-  the grown corpus measures hybrid `hit@1 0.900` again with **an identical
-  hybrid rank vector — no hybrid row moves; row 9 is rank 2 at both sizes**.
-  **The composition still changed in the other modes:** dense `hit@1` 0.800 →
-  0.700 (row 2 inverts 1 → 3) and bm25 0.700 → 0.800 (row 8 improves 2 → 1).
-  The full mapping from each 100-page figure is
+- **The hybrid `hit@1` reproduction is genuine, not a stability claim.** The
+  first version of the report measured it on the 100-page flask-only corpus,
+  and the grown corpus measures it again with **an identical hybrid rank
+  vector — no hybrid row moves** — while the composition changed in the other
+  modes. The full mapping from each 100-page figure is
   [`probe-report.md`](probe-report.md) §9.
 - **The probe set is not intact.** Two rows were demoted to `witness` in
-  `golden.yaml` — **row 2** (hybrid improved 2 → 1 while dense inverted 1 → 3
-  as pandas pages outranked the flask page) and **row 9** (the expected page
-  ranks 1 under OLD and 2 under NEW: the fix consolidates three phantom
-  class-page fragments into one longer chunk that outranks it, so the row never
-  fails under the old rule and the move is in the wrong direction for a
-  probe). **Two strong rows survive:** row 1 at rank level and row 6 at chunk
-  level.
-- **The pandas pages are competitors, not probes.** No golden row names a
-  pandas page, so the set measures how flask answers survive 240 new
-  distractors; it does not test pandas chunking.
+  `golden.yaml` — **row 2** (hybrid improved while dense inverted as pandas
+  pages outranked the flask page) and **row 9** (the fix consolidates three
+  phantom class-page fragments into one longer chunk that outranks the expected
+  page, so the row never fails under the old rule and the move is in the wrong
+  direction for a probe). **Two strong rows survive:** row 1 at rank level and
+  row 6 at chunk level.
+- **The pandas pages are competitors, not probes.** None of the ten probe rows
+  names a pandas page, so the probe measures how flask answers survive 240 new
+  distractors; it does not test pandas chunking. The mixed rows are where
+  pandas pages appear as expectations — 19 of the 35 rows name one — and they
+  are not part of this probe.
 
 ## One section per page
 
@@ -323,7 +327,7 @@ There is deliberately **no `domains.yaml`** here: a taxonomy beside `config.yaml
 is a feature flip that reclassifies the corpus and makes the committed unscoped
 `probe-run.json` unreproducible. The taxonomy is generated into a scratch path
 by `tools/generate_domains_taxonomy.py` and its bytes are pinned by
-`taxonomy_sha256` in `domains.rationale.yaml`. See *The three scope arms* above.
+`taxonomy_sha256` in `domains.rationale.yaml`. See *The four scope arms* below.
 
 The notice files sit **beside** `corpus/`, not inside it, and not inside
 `corpus/pandas/` either. The indexer walks the
@@ -386,10 +390,10 @@ config's own. Build it **before** any `domains.yaml` exists beside this config:
 a rebuild in place over a classified corpus replaces the unclassified generation
 this pin names.
 
-## The three scope arms, measured
+## The four scope arms, measured
 
 A taxonomy for this corpus exists (guaipeca#292) and it is **generated, never
-committed**. This section is the record of what the three arms measure.
+committed**. This section is the record of what the four arms measure.
 
 | arm | what it is | dense `hit@1` | hybrid `hit@1` |
 |---|---|---:|---:|
