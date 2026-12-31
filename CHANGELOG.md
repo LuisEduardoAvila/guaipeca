@@ -157,6 +157,31 @@ Notable changes to Guaipeca. Format loosely follows
   the same helper; its message and result shape are unchanged. `top_k` and the
   `uploads.py` core guard are untouched.
 
+- **An `Origin` naming `ip6-localhost` or `ip6-loopback` is now served on every
+  route.** `_origin_allowed` accepted both aliases, but the SDK pattern list the
+  `POST /mcp` gate uses named only `localhost`, `127.0.0.1` and `[::1]`, so a
+  legitimate client on one of those spellings got `200` from `/tools` and
+  `/health` (with `Access-Control-Allow-Origin` echoed) and `403 Invalid Origin
+  header` from `/mcp`. The loopback set, the scheme set and origin
+  normalisation are now defined once in `guaipeca/origin_policy.py` and every
+  call site derives from it, so one edit can no longer move one layer's verdict
+  and leave another's. The Host allowlist gains `ip6-localhost` and
+  `ip6-loopback` in port and portless form from the same source, so a
+  `Host: ip6-localhost:8090` request is no longer `421`. Cross-origin requests
+  are refused exactly as before — both layers already accepted loopback-only
+  origins, so the base state produced false refusals, never false accepts. This
+  is a correctness fix and a defence against the two copies drifting apart; it
+  closes no cross-origin or DNS-rebinding exposure.
+- **One constant-time token comparison behind both authenticated surfaces.**
+  The shared token was compared three times, under three contracts (#210).
+  `guaipeca/token_compare.py:compare_token` is now the only
+  `hmac.compare_digest` call in `src/`; the MCP header path and the UI form path
+  pass the representation they hold (`HEADER_ENCODING` / `FORM_ENCODING`) and
+  fail closed on a value they cannot encode. A wrong-value and a wrong-length
+  token are still refused on both surfaces (`401`), and the length-timing
+  residual of `compare_digest` is unchanged and still documented at its
+  measurement site.
+
 ## [0.7.0] — 2026-12-19
 
 ### Migration note

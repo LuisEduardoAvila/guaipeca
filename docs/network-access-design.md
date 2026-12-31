@@ -45,7 +45,7 @@ The phrase "non-local" hides four situations with different requirements. This t
 
 | Class | Example | Encrypted in transit? | What the code enforces | Recommended posture (policy, not enforced) |
 |---|---|---|---|---|
-| **Loopback** | `127.0.0.1`, `::1` | N/A (no wire) | Binds freely; announcement when tokenless | Fine. Also the target when a proxy terminates TLS in front. |
+| **Loopback** | `127.0.0.1`, `::1`, and the hostnames `localhost`, `ip6-localhost`, `ip6-loopback` | N/A (no wire) | Binds freely; announcement when tokenless | Fine. Also the target when a proxy terminates TLS in front. |
 | **Tailnet** | `100.64.0.0/10`, `fd7a:115c:a1e0::/48` | Yes, WireGuard | **Token required** | Recommended for reaching other machines. Bind the specific address. |
 | **LAN** | `192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12` | **No** | **Token required** — same as any other non-loopback bind | Discouraged. Use a tunnel instead. If you must, know that queries, results, document text and `/download` payloads are all readable on the segment — not just the token. |
 | **Wildcard / public** | `0.0.0.0`, `::`, any routable IP | No | **Token required** — same as any other non-loopback bind | Discouraged. Reaching a public address without TLS is not a supported configuration. |

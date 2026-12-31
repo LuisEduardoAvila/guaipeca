@@ -51,8 +51,11 @@ rule that matters before anything else: a non-loopback bind
 - **Origin validation (DNS-rebinding protection):** browser requests carry an
   `Origin` header, and incoming requests with an unrecognised origin are
   rejected with `403 Forbidden` before the auth check. By default only loopback
-  origins are accepted (`http://localhost:<port>`, `http://127.0.0.1:<port>`,
-  `http://[::1]:<port>`, any port). Requests with **no** `Origin` header (curl,
+  origins are accepted, over `http` or `https`, any port:
+  `localhost`, `127.0.0.1`, `[::1]`, and the two loopback aliases
+  `ip6-localhost` and `ip6-loopback` that a standard `/etc/hosts` maps to
+  `::1` — each in its port and portless spelling, e.g. `http://localhost:8090`
+  and `http://ip6-localhost:8090`. Requests with **no** `Origin` header (curl,
   CLI tools, non-browser MCP clients) are always allowed. If you serve a
   browser-based MCP client from any other host — including over a LAN address —
   you must add it explicitly, or its requests will be rejected:
@@ -99,7 +102,11 @@ rule that matters before anything else: a non-loopback bind
   automatically, bracketed when it is an IPv6 literal: a `server.host:
   2001:db8::1` bind adds `[2001:db8::1]` and `[2001:db8::1]:*`, and a
   `server.host: ::1` bind adds nothing because `[::1]` and `[::1]:*` are
-  already loopback; a wildcard bind has no Host form. A non-empty list is
+  already loopback; a wildcard bind has no Host form. "Loopback" here is the
+  same set the Origin default uses — `localhost`, `127.0.0.1`, `[::1]`,
+  `ip6-localhost`, `ip6-loopback` — and the server logs the resolved list at
+  startup (`Host allowlist for DNS-rebinding protection: …`), so read it there
+  rather than deriving it by hand. A non-empty list is
   added on top of those and, on a wildcard bind, replaces the derived
   interface addresses (an empty list is treated as unset). A bracketed
   IPv6 `Host` header is accepted — `Host: [2001:db8::1]` and
