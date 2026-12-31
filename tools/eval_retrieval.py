@@ -692,13 +692,7 @@ def _evaluate_mode_inner(
     grain = queries[0].get("evidence_grain", DEFAULT_EVIDENCE_GRAIN) if queries else DEFAULT_EVIDENCE_GRAIN
 
     for q_index, q in enumerate(queries, start=1):
-        corpora = None
-        if q["corpus"]:
-            corpora = (
-                [c.strip() for c in q["corpus"].split(",")]
-                if isinstance(q["corpus"], str)
-                else list(q["corpus"])
-            )
+        corpora = _row_corpora(q)
 
         if mode == "bm25":
             # search_bm25 always returns chunk results; it has no return_mode.
@@ -926,8 +920,15 @@ def _evaluate_mode_inner(
     }
 
 
-def _answerable_corpora(query: dict) -> list[str] | None:
-    """The corpora filter for one query, matching ``evaluate_mode``."""
+def _row_corpora(query: dict) -> list[str] | None:
+    """The corpora one row's search is restricted to, or None for all (#297).
+
+    Scoring (``evaluate_mode``), G3's partition count and G4's gate all
+    resolve a row's corpora through this one helper. ``None`` is load-bearing:
+    it is the ``corpora=`` argument that searches the whole deployment, so a
+    caller asking "which corpora does this row score" must expand it to every
+    corpus name, never read it as "none" (#297 F1).
+    """
     corpus = query.get("corpus")
     if not corpus:
         return None
@@ -944,7 +945,7 @@ def _answerable_search(searcher, query: dict, mode: str, top_k: int) -> dict:
     delivered set is a top-k slice and changing ``--cutoffs`` silently changes
     the pipeline metric.
     """
-    corpora = _answerable_corpora(query)
+    corpora = _row_corpora(query)
     if mode == "bm25":
         return searcher.search_bm25(query["query"], top_k=top_k, corpora=corpora)
     return searcher.search(
@@ -2083,8 +2084,10 @@ def _applied_scope(searcher, config_path: str) -> dict:
 
     ``evidenced`` is false when the claim cannot be checked at all — a
     taxonomy that cannot be loaded, an override that does not parse, records
-    with no comparable path. The caller refuses on that instead of treating
-    it as a pass: a scope that cannot be evidenced must not publish a number.
+    with no comparable path. ``_applied_scope_refusal`` refuses on that for
+    the corpora a scope-applying scored row searches (#297 F1): a scope that
+    cannot be evidenced must not publish a number, while a corpus no scored
+    row searches is reported with a ``warning:`` instead.
     """
     from guaipeca.domains import (
         OVERRIDE_FILENAME,
@@ -2206,18 +2209,30 @@ def _applied_scope(searcher, config_path: str) -> dict:
     }
 
 
-def _applied_scope_refusal(applied: dict) -> str | None:
-    """The G4 refusal when the generation disagrees with the override, else None.
+def _applied_scope_refusal(
+    applied: dict, scoped_corpora: set[str] | None = None
+) -> str | None:
+    """The G4 refusal when a scored corpus disagrees with the override (#297).
 
     Two shapes, one refusal: membership that disagrees (naming the pages) and
     membership that cannot be read at all. Both exit 1 before the table and
     before the JSON, because either way the payload would claim a provenance
     the numbers were not scored under.
+
+    ``scoped_corpora`` is the set ``_scope_applying_corpora`` resolved: only a
+    corpus a scope-applying scored row searches can refuse the run. ``None``
+    keeps the deployment-wide scope for a caller that has no golden set at
+    hand; ``main`` always passes the narrowed set.
     """
+    gated = (
+        set(applied["corpora"])
+        if scoped_corpora is None
+        else set(applied["corpora"]) & set(scoped_corpora)
+    )
     unevidenced = [
         (name, block)
         for name, block in sorted(applied["corpora"].items())
-        if not block["evidenced"]
+        if name in gated and not block["evidenced"]
     ]
     if unevidenced:
         named = "; ".join(
@@ -2234,7 +2249,7 @@ def _applied_scope_refusal(applied: dict) -> str | None:
     disagreeing = [
         (name, block)
         for name, block in sorted(applied["corpora"].items())
-        if block["mismatched"]
+        if name in gated and block["mismatched"]
     ]
     if not disagreeing:
         return None
@@ -2274,6 +2289,37 @@ def _applied_scope_refusal(applied: dict) -> str | None:
     )
 
 
+def _applied_scope_notes(applied: dict, scoped_corpora: set[str]) -> list[str]:
+    """``warning:`` lines for the corpora G4 deliberately did not gate (#297).
+
+    A corpus no scope-applying scored row searches cannot refuse the run: no
+    printed number depends on its override. It is still reported, because an
+    operator who edits one override per deployment should hear that another
+    corpus's file no longer loads. ``_scope_provenance`` marks the same
+    corpora ``override.applied: "not-evaluated"`` so the payload does not
+    read the absence of a comparison as "nothing was applied".
+    """
+    notes = []
+    for name, block in sorted(applied["corpora"].items()):
+        if name in scoped_corpora:
+            continue
+        if not block["evidenced"]:
+            notes.append(
+                f"warning: G4 did not evaluate corpus '{name}': its override "
+                f"cannot be evidenced ({block['reason']}); no scope-applying "
+                "scored row searches it, so this run does not depend on it"
+            )
+        elif block["mismatched"]:
+            notes.append(
+                f"warning: G4 did not evaluate corpus '{name}': "
+                f"{block['mismatched']} of {block['documents']} stored "
+                f"document records disagree with {block['path']}; no "
+                "scope-applying scored row searches it, so this run does not "
+                "depend on it"
+            )
+    return notes
+
+
 def _row_scope(query, index: int, flag_domains, scope_plan):
     """The scope one scored row's search is narrowed to, or None (unscoped).
 
@@ -2298,6 +2344,48 @@ def _scoped_row_count(queries: list[dict], flag_domains, scope_plan) -> int:
     )
 
 
+def _scope_applying_corpora(
+    searcher, queries: list[dict], flag_domains, scope_plan
+) -> set[str]:
+    """The corpora that a scope-applying scored row searches (#297 F1).
+
+    G4 used to gate every corpus in the searcher, so corpus B's unloadable
+    override refused a correct run that only scored corpus A. The narrowed
+    rule refuses only for the corpora this set names. A row's corpora are its
+    ``corpus:`` field resolved by ``_row_corpora``; when the row has no
+    ``corpus:`` field, **every** corpus applies, because scoring passes
+    ``corpora=None`` and the searcher then searches the whole deployment.
+    That clause is load-bearing: a narrowing that reads only literal
+    ``corpus:`` values would leave those rows out and could turn an
+    unloadable override into a false green.
+
+    The narrowing loses three things the deployment-wide check had, stated
+    here so a later reader does not restore them by accident:
+
+    * the deployment-wide tripwire: a scoped eval no longer refuses because a
+      corpus it does not score is inconsistent, so it is no longer a
+      whole-deployment consistency check; a ``warning:`` is the tripwire now;
+    * the invariant that every published ``membership`` block is a real
+      comparison: an unevidenced corpus publishes ``applied:
+      "not-evaluated"`` instead, because the old all-``null`` block would read
+      as "nothing was applied" when the truth is "nobody looked";
+    * one more row->corpora resolution: this helper, scoring's use of
+      ``_row_corpora`` and G3's are the three sites, and they must not drift.
+    """
+    covered: set[str] = set()
+    for index, query in enumerate(queries, start=1):
+        if not query["expect"]:
+            continue
+        if _row_scope(query, index, flag_domains, scope_plan) is None:
+            continue
+        names = _row_corpora(query)
+        if names is None:
+            covered.update(searcher.corpora)
+        else:
+            covered.update(names)
+    return covered
+
+
 def partition_gate(
     searcher,
     queries: list[dict],
@@ -2315,14 +2403,15 @@ def partition_gate(
     the row field.
 
     The gate is deliberately narrow, and the limit is stated here so it is not
-    mistaken for completeness: it refuses only when *all* scored rows keep
-    exactly one document. A partition that keeps two documents in even one
-    row, or leaves one row unscoped, passes and must be judged from the
-    published histogram. This is the honest boundary: a document count alone
-    cannot tell whether a two-document scope filters or is a coin flip between
-    the expected file and its only competitor, so the gate refuses the uniform
-    lookup a one-document-per-member taxonomy produces and reports every other
-    partition rather than certifying it.
+    mistaken for completeness: it refuses when *all* scored rows keep exactly
+    one document, and when any scoped row keeps none. Every other partition —
+    including one with an unscoped row — passes and must be judged from the
+    published histogram. The two refusal shapes are the ones a document count
+    settles by itself: the uniform lookup a one-document-per-member taxonomy
+    produces, and a row whose scope matches nothing and therefore measures an
+    empty set. Everything else is reported rather than certified: a document
+    count alone cannot tell whether a two-document scope filters or is a coin
+    flip between the expected file and its only competitor.
 
     Returns ``None`` when the searcher holds no stored document records, so the
     caller can say the gate could not be evaluated instead of passing it
@@ -2339,15 +2428,7 @@ def partition_gate(
         if not query["expect"]:
             continue
         scope = _row_scope(query, q_index, flag_domains, scope_plan)
-        corpus_filter = query.get("corpus")
-        if corpus_filter:
-            names = (
-                [c.strip() for c in corpus_filter.split(",")]
-                if isinstance(corpus_filter, str)
-                else list(corpus_filter)
-            )
-        else:
-            names = list(inventory)
+        names = _row_corpora(query) or list(inventory)
         if scope is None:
             rows.append(
                 {"query": query["query"], "scope": None, "documents": None}
@@ -2405,6 +2486,7 @@ def _scope_provenance(
     effective_modes: list[str],
     scope_plan: dict | None = None,
     applied: dict | None = None,
+    scored_corpora: set[str] | None = None,
 ) -> dict:
     """Identity of the snapshot and the partition a scoped run used (#269, T6).
 
@@ -2429,6 +2511,13 @@ def _scope_provenance(
     ``on_disk_sha256`` from the override file, both over the same ordered
     document list, so a written payload that shows them equal states that the
     generation's assignment is the file the payload names.
+
+    ``scored_corpora`` is the narrowed G4 set (``_scope_applying_corpora``).
+    A corpus outside it gets ``override.applied: "not-evaluated"`` and no
+    ``membership`` block: the run does not vouch for it, and an all-``null``
+    comparison block would read as "nothing was applied" when the truth is
+    "the gate did not look". ``None`` keeps every corpus gated, for the
+    direct callers that have no golden set at hand.
     """
     from guaipeca.domains import (
         OVERRIDE_FILENAME,
@@ -2486,13 +2575,20 @@ def _scope_provenance(
             "sha256": _file_sha256(override_path),
         }
         membership = applied["corpora"].get(name)
-        if membership is not None:
+        if membership is not None and (
+            scored_corpora is None or name in scored_corpora
+        ):
+            override_block["applied"] = "evaluated"
             override_block["membership"] = {
                 "applied_sha256": membership["applied_sha256"],
                 "on_disk_sha256": membership["on_disk_sha256"],
                 "documents": membership["documents"],
                 "mismatched": membership["mismatched"],
             }
+        else:
+            override_block["applied"] = "not-evaluated"
+            if membership is not None and not membership["evidenced"]:
+                override_block["applied_reason"] = membership["reason"]
         corpora[name] = {
             "generation": metadata.get("generation"),
             "chunks": len(chunks),
@@ -2995,6 +3091,11 @@ def main(argv: list[str] | None = None) -> int:
     # work (so a --reindex build is the one compared) and before scoring (so
     # the G4 gate and the payload read the same value).
     applied = _applied_scope(searcher, config_path) if scope_requested else None
+    scored_corpora = (
+        _scope_applying_corpora(searcher, queries, flag_domains, scope_plan)
+        if scope_requested
+        else set()
+    )
 
     scored = [q for q in queries if q["expect"]]
     if not scored:
@@ -3143,8 +3244,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     f"warning: G3 is not applicable to the unscoped "
                     f"{gate['scored_rows'] - gate['scoped_rows']} of "
-                    f"{gate['scored_rows']} scored rows: it refuses only when "
-                    "every scored row is scoped to one document",
+                    f"{gate['scored_rows']} scored rows: it judges only the "
+                    "rows that apply a scope",
                     file=sys.stderr,
                 )
             if gate["fires"]:
@@ -3160,7 +3261,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            if gate["mean"] == 0.0:
+            if gate["mean"] == 0.0 and gate["scoped_rows"]:
                 # guaipeca#292: a scope that keeps zero documents in every row
                 # has measured nothing — the partition is empty, and every
                 # metric below reads 0.000 for that reason, not for a retrieval
@@ -3168,6 +3269,11 @@ def main(argv: list[str] | None = None) -> int:
                 # is written: the run that produces it is a failed build of the
                 # taxonomy or the override (a key form the index never stored),
                 # and a number it can be quoted from is worse than no number.
+                # guaipeca#297 F3: the refusal is about a scope that keeps
+                # nothing, so it must not fire on a run whose every row
+                # abstains — that run applies no scope (``scoped_rows == 0``)
+                # and has no scope claim to falsify, whether or not the
+                # generation holds records.
                 print(
                     "error: G3 refuses this run: the scope keeps 0 documents "
                     f"in all {gate['scoped_rows']} scoped row(s) (mean 0.00). "
@@ -3206,7 +3312,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            if gate["mean"] < PARTITION_MEAN_FLOOR:
+            if gate["scoped_rows"] and gate["mean"] < PARTITION_MEAN_FLOOR:
                 print(
                     f"warning: G3 flags this partition: mean in-scope "
                     f"documents per row {gate['mean']:.2f} is below "
@@ -3221,7 +3327,13 @@ def main(argv: list[str] | None = None) -> int:
         # would publish a false provenance, so it refuses here — after the
         # G3 count branches, whose messages are the more specific diagnosis
         # when both apply, and before the table and the JSON.
-        refusal = _applied_scope_refusal(applied) if applied is not None else None
+        for note in _applied_scope_notes(applied, scored_corpora):
+            print(note, file=sys.stderr)
+        refusal = (
+            _applied_scope_refusal(applied, scored_corpora)
+            if applied is not None
+            else None
+        )
         if refusal is not None:
             print(refusal, file=sys.stderr)
             return 1
@@ -3287,6 +3399,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 scope_plan=scope_plan,
                 applied=applied,
+                scored_corpora=scored_corpora,
             )
             if scope_requested
             else None

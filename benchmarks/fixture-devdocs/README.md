@@ -466,10 +466,14 @@ PYTHONPATH=src .venv/bin/python tools/project_domains.py --check \
 **Installing the override: two roots, and never beside `config.yaml`.** The index
 reads a corpus's override at `<data_dir>/corpora/<corpus>/domains.override.yaml`
 (here `~/.guaipeca/devdocs-data/corpora/devdocs/domains.override.yaml`), while
-the taxonomy resolves beside the *active config file*. They cannot share a
-directory: the override's keys are the corpus paths as walked by the machine
-that produced them, so the file is not portable — which is why
-`project_domains.py --write` refuses any path inside a git work tree. Install
+the taxonomy resolves beside the *active config file*. The location is fixed by
+the loader, not by taste: `guaipeca.domains.load_assigner` reads
+`<index_dir>/domains.override.yaml` (`src/guaipeca/domains.py:881`), called with
+the corpus's `index_dir` from `src/guaipeca/search.py:2130-2133`, so a portable
+file beside `config.yaml` would never be opened. The two roots are also why the
+file cannot be committed: its keys are the corpus paths as walked by the machine
+that produced them, which is why `project_domains.py --write` refuses any path
+inside a git work tree. Install
 the projected file, rebuild so the generation's records carry the assignment,
 and only then measure (from the repository root; the corpus path is relative):
 

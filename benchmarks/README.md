@@ -400,8 +400,12 @@ expected file itself, so the number measures a lookup, not a filter) and
 **no headline table and no `--json` file**. A row that keeps **zero**
 documents refuses even when the mean is healthy: a row that selects nothing
 has measured nothing, and its `0.000` is the empty partition, not a retrieval
-result. A scoped run whose searcher holds no stored document records refuses
-too — there is nothing to count, so the scope cannot be evidenced. Rows that
+result. A run that applies a scope and whose searcher holds no stored
+document records refuses too — there is nothing to count, so the scope cannot
+be evidenced. A run whose every row applies no scope (an all-abstaining
+`--scope-plan`) has no scope claim to falsify: it publishes and records the
+abstention, and the `mean 0` refusal and the floor warning do not fire,
+whether or not the generation holds records. Rows that
 are unscoped are reported, not judged. Every other partition passes the gate
 and must be judged from the published histogram, not from the gate; a mean
 below 1.5 prints a second `warning:` line and does not refuse. The gate is
@@ -410,15 +414,28 @@ reachable only through `main`; a caller that invokes `evaluate_mode` or
 
 A scoped run also asserts that the generation's stored assignment is the
 override **file on disk**. The payload's
-`provenance.corpora.<corpus>.override` block carries a `membership` object:
-`applied_sha256` recomputed from the generation's document records,
-`on_disk_sha256` from the same document list projected through the file,
-`documents` and `mismatched`. When the two disagree — the override was edited or
-removed after the build — the run exits 1 before the table and before the JSON,
-names the disagreeing pages, and says to re-run with `--reindex` (or restore the
-override the generation was built from). Nothing rebuilds on its own:
+`provenance.corpora.<corpus>.override` block carries `applied: "evaluated"` and
+a `membership` object: `applied_sha256` recomputed from the generation's
+document records, `on_disk_sha256` from the same document list projected
+through the file, `documents` and `mismatched`. When the two disagree — the
+override was edited or removed after the build — the run exits 1 before the
+table and before the JSON, names the disagreeing pages, and says to re-run with
+`--reindex` (or restore the override the generation was built from). Only the
+corpora a **scope-applying scored row searches** can refuse: a row's corpora
+are its `corpus:` field (comma-separated), or **every** corpus when the row has
+none, because an absent filter searches the whole deployment. A corpus outside
+that set never refuses the run — no printed number depends on it — but it is
+not certified either: each one whose override cannot be loaded or disagrees
+prints one `warning:` line, and its payload block carries
+`applied: "not-evaluated"` and no `membership`. The trade is deliberate: a
+scoped run is no longer a consistency check on the whole deployment, and the
+warning is the tripwire instead. Nothing rebuilds on its own:
 `--reindex` is the repair, and a rebuild over a vanished corpus path is still
-refused without touching the populated index. Schema 1.7 names this block.
+refused without touching the populated index. `--reindex` does not repair
+every drift: an override that names a page no longer at its recorded path
+refuses the rebuild itself (the key-form guard in `domains.py`), so fix or
+remove that key — or restore the page — before re-running. Schema 1.7 names
+this block.
 
 A scoped `--json` payload claims `schema_version` `"1.7"` and adds a
 `provenance` block: per corpus the generation id, chunks/vectors, per-file

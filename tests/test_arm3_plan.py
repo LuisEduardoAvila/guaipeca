@@ -299,6 +299,16 @@ def test_main_plan_scopes_the_row_and_writes_1_7(tmp_path, _stub_deps):
 
 
 def test_main_abstaining_plan_row_runs_unscoped(tmp_path, _stub_deps):
+    """The empty-inventory state: an abstaining plan row still runs unscoped.
+
+    This is a valid test of a generation that holds no records at all
+    (``_stub_deps.corpora = {}``): ``partition_gate`` returns ``None`` before
+    any row is built, so it never reaches the dead-row guard or the ``mean 0``
+    branch. It is **not** proof of T5 criterion 3 — that case is only reachable
+    on a populated generation, and
+    ``test_main_abstaining_plan_publishes_on_a_populated_generation`` is the
+    test that pins it (#297 F3).
+    """
     golden = _golden(tmp_path, [3])
     queries = er.load_golden_set(str(golden))
     _stub_deps.search.return_value = {
@@ -322,6 +332,49 @@ def test_main_abstaining_plan_row_runs_unscoped(tmp_path, _stub_deps):
     assert scope["domains"] == []
     assert scope["plan"]["abstain"] is True
     # The abstention is recorded, and the search call carried no scope.
+    assert "domains" not in _stub_deps.search.call_args.kwargs
+
+
+def test_main_abstaining_plan_publishes_on_a_populated_generation(
+    tmp_path, _stub_deps, capsys
+):
+    """T5 criterion 3 on a real generation (#297 F3).
+
+    An all-abstaining ``--scope-plan`` applies no scope, so G3 has no scope
+    claim to falsify: it must publish, record the abstention, and neither
+    refuse on ``mean 0`` nor print the floor warning. Before F3 this run
+    refused with ``the scope keeps 0 documents in all 0 scoped row(s)``; the
+    old test could not see it because it ran with an empty inventory, where
+    ``documents: None`` cannot exist.
+    """
+    golden = _golden(tmp_path, [3])
+    queries = er.load_golden_set(str(golden))
+    _stub_deps.corpora = _stub_corpus(
+        tmp_path, {"a.md": ["dom:reference@1"], "b.md": ["dom:reference@1"]}
+    )
+    _stub_deps.search.return_value = {
+        "results": [{"source_path": "/docs/a.md", "chunk_id": "c"}],
+        "total": 1,
+    }
+    plan = _plan(tmp_path, _selection_rows(queries))
+    out = tmp_path / "out.json"
+
+    assert er.main([
+        "--queries", str(golden),
+        "--config", str(tmp_path / "cfg.yaml"),
+        "--modes", "hybrid",
+        "--scope-plan", str(plan),
+        "--json", str(out),
+    ]) == 0
+
+    captured = capsys.readouterr()
+    assert "G3 refuses this run" not in captured.err
+    assert "below" not in captured.err
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    scope = payload["reports"][0]["per_query"][0]["scope"]
+    assert scope["source"] == "plan"
+    assert scope["domains"] == []
+    assert scope["plan"]["abstain"] is True
     assert "domains" not in _stub_deps.search.call_args.kwargs
 
 
