@@ -411,28 +411,31 @@ a **third arm** rather than folded into any statement about `none` — the arm's
 content is forward-looking: this is what targeting a scope wrongly costs.
 - **Correct scope is the ceiling, not a capability — and it is not free
 information.** `0.686` is what a perfect scope decision pays, but the perfect
-decision is not available from the query for every row: **8 of the 35 rows
-carry no word that occurs in only one family's pages** (rows 18, 27, 28, 29,
-32, 33, 34, 35). Rows 27 (`how do I register my own class`) and 35 (`how do I
-set one value`) are the sharpest: `register`, `class`, `set`, `value` and `one`
-all occur in both families, so neither query contains a single discriminating
-word and the correct member is **not** nameable from it. The ceiling therefore
-mixes a scope decision the query can make with one it cannot; it is not only
-that a query named its own library. It was raised by excluding the wrong
-family from the candidate set before ranking. Read it as the most this corpus
-can pay under a perfect scope decision, and read the unscoped arm as what is
-paid today.
+decision is not available from the query for every row: **7 of the 35 rows
+carry no word that occurs in only one family's pages under exact whole-word
+matching** (rows 18, 27, 28, 29, 32, 33, 35); an 8th, **row 34**, joins only
+under plural folding (`collection` singular is flask-only, `collections` plural
+occurs in both). The count is **7 under exact whole-word matching; 8 if plurals
+are folded (row 34)**. Rows 27 (`how do I register my own class`) and 35 (`how
+do I set one value`) hold under either reading: `register`, `class`, `set`,
+`value` and `one` all occur in both families, so neither query contains a
+single discriminating word and the correct member is **not** nameable from it.
+The ceiling therefore mixes a scope decision the query can make with one it
+cannot; it is not only that a query named its own library. It was raised by
+excluding the wrong family from the candidate set before ranking. Read it as
+the most this corpus can pay under a perfect scope decision, and read the
+unscoped arm as what is paid today.
 - **The eleven misses inside the correct scope are competition inside the
 correct family — and they are the improvement target.** Even with the scope
 perfect, eleven rows miss `hit@1` in each mode: dense rows 4, 7, 13, 14, 15,
 16, 18, 19, 22, 24 and 27; hybrid rows 9, 13, 15, 16, 18, 19, 21, 22, 24, 26
-and 30. Sibling pages of the same class outrank the expected member — row 4
-loses to another `Response` page, row 13 to a sibling `extensiondtype` page,
-row 22 to a sibling `interval` page — and rows 15 (both modes) and 19 (hybrid)
-never reach the top-10 at all. Scope removes the *wrong* family, not the right
-family's internal competitors: the remaining `0.314` below `1.000` is
-retrieval quality inside the correct family. **That `0.314` is the improvement
-target, not a caveat.**
+and 30. The competitors are not all siblings of the same class: row 4 (dense)
+loses to `flask-Flask-make_response()`, row 13 to a sibling `extensiondtype`
+page, and row 22 to `pandas.cut` in both modes — and rows 15 (both modes) and
+19 (hybrid) never reach the top-10 at all. Scope removes the *wrong* family,
+not the right family's internal competitors: the remaining `0.314` below
+`1.000` is retrieval quality inside the correct family. **That `0.314` is the
+improvement target, not a caveat.**
 - **`must_not` measures nothing under a correct scope.** The wrong-family page is
 excluded before ranking, so `must_not_rank` is `None` on every correctly scoped
 row and the assertion cannot fire. `must_not` violations occur **only** under a

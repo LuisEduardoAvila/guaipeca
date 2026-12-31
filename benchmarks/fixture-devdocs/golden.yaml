@@ -258,22 +258,27 @@ queries:
   # never committed, and is run from a scratch config with a copy beside it —
   # never this one; `--targets` is still not an eval flag. Correct-scope
   # `hit@1` is a CEILING, not a capability — and it is not free information:
-  # 8 of the 35 rows carry no word that occurs in only one family's pages
-  # (rows 18, 27, 28, 29, 32, 33, 34, 35), and rows 27 ("how do I register my
-  # own class") and 35 ("how do I set one value") contain no discriminating
-  # word at all — `register`, `class`, `set`, `value` and `one` occur in both
-  # families. So that figure mixes a scope decision the query can make with
-  # one it cannot; it is not only that a query named its own library. It was
-  # raised by excluding the wrong family from the candidate set before
-  # ranking. Read it as the most this corpus can pay under a perfect scope
-  # decision, and read the unscoped figure as what is paid today. Even with
-  # the scope perfect, eleven rows miss in each mode (dense 4, 7, 13, 14, 15,
-  # 16, 18, 19, 22, 24, 27; hybrid 9, 13, 15, 16, 18, 19, 21, 22, 24, 26, 30),
-  # and the misses are competition INSIDE the correct family: sibling pages of
-  # the same class outrank the expected member, and rows 15 (both modes) and
-  # 19 (hybrid) never reach the top-10. Scope removes the wrong family, not
-  # the right family's internal competitors: the remaining 0.314 is retrieval
-  # quality inside the correct family, and the improvement target.
+  # 7 of the 35 rows carry no word that occurs in only one family's pages under
+  # exact whole-word matching (rows 18, 27, 28, 29, 32, 33, 35); an 8th, row 34,
+  # joins only if plurals are folded (`collection` singular is flask-only,
+  # `collections` plural is in both). The count is 7 under exact whole-word
+  # matching; 8 if plurals are folded (row 34). Rows 27 ("how do I register my
+  # own class") and 35 ("how do I set one value") hold under either reading:
+  # they contain no discriminating word at all — `register`, `class`, `set`,
+  # `value` and `one` occur in both families. So that figure mixes a scope
+  # decision the query can make with one it cannot; it is not only that a query
+  # named its own library. It was raised by excluding the wrong family from the
+  # candidate set before ranking. Read it as the most this corpus can pay under
+  # a perfect scope decision, and read the unscoped figure as what is paid
+  # today. Even with the scope perfect, eleven rows miss in each mode (dense 4,
+  # 7, 13, 14, 15, 16, 18, 19, 22, 24, 27; hybrid 9, 13, 15, 16, 18, 19, 21,
+  # 22, 24, 26, 30), and the misses are competition INSIDE the correct family:
+  # row 4 (dense) is outranked by `flask-Flask-make_response()`, row 13 by a
+  # sibling `extensiondtype` page, and row 22 by `pandas.cut` in both modes;
+  # rows 15 (both modes) and 19 (hybrid) never reach the top-10. Scope removes
+  # the wrong family, not the right family's internal competitors: the
+  # remaining 0.314 is retrieval quality inside the correct family, and the
+  # improvement target.
   #
   # `must_not` names the plausible-wrong page, never a second expected answer:
   # the eval reports its rank separately (`must_not_rank`) and a rank-1 wrong
