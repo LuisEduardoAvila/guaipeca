@@ -654,6 +654,11 @@ filter. A taxonomy is closed: an id that is not in the file is not a domain, and
 An assignment list is ordered, at most 8 entries, duplicate-free, first entry primary.
 A target with no stored list is reported with `provenance: "default"` and the single id
 `dom:unknown@<version>`; that is a report about the target, not a stored classification.
+A target's report carries the version its record was written under: a record with no stored
+list is reported with the single id `dom:unknown@<that version>`, and a record written by an
+index run that had no taxonomy active carries no version and is reported with no `domains`
+key at all — so whether the key is present never depends on whether the deployment file
+parses at read time.
 A stored list may also be empty, meaning the author asserts that no domain applies; it is
 reported as an empty `domains` array. The two cases differ in the array itself — one entry
 versus none — and in provenance: a `default` entry versus no entry at all. Provenance is

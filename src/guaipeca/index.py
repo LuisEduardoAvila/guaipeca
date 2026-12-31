@@ -2039,6 +2039,7 @@ class CorpusIndex:
                 handle, file_path, file_hash, md_text, len(file_chunks), registry,
                 domains=self._domains_of(payload),
                 assignment_fingerprint=self._assignment_fingerprint(file_path),
+                domain_taxonomy_version=self.domain_taxonomy_version,
             )
             registry.set_sections(handle, extract_section_bodies(md_text))
             registry.clear_backfill_failure(handle)
@@ -2729,6 +2730,15 @@ class CorpusIndex:
         record["source_path"] = file_path
         record["sha256"] = file_hash
         record["state"] = "live"
+        # guaipeca#262: a record written before the version field existed has
+        # none. This branch is reached only when the assignment inputs still
+        # match, and the fingerprint hashes the taxonomy version and the
+        # override entry - so the live version is the one the record was
+        # written under, and stamping it converges a pre-field record in one
+        # run instead of waiting for its content to change.
+        if record.get("domain_taxonomy_version") is None and \
+                self.domain_taxonomy_version is not None:
+            record["domain_taxonomy_version"] = self.domain_taxonomy_version
         records[handle] = record
         return True
 
@@ -2752,13 +2762,17 @@ class CorpusIndex:
                          md_text: str, chunk_count: int,
                          registry: targets.TargetRegistry,
                          *, domains: list[dict] | None = None,
-                         assignment_fingerprint: str | None = None) -> dict:
+                         assignment_fingerprint: str | None = None,
+                         domain_taxonomy_version: int | None = None) -> dict:
         """Assemble one document's record for the generation being built.
 
         ``domains`` is written only when the document has an assignment, so a
         document with none keeps exactly the nine keys it had before #257
         (premises §4.1). ``assignment_fingerprint`` is internal to the skip
         branch (T7) and is never returned by a reader.
+        ``domain_taxonomy_version`` is the version this generation is being
+        built under, written only when a taxonomy is active so a corpus
+        without one keeps the nine-key shape (guaipeca#262).
         """
         record = {
             "handle": handle,
@@ -2777,6 +2791,8 @@ class CorpusIndex:
             record["domains"] = domains
         if assignment_fingerprint is not None:
             record["assignment_fingerprint"] = assignment_fingerprint
+        if domain_taxonomy_version is not None:
+            record["domain_taxonomy_version"] = domain_taxonomy_version
         return record
 
     def _backfill_skipped_record(self, records: dict, handle: str, file_path: str,
@@ -2817,6 +2833,7 @@ class CorpusIndex:
         records[handle] = self._document_record(
             handle, file_path, file_hash, md_text, chunk_count, registry,
             domains=self._domains_of(payload),
+            domain_taxonomy_version=self.domain_taxonomy_version,
         )
         registry.set_sections(handle, extract_section_bodies(md_text))
         registry.clear_backfill_failure(handle)
@@ -3129,19 +3146,21 @@ class CorpusIndex:
             "generation": layout.read_pointer(self.index_dir),
             "corpus": self.corpus.name,
         }
-        # §7.2's three-way rule (guaipeca#257, T6): a stored list is returned as
-        # stored (an empty one included); a document with no stored list under
-        # an active taxonomy is *reported* with the reserved default entry, which
-        # is a report rather than a claim, so it carries no timestamp (§7.3);
-        # and with no taxonomy active the key is absent, which is exactly #259's
-        # twelve-key answer.
+        # §7.2's rule as guaipeca#262 settles it: a stored list is returned as
+        # stored (an empty one included); a document with no stored list is
+        # *reported* with the reserved default entry for the version its record
+        # was written under - a report rather than a claim, so it carries no
+        # timestamp (§7.3); and a record written by a run with no taxonomy
+        # active carries no version and is reported with the key absent, which
+        # is exactly #259's twelve-key answer. The deployment file's parse state
+        # is not consulted: whether the key is present never depends on it.
         stored = record.get("domains")
         if isinstance(stored, list):
             record_dict["domains"] = list(stored)
-        elif self.domain_taxonomy_version is not None:
+        elif record.get("domain_taxonomy_version") is not None:
             record_dict["domains"] = [
                 {
-                    "id": f"dom:unknown@{self.domain_taxonomy_version}",
+                    "id": f"dom:unknown@{record['domain_taxonomy_version']}",
                     "provenance": domains.PROVENANCE_DEFAULT,
                 }
             ]
