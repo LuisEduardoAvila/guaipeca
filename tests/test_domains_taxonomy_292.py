@@ -10,7 +10,8 @@ Three claims are proven here, and nothing else:
   generator edit without a pin update is a red;
 * `domains.rationale.yaml` covers the corpus **exactly once**, keyed by the
   ``doc_id`` each page's heading carries, every member used, every entry
-  justified against its alternative;
+  justified against its alternative, and its 340-page assignment still matches
+  the ``partition_sha256`` pin, so a silent rebalance is a red;
 * `tools/project_domains.py` maps 340/340 ``doc_id``s to the 340 scanned paths,
   derives the walked key form, and its output passes the index's own
   ``check_override_keys(..., require_complete=True)``.
@@ -136,6 +137,16 @@ def test_rationale_covers_the_corpus_exactly_once_by_doc_id():
     assert len(documents) == 340
 
 
+def test_the_partition_matches_its_pin():
+    """The taxonomy digest cannot see a membership edit; this pin can."""
+    raw = _rationale()
+    pinned = raw.get("partition_sha256")
+    assert pinned, "domains.rationale.yaml carries no partition_sha256 pin"
+    assert project_domains.partition_sha256(raw["documents"]) == pinned, (
+        "a page's member changed without updating partition_sha256"
+    )
+
+
 def test_every_rationale_entry_is_justified(taxonomy):
     counts: dict[str, int] = {}
     for doc_id, entry in _rationale()["documents"].items():
@@ -201,6 +212,22 @@ def test_projection_refuses_a_rationale_entry_with_no_page(tmp_path, taxonomy_pa
         taxonomy_path.read_text(encoding="utf-8"), encoding="utf-8"
     )
     with pytest.raises(SystemExit, match="name no page"):
+        project_domains.project(broken, scratch_config)
+
+
+def test_projection_refuses_a_partition_edit(tmp_path, taxonomy_path: Path):
+    raw = _rationale()
+    doc_id = "flask.api.index#flask.Flask.register_blueprint"
+    assert raw["documents"][doc_id]["member"] == "dom:web-request@1"
+    raw["documents"][doc_id]["member"] = "dom:data-array@1"
+    broken = tmp_path / "domains.rationale.yaml"
+    broken.write_text(yaml.safe_dump(raw, sort_keys=True))
+    scratch_config = tmp_path / "config.yaml"
+    scratch_config.write_text((FIXTURE / "config.yaml").read_text(encoding="utf-8"))
+    (tmp_path / "domains.yaml").write_text(
+        taxonomy_path.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    with pytest.raises(SystemExit, match="does not match its pin"):
         project_domains.project(broken, scratch_config)
 
 

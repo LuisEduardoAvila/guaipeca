@@ -19,6 +19,15 @@
 # in one commit.
 taxonomy_sha256: 941712446b5d50d5cea99ac96f574bf885da2ae2ce7e7468fbf38f0e69f89853
 
+# `partition_sha256` is the PIN on the 340-page assignment below, not on the
+# taxonomy: sha256 of the UTF-8 text of one `doc_id: member` line per entry,
+# sorted by `doc_id` and joined by `\n` with no trailing newline. The taxonomy
+# digest cannot see a membership edit (a flip leaves the generator untouched),
+# so `tools/project_domains.py --check` refuses a rationale whose assignment no
+# longer matches this value and prints the digest to update it to. To change
+# one page's member is to update this value in the same commit.
+partition_sha256: 4d9e6e7d9a03d6d43c2298ccceb6e662fc0456e2999e955a5dd97be904b8afe9
+
 # Per entry: `member` (the assigned member), `reason` (why the page is in it),
 # `cue` (the query-side word a reader would say), `alternative` (the member it
 # could arguably be) and `rejected_because` (why not).

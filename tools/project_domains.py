@@ -13,17 +13,19 @@ Run it from the repository root, like the benchmark runs: the override key is
 the configured corpus path joined with the file, so a different working
 directory yields a different (also valid) key form.
 
-`--check` is the CI-shaped call: it maps every rationale entry to exactly one
-scanned page, refuses a document set that differs in either direction, and
-requires the derived override to pass `check_override_keys(..., require_complete
-=True)` against the real scan. `--write` writes the projected override to a path
-given on the command line — and refuses a path inside any git work tree, so a
-keyed-to-this-machine file cannot be committed by accident.
+`--check` is the CI-shaped call: it checks the rationale's `partition_sha256`
+pin, maps every rationale entry to exactly one scanned page, refuses a document
+set that differs in either direction, and requires the derived override to pass
+`check_override_keys(..., require_complete=True)` against the real scan.
+`--write` writes the projected override to a path given on the command line —
+and refuses a path inside any git work tree, so a keyed-to-this-machine file
+cannot be committed by accident.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
@@ -57,6 +59,19 @@ def _page_doc_ids(corpus_dir: Path) -> dict[Path, str]:
             raise SystemExit(f"{path}: first line is not a '## <doc_id>' heading")
         ids[path] = first[3:].strip()
     return ids
+
+
+def partition_sha256(documents: dict) -> str:
+    """Digest of the projected assignment: sorted ``doc_id: member`` lines.
+
+    ``taxonomy_sha256`` pins the taxonomy's bytes; this pins the 340-page
+    partition that projects onto it. A member flip changes the digest, so
+    ``project`` can refuse a rationale whose assignment drifted from the pin.
+    """
+    lines = [
+        f"{doc_id}: {entry['member']}" for doc_id, entry in sorted(documents.items())
+    ]
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
 def project(
@@ -113,6 +128,17 @@ def project(
             + ", ".join(str(path_by_doc_id[doc_id]) for doc_id in extra[:3])
         )
 
+    pinned_partition = rationale.get("partition_sha256")
+    if not pinned_partition:
+        raise SystemExit(f"{rationale_path}: no partition_sha256 pin")
+    actual_partition = partition_sha256(documents)
+    if pinned_partition != actual_partition:
+        raise SystemExit(
+            "the partition does not match its pin: a page's member changed "
+            f"without updating partition_sha256\n  assignment: {actual_partition}"
+            f"\n  pinned:     {pinned_partition}"
+        )
+
     projected: dict[str, dict] = {}
     for doc_id, entry in documents.items():
         member = entry.get("member")
@@ -158,6 +184,7 @@ def project(
             "pages": len(by_doc_id),
             "counts": dict(sorted(counts.items())),
             "corpus_root": corpus.path,
+            "partition_sha256": actual_partition,
         },
     )
 
@@ -204,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     for member, count in report["counts"].items():
         print(f"  {member}: {count}")
     print(f"keys are relative to the walked root {report['corpus_root']!r}")
+    print(f"partition matches its pin: {report['partition_sha256']}")
 
     if args.write is not None:
         target = args.write

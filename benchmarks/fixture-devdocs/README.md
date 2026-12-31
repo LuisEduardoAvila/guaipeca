@@ -365,8 +365,10 @@ no `provenance`/`domain_taxonomy_version` anywhere. A taxonomy placed beside tha
 config is a feature flip — the next index run classifies the corpus and the
 payload grows a `scope` block — so the file is **never regenerated or
 overwritten**. `tests/test_devdocs_supplement.py` holds the record's
-precondition (`test_config_carries_no_taxonomy`, which asserts the live provider
-is `None`) and its shape (`test_committed_payload_reproduces_the_unscoped_shape`,
+precondition — `test_config_carries_no_taxonomy`, **added by this branch** in
+its first commit `da22eaa` (it does not exist at `5315eca`, and it is
+byte-identical from `da22eaa` to the head), which asserts the live provider is
+`None` — and its shape (`test_committed_payload_reproduces_the_unscoped_shape`,
 `test_unscoped_payload_shape_is_exactly_these_keys`).
 
 The fourth test, `test_committed_payload_pins_an_unclassified_generation`, names
@@ -396,22 +398,41 @@ committed**. This section is the record of what the three arms measure.
 | **correct scope** | every row scoped to the member its `expect` page is assigned to | **0.686** | **0.686** |
 | **wrong scope** | every row scoped to the member its `expect` page is **not** in | **0.000** | **0.000** |
 
-Read the four rows knowing three things, stated here because each is easy to
+Read the four rows knowing four things, stated here because each is easy to
 get wrong:
 
-- **A wrong scope costs the answer entirely.** It is not a lower rank and not a
-graded penalty: the expected page is excluded from the candidate set *before
-ranking*, so the arm scores `0.000` because there is nothing left to retrieve,
-not because the retriever chose badly. It is kept as a **third arm** rather than
-folded into any statement about `none` — the arm's content is forward-looking:
-this is what targeting a scope wrongly costs.
-- **Correct scope is the ceiling, not a capability.** On this two-member taxonomy
-the correct member is selectable from the question alone for almost every row —
-the two documentation families share almost no vocabulary — so `0.686` measures
-that a query can name its own library, not that the retriever disambiguates. It
-was raised by excluding the wrong family from the candidate set before ranking.
-Read it as the most this corpus can pay under a perfect scope decision, and read
-the unscoped arm as what is paid today.
+- **A wrong scope costs the answer entirely — and the candidate set is not
+empty.** It is not a lower rank and not a graded penalty: the expected page is
+excluded from the candidate set *before ranking*, so the arm scores `0.000`.
+But that set is the wrong family — 100 or 240 pages — and every row still
+returns five results. `0.000` is a **miss** on every row: the expected page is
+not among the five, while the five are the wrong family's pages. It is kept as
+a **third arm** rather than folded into any statement about `none` — the arm's
+content is forward-looking: this is what targeting a scope wrongly costs.
+- **Correct scope is the ceiling, not a capability — and it is not free
+information.** `0.686` is what a perfect scope decision pays, but the perfect
+decision is not available from the query for every row: **8 of the 35 rows
+carry no word that occurs in only one family's pages** (rows 18, 27, 28, 29,
+32, 33, 34, 35). Rows 27 (`how do I register my own class`) and 35 (`how do I
+set one value`) are the sharpest: `register`, `class`, `set`, `value` and `one`
+all occur in both families, so neither query contains a single discriminating
+word and the correct member is **not** nameable from it. The ceiling therefore
+mixes a scope decision the query can make with one it cannot; it is not only
+that a query named its own library. It was raised by excluding the wrong
+family from the candidate set before ranking. Read it as the most this corpus
+can pay under a perfect scope decision, and read the unscoped arm as what is
+paid today.
+- **The eleven misses inside the correct scope are competition inside the
+correct family — and they are the improvement target.** Even with the scope
+perfect, eleven rows miss `hit@1` in each mode: dense rows 4, 7, 13, 14, 15,
+16, 18, 19, 22, 24 and 27; hybrid rows 9, 13, 15, 16, 18, 19, 21, 22, 24, 26
+and 30. Sibling pages of the same class outrank the expected member — row 4
+loses to another `Response` page, row 13 to a sibling `extensiondtype` page,
+row 22 to a sibling `interval` page — and rows 15 (both modes) and 19 (hybrid)
+never reach the top-10 at all. Scope removes the *wrong* family, not the right
+family's internal competitors: the remaining `0.314` below `1.000` is
+retrieval quality inside the correct family. **That `0.314` is the improvement
+target, not a caveat.**
 - **`must_not` measures nothing under a correct scope.** The wrong-family page is
 excluded before ranking, so `must_not_rank` is `None` on every correctly scoped
 row and the assertion cannot fire. `must_not` violations occur **only** under a
@@ -420,9 +441,10 @@ violations dense, 5 hybrid**, all under the wrong-scope arm.
 
 **Two arms coincide, and it is not an equivalence claim.** `none` and
 `taxonomy present, unused` report the same `hit@1` because a taxonomy with no
-override classifies nothing — the assigner reports every document as
-`dom:unknown` and the candidate set is unchanged. That is the flip's *cost of
-non-use*, established by measurement, not a statement that scoping is free.
+override classifies nothing — the assigner stores no domain record (the reader
+reports it as `default`, not as a `dom:unknown` assignment) and the candidate
+set is unchanged. That is the flip's *cost of non-use*, established by
+measurement, not a statement that scoping is free.
 
 **How the taxonomy is obtained now that it is not committed.** It is generated
 per run into a scratch path:
@@ -434,12 +456,18 @@ PYTHONPATH=src .venv/bin/python tools/project_domains.py --check \
     --config <scratch-dir>/config.yaml --write <scratch-dir>/domains.override.yaml
 ```
 
-What pins its content is the `taxonomy_sha256` value in
+What pins the taxonomy's content is the `taxonomy_sha256` value in
 `domains.rationale.yaml`: that file **is** committed (it is keyed by `doc_id`,
 which is portable), it carries the digest of the generator's exact output, and
-`--check` fails when the two diverge. So a taxonomy edit is a two-file change in
-one commit — the generator and the pin — and neither can drift without a red.
-`tools/generate_domains_taxonomy.py --out` refuses any path inside a git work
-tree, so the generated file cannot be committed by accident. The per-page
-justification stays in `domains.rationale.yaml`; only the 43-line taxonomy
-moved out.
+`--check` fails when the two diverge. The 340-page **partition has its own
+pin**, `partition_sha256` in the same file: it is the digest of the sorted
+`doc_id: member` assignment, and `tools/project_domains.py --check` fails when
+the rationale no longer matches it — the taxonomy digest cannot see a
+membership edit because a flip leaves the generator untouched. So a taxonomy
+edit is a two-file change in one commit (generator + `taxonomy_sha256`) and a
+membership edit is a two-file change in one commit (rationale +
+`partition_sha256`); neither can drift without a red.
+`tools/generate_domains_taxonomy.py --out` and `tools/project_domains.py
+--write` refuse any path inside a git work tree, so neither generated file can
+be committed by accident. The per-page justification stays in
+`domains.rationale.yaml`; only the 43-line taxonomy moved out.
