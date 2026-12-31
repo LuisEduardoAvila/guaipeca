@@ -175,8 +175,8 @@ is 476 lines. It was **16** at `5315eca`, where this note was written and the
 file was 351 lines, so the `14` it used to quote was never the committed
 setting's count at either commit: `14` is what this file yields at
 `max_size: 8000` at `ad9b82d` (`12` at `5315eca`), a setting this fixture never
-runs. The count rises whenever this file grows, which is exactly why the notice
-files live beside `corpus/`, not inside it; see Layout.)
+runs. The count follows sections and `max_size` boundaries, not line count — a few added
+lines add no chunk, so notice files live beside `corpus/`, not inside it; see Layout.)
 
 The `pandas` family and the two families together, measured the same way
 (`pandas@240`, issue #290):
@@ -274,14 +274,14 @@ there is one table to keep true. Three things in it are easy to misread:
   `golden.yaml` — **row 2** (hybrid improved while dense inverted as pandas
   pages outranked the flask page) and **row 9** (the fix consolidates three
   phantom class-page fragments into one longer chunk that outranks the expected
-  page, so the row never fails under the old rule and the move is in the wrong
-  direction for a probe). **Two strong rows survive:** row 1 at rank level and
-  row 6 at chunk level.
+  page, so its hybrid probe never fires under the old rule and the move is in
+  the wrong direction for a probe). **Two strong rows survive:** row 1 at rank
+  level and row 6 at chunk level.
 - **The pandas pages are competitors, not probes.** None of the ten probe rows
-  names a pandas page, so the probe measures how flask answers survive 240 new
-  distractors; it does not test pandas chunking. The mixed rows are where
-  pandas pages appear as expectations — 19 of the 35 rows name one — and they
-  are not part of this probe.
+  has a pandas page as its `expect:`, so the probe measures how flask answers
+  survive 240 new distractors; it does not test pandas chunking. The mixed
+  rows are where pandas pages appear as expectations — 19 of the 35 rows name
+  one — and they are not part of this probe.
 
 ## One section per page
 

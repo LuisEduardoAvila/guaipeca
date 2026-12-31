@@ -468,7 +468,7 @@ rose 0.800 → 0.900.**
 - **The OLD worktree's `benchmarks/fixture-devdocs/` is untracked** there (that commit predates the folder), which is
   how a detached worktree can carry the current corpus without editing the checkout. `git status` in that worktree
   shows only that untracked folder and nothing else modified.
-- **Pandas pages are competitors, not probes.** No probe row names a pandas page. The ten-row probe therefore measures
+- **Pandas pages are competitors, not probes.** No probe row has a pandas page as its `expect:`. The ten-row probe therefore measures
   how flask answers survive 240 new distractors; it does not test pandas chunking at all. (Nineteen of the 35 rows in
   `golden.yaml` do name a pandas page — the mixed-family rows, not the probe.)
 - **Row 8's bm25 delta (2 → 1 between the 100-page run and this one) is unexplained beyond "competition"**, and is
