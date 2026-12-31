@@ -459,7 +459,7 @@ OLD 1/2/2 vs NEW 1/1/1, the same split as at 100 pages — and row 6 at chunk le
 is 585 chars / 585 B and misses the warning while the new arm's single 1179-char / 1183-B section contains it), one strong probe is lost
 (row 2 demoted, OLD 1/2/2 → NEW 3/2/1 because dense inverted), and the set's headline numbers no longer carry a
 clean chunker delta because 240 pandas pages moved dense hit@1 0.800 → 0.700 and bm25 0.700 → 0.800 while hybrid
-stayed 0.800 → 0.900.**
+rose 0.800 → 0.900.**
 
 ### 10.6 Limits of the re-proof
 
@@ -468,8 +468,9 @@ stayed 0.800 → 0.900.**
 - **The OLD worktree's `benchmarks/fixture-devdocs/` is untracked** there (that commit predates the folder), which is
   how a detached worktree can carry the current corpus without editing the checkout. `git status` in that worktree
   shows only that untracked folder and nothing else modified.
-- **Pandas pages are competitors, not probes.** No golden row names a pandas page. The set therefore measures how
-  flask answers survive 240 new distractors; it does not test pandas chunking at all.
+- **Pandas pages are competitors, not probes.** No probe row has a pandas page as its `expect:`. The ten-row probe therefore measures
+  how flask answers survive 240 new distractors; it does not test pandas chunking at all. (Nineteen of the 35 rows in
+  `golden.yaml` do name a pandas page — the mixed-family rows, not the probe.)
 - **Row 8's bm25 delta (2 → 1 between the 100-page run and this one) is unexplained beyond "competition"**, and is
   recorded as such rather than attributed to the rule. The two arms agree on it (1/1/1), so it cannot be a chunker
   effect in *this* run.

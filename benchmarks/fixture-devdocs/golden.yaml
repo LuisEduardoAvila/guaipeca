@@ -1,7 +1,8 @@
 # Starter golden set for benchmarks/fixture-devdocs — a REGRESSION PROBE for the
 # level-1 heading rule in src/guaipeca/chunking.py, not a benchmark.
 #
-# What this is: ten rows, each chosen to fail if the chunker change is wrong.
+# What this is: 35 rows — ten probe rows (2 strong probes, the rest witnesses and
+# controls, per the class table below), plus 25 mixed-family rows added in #290.
 # The set is small on purpose (a real set would need 60, per the accepted
 # plan); its value is the per-row probe class in `notes:`, not its hit@1.
 # probe-report.md carries the measurements behind every claim below.
@@ -114,8 +115,9 @@ queries:
   #
   # Labels are frozen BEFORE authoring, in the run folder's
   # `t4m-labels-frozen.md`; the first token of every `notes:` below is its
-  # label, so the census is machine-countable. The 6 `mixed-b` rows are a
-  # second pass and are absent here on purpose: this pass is the first half.
+  # label, so the census is machine-countable. The nine `mixed-b` rows are a
+  # second pass and appear in their own block below, not here: this pass is the
+  # first half.
   #
   # Every row carries one licence line naming its own family and deferring to
   # the numbered section of `LICENCE` (flask §1, pandas §2). The repository's
