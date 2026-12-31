@@ -312,11 +312,18 @@ benchmarks/fixture-devdocs/
   README.md             # this file
   config.yaml           # one corpus: `devdocs` (corpus/, both families)
   golden.yaml           # 35 rows: the 10 flask probe rows + 25 mixed-family rows
+  domains.rationale.yaml # the page-by-page partition, keyed by `doc_id`, + the taxonomy pin
   corpus/
     <stem>.md           # exactly 100 flask pages, each "## <doc_id>\n\n<body>"
     pandas/
       <stem>.md         # exactly 240 pandas pages, same transform
 ```
+
+There is deliberately **no `domains.yaml`** here: a taxonomy beside `config.yaml`
+is a feature flip that reclassifies the corpus and makes the committed unscoped
+`probe-run.json` unreproducible. The taxonomy is generated into a scratch path
+by `tools/generate_domains_taxonomy.py` and its bytes are pinned by
+`taxonomy_sha256` in `domains.rationale.yaml`. See *The three scope arms* above.
 
 The notice files sit **beside** `corpus/`, not inside it, and not inside
 `corpus/pandas/` either. The indexer walks the
@@ -376,3 +383,63 @@ Set `PROBE_RUN_DATA_DIR` to read the generation from a data dir other than the
 config's own. Build it **before** any `domains.yaml` exists beside this config:
 a rebuild in place over a classified corpus replaces the unclassified generation
 this pin names.
+
+## The three scope arms, measured
+
+A taxonomy for this corpus exists (guaipeca#292) and it is **generated, never
+committed**. This section is the record of what the three arms measure.
+
+| arm | what it is | dense `hit@1` | hybrid `hit@1` |
+|---|---|---:|---:|
+| **none** | the committed payload: an unscoped run over 340 pages, no `domains.yaml` anywhere | **0.571** | **0.629** |
+| **taxonomy present, unused** | the taxonomy loaded, nothing classified (no override) — the flip without the scope | **0.571** | **0.629** |
+| **correct scope** | every row scoped to the member its `expect` page is assigned to | **0.686** | **0.686** |
+| **wrong scope** | every row scoped to the member its `expect` page is **not** in | **0.000** | **0.000** |
+
+Read the four rows knowing three things, stated here because each is easy to
+get wrong:
+
+- **A wrong scope costs the answer entirely.** It is not a lower rank and not a
+graded penalty: the expected page is excluded from the candidate set *before
+ranking*, so the arm scores `0.000` because there is nothing left to retrieve,
+not because the retriever chose badly. It is kept as a **third arm** rather than
+folded into any statement about `none` — the arm's content is forward-looking:
+this is what targeting a scope wrongly costs.
+- **Correct scope is the ceiling, not a capability.** On this two-member taxonomy
+the correct member is selectable from the question alone for almost every row —
+the two documentation families share almost no vocabulary — so `0.686` measures
+that a query can name its own library, not that the retriever disambiguates. It
+was raised by excluding the wrong family from the candidate set before ranking.
+Read it as the most this corpus can pay under a perfect scope decision, and read
+the unscoped arm as what is paid today.
+- **`must_not` measures nothing under a correct scope.** The wrong-family page is
+excluded before ranking, so `must_not_rank` is `None` on every correctly scoped
+row and the assertion cannot fire. `must_not` violations occur **only** under a
+wrong scope, where the wrong arm is the only thing left to retrieve: **6
+violations dense, 5 hybrid**, all under the wrong-scope arm.
+
+**Two arms coincide, and it is not an equivalence claim.** `none` and
+`taxonomy present, unused` report the same `hit@1` because a taxonomy with no
+override classifies nothing — the assigner reports every document as
+`dom:unknown` and the candidate set is unchanged. That is the flip's *cost of
+non-use*, established by measurement, not a statement that scoping is free.
+
+**How the taxonomy is obtained now that it is not committed.** It is generated
+per run into a scratch path:
+
+```bash
+PYTHONPATH=src .venv/bin/python tools/generate_domains_taxonomy.py --check                  # vs the pin
+PYTHONPATH=src .venv/bin/python tools/generate_domains_taxonomy.py --out <scratch-dir>      # writes domains.yaml
+PYTHONPATH=src .venv/bin/python tools/project_domains.py --check \
+    --config <scratch-dir>/config.yaml --write <scratch-dir>/domains.override.yaml
+```
+
+What pins its content is the `taxonomy_sha256` value in
+`domains.rationale.yaml`: that file **is** committed (it is keyed by `doc_id`,
+which is portable), it carries the digest of the generator's exact output, and
+`--check` fails when the two diverge. So a taxonomy edit is a two-file change in
+one commit — the generator and the pin — and neither can drift without a red.
+`tools/generate_domains_taxonomy.py --out` refuses any path inside a git work
+tree, so the generated file cannot be committed by accident. The per-page
+justification stays in `domains.rationale.yaml`; only the 43-line taxonomy
+moved out.

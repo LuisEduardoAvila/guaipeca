@@ -9,6 +9,16 @@
 # the index consumes is projected from it (`tools/project_domains.py`), which
 # is what lets this rationale be reviewed as prose and regenerated and diffed.
 #
+# `taxonomy_sha256` is the PIN on the taxonomy's bytes. `domains.yaml` is NOT
+# committed: a taxonomy beside `config.yaml` would reclassify the corpus and the
+# committed unscoped `probe-run.json` could never be reproduced again. So the
+# taxonomy is generated per run by `tools/generate_domains_taxonomy.py` into a
+# scratch directory, and this digest — which travels in git with every checkout
+# — is what fixes its content. `... --check` fails when the generator's output
+# stops matching it. To change the taxonomy, edit the generator and this value
+# in one commit.
+taxonomy_sha256: 941712446b5d50d5cea99ac96f574bf885da2ae2ce7e7468fbf38f0e69f89853
+
 # Per entry: `member` (the assigned member), `reason` (why the page is in it),
 # `cue` (the query-side word a reader would say), `alternative` (the member it
 # could arguably be) and `rejected_because` (why not).

@@ -253,9 +253,11 @@ queries:
   # over 340 pages, and it stays that record — no `domains.yaml` sits beside
   # `config.yaml`, and `tests/test_devdocs_supplement.py` asserts that (a
   # taxonomy there reclassifies the corpus and the payload can never be
-  # reproduced again). A taxonomy for this corpus exists (guaipeca#292) and is
-  # run from a scratch config, never this one; `--targets` is still not an eval
-  # flag. Correct-scope `hit@1` is a CEILING, not a capability: on a
+  # reproduced again). A taxonomy for this corpus exists (guaipeca#292), is
+  # GENERATED into a scratch path by `tools/generate_domains_taxonomy.py` and
+  # never committed, and is run from a scratch config with a copy beside it —
+  # never this one; `--targets` is still not an eval flag. Correct-scope
+  # `hit@1` is a CEILING, not a capability: on a
   # family-level taxonomy the correct member is selectable from the question
   # alone for almost every row — the two documentation families share almost no
   # vocabulary — so that figure measures that a query can name its own library,
