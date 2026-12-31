@@ -69,8 +69,9 @@ def _is_non_loopback_host(host: str) -> bool:
     purpose.
 
     The loopback hostname set is :data:`guaipeca.origin_policy.LOOPBACK_HOSTNAMES`,
-    the same tuple the Origin/Host pattern lists are derived from, so the bind
-    refusal and the SDK patterns cannot disagree about an alias (#211).
+    derived from the same :data:`guaipeca.origin_policy.LOOPBACK_AUTHORITIES`
+    tuple the Origin/Host pattern lists are built from, so the bind refusal and
+    the SDK patterns cannot disagree about an alias (#211).
 
     The verdict is load-bearing: ``mcp_sdk.http._check_bind_exposure`` turns a
     True result into a refusal to start when no ``auth_token`` is configured,

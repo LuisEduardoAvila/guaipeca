@@ -17,9 +17,10 @@ leaf the other modules may depend on, never the other way round. It holds the
 scheme set is), not the response shapes. Each caller keeps its own decisions --
 403 versus 421, the ACAO echo, the UI's ``Origin: null`` and netloc rules.
 
-The loopback authority set is derived from one tuple on purpose: the runtime
-predicate, the SDK's Origin patterns and its Host patterns must not be able to
-disagree about which spellings are loopback (#211 AC1).
+The loopback set is one tuple on purpose: :data:`LOOPBACK_HOSTNAMES` is derived
+from :data:`LOOPBACK_AUTHORITIES`, and the SDK's Origin and Host patterns are
+built from that same tuple, so the runtime predicate and the pattern lists
+cannot disagree about which spellings are loopback (#211 AC1).
 """
 
 from __future__ import annotations
@@ -32,21 +33,35 @@ from typing import NamedTuple
 # parse and the SDK's pattern derivation have to agree on what an origin is.
 ORIGIN_SCHEMES: tuple[str, ...] = ("http", "https")
 
-# The loopback hostnames as a hostname is spelled (no brackets, no port).
-LOOPBACK_HOSTNAMES: tuple[str, ...] = (
-    "localhost",
-    "ip6-localhost",
-    "ip6-loopback",
-)
-
-# The same loopback set as an authority is spelled: IPv6 literal bracketed,
-# the rest unchanged. Drives both SDK pattern lists.
+# The one loopback seed, as an authority is spelled: an IPv6 literal in
+# brackets, hostnames as themselves, no port. Both SDK pattern lists and the
+# hostname predicate below are derived from this tuple, so a new alias is one
+# edit by construction.
 LOOPBACK_AUTHORITIES: tuple[str, ...] = (
     "localhost",
     "127.0.0.1",
     "[::1]",
     "ip6-localhost",
     "ip6-loopback",
+)
+
+
+def _authority_is_ip_literal(authority: str) -> bool:
+    """Whether an authority-spelled loopback entry is an IP literal."""
+    try:
+        ipaddress.ip_address(authority.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+# The hostname spellings of the same set: every authority that is not an IP
+# literal. Derived rather than typed twice, so the runtime predicate and the
+# SDK patterns cannot split on an alias (#211 AC1).
+LOOPBACK_HOSTNAMES: tuple[str, ...] = tuple(
+    authority
+    for authority in LOOPBACK_AUTHORITIES
+    if not _authority_is_ip_literal(authority)
 )
 
 # classify_bind() results. Strings, not an enum: the callers compare them and
