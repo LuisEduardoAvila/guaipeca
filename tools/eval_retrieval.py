@@ -2883,6 +2883,24 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
+            if gate["mean"] == 0.0:
+                # guaipeca#292: a scope that keeps zero documents in every row
+                # has measured nothing — the partition is empty, and every
+                # metric below reads 0.000 for that reason, not for a retrieval
+                # result. Refused here, before the report and before the payload
+                # is written: the run that produces it is a failed build of the
+                # taxonomy or the override (a key form the index never stored),
+                # and a number it can be quoted from is worse than no number.
+                print(
+                    "error: G3 refuses this run: the scope keeps 0 documents "
+                    f"in all {gate['scoped_rows']} scoped row(s) (mean 0.00). "
+                    "A scope that selects nothing measures nothing: this is a "
+                    "failed partition or an override keyed in a form the index "
+                    "did not store, not a retrieval result. No report or JSON "
+                    "is written.",
+                    file=sys.stderr,
+                )
+                return 1
             if gate["mean"] < PARTITION_MEAN_FLOOR:
                 print(
                     f"warning: G3 flags this partition: mean in-scope "

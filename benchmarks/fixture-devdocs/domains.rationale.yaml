@@ -1,0 +1,2756 @@
+# The partition, page by page (guaipeca#292).
+#
+# One entry per corpus page, keyed by the page's `doc_id` — the `## <doc_id>`
+# heading the corpus generator wrote and `tests/test_devdocs_supplement.py`
+# pins. NOT keyed by path: a path is not portable across checkouts, and the
+# `doc_id` is.
+#
+# This file is justification, not assignment. No code reads it. The override
+# the index consumes is projected from it (`tools/project_domains.py`), which
+# is what lets this rationale be reviewed as prose and regenerated and diffed.
+#
+# `taxonomy_sha256` is the PIN on the taxonomy's bytes. `domains.yaml` is NOT
+# committed: a taxonomy beside `config.yaml` would reclassify the corpus and the
+# committed unscoped `probe-run.json` could never be reproduced again. So the
+# taxonomy is generated per run by `tools/generate_domains_taxonomy.py` into a
+# scratch directory, and this digest — which travels in git with every checkout
+# — is what fixes its content. `... --check` fails when the generator's output
+# stops matching it. To change the taxonomy, edit the generator and this value
+# in one commit.
+taxonomy_sha256: 941712446b5d50d5cea99ac96f574bf885da2ae2ce7e7468fbf38f0e69f89853
+
+# `partition_sha256` is the PIN on the 340-page assignment below, not on the
+# taxonomy: sha256 of the UTF-8 text of one `doc_id: member` line per entry,
+# sorted by `doc_id` and joined by `\n` with no trailing newline. The taxonomy
+# digest cannot see a membership edit (a flip leaves the generator untouched),
+# so `tools/project_domains.py --check` refuses a rationale whose assignment no
+# longer matches this value and prints the digest to update it to. To change
+# one page's member is to update this value in the same commit.
+partition_sha256: 4d9e6e7d9a03d6d43c2298ccceb6e662fc0456e2999e955a5dd97be904b8afe9
+
+# Per entry: `member` (the assigned member), `reason` (why the page is in it),
+# `cue` (the query-side word a reader would say), `alternative` (the member it
+# could arguably be) and `rejected_because` (why not).
+documents:
+  flask.api.index#flask.Blueprint:
+    alternative: dom:data-array@1
+    cue: Blueprint
+    member: dom:web-request@1
+    reason: '`Blueprint` is the registration surface routes and view hooks are recorded on before they are attached to the application. No data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.add_app_template_global:
+    alternative: dom:data-array@1
+    cue: add_app_template_global
+    member: dom:web-request@1
+    reason: '`Blueprint.add_app_template_global` is a member of `flask.Blueprint`, a component of the
+      request/response cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.after_request:
+    alternative: dom:data-array@1
+    cue: after_request
+    member: dom:web-request@1
+    reason: '`Blueprint.after_request` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.after_request_funcs:
+    alternative: dom:data-array@1
+    cue: after_request_funcs
+    member: dom:web-request@1
+    reason: '`Blueprint.after_request_funcs` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.before_request:
+    alternative: dom:data-array@1
+    cue: before_request
+    member: dom:web-request@1
+    reason: '`Blueprint.before_request` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.before_request_funcs:
+    alternative: dom:data-array@1
+    cue: before_request_funcs
+    member: dom:web-request@1
+    reason: '`Blueprint.before_request_funcs` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.error_handler_spec:
+    alternative: dom:data-array@1
+    cue: error_handler_spec
+    member: dom:web-request@1
+    reason: '`Blueprint.error_handler_spec` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.errorhandler:
+    alternative: dom:data-array@1
+    cue: errorhandler
+    member: dom:web-request@1
+    reason: '`Blueprint.errorhandler` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.get_send_file_max_age:
+    alternative: dom:data-array@1
+    cue: get_send_file_max_age
+    member: dom:web-request@1
+    reason: '`Blueprint.get_send_file_max_age` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.open_resource:
+    alternative: dom:data-array@1
+    cue: open_resource
+    member: dom:web-request@1
+    reason: '`Blueprint.open_resource` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.register:
+    alternative: dom:data-array@1
+    cue: register
+    member: dom:web-request@1
+    reason: '`Blueprint.register` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.register_error_handler:
+    alternative: dom:data-array@1
+    cue: register_error_handler
+    member: dom:web-request@1
+    reason: '`Blueprint.register_error_handler` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.route:
+    alternative: dom:data-array@1
+    cue: route
+    member: dom:web-request@1
+    reason: '`Blueprint.route` is a member of `flask.Blueprint`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.teardown_request:
+    alternative: dom:data-array@1
+    cue: teardown_request
+    member: dom:web-request@1
+    reason: '`Blueprint.teardown_request` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.teardown_request_funcs:
+    alternative: dom:data-array@1
+    cue: teardown_request_funcs
+    member: dom:web-request@1
+    reason: '`Blueprint.teardown_request_funcs` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.template_context_processors:
+    alternative: dom:data-array@1
+    cue: template_context_processors
+    member: dom:web-request@1
+    reason: '`Blueprint.template_context_processors` is a member of `flask.Blueprint`, a component of
+      the request/response cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.url_default_functions:
+    alternative: dom:data-array@1
+    cue: url_default_functions
+    member: dom:web-request@1
+    reason: '`Blueprint.url_default_functions` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.url_value_preprocessor:
+    alternative: dom:data-array@1
+    cue: url_value_preprocessor
+    member: dom:web-request@1
+    reason: '`Blueprint.url_value_preprocessor` is a member of `flask.Blueprint`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Blueprint.url_value_preprocessors:
+    alternative: dom:data-array@1
+    cue: url_value_preprocessors
+    member: dom:web-request@1
+    reason: '`Blueprint.url_value_preprocessors` is a member of `flask.Blueprint`, a component of the
+      request/response cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Config:
+    alternative: dom:data-array@1
+    cue: Config
+    member: dom:web-request@1
+    reason: '`Config` is the flask application object itself: it owns the request/response cycle. No data
+      structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Config.from_envvar:
+    alternative: dom:data-array@1
+    cue: from_envvar
+    member: dom:web-request@1
+    reason: '`Config.from_envvar` is a member of `flask.Config`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Config.from_file:
+    alternative: dom:data-array@1
+    cue: from_file
+    member: dom:web-request@1
+    reason: '`Config.from_file` is a member of `flask.Config`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Config.from_object:
+    alternative: dom:data-array@1
+    cue: from_object
+    member: dom:web-request@1
+    reason: '`Config.from_object` is a member of `flask.Config`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Config.from_pyfile:
+    alternative: dom:data-array@1
+    cue: from_pyfile
+    member: dom:web-request@1
+    reason: '`Config.from_pyfile` is a member of `flask.Config`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Config.get_namespace:
+    alternative: dom:data-array@1
+    cue: get_namespace
+    member: dom:web-request@1
+    reason: '`Config.get_namespace` is a member of `flask.Config`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask:
+    alternative: dom:data-array@1
+    cue: Flask
+    member: dom:web-request@1
+    reason: '`Flask` is the flask application object itself: it owns the request/response cycle. No data
+      structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.add_url_rule:
+    alternative: dom:data-array@1
+    cue: add_url_rule
+    member: dom:web-request@1
+    reason: '`Flask.add_url_rule` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.after_request:
+    alternative: dom:data-array@1
+    cue: after_request
+    member: dom:web-request@1
+    reason: '`Flask.after_request` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.after_request_funcs:
+    alternative: dom:data-array@1
+    cue: after_request_funcs
+    member: dom:web-request@1
+    reason: '`Flask.after_request_funcs` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.app_context:
+    alternative: dom:data-array@1
+    cue: app_context
+    member: dom:web-request@1
+    reason: '`Flask.app_context` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.before_request:
+    alternative: dom:data-array@1
+    cue: before_request
+    member: dom:web-request@1
+    reason: '`Flask.before_request` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.before_request_funcs:
+    alternative: dom:data-array@1
+    cue: before_request_funcs
+    member: dom:web-request@1
+    reason: '`Flask.before_request_funcs` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.create_global_jinja_loader:
+    alternative: dom:data-array@1
+    cue: create_global_jinja_loader
+    member: dom:web-request@1
+    reason: '`Flask.create_global_jinja_loader` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.create_jinja_environment:
+    alternative: dom:data-array@1
+    cue: create_jinja_environment
+    member: dom:web-request@1
+    reason: '`Flask.create_jinja_environment` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.create_url_adapter:
+    alternative: dom:data-array@1
+    cue: create_url_adapter
+    member: dom:web-request@1
+    reason: '`Flask.create_url_adapter` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.default_config:
+    alternative: dom:data-array@1
+    cue: default_config
+    member: dom:web-request@1
+    reason: '`Flask.default_config` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.dispatch_request:
+    alternative: dom:data-array@1
+    cue: dispatch_request
+    member: dom:web-request@1
+    reason: '`Flask.dispatch_request` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.do_teardown_appcontext:
+    alternative: dom:data-array@1
+    cue: do_teardown_appcontext
+    member: dom:web-request@1
+    reason: '`Flask.do_teardown_appcontext` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.do_teardown_request:
+    alternative: dom:data-array@1
+    cue: do_teardown_request
+    member: dom:web-request@1
+    reason: '`Flask.do_teardown_request` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.error_handler_spec:
+    alternative: dom:data-array@1
+    cue: error_handler_spec
+    member: dom:web-request@1
+    reason: '`Flask.error_handler_spec` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.errorhandler:
+    alternative: dom:data-array@1
+    cue: errorhandler
+    member: dom:web-request@1
+    reason: '`Flask.errorhandler` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.get_send_file_max_age:
+    alternative: dom:data-array@1
+    cue: get_send_file_max_age
+    member: dom:web-request@1
+    reason: '`Flask.get_send_file_max_age` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.handle_exception:
+    alternative: dom:data-array@1
+    cue: handle_exception
+    member: dom:web-request@1
+    reason: '`Flask.handle_exception` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.handle_http_exception:
+    alternative: dom:data-array@1
+    cue: handle_http_exception
+    member: dom:web-request@1
+    reason: '`Flask.handle_http_exception` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.handle_user_exception:
+    alternative: dom:data-array@1
+    cue: handle_user_exception
+    member: dom:web-request@1
+    reason: '`Flask.handle_user_exception` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.make_config:
+    alternative: dom:data-array@1
+    cue: make_config
+    member: dom:web-request@1
+    reason: '`Flask.make_config` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.make_response:
+    alternative: dom:data-array@1
+    cue: make_response
+    member: dom:web-request@1
+    reason: '`Flask.make_response` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.open_instance_resource:
+    alternative: dom:data-array@1
+    cue: open_instance_resource
+    member: dom:web-request@1
+    reason: '`Flask.open_instance_resource` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.open_resource:
+    alternative: dom:data-array@1
+    cue: open_resource
+    member: dom:web-request@1
+    reason: '`Flask.open_resource` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.preprocess_request:
+    alternative: dom:data-array@1
+    cue: preprocess_request
+    member: dom:web-request@1
+    reason: '`Flask.preprocess_request` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.process_response:
+    alternative: dom:data-array@1
+    cue: process_response
+    member: dom:web-request@1
+    reason: '`Flask.process_response` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.register_blueprint:
+    alternative: dom:data-array@1
+    cue: register_blueprint
+    member: dom:web-request@1
+    reason: '`Flask.register_blueprint` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.register_error_handler:
+    alternative: dom:data-array@1
+    cue: register_error_handler
+    member: dom:web-request@1
+    reason: '`Flask.register_error_handler` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.request_context:
+    alternative: dom:data-array@1
+    cue: request_context
+    member: dom:web-request@1
+    reason: '`Flask.request_context` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.route:
+    alternative: dom:data-array@1
+    cue: route
+    member: dom:web-request@1
+    reason: '`Flask.route` is a member of `flask.Flask`, a component of the request/response cycle (or
+      the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.run:
+    alternative: dom:data-array@1
+    cue: run
+    member: dom:web-request@1
+    reason: '`Flask.run` is a member of `flask.Flask`, a component of the request/response cycle (or the
+      application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.teardown_appcontext:
+    alternative: dom:data-array@1
+    cue: teardown_appcontext
+    member: dom:web-request@1
+    reason: '`Flask.teardown_appcontext` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.teardown_request:
+    alternative: dom:data-array@1
+    cue: teardown_request
+    member: dom:web-request@1
+    reason: '`Flask.teardown_request` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.teardown_request_funcs:
+    alternative: dom:data-array@1
+    cue: teardown_request_funcs
+    member: dom:web-request@1
+    reason: '`Flask.teardown_request_funcs` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.template_context_processors:
+    alternative: dom:data-array@1
+    cue: template_context_processors
+    member: dom:web-request@1
+    reason: '`Flask.template_context_processors` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.template_global:
+    alternative: dom:data-array@1
+    cue: template_global
+    member: dom:web-request@1
+    reason: '`Flask.template_global` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.template_test:
+    alternative: dom:data-array@1
+    cue: template_test
+    member: dom:web-request@1
+    reason: '`Flask.template_test` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.test_client:
+    alternative: dom:data-array@1
+    cue: test_client
+    member: dom:web-request@1
+    reason: '`Flask.test_client` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.test_request_context:
+    alternative: dom:data-array@1
+    cue: test_request_context
+    member: dom:web-request@1
+    reason: '`Flask.test_request_context` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.testing:
+    alternative: dom:data-array@1
+    cue: testing
+    member: dom:web-request@1
+    reason: '`Flask.testing` is a member of `flask.Flask`, a component of the request/response cycle (or
+      the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.trap_http_exception:
+    alternative: dom:data-array@1
+    cue: trap_http_exception
+    member: dom:web-request@1
+    reason: '`Flask.trap_http_exception` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.update_template_context:
+    alternative: dom:data-array@1
+    cue: update_template_context
+    member: dom:web-request@1
+    reason: '`Flask.update_template_context` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.url_default_functions:
+    alternative: dom:data-array@1
+    cue: url_default_functions
+    member: dom:web-request@1
+    reason: '`Flask.url_default_functions` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.url_map:
+    alternative: dom:data-array@1
+    cue: url_map
+    member: dom:web-request@1
+    reason: '`Flask.url_map` is a member of `flask.Flask`, a component of the request/response cycle (or
+      the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.url_value_preprocessor:
+    alternative: dom:data-array@1
+    cue: url_value_preprocessor
+    member: dom:web-request@1
+    reason: '`Flask.url_value_preprocessor` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.url_value_preprocessors:
+    alternative: dom:data-array@1
+    cue: url_value_preprocessors
+    member: dom:web-request@1
+    reason: '`Flask.url_value_preprocessors` is a member of `flask.Flask`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Flask.wsgi_app:
+    alternative: dom:data-array@1
+    cue: wsgi_app
+    member: dom:web-request@1
+    reason: '`Flask.wsgi_app` is a member of `flask.Flask`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Markup:
+    alternative: dom:data-array@1
+    cue: Markup
+    member: dom:web-request@1
+    reason: '`Markup` is the flask application object itself: it owns the request/response cycle. No data
+      structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Request:
+    alternative: dom:data-array@1
+    cue: Request
+    member: dom:web-request@1
+    reason: '`Request` is the flask application object itself: it owns the request/response cycle. No
+      data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Request.application:
+    alternative: dom:data-array@1
+    cue: application
+    member: dom:web-request@1
+    reason: '`Request.application` is a member of `flask.Request`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Request.from_values:
+    alternative: dom:data-array@1
+    cue: from_values
+    member: dom:web-request@1
+    reason: '`Request.from_values` is a member of `flask.Request`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Request.get_data:
+    alternative: dom:data-array@1
+    cue: get_data
+    member: dom:web-request@1
+    reason: '`Request.get_data` is a member of `flask.Request`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Request.get_json:
+    alternative: dom:data-array@1
+    cue: get_json
+    member: dom:web-request@1
+    reason: '`Request.get_json` is a member of `flask.Request`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Request.url_rule:
+    alternative: dom:data-array@1
+    cue: url_rule
+    member: dom:web-request@1
+    reason: '`Request.url_rule` is a member of `flask.Request`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response:
+    alternative: dom:data-array@1
+    cue: Response
+    member: dom:web-request@1
+    reason: '`Response` is the flask application object itself: it owns the request/response cycle. No
+      data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.delete_cookie:
+    alternative: dom:data-array@1
+    cue: delete_cookie
+    member: dom:web-request@1
+    reason: '`Response.delete_cookie` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.force_type:
+    alternative: dom:data-array@1
+    cue: force_type
+    member: dom:web-request@1
+    reason: '`Response.force_type` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.freeze:
+    alternative: dom:data-array@1
+    cue: freeze
+    member: dom:web-request@1
+    reason: '`Response.freeze` is a member of `flask.Response`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.from_app:
+    alternative: dom:data-array@1
+    cue: from_app
+    member: dom:web-request@1
+    reason: '`Response.from_app` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.get_app_iter:
+    alternative: dom:data-array@1
+    cue: get_app_iter
+    member: dom:web-request@1
+    reason: '`Response.get_app_iter` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.get_data:
+    alternative: dom:data-array@1
+    cue: get_data
+    member: dom:web-request@1
+    reason: '`Response.get_data` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.get_json:
+    alternative: dom:data-array@1
+    cue: get_json
+    member: dom:web-request@1
+    reason: '`Response.get_json` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.get_wsgi_headers:
+    alternative: dom:data-array@1
+    cue: get_wsgi_headers
+    member: dom:web-request@1
+    reason: '`Response.get_wsgi_headers` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.get_wsgi_response:
+    alternative: dom:data-array@1
+    cue: get_wsgi_response
+    member: dom:web-request@1
+    reason: '`Response.get_wsgi_response` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.make_conditional:
+    alternative: dom:data-array@1
+    cue: make_conditional
+    member: dom:web-request@1
+    reason: '`Response.make_conditional` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.Response.set_cookie:
+    alternative: dom:data-array@1
+    cue: set_cookie
+    member: dom:web-request@1
+    reason: '`Response.set_cookie` is a member of `flask.Response`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask._request_ctx_stack:
+    alternative: dom:data-array@1
+    cue: _request_ctx_stack
+    member: dom:web-request@1
+    reason: '`_request_ctx_stack` is the flask application object itself: it owns the request/response
+      cycle. No data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.abort:
+    alternative: dom:data-array@1
+    cue: abort
+    member: dom:web-request@1
+    reason: '`abort` is the flask application object itself: it owns the request/response cycle. No data
+      structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.after_this_request:
+    alternative: dom:data-array@1
+    cue: after_this_request
+    member: dom:web-request@1
+    reason: '`after_this_request` is the flask application object itself: it owns the request/response
+      cycle. No data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.appcontext_pushed:
+    alternative: dom:data-array@1
+    cue: appcontext_pushed
+    member: dom:web-request@1
+    reason: '`appcontext_pushed` is the flask application object itself: it owns the request/response
+      cycle. No data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.appcontext_tearing_down:
+    alternative: dom:data-array@1
+    cue: appcontext_tearing_down
+    member: dom:web-request@1
+    reason: '`appcontext_tearing_down` is the flask application object itself: it owns the request/response
+      cycle. No data structure or array operation in it.'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.blueprints.BlueprintSetupState:
+    alternative: dom:data-array@1
+    cue: BlueprintSetupState
+    member: dom:web-request@1
+    reason: '`blueprints.BlueprintSetupState` is a member of `flask.blueprints`, a component of the request/response
+      cycle (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.cli.AppGroup:
+    alternative: dom:data-array@1
+    cue: AppGroup
+    member: dom:web-request@1
+    reason: '`cli.AppGroup` is a member of `flask.cli`, a component of the request/response cycle (or
+      the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.cli.FlaskGroup:
+    alternative: dom:data-array@1
+    cue: FlaskGroup
+    member: dom:web-request@1
+    reason: '`cli.FlaskGroup` is a member of `flask.cli`, a component of the request/response cycle (or
+      the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  flask.api.index#flask.cli.FlaskGroup.main:
+    alternative: dom:data-array@1
+    cue: FlaskGroup.main
+    member: dom:web-request@1
+    reason: '`cli.FlaskGroup.main` is a member of `flask.cli`, a component of the request/response cycle
+      (or the application object that owns one).'
+    rejected_because: The page names no DataFrame/Series/array and performs no computation on one; its
+      subject is the web framework's request handling.
+  pandas.reference.api.pandas.api.extensions.extensionarray:
+    alternative: dom:web-request@1
+    cue: extensionarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray._formatter:
+    alternative: dom:web-request@1
+    cue: _formatter
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray._formatter` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray._from_factorized:
+    alternative: dom:web-request@1
+    cue: _from_factorized
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray._from_factorized` documents a
+      data structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray._from_sequence:
+    alternative: dom:web-request@1
+    cue: _from_sequence
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray._from_sequence` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray._from_sequence_of_strings:
+    alternative: dom:web-request@1
+    cue: _from_sequence_of_strings
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray._from_sequence_of_strings` documents
+      a data structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray._reduce:
+    alternative: dom:web-request@1
+    cue: _reduce
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray._reduce` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray._values_for_factorize:
+    alternative: dom:web-request@1
+    cue: _values_for_factorize
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray._values_for_factorize` documents
+      a data structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.argsort:
+    alternative: dom:web-request@1
+    cue: argsort
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.argsort` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.astype:
+    alternative: dom:web-request@1
+    cue: astype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.astype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.equals:
+    alternative: dom:web-request@1
+    cue: equals
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.equals` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.factorize:
+    alternative: dom:web-request@1
+    cue: factorize
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.factorize` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.fillna:
+    alternative: dom:web-request@1
+    cue: fillna
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.fillna` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.insert:
+    alternative: dom:web-request@1
+    cue: insert
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.insert` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.isna:
+    alternative: dom:web-request@1
+    cue: isna
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.isna` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.repeat:
+    alternative: dom:web-request@1
+    cue: repeat
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.repeat` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.searchsorted:
+    alternative: dom:web-request@1
+    cue: searchsorted
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.searchsorted` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.shift:
+    alternative: dom:web-request@1
+    cue: shift
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.shift` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensionarray.take:
+    alternative: dom:web-request@1
+    cue: take
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensionarray.take` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensiondtype:
+    alternative: dom:web-request@1
+    cue: extensiondtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensiondtype` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensiondtype.construct_from_string:
+    alternative: dom:web-request@1
+    cue: construct_from_string
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensiondtype.construct_from_string` documents
+      a data structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.extensiondtype.is_dtype:
+    alternative: dom:web-request@1
+    cue: is_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.extensiondtype.is_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.register_dataframe_accessor:
+    alternative: dom:web-request@1
+    cue: register_dataframe_accessor
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.register_dataframe_accessor` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.register_extension_dtype:
+    alternative: dom:web-request@1
+    cue: register_extension_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.register_extension_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.register_index_accessor:
+    alternative: dom:web-request@1
+    cue: register_index_accessor
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.register_index_accessor` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.extensions.register_series_accessor:
+    alternative: dom:web-request@1
+    cue: register_series_accessor
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.extensions.register_series_accessor` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.indexers.baseindexer.get_window_bounds:
+    alternative: dom:web-request@1
+    cue: get_window_bounds
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.indexers.baseindexer.get_window_bounds` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.indexers.check_array_indexer:
+    alternative: dom:web-request@1
+    cue: check_array_indexer
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.indexers.check_array_indexer` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.indexers.fixedforwardwindowindexer:
+    alternative: dom:web-request@1
+    cue: fixedforwardwindowindexer
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.indexers.fixedforwardwindowindexer` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.indexers.fixedforwardwindowindexer.get_window_bounds:
+    alternative: dom:web-request@1
+    cue: get_window_bounds
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.indexers.fixedforwardwindowindexer.get_window_bounds` documents
+      a data structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.indexers.variableoffsetwindowindexer.get_window_bounds:
+    alternative: dom:web-request@1
+    cue: get_window_bounds
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.indexers.variableoffsetwindowindexer.get_window_bounds`
+      documents a data structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.infer_dtype:
+    alternative: dom:web-request@1
+    cue: infer_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.infer_dtype` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_bool_dtype:
+    alternative: dom:web-request@1
+    cue: is_bool_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_bool_dtype` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_categorical:
+    alternative: dom:web-request@1
+    cue: is_categorical
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_categorical` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_categorical_dtype:
+    alternative: dom:web-request@1
+    cue: is_categorical_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_categorical_dtype` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_complex_dtype:
+    alternative: dom:web-request@1
+    cue: is_complex_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_complex_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_datetime64_any_dtype:
+    alternative: dom:web-request@1
+    cue: is_datetime64_any_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_datetime64_any_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_datetime64_dtype:
+    alternative: dom:web-request@1
+    cue: is_datetime64_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_datetime64_dtype` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_datetime64_ns_dtype:
+    alternative: dom:web-request@1
+    cue: is_datetime64_ns_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_datetime64_ns_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_datetime64tz_dtype:
+    alternative: dom:web-request@1
+    cue: is_datetime64tz_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_datetime64tz_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_extension_array_dtype:
+    alternative: dom:web-request@1
+    cue: is_extension_array_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_extension_array_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_extension_type:
+    alternative: dom:web-request@1
+    cue: is_extension_type
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_extension_type` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_file_like:
+    alternative: dom:web-request@1
+    cue: is_file_like
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_file_like` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_float_dtype:
+    alternative: dom:web-request@1
+    cue: is_float_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_float_dtype` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_hashable:
+    alternative: dom:web-request@1
+    cue: is_hashable
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_hashable` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_int64_dtype:
+    alternative: dom:web-request@1
+    cue: is_int64_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_int64_dtype` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_integer_dtype:
+    alternative: dom:web-request@1
+    cue: is_integer_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_integer_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_interval_dtype:
+    alternative: dom:web-request@1
+    cue: is_interval_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_interval_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_iterator:
+    alternative: dom:web-request@1
+    cue: is_iterator
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_iterator` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_list_like:
+    alternative: dom:web-request@1
+    cue: is_list_like
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_list_like` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_named_tuple:
+    alternative: dom:web-request@1
+    cue: is_named_tuple
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_named_tuple` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_number:
+    alternative: dom:web-request@1
+    cue: is_number
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_number` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_numeric_dtype:
+    alternative: dom:web-request@1
+    cue: is_numeric_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_numeric_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_object_dtype:
+    alternative: dom:web-request@1
+    cue: is_object_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_object_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_period_dtype:
+    alternative: dom:web-request@1
+    cue: is_period_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_period_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_scalar:
+    alternative: dom:web-request@1
+    cue: is_scalar
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_scalar` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_signed_integer_dtype:
+    alternative: dom:web-request@1
+    cue: is_signed_integer_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_signed_integer_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_sparse:
+    alternative: dom:web-request@1
+    cue: is_sparse
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_sparse` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_string_dtype:
+    alternative: dom:web-request@1
+    cue: is_string_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_string_dtype` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_timedelta64_dtype:
+    alternative: dom:web-request@1
+    cue: is_timedelta64_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_timedelta64_dtype` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_timedelta64_ns_dtype:
+    alternative: dom:web-request@1
+    cue: is_timedelta64_ns_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_timedelta64_ns_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.is_unsigned_integer_dtype:
+    alternative: dom:web-request@1
+    cue: is_unsigned_integer_dtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.is_unsigned_integer_dtype` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.api.types.union_categoricals:
+    alternative: dom:web-request@1
+    cue: union_categoricals
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.api.types.union_categoricals` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.array:
+    alternative: dom:web-request@1
+    cue: array
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.array` documents a data structure or an operation on one; no
+      HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.arrowstringarray:
+    alternative: dom:web-request@1
+    cue: arrowstringarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.arrowstringarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.booleanarray:
+    alternative: dom:web-request@1
+    cue: booleanarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.booleanarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.datetimearray:
+    alternative: dom:web-request@1
+    cue: datetimearray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.datetimearray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.integerarray:
+    alternative: dom:web-request@1
+    cue: integerarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.integerarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray:
+    alternative: dom:web-request@1
+    cue: intervalarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.contains:
+    alternative: dom:web-request@1
+    cue: contains
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.contains` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.from_arrays:
+    alternative: dom:web-request@1
+    cue: from_arrays
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.from_arrays` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.from_breaks:
+    alternative: dom:web-request@1
+    cue: from_breaks
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.from_breaks` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.from_tuples:
+    alternative: dom:web-request@1
+    cue: from_tuples
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.from_tuples` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.is_empty:
+    alternative: dom:web-request@1
+    cue: is_empty
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.is_empty` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.overlaps:
+    alternative: dom:web-request@1
+    cue: overlaps
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.overlaps` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.intervalarray.set_closed:
+    alternative: dom:web-request@1
+    cue: set_closed
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.intervalarray.set_closed` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.periodarray:
+    alternative: dom:web-request@1
+    cue: periodarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.periodarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.sparsearray:
+    alternative: dom:web-request@1
+    cue: sparsearray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.sparsearray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.stringarray:
+    alternative: dom:web-request@1
+    cue: stringarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.stringarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.arrays.timedeltaarray:
+    alternative: dom:web-request@1
+    cue: timedeltaarray
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.arrays.timedeltaarray` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.bdate_range:
+    alternative: dom:web-request@1
+    cue: bdate_range
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.bdate_range` documents a data structure or an operation on one;
+      no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categorical:
+    alternative: dom:web-request@1
+    cue: categorical
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categorical` documents a data structure or an operation on one;
+      no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categorical.categories:
+    alternative: dom:web-request@1
+    cue: categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categorical.categories` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categorical.from_codes:
+    alternative: dom:web-request@1
+    cue: from_codes
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categorical.from_codes` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricaldtype:
+    alternative: dom:web-request@1
+    cue: categoricaldtype
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricaldtype` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex:
+    alternative: dom:web-request@1
+    cue: categoricalindex
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.add_categories:
+    alternative: dom:web-request@1
+    cue: add_categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.add_categories` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.categories:
+    alternative: dom:web-request@1
+    cue: categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.categories` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.map:
+    alternative: dom:web-request@1
+    cue: map
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.map` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.remove_categories:
+    alternative: dom:web-request@1
+    cue: remove_categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.remove_categories` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.remove_unused_categories:
+    alternative: dom:web-request@1
+    cue: remove_unused_categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.remove_unused_categories` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.rename_categories:
+    alternative: dom:web-request@1
+    cue: rename_categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.rename_categories` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.reorder_categories:
+    alternative: dom:web-request@1
+    cue: reorder_categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.reorder_categories` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.categoricalindex.set_categories:
+    alternative: dom:web-request@1
+    cue: set_categories
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.categoricalindex.set_categories` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.concat:
+    alternative: dom:web-request@1
+    cue: concat
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.concat` documents a data structure or an operation on one; no
+      HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.aggregate:
+    alternative: dom:web-request@1
+    cue: aggregate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.aggregate` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.all:
+    alternative: dom:web-request@1
+    cue: all
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.all` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.any:
+    alternative: dom:web-request@1
+    cue: any
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.any` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.backfill:
+    alternative: dom:web-request@1
+    cue: backfill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.backfill` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.bfill:
+    alternative: dom:web-request@1
+    cue: bfill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.bfill` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.boxplot:
+    alternative: dom:web-request@1
+    cue: boxplot
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.boxplot` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.corr:
+    alternative: dom:web-request@1
+    cue: corr
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.corr` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.corrwith:
+    alternative: dom:web-request@1
+    cue: corrwith
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.corrwith` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.cov:
+    alternative: dom:web-request@1
+    cue: cov
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.cov` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.cumcount:
+    alternative: dom:web-request@1
+    cue: cumcount
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.cumcount` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.describe:
+    alternative: dom:web-request@1
+    cue: describe
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.describe` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.diff:
+    alternative: dom:web-request@1
+    cue: diff
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.diff` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.ffill:
+    alternative: dom:web-request@1
+    cue: ffill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.ffill` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.fillna:
+    alternative: dom:web-request@1
+    cue: fillna
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.fillna` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.filter:
+    alternative: dom:web-request@1
+    cue: filter
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.filter` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.hist:
+    alternative: dom:web-request@1
+    cue: hist
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.hist` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.idxmax:
+    alternative: dom:web-request@1
+    cue: idxmax
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.idxmax` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.idxmin:
+    alternative: dom:web-request@1
+    cue: idxmin
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.idxmin` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.mad:
+    alternative: dom:web-request@1
+    cue: mad
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.mad` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.nunique:
+    alternative: dom:web-request@1
+    cue: nunique
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.nunique` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.pad:
+    alternative: dom:web-request@1
+    cue: pad
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.pad` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.pct_change:
+    alternative: dom:web-request@1
+    cue: pct_change
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.pct_change` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.quantile:
+    alternative: dom:web-request@1
+    cue: quantile
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.quantile` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.rank:
+    alternative: dom:web-request@1
+    cue: rank
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.rank` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.resample:
+    alternative: dom:web-request@1
+    cue: resample
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.resample` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.sample:
+    alternative: dom:web-request@1
+    cue: sample
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.sample` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.shift:
+    alternative: dom:web-request@1
+    cue: shift
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.shift` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.skew:
+    alternative: dom:web-request@1
+    cue: skew
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.skew` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.take:
+    alternative: dom:web-request@1
+    cue: take
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.take` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.transform:
+    alternative: dom:web-request@1
+    cue: transform
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.transform` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.tshift:
+    alternative: dom:web-request@1
+    cue: tshift
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.tshift` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.dataframegroupby.value_counts:
+    alternative: dom:web-request@1
+    cue: value_counts
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.dataframegroupby.value_counts` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.all:
+    alternative: dom:web-request@1
+    cue: all
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.all` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.any:
+    alternative: dom:web-request@1
+    cue: any
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.any` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.apply:
+    alternative: dom:web-request@1
+    cue: apply
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.apply` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.backfill:
+    alternative: dom:web-request@1
+    cue: backfill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.backfill` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.bfill:
+    alternative: dom:web-request@1
+    cue: bfill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.bfill` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.cumcount:
+    alternative: dom:web-request@1
+    cue: cumcount
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.cumcount` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.ffill:
+    alternative: dom:web-request@1
+    cue: ffill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.ffill` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.first:
+    alternative: dom:web-request@1
+    cue: first
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.first` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.head:
+    alternative: dom:web-request@1
+    cue: head
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.head` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.last:
+    alternative: dom:web-request@1
+    cue: last
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.last` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.max:
+    alternative: dom:web-request@1
+    cue: max
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.max` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.mean:
+    alternative: dom:web-request@1
+    cue: mean
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.mean` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.median:
+    alternative: dom:web-request@1
+    cue: median
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.median` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.min:
+    alternative: dom:web-request@1
+    cue: min
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.min` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.ngroup:
+    alternative: dom:web-request@1
+    cue: ngroup
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.ngroup` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.nth:
+    alternative: dom:web-request@1
+    cue: nth
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.nth` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.ohlc:
+    alternative: dom:web-request@1
+    cue: ohlc
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.ohlc` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.pad:
+    alternative: dom:web-request@1
+    cue: pad
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.pad` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.pct_change:
+    alternative: dom:web-request@1
+    cue: pct_change
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.pct_change` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.pipe:
+    alternative: dom:web-request@1
+    cue: pipe
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.pipe` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.prod:
+    alternative: dom:web-request@1
+    cue: prod
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.prod` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.rank:
+    alternative: dom:web-request@1
+    cue: rank
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.rank` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.sem:
+    alternative: dom:web-request@1
+    cue: sem
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.sem` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.std:
+    alternative: dom:web-request@1
+    cue: std
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.std` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.sum:
+    alternative: dom:web-request@1
+    cue: sum
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.sum` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.tail:
+    alternative: dom:web-request@1
+    cue: tail
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.tail` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.groupby.var:
+    alternative: dom:web-request@1
+    cue: var
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.groupby.var` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.seriesgroupby.aggregate:
+    alternative: dom:web-request@1
+    cue: aggregate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.seriesgroupby.aggregate` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.seriesgroupby.hist:
+    alternative: dom:web-request@1
+    cue: hist
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.seriesgroupby.hist` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.seriesgroupby.nlargest:
+    alternative: dom:web-request@1
+    cue: nlargest
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.seriesgroupby.nlargest` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.seriesgroupby.nsmallest:
+    alternative: dom:web-request@1
+    cue: nsmallest
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.seriesgroupby.nsmallest` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.seriesgroupby.transform:
+    alternative: dom:web-request@1
+    cue: transform
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.seriesgroupby.transform` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.groupby.seriesgroupby.unique:
+    alternative: dom:web-request@1
+    cue: unique
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.groupby.seriesgroupby.unique` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.aggregate:
+    alternative: dom:web-request@1
+    cue: aggregate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.aggregate` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.apply:
+    alternative: dom:web-request@1
+    cue: apply
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.apply` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.asfreq:
+    alternative: dom:web-request@1
+    cue: asfreq
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.asfreq` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.backfill:
+    alternative: dom:web-request@1
+    cue: backfill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.backfill` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.bfill:
+    alternative: dom:web-request@1
+    cue: bfill
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.bfill` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.fillna:
+    alternative: dom:web-request@1
+    cue: fillna
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.fillna` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.first:
+    alternative: dom:web-request@1
+    cue: first
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.first` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.interpolate:
+    alternative: dom:web-request@1
+    cue: interpolate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.interpolate` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.last:
+    alternative: dom:web-request@1
+    cue: last
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.last` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.max:
+    alternative: dom:web-request@1
+    cue: max
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.max` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.mean:
+    alternative: dom:web-request@1
+    cue: mean
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.mean` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.median:
+    alternative: dom:web-request@1
+    cue: median
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.median` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.min:
+    alternative: dom:web-request@1
+    cue: min
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.min` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.nearest:
+    alternative: dom:web-request@1
+    cue: nearest
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.nearest` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.ohlc:
+    alternative: dom:web-request@1
+    cue: ohlc
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.ohlc` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.pipe:
+    alternative: dom:web-request@1
+    cue: pipe
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.pipe` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.prod:
+    alternative: dom:web-request@1
+    cue: prod
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.prod` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.quantile:
+    alternative: dom:web-request@1
+    cue: quantile
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.quantile` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.sem:
+    alternative: dom:web-request@1
+    cue: sem
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.sem` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.sum:
+    alternative: dom:web-request@1
+    cue: sum
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.sum` documents a data structure or an
+      operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.resample.resampler.transform:
+    alternative: dom:web-request@1
+    cue: transform
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.resample.resampler.transform` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.corr:
+    alternative: dom:web-request@1
+    cue: corr
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.corr` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.cov:
+    alternative: dom:web-request@1
+    cue: cov
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.cov` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.mean:
+    alternative: dom:web-request@1
+    cue: mean
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.mean` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.std:
+    alternative: dom:web-request@1
+    cue: std
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.std` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.sum:
+    alternative: dom:web-request@1
+    cue: sum
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.sum` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.var:
+    alternative: dom:web-request@1
+    cue: var
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.ewm.exponentialmovingwindow.var` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.aggregate:
+    alternative: dom:web-request@1
+    cue: aggregate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.aggregate` documents a data
+      structure or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.apply:
+    alternative: dom:web-request@1
+    cue: apply
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.apply` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.corr:
+    alternative: dom:web-request@1
+    cue: corr
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.corr` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.count:
+    alternative: dom:web-request@1
+    cue: count
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.count` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.cov:
+    alternative: dom:web-request@1
+    cue: cov
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.cov` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.kurt:
+    alternative: dom:web-request@1
+    cue: kurt
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.kurt` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.max:
+    alternative: dom:web-request@1
+    cue: max
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.max` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.mean:
+    alternative: dom:web-request@1
+    cue: mean
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.mean` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.median:
+    alternative: dom:web-request@1
+    cue: median
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.median` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.min:
+    alternative: dom:web-request@1
+    cue: min
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.min` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.quantile:
+    alternative: dom:web-request@1
+    cue: quantile
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.quantile` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.rank:
+    alternative: dom:web-request@1
+    cue: rank
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.rank` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.sem:
+    alternative: dom:web-request@1
+    cue: sem
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.sem` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.skew:
+    alternative: dom:web-request@1
+    cue: skew
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.skew` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.std:
+    alternative: dom:web-request@1
+    cue: std
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.std` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.sum:
+    alternative: dom:web-request@1
+    cue: sum
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.sum` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.expanding.expanding.var:
+    alternative: dom:web-request@1
+    cue: var
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.expanding.expanding.var` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.aggregate:
+    alternative: dom:web-request@1
+    cue: aggregate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.aggregate` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.apply:
+    alternative: dom:web-request@1
+    cue: apply
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.apply` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.corr:
+    alternative: dom:web-request@1
+    cue: corr
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.corr` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.count:
+    alternative: dom:web-request@1
+    cue: count
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.count` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.cov:
+    alternative: dom:web-request@1
+    cue: cov
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.cov` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.kurt:
+    alternative: dom:web-request@1
+    cue: kurt
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.kurt` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.max:
+    alternative: dom:web-request@1
+    cue: max
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.max` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.mean:
+    alternative: dom:web-request@1
+    cue: mean
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.mean` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.median:
+    alternative: dom:web-request@1
+    cue: median
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.median` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.min:
+    alternative: dom:web-request@1
+    cue: min
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.min` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.quantile:
+    alternative: dom:web-request@1
+    cue: quantile
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.quantile` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.rank:
+    alternative: dom:web-request@1
+    cue: rank
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.rank` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.sem:
+    alternative: dom:web-request@1
+    cue: sem
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.sem` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.skew:
+    alternative: dom:web-request@1
+    cue: skew
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.skew` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.std:
+    alternative: dom:web-request@1
+    cue: std
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.std` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.sum:
+    alternative: dom:web-request@1
+    cue: sum
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.sum` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.rolling.var:
+    alternative: dom:web-request@1
+    cue: var
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.rolling.var` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.window.mean:
+    alternative: dom:web-request@1
+    cue: mean
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.window.mean` documents a data structure
+      or an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.window.std:
+    alternative: dom:web-request@1
+    cue: std
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.window.std` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.window.sum:
+    alternative: dom:web-request@1
+    cue: sum
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.window.sum` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.core.window.rolling.window.var:
+    alternative: dom:web-request@1
+    cue: var
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.core.window.rolling.window.var` documents a data structure or
+      an operation on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.crosstab:
+    alternative: dom:web-request@1
+    cue: crosstab
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.crosstab` documents a data structure or an operation on one;
+      no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.cut:
+    alternative: dom:web-request@1
+    cue: cut
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.cut` documents a data structure or an operation on one; no HTTP
+      request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe:
+    alternative: dom:web-request@1
+    cue: dataframe
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe` documents a data structure or an operation on one;
+      no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.abs:
+    alternative: dom:web-request@1
+    cue: abs
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.abs` documents a data structure or an operation on
+      one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.add:
+    alternative: dom:web-request@1
+    cue: add
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.add` documents a data structure or an operation on
+      one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.add_prefix:
+    alternative: dom:web-request@1
+    cue: add_prefix
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.add_prefix` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.add_suffix:
+    alternative: dom:web-request@1
+    cue: add_suffix
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.add_suffix` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.agg:
+    alternative: dom:web-request@1
+    cue: agg
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.agg` documents a data structure or an operation on
+      one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.aggregate:
+    alternative: dom:web-request@1
+    cue: aggregate
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.aggregate` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.align:
+    alternative: dom:web-request@1
+    cue: align
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.align` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.all:
+    alternative: dom:web-request@1
+    cue: all
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.all` documents a data structure or an operation on
+      one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.any:
+    alternative: dom:web-request@1
+    cue: any
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.any` documents a data structure or an operation on
+      one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.append:
+    alternative: dom:web-request@1
+    cue: append
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.append` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.apply:
+    alternative: dom:web-request@1
+    cue: apply
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.apply` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.applymap:
+    alternative: dom:web-request@1
+    cue: applymap
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.applymap` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+  pandas.reference.api.pandas.dataframe.asfreq:
+    alternative: dom:web-request@1
+    cue: asfreq
+    member: dom:data-array@1
+    reason: '`pandas.reference.api.pandas.dataframe.asfreq` documents a data structure or an operation
+      on one; no HTTP request or response appears in it.'
+    rejected_because: The page names no flask application, route, request or response object; it is part
+      of the data-computation library.
+schema:
+  corpus: devdocs
+  taxonomy_version: 1

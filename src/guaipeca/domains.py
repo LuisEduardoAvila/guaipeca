@@ -139,6 +139,11 @@ class Overrides:
     version: int
     documents: dict[str, dict] = field(default_factory=dict)
     source_path: Path | None = None
+    # False for the "taxonomy present, no override file" case
+    # (``load_assigner``), which is a legitimate way to install a taxonomy with
+    # nothing classified: the key-form guard only judges keys a file actually
+    # wrote.
+    source_exists: bool = True
 
 
 def labels_by_id(taxonomy: Taxonomy | None) -> dict[str, str]:
@@ -412,7 +417,9 @@ def load_overrides(path: str | os.PathLike, taxonomy: Taxonomy) -> Overrides:
             "clear_inferred": clear_inferred,
         }
 
-    return Overrides(version=version, documents=documents, source_path=path)
+    return Overrides(
+        version=version, documents=documents, source_path=path, source_exists=True
+    )
 
 
 def merge_assignments(
@@ -671,6 +678,167 @@ class DomainAssigner:
             )
 
 
+def _other_form_hint(key: str, corpus_root: str) -> str | None:
+    """Name the key form a key was probably written in, when it is not the walked one.
+
+    Only a hint for the refusal message: the comparison itself is verbatim, and
+    nothing downstream normalises. Each branch is one of the three forms a
+    hand-written override takes (guaipeca#292, check-environment §6.2):
+    corpus-relative, absolute, or the walked form with a ``./`` prefix.
+    """
+    root = corpus_root.rstrip("/")
+    if os.path.isabs(key):
+        return (
+            "an absolute path (the walk emits the corpus path as configured, "
+            "which may be relative)"
+        )
+    if key.startswith("./"):
+        return f"the walked form with a './' prefix; write {key[2:]!r}"
+    if root and root != "." and not key.startswith(root + "/") and "/" in key:
+        relative = key.split("/", 1)[1]
+        return f"corpus-relative; write {os.path.join(root, relative)!r}"
+    return None
+
+
+def _nearest_scanned(key: str, scanned: set[str]) -> str | None:
+    """The scanned path closest to ``key``: longest shared suffix, then name.
+
+    Trailing components first (a typo in a directory still finds the file), then
+    a common-prefix count on the basename, so ``cc.md``'s nearest is ``c.md``
+    and not the first file in the corpus. A key identical to no path but in a
+    wrong form shares its whole tail, so the first rule alone finds it.
+    """
+    key_parts = [part for part in key.replace(os.sep, "/").split("/") if part]
+    key_name = key_parts[-1] if key_parts else ""
+    best: str | None = None
+    best_score: tuple[int, int] = (-1, -1)
+    for path in sorted(scanned):
+        parts = [part for part in path.replace(os.sep, "/").split("/") if part]
+        score = 0
+        for left, right in zip(reversed(key_parts), reversed(parts)):
+            if left != right:
+                break
+            score += 1
+        name = parts[-1] if parts else ""
+        shared = 0
+        for left, right in zip(key_name, name):
+            if left != right:
+                break
+            shared += 1
+        candidate = (score, shared)
+        if candidate > best_score:
+            best, best_score = path, candidate
+    return best
+
+
+def check_override_keys(
+    overrides: Overrides,
+    corpus_root: str | os.PathLike,
+    scanned: Iterable[str],
+    *,
+    require_complete: bool = False,
+) -> dict | None:
+    """Refuse an override whose keys are not the strings this scan emitted.
+
+    A pre-flight, run where the scan is known and before any document is
+    classified: a key form the walk did not emit matches **nothing**, and
+    without this check that is a log line — the run exits 0 and publishes a
+    payload whose every metric is zero (guaipeca#292, check-environment §6.1).
+
+    Every authored key must match this scan: a partially typo'd override that
+    matched "some" would silently leave the page a row needs unclassified.
+    ``require_complete`` adds the other direction — every scanned document must
+    be named — and defaults to **off**, because an override that names a subset
+    is legal: the rest report ``dom:unknown`` (guaipeca#257), and the fixture's
+    own smoke run relies on it. A projection that emits one key per live page
+    has no such excuse, so it checks with ``require_complete=True``: the loader
+    cannot tell an author that a document was forgotten, and that check can.
+
+    The comparison is **verbatim** against ``scanned`` as walked: the walk emits
+    ``os.path.join(root, filename)`` from ``corpus.path`` as configured
+    (``index.py`` ``_scan_files``), never resolved, so a resolved or
+    corpus-relative key is a mismatch by design. Returns ``None`` when the
+    override agrees with the scan, else the structured mismatch
+    ``{wrong_form, missing, examples}`` — a pure value, so this is testable
+    without an index.
+    """
+    if not overrides.source_exists:
+        # A taxonomy with no override file classifies nothing by design
+        # (``load_assigner``); there are no keys to judge.
+        return None
+    scanned_set = set(scanned)
+    authored = set(overrides.documents)
+    unmatched = sorted(authored - scanned_set)
+    if not unmatched:
+        # A key form that is right for every key still has to cover the corpus:
+        # an override that names nothing the walk found is refused below; this
+        # side refuses an override that leaves a scanned document out.
+        missing = sorted(scanned_set - authored) if require_complete else []
+        if missing:
+            return {
+                "wrong_form": 0,
+                "missing": len(missing),
+                "examples": [(None, path, None) for path in missing[:3]],
+            }
+        return None
+
+    examples = [
+        (
+            key,
+            _nearest_scanned(key, scanned_set),
+            _other_form_hint(key, os.fspath(corpus_root)),
+        )
+        for key in unmatched[:3]
+    ]
+    return {
+        "wrong_form": len(unmatched),
+        "missing": 0,
+        "examples": examples,
+    }
+
+
+def override_key_refusal(
+    overrides: Overrides,
+    corpus_root: str | os.PathLike,
+    mismatch: dict,
+) -> DomainConfigError:
+    """The :class:`DomainConfigError` a key-form mismatch is refused with.
+
+    Same shape as the loaders' refusals (file, then the offending value), so the
+    index run reports it as ``refused_reason: "domain_config"`` and nothing is
+    published (``index.py``). Names the override, the walked root it was
+    compared against, the count in each wrong form, and up to three
+    key/nearest-path pairs.
+    """
+    source = overrides.source_path or Path(OVERRIDE_FILENAME)
+    root = os.fspath(corpus_root)
+    if mismatch["wrong_form"]:
+        examples = "; ".join(
+            f"{key!r} has no scanned match (nearest scanned path "
+            f"{nearest!r}" + (f"; it looks like {hint}" if hint else "") + ")"
+            for key, nearest, hint in mismatch["examples"]
+        )
+        message = (
+            f"{mismatch['wrong_form']} document key(s) match no scanned path "
+            f"in {root!r} (compared verbatim to the walked root, which is the "
+            f"corpus path as configured). {examples}"
+        )
+    else:
+        missing = "; ".join(repr(path) for _, path, _ in mismatch["examples"])
+        more = (
+            f" and {mismatch['missing'] - len(mismatch['examples'])} more"
+            if mismatch["missing"] > len(mismatch["examples"])
+            else ""
+        )
+        message = (
+            f"{mismatch['missing']} scanned document(s) under {root!r} have no "
+            f"entry in this override (compared verbatim to the walked root): "
+            f"{missing}{more}. Every corpus page needs exactly one key; the "
+            "reserved dom:unknown id is a report, not a way to leave a page out."
+        )
+    return DomainConfigError(source, message)
+
+
 def taxonomy_path_for(
     config_path: str | os.PathLike | None,
 ) -> Path | None:
@@ -734,5 +902,7 @@ def load_assigner(
     if override_path.exists():
         overrides = load_overrides(override_path, taxonomy)
     else:
-        overrides = Overrides(version=taxonomy.version, documents={})
+        overrides = Overrides(
+            version=taxonomy.version, documents={}, source_exists=False
+        )
     return DomainAssigner(taxonomy, overrides)

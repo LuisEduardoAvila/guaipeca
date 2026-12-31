@@ -225,10 +225,17 @@ made the block that used to sit here the sole copy:
 |---|---|---|
 | deployment override (3-way arm) | `benchmarks/scope-runs/domains.override.yaml` | `d3fae42d05975266de627eac73e667b85f86d221cc4a19bebd3d728d17142350` |
 
-It is 8 paths, one `domains:` entry each, keyed exactly as the scanner emits
-them; the committed copy is byte-identical to the one the headline run loaded,
-and a scoped payload records it by path and digest so a re-projection that
-reorders or reformats the keys is visible in `provenance` rather than silent.
+It is 8 paths, one `domains:` entry each, keyed by `Path(corpus.path) / <relative
+path>` **as walked, from the repository root** — `benchmarks/fixture/corpus/api_reference.md`,
+not `corpus/api_reference.md` and not an absolute path — the committed copy is
+byte-identical to the one the headline run loaded, and a scoped payload records
+it by path and digest so a re-projection that reorders or reformats the keys is
+visible in `provenance` rather than silent. The comparison is verbatim
+(`domains.py` `DomainAssigner.authored_ids` and `report_unmatched`), so the wrong
+root is a 0/8 match that a scoped run reports as `0 documents; mean 0.00` and,
+before guaipeca#292, exited 0 on. An override that does not match this rule is
+now refused at index time — see `check_override_keys` in
+`src/guaipeca/domains.py`.
 
 Index run:
 

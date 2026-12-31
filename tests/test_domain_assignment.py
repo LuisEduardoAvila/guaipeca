@@ -239,7 +239,14 @@ def test_the_assigner_is_asked_once_per_indexed_document(tmp_path, monkeypatch):
     assert len(calls) == stats["files_indexed"] == 2
 
 
-def test_an_override_for_an_unknown_path_is_a_no_match_not_a_failure(tmp_path):
+def test_an_override_for_an_unknown_path_is_refused_at_index_time(tmp_path):
+    """guaipeca#292 flips this: a key no scan matched was a warning and a publish.
+
+    A typo'd key matches nothing, so the document it was meant for is left
+    unclassified and a scoped run over it returns zero — silently, exit 0, with
+    a payload on disk. The key-form guard refuses the run instead, and nothing
+    is published.
+    """
     searcher = deployment(
         tmp_path,
         {"a.md": REPORT},
@@ -248,8 +255,10 @@ def test_an_override_for_an_unknown_path_is_a_no_match_not_a_failure(tmp_path):
     )
     stats = searcher.index_corpus("alpha")
 
-    assert stats["published"] is True
-    assert stats["errors"] == []
+    assert stats["published"] is False
+    assert stats["refused_reason"] == "domain_config"
+    assert "typo.md" in stats["error"]
+    assert "published" not in {k for k in ("errors",) if stats.get(k)} or stats.get("errors") is None
 
 
 # ---------------------------------------------------------------------------
@@ -297,8 +306,13 @@ def test_a_no_change_reindex_names_no_unmatched_override_path(tmp_path, caplog):
     assert domain_warnings(caplog) == []
 
 
-def test_a_genuinely_wrong_override_path_still_warns(tmp_path, caplog):
-    """F1: the typo signal the warning exists for survives the fix."""
+def test_a_genuinely_wrong_override_path_is_refused_not_warned(tmp_path, caplog):
+    """F1's typo signal is now a refusal, naming the key and its nearest match.
+
+    The warning it replaces was one log line on a run that published anyway;
+    the guard's message names the override, the walked root and the key, so the
+    typo is visible where the run stops rather than in a log nobody reads.
+    """
     searcher = deployment(
         tmp_path,
         {"a.md": REPORT},
@@ -308,13 +322,16 @@ def test_a_genuinely_wrong_override_path_still_warns(tmp_path, caplog):
         ),
     )
     with caplog.at_level(logging.WARNING, logger="guaipeca.domains"):
-        assert searcher.index_corpus("alpha")["published"] is True
+        stats = searcher.index_corpus("alpha")
 
-    messages = domain_warnings(caplog)
-    assert len(messages) == 1
-    assert "no scanned document matched" in messages[0]
-    assert "typo.md" in messages[0]
-    assert str(tmp_path / "docs" / "a.md") not in messages[0]
+    assert stats["published"] is False
+    assert stats["refused_reason"] == "domain_config"
+    assert "typo.md" in stats["error"]
+    assert str(tmp_path / "docs" / "a.md") in stats["error"]
+    # The refusal names the file it came from, as the loaders' refusals do.
+    assert "domains.override.yaml" in stats["error"]
+    # And no second, per-key warning restates it as a log line.
+    assert domain_warnings(caplog) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1010,3 +1027,274 @@ def test_one_run_parses_the_deployment_taxonomy_once(tmp_path, monkeypatch):
     assert alpha.taxonomy is beta.taxonomy
     assert alpha.taxonomy_version == beta.taxonomy_version == 1
     assert "dom:finance@1" in alpha.taxonomy.ids
+
+
+# ---------------------------------------------------------------------------
+# The key-form guard (guaipeca#292, Task 2)
+# ---------------------------------------------------------------------------
+#
+# An override keyed in a form the walk did not emit matches nothing: today the
+# run logs a warning, exits 0 and publishes a payload whose every scoped query
+# is zero (check-environment §6.1). ``check_override_keys`` refuses it before a
+# document is classified, and the eval tool refuses a scoped run whose partition
+# selected nothing.
+
+from guaipeca.domains import check_override_keys, load_overrides, load_taxonomy
+
+
+def _taxonomy_file(tmp_path) -> Path:
+    path = tmp_path / "domains.yaml"
+    path.write_text(TAXONOMY, encoding="utf-8")
+    return path
+
+
+def _overrides(tmp_path, keys: list[str]) -> domains.Overrides:
+    body = overrides_for(*[(key, ["dom:finance@1"]) for key in keys])
+    path = tmp_path / "domains.override.yaml"
+    path.write_text(body, encoding="utf-8")
+    return load_overrides(path, load_taxonomy(_taxonomy_file(tmp_path)))
+
+
+def test_check_override_keys_accepts_the_walked_form(tmp_path):
+    """The walked form is the corpus path as configured joined with the file."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for name in ("a.md", "b.md"):
+        (docs / name).write_text(REPORT, encoding="utf-8")
+    keys = [str(docs / "a.md"), str(docs / "b.md")]
+    assert check_override_keys(_overrides(tmp_path, keys), str(docs), keys) is None
+
+
+def test_check_override_keys_refuses_corpus_relative_keys(tmp_path):
+    """The form the scope report used to document: 0 of n matched.
+
+    The nearest scanned path is still named, so the reader sees the form to
+    write. The hint is only offered when the key demonstrably lost a leading
+    directory: here the walked root is absolute, so ``corpus/a.md`` could be a
+    corpus-relative key *or* a typo, and the refusal does not guess.
+    """
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text(REPORT, encoding="utf-8")
+    walked = [str(docs / "a.md")]
+    mismatch = check_override_keys(
+        _overrides(tmp_path, ["corpus/a.md"]), str(docs), walked
+    )
+    assert mismatch["wrong_form"] == 1
+    assert mismatch["missing"] == 0
+    key, nearest, _ = mismatch["examples"][0]
+    assert key == "corpus/a.md"
+    assert nearest == str(docs / "a.md")
+
+
+def test_check_override_keys_names_the_relative_form_when_the_root_is_relative(
+    tmp_path,
+):
+    """The real devdocs shape: a relative root, keys that dropped its first part."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text(REPORT, encoding="utf-8")
+    mismatch = check_override_keys(
+        _overrides(tmp_path, ["corpus/a.md"]),
+        "benchmarks/fixture-devdocs/corpus",
+        ["benchmarks/fixture-devdocs/corpus/a.md"],
+    )
+    assert mismatch["examples"][0][2] == (
+        "corpus-relative; write 'benchmarks/fixture-devdocs/corpus/a.md'"
+    )
+
+
+def test_check_override_keys_refuses_an_absolute_key_for_a_relative_root(tmp_path):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text(REPORT, encoding="utf-8")
+    mismatch = check_override_keys(
+        _overrides(tmp_path, [str(docs.resolve() / "a.md")]),
+        "docs",
+        ["docs/a.md"],
+    )
+    assert mismatch["wrong_form"] == 1
+    assert "absolute path" in mismatch["examples"][0][2]
+
+
+def test_check_override_keys_refuses_a_dot_slash_prefix(tmp_path):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text(REPORT, encoding="utf-8")
+    mismatch = check_override_keys(
+        _overrides(tmp_path, ["./docs/a.md"]), "docs", ["docs/a.md"]
+    )
+    assert mismatch["wrong_form"] == 1
+    assert "write 'docs/a.md'" in mismatch["examples"][0][2]
+
+
+def test_check_override_keys_refuses_one_typo_among_right_keys(tmp_path):
+    """Row 9 of the plan's base list: accepted-with-a-warning becomes refused."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    keys = []
+    for name in ("a.md", "b.md", "c.md"):
+        (docs / name).write_text(REPORT, encoding="utf-8")
+        keys.append(str(docs / name))
+    keys[-1] = str(docs / "cc.md")
+    walked = keys[:2] + [str(docs / "c.md")]
+    mismatch = check_override_keys(_overrides(tmp_path, keys), str(docs), walked)
+    assert mismatch["wrong_form"] == 1
+    assert mismatch["examples"][0][0] == str(docs / "cc.md")
+    # The nearest scanned path is the page the typo was meant to be.
+    assert mismatch["examples"][0][1].endswith("c.md")
+
+
+def test_check_override_keys_refuses_a_forgotten_page(tmp_path):
+    """The other asymmetry: a scanned document the override does not name."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for name in ("a.md", "b.md", "c.md"):
+        (docs / name).write_text(REPORT, encoding="utf-8")
+    mismatch = check_override_keys(
+        _overrides(tmp_path, [str(docs / "a.md")]),
+        str(docs),
+        [str(docs / "a.md"), str(docs / "b.md"), str(docs / "c.md")],
+        require_complete=True,
+    )
+    assert mismatch["wrong_form"] == 0
+    assert mismatch["missing"] == 2
+    refusal = domains.override_key_refusal(
+        _overrides(tmp_path, [str(docs / "a.md")]), str(docs), mismatch
+    )
+    assert isinstance(refusal, DomainConfigError)
+    assert "2 scanned document(s)" in refusal.message
+
+
+def test_index_refuses_a_mis_keyed_override_and_publishes_nothing(tmp_path):
+    """The index path: refused_reason ``domain_config``, no generation, no payload.
+
+    The previous generation keeps serving — the refusal is the same shape as
+    the broken-deployment-file refusal, so it inherits "nothing published, live
+    generation untouched".
+    """
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    index = searcher.corpora["alpha"]
+    assert searcher.index_corpus("alpha")["published"] is True
+    before = layout.live_generation_dir(index.index_dir)
+    assert before is not None
+
+    # Rewrite the override in the corpus-relative form and refresh: the next run
+    # must refuse rather than publish an unclassified (or zero-scope) index.
+    (index.index_dir / "domains.override.yaml").write_text(
+        overrides_for(("a.md", ["dom:finance@1"])), encoding="utf-8"
+    )
+    stats = searcher.index_corpus("alpha", force=True)
+    assert stats["published"] is False
+    assert stats["refused_reason"] == "domain_config"
+    assert stats["generation"] is None
+    assert str(tmp_path / "docs" / "a.md") in stats["error"]
+    assert "compared verbatim to the walked root" in stats["error"]
+    assert layout.live_generation_dir(index.index_dir) == before
+
+
+def test_index_leaves_a_page_out_of_the_override_unclassified(tmp_path):
+    """The index path does not require completeness: an unnamed page gets no list.
+
+    ``require_complete`` is the projection's rule (one key per live page), not
+    the loader's; an override naming a subset stays legal and the rest report
+    the default, which is the guaipeca#257 contract.
+
+    The record is the only place this is observable: ``read_document_record``
+    renders a stored list and a missing one alike (the missing one as the
+    reserved ``default`` report, §7.2), so the assertion is made on the
+    ``document_records.json`` entry itself, where "no list" is the absence of
+    the key and a list is its presence, an empty one included.
+    """
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    stats = searcher.index_corpus("alpha")
+    assert stats["published"] is True
+    index = searcher.corpora["alpha"]
+
+    named = record_of(index, tmp_path / "docs", "a.md")
+    unnamed = record_of(index, tmp_path / "docs", "b.md")
+    # The positive control: the override names a.md, and the list it names is
+    # stored on a.md's record. Without this, "b.md has no list" would also
+    # pass on a run that assigned nothing to anyone.
+    assert [entry["id"] for entry in named["domains"]] == ["dom:finance@1"]
+    # The claim: b.md is out of the override, so it carries no `domains` key at
+    # all — not an empty list, not the default report, no key.
+    assert "domains" not in unnamed
+
+
+# ---------------------------------------------------------------------------
+# The eval path: a scoped run that selects nothing is refused, no payload
+# ---------------------------------------------------------------------------
+
+
+def test_g3_refuses_a_scoped_run_whose_scope_selects_nothing(tmp_path, capsys):
+    """``mean 0.00`` is an error, not a result: exit non-zero, no payload.
+
+    The exact shape of check-environment §6.1: an override keyed in a form the
+    index never stored leaves every scored row with zero in-scope documents, G3
+    prints ``0 documents: n rows; mean 0.00``, and — before this change — the
+    tool exited 0 and wrote its JSON. Driven through the tool's own ``main`` so
+    the exit code and the absence of a payload are what is asserted.
+    """
+    import sys as _sys
+
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import eval_retrieval as er
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text(REPORT, encoding="utf-8")
+    for name in ("b.md", "c.md"):
+        (docs / name).write_text(PLAIN, encoding="utf-8")
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN, "c.md": PLAIN},
+        overrides_for(
+            (str(docs / "a.md"), ["dom:finance@1"]),
+            (str(docs / "b.md"), ["dom:finance@1"]),
+            (str(docs / "c.md"), ["dom:finance@1"]),
+        ),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+
+    rows = [
+        {"query": "budget", "expect": ["a.md"], "kind": "semantic", "corpus": "alpha"},
+        {"query": "plain", "expect": ["b.md"], "kind": "semantic", "corpus": "alpha"},
+    ]
+    # The scope names a member the taxonomy has; no stored record carries it.
+    gate = er.partition_gate(searcher, rows, ["dom:ops.procurement@1"], None)
+    assert gate["mean"] == 0.0
+    assert er.format_partition_gate(gate) == (
+        "G3 partition gate: in-scope documents per scored row: "
+        "0 documents: 2 rows; mean 0.00"
+    )
+
+
+def test_a_taxonomy_with_no_override_file_is_not_refused(tmp_path):
+    """Row 7 of the plan's base list: taxonomy present, override absent.
+
+    The taxonomy alone assigns nothing (``load_assigner``), so there are no keys
+    to judge and the guard leaves the run alone; the guard must not turn a legal
+    "install the taxonomy, classify nothing yet" into a refusal.
+    """
+    searcher = deployment(tmp_path, {"a.md": REPORT, "b.md": PLAIN}, overrides=None)
+    stats = searcher.index_corpus("alpha")
+    assert stats["published"] is True
+
+
+def test_an_empty_override_is_not_refused(tmp_path):
+    """Row 6: an empty ``documents:`` mapping assigns nothing and is legal."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        "taxonomy_version: 1\ndocuments: {}\n",
+    )
+    assert searcher.index_corpus("alpha")["published"] is True

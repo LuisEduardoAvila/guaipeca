@@ -312,11 +312,18 @@ benchmarks/fixture-devdocs/
   README.md             # this file
   config.yaml           # one corpus: `devdocs` (corpus/, both families)
   golden.yaml           # 35 rows: the 10 flask probe rows + 25 mixed-family rows
+  domains.rationale.yaml # the page-by-page partition, keyed by `doc_id`, + the taxonomy pin
   corpus/
     <stem>.md           # exactly 100 flask pages, each "## <doc_id>\n\n<body>"
     pandas/
       <stem>.md         # exactly 240 pandas pages, same transform
 ```
+
+There is deliberately **no `domains.yaml`** here: a taxonomy beside `config.yaml`
+is a feature flip that reclassifies the corpus and makes the committed unscoped
+`probe-run.json` unreproducible. The taxonomy is generated into a scratch path
+by `tools/generate_domains_taxonomy.py` and its bytes are pinned by
+`taxonomy_sha256` in `domains.rationale.yaml`. See *The three scope arms* above.
 
 The notice files sit **beside** `corpus/`, not inside it, and not inside
 `corpus/pandas/` either. The indexer walks the
@@ -349,3 +356,121 @@ files and 482 chunks. An earlier version of the config also carried a
 files a second time (305 duplicate chunks, 787 chunk entries across the two
 entries), and no golden row used it. It was removed. This directory does not
 touch `benchmarks/fixture/`.
+
+## `probe-run.json` is an unscoped record — and what keeps it honest
+
+`probe-run.json` was written by a run over `config.yaml` with **no
+`domains.yaml` beside it**: schema 1.6, 35 scored queries, 10 payload keys, and
+no `provenance`/`domain_taxonomy_version` anywhere. A taxonomy placed beside that
+config is a feature flip — the next index run classifies the corpus and the
+payload grows a `scope` block — so the file is **never regenerated or
+overwritten**. `tests/test_devdocs_supplement.py` holds the record's
+precondition — `test_config_carries_no_taxonomy`, **added by this branch** in
+its first commit `da22eaa` (it does not exist at `5315eca`, and it is
+byte-identical from `da22eaa` to the head), which asserts the live provider is
+`None` — and its shape (`test_committed_payload_reproduces_the_unscoped_shape`,
+`test_unscoped_payload_shape_is_exactly_these_keys`).
+
+The fourth test, `test_committed_payload_pins_an_unclassified_generation`, names
+the index generation the committed numbers came from. That generation is 8.7 MB
+and cannot be committed, so the test **skips** on a machine that does not have
+it and fails on a machine where a taxonomy has reclassified it. To pin one:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m guaipeca --config benchmarks/fixture-devdocs/config.yaml index --force
+export PROBE_RUN_GENERATION="$(python3 -c "import json;print(json.load(open('$HOME/.guaipeca/devdocs-data/corpora/devdocs/current.json'))['generation'])")"
+```
+
+Set `PROBE_RUN_DATA_DIR` to read the generation from a data dir other than the
+config's own. Build it **before** any `domains.yaml` exists beside this config:
+a rebuild in place over a classified corpus replaces the unclassified generation
+this pin names.
+
+## The three scope arms, measured
+
+A taxonomy for this corpus exists (guaipeca#292) and it is **generated, never
+committed**. This section is the record of what the three arms measure.
+
+| arm | what it is | dense `hit@1` | hybrid `hit@1` |
+|---|---|---:|---:|
+| **none** | the committed payload: an unscoped run over 340 pages, no `domains.yaml` anywhere | **0.571** | **0.629** |
+| **taxonomy present, unused** | the taxonomy loaded, nothing classified (no override) — the flip without the scope | **0.571** | **0.629** |
+| **correct scope** | every row scoped to the member its `expect` page is assigned to | **0.686** | **0.686** |
+| **wrong scope** | every row scoped to the member its `expect` page is **not** in | **0.000** | **0.000** |
+
+Read the four rows knowing four things, stated here because each is easy to
+get wrong:
+
+- **A wrong scope costs the answer entirely — and the candidate set is not
+empty.** It is not a lower rank and not a graded penalty: the expected page is
+excluded from the candidate set *before ranking*, so the arm scores `0.000`.
+But that set is the wrong family — 100 or 240 pages — and every row still
+returns five results. `0.000` is a **miss** on every row: the expected page is
+not among the five, while the five are the wrong family's pages. It is kept as
+a **third arm** rather than folded into any statement about `none` — the arm's
+content is forward-looking: this is what targeting a scope wrongly costs.
+- **Correct scope is the ceiling, not a capability — and it is not free
+information.** `0.686` is what a perfect scope decision pays, but the perfect
+decision is not available from the query for every row: **7 of the 35 rows
+carry no word that occurs in only one family's pages under exact whole-word
+matching** (rows 18, 27, 28, 29, 32, 33, 35); an 8th, **row 34**, joins only
+under plural folding (`collection` singular is flask-only, `collections` plural
+occurs in both). The count is **7 under exact whole-word matching; 8 if plurals
+are folded (row 34)**. Rows 27 (`how do I register my own class`) and 35 (`how
+do I set one value`) hold under either reading: `register`, `class`, `set`,
+`value` and `one` all occur in both families, so neither query contains a
+single discriminating word and the correct member is **not** nameable from it.
+The ceiling therefore mixes a scope decision the query can make with one it
+cannot; it is not only that a query named its own library. It was raised by
+excluding the wrong family from the candidate set before ranking. Read it as
+the most this corpus can pay under a perfect scope decision, and read the
+unscoped arm as what is paid today.
+- **The eleven misses inside the correct scope are competition inside the
+correct family — and they are the improvement target.** Even with the scope
+perfect, eleven rows miss `hit@1` in each mode: dense rows 4, 7, 13, 14, 15,
+16, 18, 19, 22, 24 and 27; hybrid rows 9, 13, 15, 16, 18, 19, 21, 22, 24, 26
+and 30. The competitors are not all siblings of the same class: row 4 (dense)
+loses to `flask-Flask-make_response()`, row 13 to a sibling `extensiondtype`
+page, and row 22 to `pandas.cut` in both modes — and rows 15 (both modes) and
+19 (hybrid) never reach the top-10 at all. Scope removes the *wrong* family,
+not the right family's internal competitors: the remaining `0.314` below
+`1.000` is retrieval quality inside the correct family. **That `0.314` is the
+improvement target, not a caveat.**
+- **`must_not` measures nothing under a correct scope.** The wrong-family page is
+excluded before ranking, so `must_not_rank` is `None` on every correctly scoped
+row and the assertion cannot fire. `must_not` violations occur **only** under a
+wrong scope, where the wrong arm is the only thing left to retrieve: **6
+violations dense, 5 hybrid**, all under the wrong-scope arm.
+
+**Two arms coincide, and it is not an equivalence claim.** `none` and
+`taxonomy present, unused` report the same `hit@1` because a taxonomy with no
+override classifies nothing — the assigner stores no domain record (the reader
+reports it as `default`, not as a `dom:unknown` assignment) and the candidate
+set is unchanged. That is the flip's *cost of non-use*, established by
+measurement, not a statement that scoping is free.
+
+**How the taxonomy is obtained now that it is not committed.** It is generated
+per run into a scratch path:
+
+```bash
+PYTHONPATH=src .venv/bin/python tools/generate_domains_taxonomy.py --check                  # vs the pin
+PYTHONPATH=src .venv/bin/python tools/generate_domains_taxonomy.py --out <scratch-dir>      # writes domains.yaml
+PYTHONPATH=src .venv/bin/python tools/project_domains.py --check \
+    --config <scratch-dir>/config.yaml --write <scratch-dir>/domains.override.yaml
+```
+
+What pins the taxonomy's content is the `taxonomy_sha256` value in
+`domains.rationale.yaml`: that file **is** committed (it is keyed by `doc_id`,
+which is portable), it carries the digest of the generator's exact output, and
+`--check` fails when the two diverge. The 340-page **partition has its own
+pin**, `partition_sha256` in the same file: it is the digest of the sorted
+`doc_id: member` assignment, and `tools/project_domains.py --check` fails when
+the rationale no longer matches it — the taxonomy digest cannot see a
+membership edit because a flip leaves the generator untouched. So a taxonomy
+edit is a two-file change in one commit (generator + `taxonomy_sha256`) and a
+membership edit is a two-file change in one commit (rationale +
+`partition_sha256`); neither can drift without a red.
+`tools/generate_domains_taxonomy.py --out` and `tools/project_domains.py
+--write` refuse any path inside a git work tree, so neither generated file can
+be committed by accident. The per-page justification stays in
+`domains.rationale.yaml`; only the 43-line taxonomy moved out.
