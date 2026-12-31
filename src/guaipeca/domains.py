@@ -139,6 +139,11 @@ class Overrides:
     version: int
     documents: dict[str, dict] = field(default_factory=dict)
     source_path: Path | None = None
+    # False for the "taxonomy present, no override file" case
+    # (``load_assigner``), which is a legitimate way to install a taxonomy with
+    # nothing classified: the key-form guard only judges keys a file actually
+    # wrote.
+    source_exists: bool = True
 
 
 def labels_by_id(taxonomy: Taxonomy | None) -> dict[str, str]:
@@ -412,7 +417,9 @@ def load_overrides(path: str | os.PathLike, taxonomy: Taxonomy) -> Overrides:
             "clear_inferred": clear_inferred,
         }
 
-    return Overrides(version=version, documents=documents, source_path=path)
+    return Overrides(
+        version=version, documents=documents, source_path=path, source_exists=True
+    )
 
 
 def merge_assignments(
@@ -755,6 +762,10 @@ def check_override_keys(
     ``{wrong_form, missing, examples}`` — a pure value, so this is testable
     without an index.
     """
+    if not overrides.source_exists:
+        # A taxonomy with no override file classifies nothing by design
+        # (``load_assigner``); there are no keys to judge.
+        return None
     scanned_set = set(scanned)
     authored = set(overrides.documents)
     unmatched = sorted(authored - scanned_set)
@@ -891,5 +902,7 @@ def load_assigner(
     if override_path.exists():
         overrides = load_overrides(override_path, taxonomy)
     else:
-        overrides = Overrides(version=taxonomy.version, documents={})
+        overrides = Overrides(
+            version=taxonomy.version, documents={}, source_exists=False
+        )
     return DomainAssigner(taxonomy, overrides)

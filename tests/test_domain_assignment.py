@@ -1261,3 +1261,25 @@ def test_g3_refuses_a_scoped_run_whose_scope_selects_nothing(tmp_path, capsys):
         "G3 partition gate: in-scope documents per scored row: "
         "0 documents: 2 rows; mean 0.00"
     )
+
+
+def test_a_taxonomy_with_no_override_file_is_not_refused(tmp_path):
+    """Row 7 of the plan's base list: taxonomy present, override absent.
+
+    The taxonomy alone assigns nothing (``load_assigner``), so there are no keys
+    to judge and the guard leaves the run alone; the guard must not turn a legal
+    "install the taxonomy, classify nothing yet" into a refusal.
+    """
+    searcher = deployment(tmp_path, {"a.md": REPORT, "b.md": PLAIN}, overrides=None)
+    stats = searcher.index_corpus("alpha")
+    assert stats["published"] is True
+
+
+def test_an_empty_override_is_not_refused(tmp_path):
+    """Row 6: an empty ``documents:`` mapping assigns nothing and is legal."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        "taxonomy_version: 1\ndocuments: {}\n",
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
