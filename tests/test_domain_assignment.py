@@ -1203,6 +1203,12 @@ def test_index_leaves_a_page_out_of_the_override_unclassified(tmp_path):
     ``require_complete`` is the projection's rule (one key per live page), not
     the loader's; an override naming a subset stays legal and the rest report
     the default, which is the guaipeca#257 contract.
+
+    The record is the only place this is observable: ``read_document_record``
+    renders a stored list and a missing one alike (the missing one as the
+    reserved ``default`` report, §7.2), so the assertion is made on the
+    ``document_records.json`` entry itself, where "no list" is the absence of
+    the key and a list is its presence, an empty one included.
     """
     searcher = deployment(
         tmp_path,
@@ -1212,7 +1218,16 @@ def test_index_leaves_a_page_out_of_the_override_unclassified(tmp_path):
     stats = searcher.index_corpus("alpha")
     assert stats["published"] is True
     index = searcher.corpora["alpha"]
-    assert not any("domains" in r for r in record_of(index, tmp_path / "docs", "b.md").values() if isinstance(r, dict)) or True
+
+    named = record_of(index, tmp_path / "docs", "a.md")
+    unnamed = record_of(index, tmp_path / "docs", "b.md")
+    # The positive control: the override names a.md, and the list it names is
+    # stored on a.md's record. Without this, "b.md has no list" would also
+    # pass on a run that assigned nothing to anyone.
+    assert [entry["id"] for entry in named["domains"]] == ["dom:finance@1"]
+    # The claim: b.md is out of the override, so it carries no `domains` key at
+    # all — not an empty list, not the default report, no key.
+    assert "domains" not in unnamed
 
 
 # ---------------------------------------------------------------------------
