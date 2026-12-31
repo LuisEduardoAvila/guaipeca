@@ -8,13 +8,14 @@ run before the route, and POST bodies are capped.
 
 from __future__ import annotations
 
-import hmac
 import logging
 from http.cookies import CookieError, SimpleCookie
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import RedirectResponse, Response
+
+from guaipeca.token_compare import FORM_ENCODING, compare_token, encode_secret
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +34,9 @@ def token_matches(presented: str | None, expected: str | None) -> bool:
     """Constant-time comparison; any encoding problem fails closed."""
     if not presented or not expected:
         return False
-    try:
-        return hmac.compare_digest(
-            presented.encode("utf-8"), expected.encode("utf-8")
-        )
-    except (AttributeError, TypeError, UnicodeEncodeError):
-        return False
+    return compare_token(
+        presented, encode_secret(expected), presented_encoding=FORM_ENCODING
+    )
 
 
 def _header_values(headers, name: str) -> list[str]:

@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hmac
 import ipaddress
 import logging
 import mimetypes
@@ -72,6 +71,7 @@ from guaipeca import __version__, layout
 from guaipeca.config import _zone_scoped_host_error
 from guaipeca.logging_utils import _escape_control_bytes
 from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
+from guaipeca.token_compare import HEADER_ENCODING, compare_token, encode_secret
 from guaipeca.uploads import _is_reserved_name
 
 from .tools import build_server
@@ -733,8 +733,9 @@ class _HmacTokenVerifier:
 
     The SDK's OAuth-shaped ``AuthSettings`` is not what this server has: the
     protocol is one method, and ``verify_token`` compares the presented Bearer
-    token against the single shared secret with ``hmac.compare_digest``. There
-    is no issuer, no audience and no scope list to consult.
+    token against the single shared secret through
+    :func:`guaipeca.token_compare.compare_token`. There is no issuer, no
+    audience and no scope list to consult.
     """
 
     def __init__(self, expected_token: str) -> None:
@@ -747,10 +748,7 @@ class _HmacTokenVerifier:
         # authenticated route, the exact failure mode this module exists to
         # prevent. A secret that cannot be encoded can never match a token on
         # the wire, so record ``None`` and fail closed.
-        try:
-            self._expected_bytes: bytes | None = expected_token.encode("utf-8")
-        except UnicodeEncodeError:
-            self._expected_bytes = None
+        self._expected_bytes: bytes | None = encode_secret(expected_token)
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if self._expected_bytes is None:
@@ -767,9 +765,8 @@ class _HmacTokenVerifier:
         # and reject a legitimately configured non-ASCII secret.
         # ``surrogateescape`` keeps a token that cannot round-trip through
         # latin-1 from raising -- it simply fails to match.
-        if not hmac.compare_digest(
-            token.encode("latin-1", "surrogateescape"),
-            self._expected_bytes,
+        if not compare_token(
+            token, self._expected_bytes, presented_encoding=HEADER_ENCODING
         ):
             return None
         return AccessToken(token=token, client_id="guaipeca", scopes=[])
@@ -787,7 +784,8 @@ def _check_bearer(request: Any, auth_token: str | None) -> bool:
     """Bearer check for the non-MCP routes (``/health``, ``/tools``, ...).
 
     The SDK guards ``/mcp`` itself through the token verifier; these routes
-    bypass that wrapper, so they repeat the constant-time comparison.
+    bypass that wrapper, so they run the same comparison through
+    :func:`guaipeca.token_compare.compare_token`.
     """
     if not auth_token:
         return True
@@ -810,10 +808,7 @@ def _check_bearer(request: Any, auth_token: str | None) -> bool:
     # decoded by Python with ``surrogateescape``, so a value set under a
     # non-UTF-8 locale can hold lone surrogates that ``encode`` refuses; fail
     # closed (False) instead of raising a 500 on every route.
-    try:
-        expected = auth_token.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
+    expected = encode_secret(auth_token)
     # ``surrogateescape`` here rescues lone surrogates only - the ones a token
     # set under a non-UTF-8 locale can carry. It does NOT make an arbitrary
     # non-latin-1 character safe: "don\u2019t".encode("latin-1",
@@ -833,10 +828,10 @@ def _check_bearer(request: Any, auth_token: str | None) -> bool:
     # costs one digest per request. Deliberately not done here: the measured
     # magnitude does not justify it, and this should fold into a change that
     # rewrites the comparison wholesale rather than sitting alone.
-    return hmac.compare_digest(
-        header[7:].encode("latin-1", "surrogateescape"),
-        expected,
-    )
+    #
+    # That comparison now lives in token_compare.compare_token, and the residual
+    # stays open there.
+    return compare_token(header[7:], expected, presented_encoding=HEADER_ENCODING)
 
 
 # #73/#75: the methods each route actually serves, keyed by the path a request
