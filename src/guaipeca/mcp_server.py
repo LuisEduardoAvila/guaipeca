@@ -34,10 +34,9 @@ import logging
 import os
 import re
 import threading
-import urllib.parse
 from typing import Any
 
-from . import services
+from . import origin_policy, services
 from .config import GuaipecaConfig
 from .discovery import DiscoveryError
 from .embedding import EmbeddingService
@@ -61,23 +60,27 @@ logger = logging.getLogger(__name__)
 def _is_non_loopback_host(host: str) -> bool:
     """Return True if ``host`` is a bind address that is not loopback-only.
 
-    Loopback addresses (127.0.0.0/8, ::1) and the hostname ``localhost`` are
+    Loopback addresses (127.0.0.0/8, ::1) and the loopback hostnames are
     treated as safe (not exposing). The wildcard/unspecified addresses
     (0.0.0.0, ::) bind ALL interfaces and therefore DO expose the service and
-    return True. Non-IP hostnames (other than ``localhost``) are assumed to
-    expose the service: names are not resolved here, so a hostname that would
-    happen to resolve to loopback is still treated as exposing. That is the
-    conservative direction on purpose.
+    return True. Non-IP hostnames are assumed to expose the service: names are
+    not resolved here, so a hostname that would happen to resolve to loopback
+    is still treated as exposing. That is the conservative direction on
+    purpose.
+
+    The loopback hostname set is :data:`guaipeca.origin_policy.LOOPBACK_HOSTNAMES`,
+    derived from the same :data:`guaipeca.origin_policy.LOOPBACK_AUTHORITIES`
+    tuple the Origin/Host pattern lists are built from, so the bind refusal and
+    the SDK patterns cannot disagree about an alias (#211).
 
     The verdict is load-bearing: ``mcp_sdk.http._check_bind_exposure`` turns a
     True result into a refusal to start when no ``auth_token`` is configured,
     so this is no longer only a warning heuristic.
     """
-    import ipaddress
     h = (host or "").strip().lower()
     if not h:
         return True  # bind-all fallback — treat as exposed
-    if h in ("localhost", "ip6-localhost", "ip6-loopback"):
+    if h in origin_policy.LOOPBACK_HOSTNAMES:
         return False
     try:
         ip = ipaddress.ip_address(h)
@@ -99,21 +102,15 @@ def _origin_allowed(origin: str, allowed_origins: list[str] | None) -> bool:
     if not origin:
         return True
     if allowed_origins:
-        norm = origin.strip().rstrip("/")
-        return norm in {a.strip().rstrip("/") for a in allowed_origins}
-    try:
-        parsed = urllib.parse.urlparse(origin)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        host = (parsed.hostname or "").lower()
-    except ValueError:
+        norm = origin_policy.normalise_origin(origin)
+        return norm in {origin_policy.normalise_origin(a) for a in allowed_origins}
+    parsed = origin_policy.parse_origin(origin)
+    if parsed is None:
         return False
+    host = (parsed.hostname or "").lower()
     if not host:
         return False
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return host in ("localhost", "ip6-localhost", "ip6-loopback")
+    return origin_policy.classify_bind(host) == origin_policy.LOOPBACK
 
 
 # Tool definitions

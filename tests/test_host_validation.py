@@ -46,7 +46,6 @@ from starlette.testclient import TestClient
 import guaipeca.mcp_sdk.http as http_module
 from guaipeca.config import GuaipecaConfig, ServerConfig
 from guaipeca.mcp_sdk.http import (
-    _LOOPBACK_HOST_PATTERNS,
     _TRANSPORT_LOG_FILTER,
     _allowed_host_patterns,
     _escape_control_bytes,
@@ -59,6 +58,7 @@ from guaipeca.mcp_sdk.http import (
     _validate_allowed_hosts,
     build_app,
 )
+from guaipeca.origin_policy import loopback_host_patterns
 
 TOKEN = "tok"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -180,7 +180,7 @@ def test_wildcard_bind_derives_interface_hosts(monkeypatch):
     assert "[2001:db8::5]" in patterns
     assert "[2001:db8::5]:*" in patterns
     # Loopback stays allowed.
-    assert set(_LOOPBACK_HOST_PATTERNS) <= set(patterns)
+    assert set(loopback_host_patterns()) <= set(patterns)
     # An unparseable report is dropped, never a pattern.
     assert "192.168.x.y" not in patterns
 
@@ -211,7 +211,7 @@ def test_ipv6_loopback_bind_is_not_a_wildcard(monkeypatch):
 
     patterns = _allowed_host_patterns("::1", None)
     assert "2001:db8::5" not in patterns and "[2001:db8::5]" not in patterns
-    assert set(_LOOPBACK_HOST_PATTERNS) <= set(patterns)
+    assert set(loopback_host_patterns()) <= set(patterns)
     # The bind form is bracketed, so it duplicates the loopback constants
     # rather than adding two entries no Host header can match (issue #134).
     assert "::1" not in patterns and "::1:*" not in patterns
@@ -237,7 +237,7 @@ def test_non_wildcard_bind_host_is_allowed(monkeypatch):
     assert "192.168.x.y:*" in patterns
     # No interface derivation on a specific bind.
     assert "[2001:db8::5]" not in patterns
-    assert set(_LOOPBACK_HOST_PATTERNS) <= set(patterns)
+    assert set(loopback_host_patterns()) <= set(patterns)
 
     with _client(host="192.168.x.y") as client:
         assert client.post("/mcp", headers={**AUTH, "Host": "192.168.x.y:8090"}, json=MCP_INITIALIZE).status_code != 421
@@ -1184,6 +1184,10 @@ def test_concrete_ipv6_bind_emits_bracketed_host_patterns(bind):
         "127.0.0.1",
         "[::1]:*",
         "[::1]",
+        "ip6-localhost:*",
+        "ip6-localhost",
+        "ip6-loopback:*",
+        "ip6-loopback",
         "[2001:db8::1]",
         "[2001:db8::1]:*",
     ]
@@ -1228,7 +1232,7 @@ def test_ipv6_loopback_bind_emits_no_bare_patterns():
     """A ``::1`` bind's allowlist is the loopback constants, nothing appended."""
     patterns = _allowed_host_patterns("::1", None)
 
-    assert patterns == list(_LOOPBACK_HOST_PATTERNS)
+    assert patterns == loopback_host_patterns()
     assert "::1" not in patterns
     assert "::1:*" not in patterns
     assert patterns.count("[::1]") == 1

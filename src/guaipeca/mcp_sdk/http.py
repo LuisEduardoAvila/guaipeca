@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hmac
 import ipaddress
 import logging
 import mimetypes
@@ -68,10 +67,11 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from guaipeca import __version__, layout
+from guaipeca import __version__, layout, origin_policy
 from guaipeca.config import _zone_scoped_host_error
 from guaipeca.logging_utils import _escape_control_bytes
 from guaipeca.mcp_server import _is_non_loopback_host, _origin_allowed, _sanitise_write_result
+from guaipeca.token_compare import HEADER_ENCODING, compare_token, encode_secret
 from guaipeca.uploads import _is_reserved_name
 
 from .tools import build_server
@@ -165,36 +165,9 @@ _install_transport_log_filter()
 # Used only when a duck-typed config omits the attribute.
 DEFAULT_MAX_BODY_SIZE = 73400320
 
-# Origin patterns understood by the SDK's TransportSecurityMiddleware: an entry
-# ending in ``:*`` matches ``<prefix><any port>``. A bare loopback host with no
-# port is therefore not covered by the port patterns, so it is listed too.
-_LOOPBACK_ORIGIN_PATTERNS = (
-    "http://localhost:*",
-    "https://localhost:*",
-    "http://127.0.0.1:*",
-    "https://127.0.0.1:*",
-    "http://[::1]:*",
-    "https://[::1]:*",
-    # Port-less loopback origins: the port pattern would otherwise miss
-    # ``Origin: http://localhost`` (browsers omit the default port).
-    "http://localhost",
-    "https://localhost",
-    "http://127.0.0.1",
-    "https://127.0.0.1",
-    "http://[::1]",
-    "https://[::1]",
-)
-
-# Host patterns for the loopback default. The ``:*`` arm matches any port; the
-# bare form is the Host header a client sends for a default-port origin.
-_LOOPBACK_HOST_PATTERNS = (
-    "localhost:*",
-    "localhost",
-    "127.0.0.1:*",
-    "127.0.0.1",
-    "[::1]:*",
-    "[::1]",
-)
+# Origin and Host patterns for the loopback default are derived in
+# ``guaipeca.origin_policy`` from one authority set, so the runtime predicate
+# and the SDK's matchers cannot disagree about a loopback spelling (#211).
 
 
 def _allowed_origin_patterns(allowed_origins: list[str] | None) -> list[str]:
@@ -210,12 +183,12 @@ def _allowed_origin_patterns(allowed_origins: list[str] | None) -> list[str]:
             misconfiguration would be silent (#37).
     """
     if not allowed_origins:
-        return list(_LOOPBACK_ORIGIN_PATTERNS)
+        return origin_policy.loopback_origin_patterns()
     # The old policy ignored a trailing "/". ``_origin_allowed`` compares raw
-    # strings, so normalise here.
+    # strings, so normalise here through the same rule.
     patterns: list[str] = []
     for entry in allowed_origins:
-        normalised = entry.strip().rstrip("/")
+        normalised = origin_policy.normalise_origin(entry)
         if not normalised:
             # #79: an entry that normalises to empty is a configuration
             # mistake; name it instead of dropping it silently.
@@ -484,30 +457,26 @@ def _validate_allowed_hosts(
 def _is_wildcard_bind(host: str) -> bool:
     """Whether ``host`` is an unspecified-address wildcard bind (``0.0.0.0``/``::``).
 
-    ``ipaddress`` says it precisely: ``is_unspecified`` is True for
-    ``0.0.0.0`` and ``::`` and False for ``::1``, which the old
-    ``startswith("::")`` prefix test wrongly treated as a wildcard (issue
-    #59). A hostname is not a wildcard: it binds whatever it resolves to.
+    The classification is :func:`guaipeca.origin_policy.classify_bind`, which
+    uses ``ipaddress``'s ``is_unspecified``: True for ``0.0.0.0`` and ``::``
+    and False for ``::1``, which the old ``startswith("::")`` prefix test
+    wrongly treated as a wildcard (issue #59). A hostname is not a wildcard: it
+    binds whatever it resolves to.
 
     A total predicate: a non-string host is not a wildcard and returns
     ``False`` rather than raising. The type error belongs to the caller that
     read the value from config (``build_app``), not to this predicate.
     """
-    if not isinstance(host, str):
-        return False
-    try:
-        return ipaddress.ip_address(host.strip()).is_unspecified
-    except ValueError:
-        return False
+    return origin_policy.classify_bind(host) == origin_policy.WILDCARD
 
 
 def _derived_loopback_only(addresses: list[str]) -> bool:
     """Whether every derived address is loopback (an empty list counts).
 
     Only the wildcard-bind warning uses this. An empty list counts because
-    nothing was derived: the enforced allowlist is ``_LOOPBACK_HOST_PATTERNS``
-    plus any ``server.allowed_origins`` hostname, so the derived part is
-    loopback only (issue #137).
+    nothing was derived: the enforced allowlist is the shared loopback Host
+    patterns plus any ``server.allowed_origins`` hostname, so the derived part
+    is loopback only (issue #137).
     """
     if not addresses:
         return True
@@ -615,10 +584,11 @@ def _matched_origin(origin: str, allowed_origins: list[str] | None) -> str | Non
     """
     if not allowed_origins:
         return None
-    normalised = origin.rstrip("/")
+    normalised = origin_policy.normalise_origin(origin)
     for entry in allowed_origins:
-        if normalised == entry.rstrip("/"):
-            return entry.rstrip("/")
+        candidate = origin_policy.normalise_origin(entry)
+        if normalised == candidate:
+            return candidate
     return None
 
 
@@ -659,7 +629,7 @@ def _allowed_host_patterns(
     An explicit origin allowlist means the operator fronts the server with a
     real hostname, so that hostname's hosts are allowed alongside loopback.
     """
-    patterns = list(_LOOPBACK_HOST_PATTERNS)
+    patterns = origin_policy.loopback_host_patterns()
     bind = (host or "").strip()
     if _is_wildcard_bind(bind):
         # 0.0.0.0 / :: : clients address this host's real interfaces. An
@@ -679,19 +649,13 @@ def _allowed_host_patterns(
                 else:
                     patterns.append(address)
                     patterns.append(f"{address}:*")
-    elif bind and bind not in {
-        "localhost",
-        "127.0.0.1",
-        # The bracketed forms are already in _LOOPBACK_HOST_PATTERNS, so a
-        # loopback bind has nothing to append; adding the bare spellings
-        # would put two entries in the list that no Host header matches
-        # (issue #134).
-        "::1",
-        "[::1]",
-    }:
+    elif bind and _host_authority(bind) not in origin_policy.LOOPBACK_AUTHORITIES:
         # Non-wildcard bind (a LAN address, or an IPv6 literal): clients
         # address it directly. Bracketed, because a Host header and a URL
-        # authority both spell an IPv6 literal that way (issue #134).
+        # authority both spell an IPv6 literal that way (issue #134). A bind
+        # whose authority is already in the shared loopback set needs nothing
+        # appended: the seed carries the bracketed forms, and adding the bare
+        # spellings would put entries in the list that no Host header matches.
         authority = _host_authority(bind)
         patterns.append(authority)
         patterns.append(f"{authority}:*")
@@ -733,8 +697,9 @@ class _HmacTokenVerifier:
 
     The SDK's OAuth-shaped ``AuthSettings`` is not what this server has: the
     protocol is one method, and ``verify_token`` compares the presented Bearer
-    token against the single shared secret with ``hmac.compare_digest``. There
-    is no issuer, no audience and no scope list to consult.
+    token against the single shared secret through
+    :func:`guaipeca.token_compare.compare_token`. There is no issuer, no
+    audience and no scope list to consult.
     """
 
     def __init__(self, expected_token: str) -> None:
@@ -747,10 +712,7 @@ class _HmacTokenVerifier:
         # authenticated route, the exact failure mode this module exists to
         # prevent. A secret that cannot be encoded can never match a token on
         # the wire, so record ``None`` and fail closed.
-        try:
-            self._expected_bytes: bytes | None = expected_token.encode("utf-8")
-        except UnicodeEncodeError:
-            self._expected_bytes = None
+        self._expected_bytes: bytes | None = encode_secret(expected_token)
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if self._expected_bytes is None:
@@ -767,9 +729,8 @@ class _HmacTokenVerifier:
         # and reject a legitimately configured non-ASCII secret.
         # ``surrogateescape`` keeps a token that cannot round-trip through
         # latin-1 from raising -- it simply fails to match.
-        if not hmac.compare_digest(
-            token.encode("latin-1", "surrogateescape"),
-            self._expected_bytes,
+        if not compare_token(
+            token, self._expected_bytes, presented_encoding=HEADER_ENCODING
         ):
             return None
         return AccessToken(token=token, client_id="guaipeca", scopes=[])
@@ -787,7 +748,8 @@ def _check_bearer(request: Any, auth_token: str | None) -> bool:
     """Bearer check for the non-MCP routes (``/health``, ``/tools``, ...).
 
     The SDK guards ``/mcp`` itself through the token verifier; these routes
-    bypass that wrapper, so they repeat the constant-time comparison.
+    bypass that wrapper, so they run the same comparison through
+    :func:`guaipeca.token_compare.compare_token`.
     """
     if not auth_token:
         return True
@@ -810,10 +772,7 @@ def _check_bearer(request: Any, auth_token: str | None) -> bool:
     # decoded by Python with ``surrogateescape``, so a value set under a
     # non-UTF-8 locale can hold lone surrogates that ``encode`` refuses; fail
     # closed (False) instead of raising a 500 on every route.
-    try:
-        expected = auth_token.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
+    expected = encode_secret(auth_token)
     # ``surrogateescape`` here rescues lone surrogates only - the ones a token
     # set under a non-UTF-8 locale can carry. It does NOT make an arbitrary
     # non-latin-1 character safe: "don\u2019t".encode("latin-1",
@@ -833,10 +792,10 @@ def _check_bearer(request: Any, auth_token: str | None) -> bool:
     # costs one digest per request. Deliberately not done here: the measured
     # magnitude does not justify it, and this should fold into a change that
     # rewrites the comparison wholesale rather than sitting alone.
-    return hmac.compare_digest(
-        header[7:].encode("latin-1", "surrogateescape"),
-        expected,
-    )
+    #
+    # That comparison now lives in token_compare.compare_token, and the residual
+    # stays open there.
+    return compare_token(header[7:], expected, presented_encoding=HEADER_ENCODING)
 
 
 # #73/#75: the methods each route actually serves, keyed by the path a request
