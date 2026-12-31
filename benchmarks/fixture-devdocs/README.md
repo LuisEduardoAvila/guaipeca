@@ -463,6 +463,31 @@ PYTHONPATH=src .venv/bin/python tools/project_domains.py --check \
     --config <scratch-dir>/config.yaml --write <scratch-dir>/domains.override.yaml
 ```
 
+**Installing the override: two roots, and never beside `config.yaml`.** The index
+reads a corpus's override at `<data_dir>/corpora/<corpus>/domains.override.yaml`
+(here `~/.guaipeca/devdocs-data/corpora/devdocs/domains.override.yaml`), while
+the taxonomy resolves beside the *active config file*. They cannot share a
+directory: the override's keys are the corpus paths as walked by the machine
+that produced them, so the file is not portable — which is why
+`project_domains.py --write` refuses any path inside a git work tree. Install
+the projected file, rebuild so the generation's records carry the assignment,
+and only then measure (from the repository root; the corpus path is relative):
+
+```bash
+mkdir -p ~/.guaipeca/devdocs-data/corpora/devdocs
+cp <scratch-dir>/domains.override.yaml \
+   ~/.guaipeca/devdocs-data/corpora/devdocs/domains.override.yaml
+PYTHONPATH=src .venv/bin/python tools/eval_retrieval.py \
+    --config <scratch-dir>/config.yaml --queries benchmarks/fixture-devdocs/golden.yaml \
+    --modes hybrid --domains dom:web-request@1 --reindex --json <run-dir>/scoped.json
+```
+
+`--reindex` is required after **any** change to the override: a scoped run scores
+from the generation's stored assignment, so an edited or removed file makes G4
+refuse (exit 1, no table, no JSON) and name `--reindex` as the remedy. Chain the
+steps with `&&` (or test `$?`): a refusal prints to stderr and exits 1, so a
+recipe chained with `;` will install the next artefact anyway.
+
 What pins the taxonomy's content is the `taxonomy_sha256` value in
 `domains.rationale.yaml`: that file **is** committed (it is keyed by `doc_id`,
 which is portable), it carries the digest of the generator's exact output, and

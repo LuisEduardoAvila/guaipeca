@@ -254,9 +254,19 @@ def test_a_plan_naming_a_member_outside_the_taxonomy_is_refused(tmp_path):
 # ---- main: precedence and refusal before index work ---------------------
 
 
-def test_main_plan_scopes_the_row_and_writes_1_5(tmp_path, _stub_deps):
+from tests.test_eval_scope import _stub_corpus
+
+
+def test_main_plan_scopes_the_row_and_writes_1_7(tmp_path, _stub_deps):
     golden = _golden(tmp_path, [1])
     queries = er.load_golden_set(str(golden))
+    # #297: a scoped run must evidence the assignment it applied; give the
+    # searcher a coherent generation whose records keep two documents in the
+    # plan's scope (so G3 does not fire).
+    _stub_deps.corpora = _stub_corpus(
+        tmp_path,
+        {"a.md": ["dom:reference@1"], "b.md": ["dom:reference@1"]},
+    )
     _stub_deps.search.return_value = {
         "results": [{"source_path": "/docs/a.md", "chunk_id": "c"}],
         "total": 1,
@@ -273,7 +283,12 @@ def test_main_plan_scopes_the_row_and_writes_1_5(tmp_path, _stub_deps):
     ]) == 0
 
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "1.5"
+    assert payload["schema_version"] == "1.7"
+    membership = payload["provenance"]["corpora"]["benchmark-docs"][
+        "override"
+    ]["membership"]
+    assert membership["applied_sha256"] == membership["on_disk_sha256"]
+    assert membership["documents"] == 2
     scope = payload["reports"][0]["per_query"][0]["scope"]
     assert scope["source"] == "plan"
     assert scope["domains"] == ["dom:reference@1"]

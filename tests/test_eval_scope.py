@@ -293,10 +293,17 @@ def test_main_refuses_bm25_scope_before_index_work(tmp_path, _stub_deps, capsys)
     assert not _stub_deps.index_corpus.called
 
 
-def test_main_scoped_payload_is_schema_1_5_with_provenance(tmp_path, _stub_deps):
+def test_main_scoped_payload_is_schema_1_7_with_applied_membership(
+    tmp_path, _stub_deps
+):
     golden = _golden(
         tmp_path,
         'queries:\n  - query: "q"\n    expect: ["a.md"]\n    domains: [dom:ops@1]\n',
+    )
+    # The scoped run must be able to count what the scope keeps (#297): a
+    # searcher with no records is refused, not published.
+    _stub_deps.corpora = _stub_corpus(
+        tmp_path, {"a.md": ["dom:ops@1"], "b.md": ["dom:ops@1"]}
     )
     _stub_deps.search.return_value = {
         "results": [{"source_path": "/docs/a.md", "chunk_id": "c"}],
@@ -316,8 +323,14 @@ def test_main_scoped_payload_is_schema_1_5_with_provenance(tmp_path, _stub_deps)
         ]
     ) == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "1.5"
+    assert payload["schema_version"] == "1.7"
     assert "provenance" in payload
+    membership = payload["provenance"]["corpora"]["benchmark-docs"][
+        "override"
+    ]["membership"]
+    assert membership["applied_sha256"] == membership["on_disk_sha256"]
+    assert membership["documents"] == 2
+    assert membership["mismatched"] == 0
     assert payload["reports"][0]["scoped_rows"] == 1
     assert payload["reports"][0]["per_query"][0]["scope"] == {
         "source": "row",
@@ -325,6 +338,71 @@ def test_main_scoped_payload_is_schema_1_5_with_provenance(tmp_path, _stub_deps)
     }
     # The scope keyword reached the search call.
     assert _stub_deps.search.call_args.kwargs["domains"] == ["dom:ops@1"]
+
+
+def test_main_refuses_a_scoped_run_the_generation_cannot_evidence(
+    tmp_path, _stub_deps, capsys
+):
+    """T3 (#297): "not evaluated" published at exit 0; now it refuses."""
+    golden = _golden(
+        tmp_path,
+        'queries:\n  - query: "q"\n    expect: ["a.md"]\n    domains: [dom:ops@1]\n',
+    )
+    out = tmp_path / "out.json"
+    code = er.main(
+        [
+            "--queries",
+            str(golden),
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--modes",
+            "hybrid",
+            "--json",
+            str(out),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "G3 refuses this run" in captured.err
+    assert "no stored document records" in captured.err
+    assert "--reindex" in captured.err
+    assert "Guaipeca retrieval eval" not in captured.out
+    assert not out.exists()
+
+
+def test_main_refuses_a_scope_the_files_cannot_evidence(
+    tmp_path, _stub_deps, capsys
+):
+    """#297: an override that does not parse refuses; it is not a pass."""
+    _stub_deps.corpora = _stub_corpus(
+        tmp_path, {"a.md": ["dom:a@1"], "b.md": ["dom:a@1"]}
+    )
+    override = (
+        tmp_path / "data" / "corpora" / "benchmark-docs" / "domains.override.yaml"
+    )
+    override.write_text("documents: [not: a mapping\n", encoding="utf-8")
+    golden = _golden(
+        tmp_path,
+        'queries:\n  - query: "q"\n    expect: ["a.md"]\n    domains: [dom:a@1]\n',
+    )
+    out = tmp_path / "out.json"
+    code = er.main(
+        [
+            "--queries",
+            str(golden),
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--modes",
+            "hybrid",
+            "--json",
+            str(out),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "G4 refuses this run" in captured.err
+    assert "cannot be evidenced" in captured.err
+    assert not out.exists()
 
 
 def test_main_flag_off_payload_stays_1_3(tmp_path, _stub_deps):
@@ -358,7 +436,7 @@ def test_main_flag_off_payload_stays_1_3(tmp_path, _stub_deps):
 
 class _FakeCorpus:
     def __init__(self, corpus_path: Path, index_dir: Path, records, documents):
-        self.corpus = SimpleNamespace(path=str(corpus_path))
+        self.corpus = SimpleNamespace(path=str(corpus_path), weight=1.0)
         self.index_dir = index_dir
         self._records = records
         self._documents = documents
@@ -380,8 +458,16 @@ def _fake_searcher(tmp_path: Path):
     (corpus_dir / "b.md").write_text("b", encoding="utf-8")
     index_dir = tmp_path / "data" / "corpora" / "benchmark-docs"
     index_dir.mkdir(parents=True)
+    # Coherent with the records below (#297): the stored ids and the override's
+    # entries are the same assignment, so a scoped run is a green arm.
     (index_dir / "domains.override.yaml").write_text(
-        "taxonomy_version: 1\ndocuments: {}\n", encoding="utf-8"
+        "taxonomy_version: 1\n"
+        "documents:\n"
+        f'  "{corpus_dir / "a.md"}":\n'
+        "    domains: [dom:ops@1]\n"
+        f'  "{corpus_dir / "b.md"}":\n'
+        "    domains: []\n",
+        encoding="utf-8",
     )
     (tmp_path / "domains.yaml").write_text(
         "taxonomy_version: 1\n"
@@ -558,6 +644,73 @@ def test_partition_gate_cannot_judge_without_an_inventory():
     assert gate is None
 
 
+def test_partition_gate_reports_a_dead_row_without_firing(tmp_path):
+    """T5 (#297): a dead row leaves mean > 0 and fires False.
+
+    That is why the count branches above cannot see it: the new refusal reads
+    the row itself, and the row distinguishes "keeps zero" (0) from
+    "unscoped" (None).
+    """
+    searcher = _partition_searcher(
+        tmp_path,
+        {"a.md": ["dom:a@1"], "b.md": ["dom:a@1"]},
+    )
+    queries = _partition_queries(
+        [("a.md", "dom:a@1"), ("b.md", "dom:dead@1")]
+    )
+    gate = er.partition_gate(searcher, queries, flag_domains=None)
+    assert gate["fires"] is False
+    assert gate["mean"] == 1.0
+    assert [row["documents"] for row in gate["rows"]] == [2, 0]
+
+
+def test_main_refuses_a_dead_row_in_a_scoped_partition(
+    tmp_path, _stub_deps, capsys
+):
+    """T5 (#297): one live row and one dead row must refuse, not publish."""
+    _stub_deps.corpora = _stub_corpus(
+        tmp_path, {"a.md": ["dom:a@1"], "b.md": ["dom:a@1"]}
+    )
+    _stub_deps.search.return_value = {
+        "results": [{"source_path": "/docs/a.md", "chunk_id": "c"}],
+        "total": 1,
+    }
+    golden = _golden(
+        tmp_path,
+        'queries:\n'
+        '  - query: "qa"\n'
+        '    corpus: benchmark-docs\n'
+        '    expect: ["a.md"]\n'
+        '    domains: [dom:a@1]\n'
+        '  - query: "dead"\n'
+        '    corpus: benchmark-docs\n'
+        '    expect: ["b.md"]\n'
+        '    domains: [dom:dead@1]\n',
+    )
+    out = tmp_path / "out.json"
+    code = er.main(
+        [
+            "--queries",
+            str(golden),
+            "--config",
+            str(tmp_path / "cfg.yaml"),
+            "--modes",
+            "hybrid",
+            "--json",
+            str(out),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "G3 refuses this run" in captured.err
+    assert "1 of 2 scored row(s) keep 0 in-scope documents" in captured.err
+    assert "dead" in captured.err
+    assert "dom:dead@1" in captured.err
+    assert "Guaipeca retrieval eval" not in captured.out
+    assert "Wrote JSON" not in captured.out
+    assert not out.exists()
+
+
 class _MainFakeCorpus(_FakeCorpus):
     """The provenance fake plus the surface ``main``'s load path touches."""
 
@@ -571,6 +724,58 @@ class _MainFakeCorpus(_FakeCorpus):
 
     def _load(self):
         return None
+
+
+def _stub_corpus(tmp_path: Path, assignments: dict[str, list[str]]) -> dict:
+    """A ``main``-shaped fake corpus whose records and override agree (#297).
+
+    The fixture is coherent on purpose: every stored id is also the id the
+    override file on disk names for that path, so ``applied_sha256`` equals
+    ``on_disk_sha256`` and a scoped ``main`` run is a genuine green arm.
+    """
+    corpus_dir = tmp_path / "corpus"
+    corpus_dir.mkdir(exist_ok=True)
+    index_dir = tmp_path / "data" / "corpora" / "benchmark-docs"
+    index_dir.mkdir(parents=True, exist_ok=True)
+    records = {}
+    documents = {}
+    lines = ["taxonomy_version: 1", "documents:"]
+    for i, (name, members) in enumerate(assignments.items()):
+        path = corpus_dir / name
+        path.write_text("x", encoding="utf-8")
+        records[f"doc-{i}"] = {
+            "source_path": str(path),
+            "sha256": "0" * 64,
+            "domains": [
+                {
+                    "id": member,
+                    "taxonomy_version": 1,
+                    "provenance": "authored",
+                }
+                for member in members
+            ],
+        }
+        documents[f"doc-{i}"] = {"path": str(path)}
+        lines.append(f'  "{path}":')
+        lines.append(f"    domains: [{', '.join(members)}]")
+    (index_dir / "domains.override.yaml").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    taxonomy = ["taxonomy_version: 1", "domains:"]
+    for member in sorted({m for members in assignments.values() for m in members}):
+        taxonomy.append(f"  - id: {member}")
+        taxonomy.append(f"    label: {member}")
+    taxonomy.append("  - id: dom:unknown@1")
+    taxonomy.append("    label: Unknown")
+    taxonomy.append("    reserved: true")
+    (tmp_path / "domains.yaml").write_text(
+        "\n".join(taxonomy) + "\n", encoding="utf-8"
+    )
+    return {
+        "benchmark-docs": _MainFakeCorpus(
+            corpus_dir, index_dir, records, documents
+        )
+    }
 
 
 def test_main_refuses_the_lookup_before_printing_a_headline(

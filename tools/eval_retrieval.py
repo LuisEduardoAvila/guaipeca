@@ -2059,6 +2059,245 @@ def _corpus_document_members(searcher) -> dict[str, list[frozenset[str]]]:
     return inventory
 
 
+def _applied_scope(searcher, config_path: str) -> dict:
+    """The assignment a generation stores, against the override on disk (#297).
+
+    For every document record in the pinned generation the stored member ids
+    (``record["domains"]``) are compared with the ids the override file on
+    disk projects for the same walked path. Both sides are digested over the
+    same ordered list of ``(relative_path, sorted(ids))`` pairs, so the two
+    digests can differ only in the ids, and either can be recomputed by a
+    reader holding the payload's ``scope.documents`` map and the file.
+
+    The derivation key is ``record["domains"]`` because it is the only key a
+    real generation and the test doubles share: ``assignment_fingerprint`` is
+    absent from the doubles and ``provider.fingerprint`` needs a provider.
+    ``_corpus_document_members`` already reads the same key for G3, so the two
+    gates count the same store.
+
+    Membership, not bytes: an edit that only changes labels or comments does
+    not fire (labels are excluded from the assignment digest by design). An
+    override key that matches no stored document is invisible here by design:
+    ``report_unmatched`` already owns that warning at index time, and the
+    comparison mirrors the assigner's verbatim key matching.
+
+    ``evidenced`` is false when the claim cannot be checked at all — a
+    taxonomy that cannot be loaded, an override that does not parse, records
+    with no comparable path. The caller refuses on that instead of treating
+    it as a pass: a scope that cannot be evidenced must not publish a number.
+    """
+    from guaipeca.domains import (
+        OVERRIDE_FILENAME,
+        DomainConfigError,
+        load_overrides,
+        load_taxonomy,
+        taxonomy_path_for,
+    )
+
+    taxonomy = None
+    reason = None
+    taxonomy_path = taxonomy_path_for(config_path)
+    if taxonomy_path is None:
+        reason = "there is no config file to resolve a taxonomy beside"
+    elif not taxonomy_path.exists():
+        reason = f"no taxonomy beside the config (expected {taxonomy_path})"
+    else:
+        try:
+            taxonomy = load_taxonomy(taxonomy_path)
+        except DomainConfigError as e:
+            reason = str(e)
+
+    corpora: dict[str, dict] = {}
+    documents_compared = 0
+    mismatched_total = 0
+    for name in sorted(searcher.corpora):
+        corpus_idx = searcher.corpora[name]
+        _snapshot, metadata = corpus_idx.pinned_scope_snapshot()
+        records = metadata.get("records") or {}
+        stored_documents = metadata.get("documents") or {}
+        corpus_root = os.path.expanduser(str(corpus_idx.corpus.path))
+        override_path = corpus_idx.index_dir / OVERRIDE_FILENAME
+        block = {
+            "path": str(override_path),
+            "present": override_path.is_file(),
+            "evidenced": taxonomy is not None,
+            "reason": reason,
+            "applied_sha256": None,
+            "on_disk_sha256": None,
+            "documents": 0,
+            "mismatched": 0,
+            "mismatches": [],
+        }
+        overrides = None
+        if taxonomy is not None and override_path.is_file():
+            try:
+                overrides = load_overrides(override_path, taxonomy)
+            except DomainConfigError as e:
+                block["evidenced"] = False
+                block["reason"] = str(e)
+        if block["evidenced"]:
+            comparable: list[tuple[str, list[str], list[str]]] = []
+            for handle, record in records.items():
+                if not isinstance(record, dict):
+                    continue
+                stored_path = (
+                    (stored_documents.get(handle) or {}).get("path")
+                    or record.get("source_path")
+                )
+                if not stored_path:
+                    continue
+                try:
+                    relative = os.path.relpath(str(stored_path), corpus_root)
+                except ValueError:
+                    relative = str(stored_path)
+                stored = record.get("domains")
+                stored_ids = (
+                    sorted(
+                        {
+                            entry.get("id")
+                            for entry in stored
+                            if isinstance(entry, dict) and entry.get("id")
+                        }
+                    )
+                    if isinstance(stored, list)
+                    else []
+                )
+                entry = (
+                    overrides.documents.get(str(stored_path))
+                    if overrides is not None
+                    else None
+                )
+                on_disk_ids = (
+                    sorted(set(entry.get("domains") or [])) if entry else []
+                )
+                comparable.append((relative, stored_ids, on_disk_ids))
+            if records and not comparable:
+                block["evidenced"] = False
+                block["reason"] = (
+                    "no stored document record carries a source path to "
+                    "compare"
+                )
+            comparable.sort(key=lambda item: item[0])
+            stored_pairs = [[relative, ids] for relative, ids, _ in comparable]
+            disk_pairs = [[relative, ids] for relative, _, ids in comparable]
+            block["applied_sha256"] = hashlib.sha256(
+                json.dumps(stored_pairs, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            block["on_disk_sha256"] = hashlib.sha256(
+                json.dumps(disk_pairs, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            block["documents"] = len(comparable)
+            block["mismatches"] = [
+                {"document": relative, "stored": ids, "on_disk": disk_ids}
+                for relative, ids, disk_ids in comparable
+                if ids != disk_ids
+            ]
+            block["mismatched"] = len(block["mismatches"])
+        corpora[name] = block
+        documents_compared += block["documents"]
+        mismatched_total += block["mismatched"]
+    return {
+        "corpora": corpora,
+        "documents": documents_compared,
+        "mismatched": mismatched_total,
+        "evidenced": all(
+            block["evidenced"] for block in corpora.values()
+        ),
+    }
+
+
+def _applied_scope_refusal(applied: dict) -> str | None:
+    """The G4 refusal when the generation disagrees with the override, else None.
+
+    Two shapes, one refusal: membership that disagrees (naming the pages) and
+    membership that cannot be read at all. Both exit 1 before the table and
+    before the JSON, because either way the payload would claim a provenance
+    the numbers were not scored under.
+    """
+    unevidenced = [
+        (name, block)
+        for name, block in sorted(applied["corpora"].items())
+        if not block["evidenced"]
+    ]
+    if unevidenced:
+        named = "; ".join(
+            f"{name}: {block['reason']}" for name, block in unevidenced
+        )
+        return (
+            "error: G4 refuses this run: the applied domain assignment cannot "
+            f"be evidenced ({named}). A scoped run must prove its numbers were "
+            "scored under the override it names; this one cannot. Re-run with "
+            "--reindex to rebuild the generation under the current taxonomy "
+            "and override, or restore the files the generation was built "
+            "from."
+        )
+    disagreeing = [
+        (name, block)
+        for name, block in sorted(applied["corpora"].items())
+        if block["mismatched"]
+    ]
+    if not disagreeing:
+        return None
+    parts = []
+    for name, block in disagreeing:
+        examples = []
+        for mismatch in block["mismatches"][:3]:
+            stored = ", ".join(mismatch["stored"]) or "nothing"
+            if not block["present"]:
+                on_disk = "nothing (the file is absent)"
+            elif mismatch["on_disk"]:
+                on_disk = ", ".join(mismatch["on_disk"])
+            else:
+                on_disk = "nothing for it"
+            examples.append(
+                f"{mismatch['document']}: stored {stored}, the override names "
+                f"{on_disk}"
+            )
+        more = (
+            f"; and {block['mismatched'] - 3} more"
+            if block["mismatched"] > 3
+            else ""
+        )
+        parts.append(
+            f"{name}: {block['mismatched']} of {block['documents']} stored "
+            f"document records disagree with {block['path']} "
+            f"(e.g. {'; '.join(examples)}{more})"
+        )
+    return (
+        "error: G4 refuses this run: the generation was built from a "
+        "different domain override than the one on disk. "
+        + " | ".join(parts)
+        + ". The numbers this run would print were scored from the stored "
+        "assignment while the payload would name the file on disk. Re-run "
+        "with --reindex to rebuild the generation under the current override, "
+        "or restore the override the generation was built from."
+    )
+
+
+def _row_scope(query, index: int, flag_domains, scope_plan):
+    """The scope one scored row's search is narrowed to, or None (unscoped).
+
+    Same precedence as the scoped search (#287): the flag, then the plan,
+    then the row field. An abstaining plan row is unscoped.
+    """
+    if flag_domains is not None:
+        return list(flag_domains)
+    if scope_plan is not None:
+        member = scope_plan["members"].get(index)
+        return [member] if member is not None else None
+    return query.get("domains")
+
+
+def _scoped_row_count(queries: list[dict], flag_domains, scope_plan) -> int:
+    """How many scored rows a run actually narrows to a scope."""
+    return sum(
+        1
+        for index, query in enumerate(queries, start=1)
+        if query["expect"]
+        and _row_scope(query, index, flag_domains, scope_plan) is not None
+    )
+
+
 def partition_gate(
     searcher,
     queries: list[dict],
@@ -2099,15 +2338,7 @@ def partition_gate(
     for q_index, query in enumerate(queries, start=1):
         if not query["expect"]:
             continue
-        if flag_domains is not None:
-            scope = list(flag_domains)
-        elif scope_plan is not None:
-            # Same precedence as the scoped search (#287): the flag, then the
-            # plan, then the row field. An abstaining plan row is unscoped.
-            member = scope_plan["members"].get(q_index)
-            scope = [member] if member is not None else None
-        else:
-            scope = query.get("domains")
+        scope = _row_scope(query, q_index, flag_domains, scope_plan)
         corpus_filter = query.get("corpus")
         if corpus_filter:
             names = (
@@ -2173,6 +2404,7 @@ def _scope_provenance(
     queries: list[dict],
     effective_modes: list[str],
     scope_plan: dict | None = None,
+    applied: dict | None = None,
 ) -> dict:
     """Identity of the snapshot and the partition a scoped run used (#269, T6).
 
@@ -2189,12 +2421,23 @@ def _scope_provenance(
     scoped path even without ``--answerable``; ``rows_sha256`` excludes the
     per-row scope column so the unscoped and oracle fixtures can be shown to
     carry the same questions.
+
+    ``applied`` is the value ``main`` computed once before scoring (#297), so
+    the gate and the payload cannot disagree; a direct caller that omits it
+    gets the same computation here. The membership block is the assertion:
+    ``applied_sha256`` is recomputed from the stored records and
+    ``on_disk_sha256`` from the override file, both over the same ordered
+    document list, so a written payload that shows them equal states that the
+    generation's assignment is the file the payload names.
     """
     from guaipeca.domains import (
         OVERRIDE_FILENAME,
         load_taxonomy,
         taxonomy_path_for,
     )
+
+    if applied is None:
+        applied = _applied_scope(searcher, config_path)
 
     corpora: dict[str, dict] = {}
     scope_documents: dict[str, dict[str, dict]] = {}
@@ -2236,6 +2479,20 @@ def _scope_provenance(
                 else [],
             }
         override_path = corpus_idx.index_dir / OVERRIDE_FILENAME
+        override_block = {
+            "path": str(override_path),
+            # Unchanged meaning (#297): the bytes of the file present at
+            # report time. The applied claim gets its own name, membership.
+            "sha256": _file_sha256(override_path),
+        }
+        membership = applied["corpora"].get(name)
+        if membership is not None:
+            override_block["membership"] = {
+                "applied_sha256": membership["applied_sha256"],
+                "on_disk_sha256": membership["on_disk_sha256"],
+                "documents": membership["documents"],
+                "mismatched": membership["mismatched"],
+            }
         corpora[name] = {
             "generation": metadata.get("generation"),
             "chunks": len(chunks),
@@ -2254,10 +2511,7 @@ def _scope_provenance(
                 "max_chars": searcher.config.search.max_chars,
             },
             "files_sha256": files,
-            "override": {
-                "path": str(override_path),
-                "sha256": _file_sha256(override_path),
-            },
+            "override": override_block,
         }
         scope_documents[name] = per_document
 
@@ -2737,6 +2991,11 @@ def main(argv: list[str] | None = None) -> int:
 
     _preflight_dimensions(searcher)
 
+    # #297: the assignment this generation stores, read once after the index
+    # work (so a --reindex build is the one compared) and before scoring (so
+    # the G4 gate and the payload read the same value).
+    applied = _applied_scope(searcher, config_path) if scope_requested else None
+
     scored = [q for q in queries if q["expect"]]
     if not scored:
         print(
@@ -2855,6 +3114,24 @@ def main(argv: list[str] | None = None) -> int:
     if scope_requested:
         gate = partition_gate(searcher, queries, flag_domains, scope_plan)
         if gate is None:
+            # #297: a run that actually narrows a row to a scope, on a
+            # generation that cannot count what the scope keeps, cannot
+            # evidence its claim. Refuse instead of publishing at exit 0. A
+            # run whose every row abstains applies no scope (the plan ran it
+            # unscoped, which the payload records), so it keeps the old
+            # warning: there is no scope claim for a missing inventory to
+            # falsify.
+            if _scoped_row_count(queries, flag_domains, scope_plan):
+                print(
+                    "error: G3 refuses this run: a scope was requested, but "
+                    "the searcher holds no stored document records (the "
+                    "generation's document_records.json is missing or "
+                    "empty), so the scope cannot be evidenced: the run "
+                    "cannot count the documents it keeps. Re-run with "
+                    "--reindex to rebuild the generation, or drop the scope.",
+                    file=sys.stderr,
+                )
+                return 1
             print(
                 "G3 partition gate: not evaluated — the searcher holds no "
                 "stored document records",
@@ -2876,10 +3153,10 @@ def main(argv: list[str] | None = None) -> int:
                     "scored rows keep exactly one in-scope document. That is "
                     "the target leg's tautology at document grain: the scoped "
                     "search narrows to the expected file itself, so the number "
-                    "measures a lookup, not a filter. G3 sees only this "
-                    "all-rows-one case; a partition that keeps two documents "
-                    "in even one row, or leaves a row unscoped, passes it and "
-                    "must be judged from the published histogram.",
+                    "measures a lookup, not a filter. G3 sees only the "
+                    "all-rows-one case (and, separately, a row that keeps no "
+                    "document); every other partition passes it and must be "
+                    "judged from the published histogram.",
                     file=sys.stderr,
                 )
                 return 1
@@ -2901,6 +3178,34 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
+            dead = [
+                row for row in gate["rows"] if row["documents"] == 0
+            ]
+            if dead:
+                # #297 T5: a dead row among live ones has mean > 0 and
+                # fires False, so before this branch it published silently.
+                # The guard tests == 0, never truthiness: an unscoped row
+                # carries documents None and must not be read as dead.
+                named = "; ".join(
+                    f"{row['query']!r} scoped to "
+                    + ", ".join(row["scope"])
+                    for row in dead[:3]
+                )
+                more = (
+                    f"; and {len(dead) - 3} more"
+                    if len(dead) > 3
+                    else ""
+                )
+                print(
+                    f"error: G3 refuses this run: {len(dead)} of "
+                    f"{gate['scored_rows']} scored row(s) keep 0 in-scope "
+                    f"documents ({named}{more}). A row whose scope keeps no "
+                    "document has measured nothing; its 0.000 is the empty "
+                    "partition, not a retrieval result. No report or JSON "
+                    "is written.",
+                    file=sys.stderr,
+                )
+                return 1
             if gate["mean"] < PARTITION_MEAN_FLOOR:
                 print(
                     f"warning: G3 flags this partition: mean in-scope "
@@ -2909,6 +3214,17 @@ def main(argv: list[str] | None = None) -> int:
                     "not refused",
                     file=sys.stderr,
                 )
+
+        # G4 (#297, T3): the numbers were scored from the generation's stored
+        # assignment, and the payload names the override file on disk. Those
+        # are the same only while the two agree; when they do not, the run
+        # would publish a false provenance, so it refuses here — after the
+        # G3 count branches, whose messages are the more specific diagnosis
+        # when both apply, and before the table and the JSON.
+        refusal = _applied_scope_refusal(applied) if applied is not None else None
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 1
 
     print_report(
         reports,
@@ -2944,11 +3260,14 @@ def main(argv: list[str] | None = None) -> int:
                 "bm25_available": corpus_idx._bm25_retriever is not None,
             })
         # 1.4 names the per-result evidence record (#275); 1.5 names the scoped
-        # provenance block (#269); 1.6 names the must_not record (#290). Each is
-        # claimed only when its content exists, so a flag-off run stays
-        # byte-identical and every existing 1.3 pin holds. A set with no
-        # `must_not` row emits neither the row key nor the mode key, so it is
-        # 1.4/1.3 exactly as before -- adding the field costs no existing pin.
+        # provenance block (#269); 1.6 names the must_not record (#290); 1.7
+        # adds the applied-override membership block (#297). Each is claimed
+        # only when its content exists, so a flag-off run stays byte-identical
+        # and every existing 1.3 pin holds. A set with no `must_not` row emits
+        # neither the row key nor the mode key. The scoped rung sits above the
+        # must_not rung because the ladder is elif-ordered: a scoped run that
+        # also carries must_not carries both records and must claim the newer
+        # version, not under-claim 1.6.
         recorded = any(
             bool(pq.get("results"))
             for rep in reports
@@ -2967,14 +3286,15 @@ def main(argv: list[str] | None = None) -> int:
                     {report["mode"].replace("+toc", "") for report in reports}
                 ),
                 scope_plan=scope_plan,
+                applied=applied,
             )
             if scope_requested
             else None
         )
-        if must_not_reported:
+        if provenance is not None:
+            schema_version = "1.7"
+        elif must_not_reported:
             schema_version = "1.6"
-        elif provenance is not None:
-            schema_version = "1.5"
         elif args.record_results and recorded:
             schema_version = "1.4"
         else:
