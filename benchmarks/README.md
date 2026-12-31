@@ -192,9 +192,13 @@ macro row answers "does retrieval work across the kinds I care about?" while
 the pooled row answers "what does an average query score?" The macro row is
 printed as its own block with a `k` column (a kind count) so it is never read
 as another query-count row. JSON schema 1.2 adds `reports[].macro`; schema 1.3
-adds the budget metric and provenance block described below; schema 1.5 adds
-the scope provenance of a `--domains` run (see below), and 1.4 names
-`--record-results` rows.
+adds the budget metric and provenance block described below; schema 1.4 names
+`--record-results` rows; schema 1.5 adds the scope provenance of a `--domains`
+run (see below); schema 1.6 adds the `must_not` record; and schema 1.7 adds the
+applied-override membership block and its G4 refusal. A payload recorded under
+an older version stays at that version on purpose: the committed
+`benchmarks/scope-runs/*.json` files are history recorded under 1.5/1.6, not a
+mirror of the current tool, and they are not rewritten.
 
 ### Recording per-result evidence identity
 
@@ -393,18 +397,52 @@ intersects that row's effective scope (the `--domains` flag wins over the row's
 If *every* scored row keeps exactly one in-scope document, the run exits 1 with
 that histogram, a one-line reason (the scoped search has narrowed to the
 expected file itself, so the number measures a lookup, not a filter) and
-**no headline table and no `--json` file**. A partition that keeps two or more
-documents in even one row passes, and so does a run with an unscoped row; those
-must be judged from the published histogram, not from the gate. A mean below
-1.5 prints a second `warning:` line and does not refuse. The gate is reachable
-only through `main`; a caller that invokes `evaluate_mode` or
+**no headline table and no `--json` file**. A row that keeps **zero**
+documents refuses even when the mean is healthy: a row that selects nothing
+has measured nothing, and its `0.000` is the empty partition, not a retrieval
+result. A run that applies a scope and whose searcher holds no stored
+document records refuses too — there is nothing to count, so the scope cannot
+be evidenced. A run whose every row applies no scope (an all-abstaining
+`--scope-plan`) has no scope claim to falsify: it publishes and records the
+abstention, and the `mean 0` refusal and the floor warning do not fire,
+whether or not the generation holds records. Rows that
+are unscoped are reported, not judged. Every other partition passes the gate
+and must be judged from the published histogram, not from the gate; a mean
+below 1.5 prints a second `warning:` line and does not refuse. The gate is
+reachable only through `main`; a caller that invokes `evaluate_mode` or
 `Searcher.search` directly gets no gate.
 
-A scoped `--json` payload claims `schema_version` `"1.5"` and adds a
+A scoped run also asserts that the generation's stored assignment is the
+override **file on disk**. The payload's
+`provenance.corpora.<corpus>.override` block carries `applied: "evaluated"` and
+a `membership` object: `applied_sha256` recomputed from the generation's
+document records, `on_disk_sha256` from the same document list projected
+through the file, `documents` and `mismatched`. When the two disagree — the
+override was edited or removed after the build — the run exits 1 before the
+table and before the JSON, names the disagreeing pages, and says to re-run with
+`--reindex` (or restore the override the generation was built from). Only the
+corpora a **scope-applying scored row searches** can refuse: a row's corpora
+are its `corpus:` field (comma-separated), or **every** corpus when the row has
+none, because an absent filter searches the whole deployment. A corpus outside
+that set never refuses the run — no printed number depends on it — but it is
+not certified either: each one whose override cannot be loaded or disagrees
+prints one `warning:` line, and its payload block carries
+`applied: "not-evaluated"` and no `membership`. The trade is deliberate: a
+scoped run is no longer a consistency check on the whole deployment, and the
+warning is the tripwire instead. Nothing rebuilds on its own:
+`--reindex` is the repair, and a rebuild over a vanished corpus path is still
+refused without touching the populated index. `--reindex` does not repair
+every drift: an override that names a page no longer at its recorded path
+refuses the rebuild itself (the key-form guard in `domains.py`), so fix or
+remove that key — or restore the page — before re-running. Schema 1.7 names
+this block.
+
+A scoped `--json` payload claims `schema_version` `"1.7"` and adds a
 `provenance` block: per corpus the generation id, chunks/vectors, per-file
 `sha256`, the other resolved `search.*` values in force, and the
-override path/digest; then the taxonomy path/digest/version, every stored
-`domains[]` entry per document, and the golden-set digest. `search.hybrid` and
+override path/digest and its applied-membership block; then the taxonomy
+path/digest/version, every stored `domains[]` entry per document, and the
+golden-set digest. `search.hybrid` and
 `search.modes` are the exception: they record the **effective per-call
 argument** of the reports the payload ran, not the configured default, so a
 dense run reads `"hybrid": false`, and a payload that ran both records
