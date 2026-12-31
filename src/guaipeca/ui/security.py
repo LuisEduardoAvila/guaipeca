@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import logging
 from http.cookies import CookieError, SimpleCookie
-from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import RedirectResponse, Response
 
+from guaipeca import origin_policy
 from guaipeca.token_compare import FORM_ENCODING, compare_token, encode_secret
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,10 @@ def is_same_origin_post(headers) -> bool:
     ``http``/``https`` only, no userinfo, and the origin's netloc must equal the
     ``Host`` header. With no ``Origin`` (curl, a same-origin form on an old
     browser), a declared cross-site ``Sec-Fetch-Site`` is still refused.
+
+    Parsing and the scheme set come from :mod:`guaipeca.origin_policy`; the
+    ``null`` rule, the userinfo refusal and the netloc-equals-``Host``
+    comparison are this surface's own decisions and stay here.
     """
     origins = _header_values(headers, "origin")
     if len(origins) > 1:
@@ -75,11 +79,8 @@ def is_same_origin_post(headers) -> bool:
         fetch_site = (headers.get("sec-fetch-site") or "").strip().lower()
         return fetch_site in ("same-origin", "none")
     if origins:
-        try:
-            parsed = urlsplit(origins[0])
-        except ValueError:
-            return False
-        if parsed.scheme not in ("http", "https"):
+        parsed = origin_policy.parse_origin(origins[0])
+        if parsed is None:
             return False
         if parsed.username is not None or parsed.password is not None:
             return False
