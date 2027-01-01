@@ -3146,14 +3146,17 @@ class CorpusIndex:
             "generation": layout.read_pointer(self.index_dir),
             "corpus": self.corpus.name,
         }
-        # §7.2's rule as guaipeca#262 settles it: a stored list is returned as
-        # stored (an empty one included); a document with no stored list is
-        # *reported* with the reserved default entry for the version its record
-        # was written under - a report rather than a claim, so it carries no
-        # timestamp (§7.3); and a record written by a run with no taxonomy
-        # active carries no version and is reported with the key absent, which
-        # is exactly #259's twelve-key answer. The deployment file's parse state
-        # is not consulted: whether the key is present never depends on it.
+        # §7.2's rule as guaipeca#262 settles it, in the three cases the code
+        # implements: a stored list is returned as stored (an empty one
+        # included); a document with no stored list whose record carries a
+        # version is *reported* with the reserved default entry for that
+        # version - a report rather than a claim, so it carries no timestamp
+        # (§7.3); and a document with no stored list whose record carries no
+        # version is returned with the key absent, which is exactly #259's
+        # twelve-key answer. A record carries no version when its run had no
+        # taxonomy active or when it was written before the field existed. The
+        # deployment file's parse state is not consulted: whether the key is
+        # present never depends on it.
         stored = record.get("domains")
         if isinstance(stored, list):
             record_dict["domains"] = list(stored)

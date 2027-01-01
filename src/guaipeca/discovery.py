@@ -293,17 +293,26 @@ def row_domains(record: dict | None, taxonomy_version: int | None) -> list[dict]
 
     A stored list is returned as stored, an empty one included.  A document
     with no stored list under an active taxonomy gets the reserved ``default``
-    report; with no taxonomy active the array is empty.  No label is ever
-    injected here — the stored entry is authoritative metadata, and a label
-    reaches the response only through ``reasons``.
+    report, naming the version its record was written under when the record
+    carries one and the caller's live version otherwise; with no taxonomy
+    active the array is empty.  No label is ever injected here — the stored
+    entry is authoritative metadata, and a label reaches the response only
+    through ``reasons``.
     """
     stored = record.get("domains") if isinstance(record, dict) else None
     if isinstance(stored, list):
         return list(stored)
     if taxonomy_version is not None:
+        # guaipeca#262 F2a: a record carrying the version it was indexed under
+        # names that one, so the row agrees with the reader across a bump.  A
+        # record carrying none keeps the live version, and no live taxonomy
+        # keeps the empty array — F2b/F2c, deliberately unchanged here.
+        version = taxonomy_version
+        if isinstance(record, dict):
+            version = record.get("domain_taxonomy_version", taxonomy_version)
         return [
             {
-                "id": f"dom:unknown@{taxonomy_version}",
+                "id": f"dom:unknown@{version}",
                 "provenance": domain_config.PROVENANCE_DEFAULT,
             }
         ]

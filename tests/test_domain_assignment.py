@@ -773,6 +773,42 @@ def test_the_unclassified_report_is_the_same_in_every_deployment_state(tmp_path)
     assert reported_domains(removed, target) == expected
 
 
+def test_the_row_reports_the_version_the_reader_reports(tmp_path):
+    """The listing row carries the record's version, not the live one."""
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT, "b.md": PLAIN},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    index = searcher.corpora["alpha"]
+    target = doc_target(index, tmp_path / "docs", "b.md")
+
+    # The deployment is bumped to v2 with no reindex, so the stored record is
+    # still v1: the two report surfaces must agree on that version.
+    (tmp_path / "domains.yaml").write_text(
+        TAXONOMY.replace("taxonomy_version: 1", "taxonomy_version: 2").replace(
+            "@1", "@2"
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "data" / "corpora" / "alpha" / "domains.override.yaml").write_text(
+        overrides_for(
+            (str(tmp_path / "docs" / "a.md"), ["dom:finance@2"]), version=2
+        ),
+        encoding="utf-8",
+    )
+    bumped = rebuild(searcher)
+    assert bumped.corpora["alpha"].domain_taxonomy_version == 2
+
+    read = reported_domains(bumped, target)
+    assert read == [{"id": "dom:unknown@1", "provenance": "default"}]
+
+    rows = bumped.list_targets(corpus="alpha", kind="document")["targets"]
+    row = next(row for row in rows if row["target_id"] == target)
+    assert row["domains"] == read
+
+
 def test_a_record_indexed_without_a_taxonomy_does_not_adopt_a_new_one(tmp_path):
     """Corner (b): the arrival of a taxonomy does not change the answer (T5.2)."""
     searcher = deployment(tmp_path, {"a.md": PLAIN})
