@@ -200,6 +200,22 @@ def _is_confidence(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _unknown_keys_message(unknown_keys: Iterable[Any], entry_name: str) -> str:
+    """The one refusal both closed files give for a key the parser does not read.
+
+    R2a and O6 have to answer the same class of mistake the same way, so the
+    sentence is written once. A YAML mapping key is not necessarily a string
+    (``1:``, ``on:`` and ``null:`` load as ``int``, ``bool`` and ``None``), and
+    ``", ".join`` raises ``TypeError`` on one — neither the documented refusal
+    nor a :class:`DomainConfigError`, and only that type is caught above the
+    loader (guaipeca#263, P2-1). ``str`` renders every scalar key PyYAML can
+    construct as readable text (``True`` and ``None`` included, as the parser
+    resolved them), so the refusal names the key instead of raising.
+    """
+    named = ", ".join(sorted(str(key) for key in unknown_keys))
+    return f"unknown key(s) {named} in the entry for {entry_name}"
+
+
 def load_taxonomy(path: str | os.PathLike) -> Taxonomy:
     """Load and validate the active taxonomy, or raise :class:`DomainConfigError`.
 
@@ -249,9 +265,15 @@ def load_taxonomy(path: str | os.PathLike) -> Taxonomy:
             "description",
         }
         if unknown_keys:
-            named = ", ".join(sorted(unknown_keys))
+            # A well-formed entry is named by its id, exactly as before. One whose
+            # id is missing or not a string has no name, and ``None`` locates no
+            # entry, so the whole mapping is rendered instead (guaipeca#263, P3-1).
+            entry_id = raw_entry.get("id")
+            entry_name = (
+                repr(entry_id) if isinstance(entry_id, str) else repr(raw_entry)
+            )
             raise DomainConfigError(
-                path, f"unknown key(s) {named} in the entry for {raw_entry.get('id')!r}"
+                path, _unknown_keys_message(unknown_keys, entry_name)
             )
         domain_id = raw_entry.get("id")
         label = raw_entry.get("label")
@@ -389,9 +411,8 @@ def load_overrides(path: str | os.PathLike, taxonomy: Taxonomy) -> Overrides:
         # as R2a).
         unknown_keys = set(raw_entry) - {"domains", "clear_inferred"}
         if unknown_keys:
-            named = ", ".join(sorted(unknown_keys))
             raise DomainConfigError(
-                path, f"unknown key(s) {named} in the entry for {source_path!r}"
+                path, _unknown_keys_message(unknown_keys, repr(source_path))
             )
         raw_ids = raw_entry.get("domains")
         # O3 — a list of strings; empty is legal and means "none applies".
