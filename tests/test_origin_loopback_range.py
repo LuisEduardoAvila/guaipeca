@@ -16,9 +16,9 @@ they cover the placement and not just the rule:
 * the same-origin request is served (AC3);
 * every non-loopback and malformed Origin is still refused by gate A, with
   gate A's own body, on ``/tools`` and ``/health`` as well as the guarded
-  paths (AC4) -- an ``/mcp``-only assertion passes an app that accepts every
-  origin on every route, because under that wrong shape ``/mcp`` merely
-  answers the SDK's ``400``;
+  paths (AC4) -- an app that rewrites unconditionally above this middleware
+  accepts every origin on every route, and an ``/mcp``-only assertion passes
+  it because ``/mcp`` merely answers the SDK's ``400``;
 * the allowlist still replaces the loopback default and is not canonicalised
   through, and a port ``urlsplit`` cannot read stays a client error (AC4).
 
@@ -223,11 +223,16 @@ def test_the_echo_is_the_request_origin_not_the_canonical_spelling():
 def test_a_non_loopback_origin_is_still_refused_by_gate_a(path, origin):
     """The rewrite must not move gate A. ``/tools`` and ``/health`` witness it.
 
-    Under the wrong shape -- the rule above ``_CorsMiddleware`` -- gate A reads
-    a canonical ``127.0.0.1`` and accepts, and ``/mcp`` then answers the SDK's
-    ``400``, so an ``/mcp``-only assertion stays green while every route serves
-    every origin.  The refusal's identity is asserted, not merely a non-200:
-    gate A's own body and the absence of the echo.
+    The exposing shape is an *unconditional* rewrite above ``_CorsMiddleware``
+    -- in ``_HostMiddleware``, in ``build_app``'s wrapper, or as a further ASGI
+    layer: gate A then reads ``http://127.0.0.1:8090`` for any client, accepts,
+    and ``/mcp`` answers the SDK's ``400``, so an ``/mcp``-only "not 403"
+    assertion stays green while ``/tools`` and ``/health`` serve every origin.
+    (A *conditional* loopback rewrite placed there is identity for these
+    inputs and moves nothing -- measured; the guard is against the
+    unconditional shape, and against gate A itself growing a mapping.)  The
+    refusal's identity is asserted, not merely a non-200: gate A's own body and
+    the absence of the echo.
     """
     with _client() as client:
         response = _request_for(client, path, origin)
