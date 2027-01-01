@@ -47,10 +47,12 @@ source path **string**.
 from __future__ import annotations
 
 import ast
+import hashlib
 import itertools
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -120,6 +122,11 @@ def embedder():
 
 def _matrix() -> dict:
     return json.loads(MATRIX_PATH.read_text(encoding="utf-8"))
+
+
+def _matrix_digest() -> str:
+    """sha256 of the fixture on disk, for a within-test before/after only."""
+    return hashlib.sha256(MATRIX_PATH.read_bytes()).hexdigest()
 
 
 def _build(tmp_path, monkeypatch, embedder, matrix) -> Searcher:
@@ -520,6 +527,10 @@ def test_a_reordered_result_list_reds_the_row_replay(tmp_path, monkeypatch, embe
     descending and distinct, asserted below, so its rows are value-neutral
     because each row carries its own values, not because two scores are equal.
 
+    The fixture is proven untouched, not assumed: the matrix fixture's sha256
+    is recorded before the injection is installed and again after the red, both
+    digests are printed, and the two must be equal.
+
     Cost: one index build, one single-cell plain call for the value baseline,
     and the replay up to the target cell (at most its 21 calls, since the red
     aborts the loop) -- not a second full matrix.
@@ -593,11 +604,28 @@ def test_a_reordered_result_list_reds_the_row_replay(tmp_path, monkeypatch, embe
         modified.append(cell["id"])
         return result
 
+    digest_before = _matrix_digest()
+    print("fixture digest before the injection:", digest_before)
+
     monkeypatch.setattr(searcher, "search", permuted_search)
     monkeypatch.setattr(sys.modules[__name__], "_build", lambda *args, **kw: searcher)
 
-    with pytest.raises(AssertionError) as excinfo:
+    red = None
+    try:
         test_no_target_call_is_unchanged_on_every_cell(tmp_path, monkeypatch, embedder)
+    except AssertionError as caught:
+        red = caught
+    finally:
+        digest_after = _matrix_digest()
+        print("fixture digest after the red:", digest_after)
+
+    # Both proofs are judged before either is reported, so a missing red cannot
+    # hide a changed fixture and a changed fixture cannot hide a missing red.
+    # The messages differ, so a failure names which of the two gave way.
+    changed = digest_after != digest_before
+    missed = red is None
+    assert not changed, ("fixture changed", digest_before, digest_after)
+    assert not missed, "the expected red did not happen"
 
     # Exactly one call was permuted, it was the target cell's, and the replay
     # stopped there: the red aborts the loop, so an earlier or later red cannot
@@ -610,7 +638,7 @@ def test_a_reordered_result_list_reds_the_row_replay(tmp_path, monkeypatch, embe
     # renders the custom message, so ``args[0]`` is that tuple's repr as a
     # string in the default mode and the tuple itself under ``--assert=plain``;
     # both are normalised here before the arity is asserted.
-    raised = excinfo.value
+    raised = red
     message = raised.args[0]
     rendered = (
         message
@@ -625,7 +653,10 @@ def test_a_reordered_result_list_reds_the_row_replay(tmp_path, monkeypatch, embe
     assert rendered[3] == fixture_ids[0], rendered
 
     # The red came from the shipped test's own frame, not a copy of its loop.
-    frames = [(Path(frame.path).name, frame.name) for frame in excinfo.traceback]
+    frames = [
+        (Path(frame.filename).name, frame.name)
+        for frame in traceback.extract_tb(raised.__traceback__)
+    ]
     assert (
         "test_search_parity_matrix.py",
         "test_no_target_call_is_unchanged_on_every_cell",
