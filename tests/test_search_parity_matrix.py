@@ -46,8 +46,11 @@ source path **string**.
 
 from __future__ import annotations
 
+import ast
+import itertools
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -488,3 +491,142 @@ def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
             assert injected_rows[chunk_id]["score"] == row["score"], chunk_id
     assert injected_rows[_TARGET_ROW]["distance"] == plain_rows[_TARGET_ROW]["distance"]
     assert injected_rows[_TARGET_ROW]["raw_score"] == bumped["after"]
+
+
+def test_a_reordered_result_list_reds_the_row_replay(tmp_path, monkeypatch, embedder):
+    """A value-neutral permutation of one cell's rows reds the row replay.
+
+    The two control tests in this file both perturb a *value* -- a coefficient
+    and a raw float32 ULP -- and both require row order to stay unchanged, so
+    neither exercises the guarantee the module docstring claims.  This control
+    perturbs a *position* and nothing else: it permutes the live result list of
+    the ``top_k=3`` cell in memory, after the sort, and leaves every row, every
+    value and the fixture untouched.
+
+    The red surfaces in ``test_no_target_call_is_unchanged_on_every_cell``,
+    which has no sequence comparison: it pairs live rows with fixture rows
+    positionally -- ``for got, want in zip(rows, entry["rows"])`` -- so a
+    permutation misaligns the pairing and ``_assert_row`` reds on
+    ``chunk_id``, the fixture row's first key.  It is a ``chunk_id`` mismatch
+    produced by the positional pairing, not a ``score`` difference and not the
+    tolerance branch: the tolerance branch raises a 5-element tuple, and the
+    red asserted here is the 4-element one.
+
+    ``corpora=[alpha,beta]`` is deliberately not the target.  That cell holds
+    the matrix's only exact adjacent ``score`` tie, so a swap there would be
+    value-neutral *because of float equality* -- the very tie the file's rule
+    refuses to adjudicate -- and a red there would have this control
+    diagnosing its own harness.  The target cell's scores are strictly
+    descending and distinct, asserted below, so its rows are value-neutral
+    because each row carries its own values, not because two scores are equal.
+
+    Cost: one index build, one single-cell plain call for the value baseline,
+    and the replay up to the target cell (at most its 21 calls, since the red
+    aborts the loop) -- not a second full matrix.
+    """
+    matrix = _matrix()
+    cell = next(c for c in matrix["cells"] if c["id"] == "top_k=3")
+    kwargs = cell["call"]["kwargs"]
+    entry = cell["calls"][0]
+    fixture_ids = [row["chunk_id"] for row in entry["rows"]]
+    fixture_scores = [row["score"] for row in entry["rows"]]
+
+    # The tie cell is not the target, and no exact tie can participate here:
+    # the scores are strictly descending and therefore distinct.
+    assert cell["id"] != _TIE_CELL, cell["id"]
+    assert len(entry["rows"]) == 3, len(entry["rows"])
+    assert all(a > b for a, b in itertools.pairwise(fixture_scores)), fixture_scores
+    assert len(set(fixture_scores)) == len(fixture_scores), fixture_scores
+
+    # The scoping premise: these kwargs identify exactly one of the 21 calls.
+    assert kwargs == {"top_k": 3, "corpora": ["alpha"]}, kwargs
+    calls_in_order = [
+        (c["id"], c["call"]["kwargs"])
+        for c in matrix["cells"]
+        for _ in c["calls"]
+    ]
+    assert len(calls_in_order) == 21, len(calls_in_order)
+    target_ordinal = calls_in_order.index((cell["id"], kwargs))
+    assert (
+        sum(
+            1
+            for c in matrix["cells"]
+            for _ in c["calls"]
+            if c["call"]["kwargs"] == kwargs
+        )
+        == 1
+    ), kwargs
+
+    searcher = _build(tmp_path, monkeypatch, embedder, matrix)
+    plain = searcher.search(entry["query"], **kwargs)
+    baseline = {row["chunk_id"]: row for row in plain["results"]}
+    assert sorted(baseline) == sorted(fixture_ids), sorted(baseline)
+
+    original_search = searcher.search
+    modified: list[str] = []
+    served = 0
+
+    def permuted_search(query, **call_kwargs):
+        nonlocal served
+        served += 1
+        result = original_search(query, **call_kwargs)
+        if call_kwargs != kwargs:
+            return result
+
+        rows = result["results"]
+        before_ids = [row["chunk_id"] for row in rows]
+        # Moved, not changed, asserted at the injection point: the multiset is
+        # the fixture's, the plain pass already matched the fixture's sequence,
+        # and every value is bit-identical to the plain pass (``float.hex`` is
+        # the exact binary64 value, so ``-0.0``/``0.0`` cannot pass unnoticed).
+        assert sorted(before_ids) == sorted(fixture_ids), (before_ids, fixture_ids)
+        assert before_ids == fixture_ids, before_ids
+        for row in rows:
+            live = baseline[row["chunk_id"]]
+            assert row["score"].hex() == live["score"].hex(), row["chunk_id"]
+            assert row["raw_score"].hex() == live["raw_score"].hex(), row["chunk_id"]
+
+        result["results"] = rows[1:] + rows[:1]
+        after_ids = [row["chunk_id"] for row in result["results"]]
+        assert after_ids != before_ids, after_ids
+        assert sorted(after_ids) == sorted(fixture_ids), (after_ids, fixture_ids)
+        modified.append(cell["id"])
+        return result
+
+    monkeypatch.setattr(searcher, "search", permuted_search)
+    monkeypatch.setattr(sys.modules[__name__], "_build", lambda *args, **kw: searcher)
+
+    with pytest.raises(AssertionError) as excinfo:
+        test_no_target_call_is_unchanged_on_every_cell(tmp_path, monkeypatch, embedder)
+
+    # Exactly one call was permuted, it was the target cell's, and the replay
+    # stopped there: the red aborts the loop, so an earlier or later red cannot
+    # explain the call count.
+    assert served == target_ordinal + 1, (served, target_ordinal)
+    assert modified == ["top_k=3"], modified
+
+    # The red is the non-float branch's 4-element tuple at the target cell's
+    # ``chunk_id``: not the 5-element tolerance tuple.  Assertion rewriting
+    # renders the custom message, so ``args[0]`` is that tuple's repr as a
+    # string in the default mode and the tuple itself under ``--assert=plain``;
+    # both are normalised here before the arity is asserted.
+    raised = excinfo.value
+    message = raised.args[0]
+    rendered = (
+        message
+        if isinstance(message, tuple)
+        else ast.literal_eval(str(message).splitlines()[0])
+    )
+    assert isinstance(rendered, tuple), (type(rendered), rendered)
+    assert len(rendered) == 4, (len(rendered), rendered)
+    assert rendered[0] == "top_k=3", rendered
+    assert rendered[1] == "chunk_id", rendered
+    assert rendered[2] == fixture_ids[1], rendered
+    assert rendered[3] == fixture_ids[0], rendered
+
+    # The red came from the shipped test's own frame, not a copy of its loop.
+    frames = [(Path(frame.path).name, frame.name) for frame in excinfo.traceback]
+    assert (
+        "test_search_parity_matrix.py",
+        "test_no_target_call_is_unchanged_on_every_cell",
+    ) in frames, frames
