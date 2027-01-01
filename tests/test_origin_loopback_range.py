@@ -25,14 +25,23 @@ they cover the placement and not just the rule:
 Every app here is built with :func:`build_app`: a ``_CorsMiddleware`` built
 directly defaults to today's behaviour (``guarded_paths=()``) and measures gate
 A alone.
+
+The second half is the range agreement itself (AC1, AC2, AC5): a stated
+derivation replaces enumerating the block, and pins the three facts the
+derivation rests on -- the canonical spelling is in the seed both SDK pattern
+lists are built from, the rule is total and identity off the loopback arm, and
+there is exactly one definition of it in ``src/``.
 """
 
 from __future__ import annotations
 
+import inspect
+import re
 import sys
 from pathlib import Path
 
 import pytest
+from mcp.server.transport_security import TransportSecurityMiddleware
 from starlette.testclient import TestClient
 
 # Ensure project root is on sys.path (same preamble as the other HTTP tests)
@@ -40,8 +49,23 @@ PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from guaipeca.config import ServerConfig
-from guaipeca.mcp_sdk.http import build_app
+from guaipeca.mcp_sdk.http import (
+    _allowed_host_patterns,
+    _CorsMiddleware,
+    _security_settings,
+    build_app,
+)
 from guaipeca.mcp_server import TOOLS
+from guaipeca.origin_policy import (
+    CANONICAL_LOOPBACK_HOST,
+    LOOPBACK,
+    LOOPBACK_AUTHORITIES,
+    ORIGIN_SCHEMES,
+    canonicalise_origin,
+    classify_bind,
+    loopback_host_patterns,
+    loopback_origin_patterns,
+)
 
 BIND = "127.0.0.2"
 PORT = 8090
@@ -280,3 +304,177 @@ def test_an_unreadable_port_is_a_client_error_not_a_server_error():
 
     assert response.status_code == 400, response.text
     assert response.text != "Invalid Origin header"
+
+
+# ---- AC1/AC2/AC5: the range agreement, over a stated derivation ------------
+
+# One address from every class the predicate's loopback arm spans: the block's
+# two edges, its first four addresses, a non-trivial second/third octet, and the
+# other two arms (the IPv6 literal and the three loopback names).
+LOOPBACK_SAMPLE = (
+    "127.0.0.0",
+    "127.0.0.1",
+    "127.0.0.2",
+    "127.0.0.3",
+    "127.1.2.3",
+    "127.255.255.254",
+    "127.255.255.255",
+    "::1",
+    "localhost",
+    "ip6-localhost",
+    "ip6-loopback",
+)
+
+# Inputs this rule does not own: refused by the predicate, or by parse_origin.
+NOT_LOOPBACK = (
+    "http://evil.example:3000",
+    "http://192.168.1.10:3000",
+    "http://0.0.0.0:3000",
+    "http://[::ffff:127.0.0.1]:3000",
+    "null",
+    "ftp://x",
+    "http://",
+    "not-an-origin",
+)
+
+
+def _authority(host: str) -> str:
+    """``host`` in the spelling an authority uses: an IPv6 literal in brackets."""
+    return f"[{host}]" if ":" in host else host
+
+
+def _origin(host: str, scheme: str = "http", port: int | None = 3000) -> str:
+    authority = _authority(host)
+    return f"{scheme}://{authority}" if port is None else f"{scheme}://{authority}:{port}"
+
+
+def _sdk() -> TransportSecurityMiddleware:
+    """The SDK matcher as a loopback-default ``build_app`` configures it."""
+    return TransportSecurityMiddleware(_security_settings("127.0.0.1", None))
+
+
+def test_the_canonical_spelling_is_in_the_seed_both_pattern_lists_come_from():
+    """AC5: one definition, and it is a member of the tuple both lists iterate."""
+    assert CANONICAL_LOOPBACK_HOST == "127.0.0.1"
+    assert CANONICAL_LOOPBACK_HOST in LOOPBACK_AUTHORITIES
+    # By construction, not by a second literal: both SDK lists contain it.
+    assert f"http://{CANONICAL_LOOPBACK_HOST}:*" in loopback_origin_patterns()
+    assert f"{CANONICAL_LOOPBACK_HOST}:*" in loopback_host_patterns()
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [_origin(host) for host in LOOPBACK_SAMPLE]
+    + [
+        "http://localhost:abc",
+        "https://127.0.0.2:abc",
+        "http://",
+        "null",
+        "",
+        "not-an-origin",
+        "ftp://127.0.0.2:3000",
+        "http://127.0.0.2:3000/",
+    ],
+)
+def test_canonicalise_origin_is_total(origin):
+    """AC1: it returns a ``str`` and raises nothing, unreadable port included.
+
+    ``urlsplit("http://localhost:abc").port`` raises ``ValueError`` and
+    ``classify_bind("localhost")`` answers ``LOOPBACK``, so a naive rule
+    reaches that line and would answer ``500`` from a pre-routing middleware.
+    """
+    assert isinstance(canonicalise_origin(origin), str)
+
+
+@pytest.mark.parametrize("origin", NOT_LOOPBACK)
+def test_canonicalise_origin_is_identity_off_the_loopback_arm(origin):
+    """AC1/AC4: a refused origin is never rewritten, so gate B's set is unchanged."""
+    assert canonicalise_origin(origin) == origin
+    assert _sdk()._validate_origin(canonicalise_origin(origin)) is False
+
+
+@pytest.mark.parametrize("host", LOOPBACK_SAMPLE)
+def test_every_loopback_address_reaches_the_sdk_matcher(host):
+    """AC1/AC2: every address the predicate calls loopback is accepted by gate B.
+
+    **The derivation, and why it is provably equivalent to enumerating the
+    block.** ``classify_bind`` answers ``LOOPBACK`` for all 16,777,216
+    addresses of ``127.0.0.0/8`` (``127.0.0.0`` and ``127.255.255.255``
+    included), for ``::1`` and for the three loopback names. Gate B compares
+    literals, so what decides its verdict is not the address but the string it
+    is handed: ``canonicalise_origin`` maps *every* loopback-spelled authority
+    onto ``scheme://127.0.0.1[:port]``. For a given ``(scheme, port)`` the
+    per-address question therefore has exactly two answers -- the port form and
+    the portless form -- and both are determined here and in the port test
+    below. Enumerating the block would repeat those same two checks 16,777,216
+    times; this sample covers every class instead: the block's edges, its first
+    four addresses, a second/third-octet address, and the predicate's other two
+    arms.
+
+    AC1 is read at this boundary -- the value the middleware supplies to the
+    matcher -- because the matcher is deliberately untouched: on this tree
+    ``_validate_origin("http://127.0.0.2:3000")`` is still ``False``. Adding
+    ``"127.0.0.2"`` to ``LOOPBACK_AUTHORITIES`` alone does not turn this green;
+    the rest of the sample still fails, which is why the rule is a mapping and
+    not an entry.
+    """
+    sdk = _sdk()
+    origin = _origin(host)
+
+    assert classify_bind(host) == LOOPBACK, host
+    canonical = canonicalise_origin(origin)
+    assert canonical == "http://127.0.0.1:3000", host
+    assert sdk._validate_origin(canonical) is True, host
+    # The Host leg already accepts the bind's own spelling today; it is the
+    # Origin leg that refuses, which is what makes the refusal false.
+    assert f"{_authority(host)}:*" in _allowed_host_patterns(host, None), host
+
+
+def test_the_sdk_matcher_is_still_literal():
+    """AC1's boundary reading, stated as a fact: the matcher was not widened.
+
+    Without this, a green run cannot say whether the fix canonicalises the
+    value or the SDK learned the block. It does not: the matcher is untouched
+    and the range addresses are still ``False`` in their own spelling.
+    """
+    sdk = _sdk()
+    for address in ("127.0.0.2", "127.1.2.3", "127.255.255.255"):
+        assert sdk._validate_origin(_origin(address)) is False, address
+        assert sdk._validate_origin(canonicalise_origin(_origin(address))) is True, address
+
+
+@pytest.mark.parametrize("host", LOOPBACK_SAMPLE)
+def test_the_port_and_scheme_forms_go_through_the_same_canonical_spelling(host):
+    """AC2: the ``:*`` arm is exercised, not assumed, for both schemes.
+
+    A port form matches the SDK's ``<prefix>:*`` entry only when the canonical
+    authority carries the port; the portless form matches the bare entry.
+    """
+    sdk = _sdk()
+    for scheme in ORIGIN_SCHEMES:
+        for port in (None, 1, 80, 3000, 65535):
+            canonical = canonicalise_origin(_origin(host, scheme, port))
+            expected = (
+                f"{scheme}://127.0.0.1" if port is None else f"{scheme}://127.0.0.1:{port}"
+            )
+            assert canonical == expected, (host, scheme, port)
+            assert sdk._validate_origin(canonical) is True, (host, scheme, port)
+
+
+def test_the_rule_has_exactly_one_definition_in_src():
+    """AC5: a second loopback mapping is a defect this test names.
+
+    The rule book is the only module that may define the canonical spelling,
+    and the caller may not grow a mapping of its own: both are what keeps the
+    SDK's accept set derived from one predicate rather than from two literals.
+    """
+    definition = re.compile(r"^CANONICAL_LOOPBACK_HOST\s*(?::[^=\n]*)?=", re.MULTILINE)
+    src = PROJECT_ROOT / "src" / "guaipeca"
+    defining = [
+        path.relative_to(PROJECT_ROOT).as_posix()
+        for path in sorted(src.rglob("*.py"))
+        if definition.search(path.read_text(encoding="utf-8"))
+    ]
+
+    assert defining == ["src/guaipeca/origin_policy.py"]
+    assert "127.0.0.1" not in inspect.getsource(_CorsMiddleware)
