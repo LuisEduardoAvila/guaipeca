@@ -45,6 +45,13 @@ LOOPBACK_AUTHORITIES: tuple[str, ...] = (
     "ip6-loopback",
 )
 
+# The one canonical loopback spelling a loopback origin is rewritten to before
+# the SDK's literal matcher compares it. Written as a constant, not derived, so
+# the name says what it is; that it is a member of :data:`LOOPBACK_AUTHORITIES`
+# is pinned by tests/test_origin_loopback_range.py, which is what makes both SDK
+# pattern lists contain it by construction (#300).
+CANONICAL_LOOPBACK_HOST: str = "127.0.0.1"
+
 
 def _authority_is_ip_literal(authority: str) -> bool:
     """Whether an authority-spelled loopback entry is an IP literal."""
@@ -181,3 +188,37 @@ def parse_origin(origin: str) -> ParsedOrigin | None:
         )
     except ValueError:
         return None
+
+
+def canonicalise_origin(origin: str) -> str:
+    """``origin`` with a loopback authority rewritten to the canonical spelling.
+
+    Identity -- byte-identical -- for every input this rule does not own: a
+    value :func:`parse_origin` refuses, an empty host, and any host
+    :func:`classify_bind` does not answer :data:`LOOPBACK` for. That is what
+    keeps the SDK leg's accept set unchanged for non-loopback inputs: a refused
+    origin is never rewritten.
+
+    The scheme and the port are preserved; userinfo and any path are dropped,
+    because a canonical authority cannot carry either. A port ``urlsplit``
+    cannot read (``http://localhost:abc``) leaves the value untouched -- the
+    function is total and never raises, because its caller is a pre-routing
+    middleware.
+
+    The caller is ``guaipeca.mcp_sdk.http._CorsMiddleware``, and only after its
+    own predicate accepted the *raw* value: the SDK's matcher compares literals,
+    so a loopback address the pattern list does not enumerate can only reach it
+    in this one spelling (#300).
+    """
+    parsed = parse_origin(origin)
+    if parsed is None:
+        return origin
+    host = (parsed.hostname or "").lower()
+    if not host or classify_bind(host) != LOOPBACK:
+        return origin
+    try:
+        port = urllib.parse.urlsplit(origin).port
+    except ValueError:
+        return origin
+    authority = CANONICAL_LOOPBACK_HOST if port is None else f"{CANONICAL_LOOPBACK_HOST}:{port}"
+    return f"{parsed.scheme}://{authority}"
