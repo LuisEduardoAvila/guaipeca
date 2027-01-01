@@ -347,6 +347,56 @@ domains:
         load_taxonomy(path)
 
 
+def test_a_non_string_key_is_named_rather_than_raising(tmp_path):
+    """A mapping key need not be a string: YAML 1.1 reads `1:` as an int.
+
+    ``", ".join`` raises ``TypeError`` on such a key, which is neither the
+    documented refusal nor a ``DomainConfigError`` — and only that type is
+    caught above the loader (guaipeca#263, P2-1). The refusal has to name the
+    key it actually sees.
+    """
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:finance@1
+    label: Finance
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+    1: oops
+""",
+    )
+    with pytest.raises(
+        DomainConfigError,
+        match=r"unknown key\(s\) 1 in the entry for 'dom:unknown@1'",
+    ):
+        load_taxonomy(path)
+
+
+def test_an_entry_without_a_string_id_is_named_by_its_contents(tmp_path):
+    """P3-1: `None` names no entry, so the whole mapping is rendered instead."""
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - label: Finance
+    parrent: dom:finance@1
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+    )
+    with pytest.raises(DomainConfigError) as caught:
+        load_taxonomy(path)
+
+    assert "unknown key(s) parrent" in caught.value.message
+    assert "None" not in caught.value.message
+    assert "'Finance'" in caught.value.message
+
+
 def test_a_description_bearing_entry_is_accepted(tmp_path):
     """Pins the five-key set: `description` is admitted and still dropped.
 

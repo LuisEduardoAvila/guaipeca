@@ -250,6 +250,19 @@ def test_o6_an_unknown_key_inside_an_entry_is_refused(tmp_path, taxonomy):
         load_overrides(path, taxonomy)
 
 
+def test_o6_a_non_string_key_is_named_rather_than_raising(tmp_path, taxonomy):
+    """`1:` is an int key to PyYAML; O6 must name it, not raise from the join."""
+    path = write(
+        tmp_path,
+        'taxonomy_version: 1\ndocuments:\n  "/x/a.md":\n'
+        "    domains: []\n    1: oops\n",
+    )
+    with pytest.raises(
+        DomainConfigError, match=r"unknown key\(s\) 1 in the entry for '/x/a.md'"
+    ):
+        load_overrides(path, taxonomy)
+
+
 def test_the_same_nine_entries_arriving_as_inferred_are_dropped_to_eight():
     """The opposite outcome to the refused authored file, on one line: a cap
     that drops inferred candidates and never an authored claim."""
