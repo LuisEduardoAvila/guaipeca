@@ -39,6 +39,7 @@ taxonomy_version: 1
 domains:
   - id: dom:finance@1
     label: Finance
+    description: Money, accounts and the system of record.
   - id: dom:finance.consolidation@1
     label: Financial consolidation
     parent: dom:finance@1
@@ -263,6 +264,115 @@ domains:
     )
     with pytest.raises(DomainConfigError, match="dotted ancestor"):
         load_taxonomy(path)
+
+
+# ---------------------------------------------------------------------------
+# R2a — a taxonomy entry carries the five keys the parser reads, and no other.
+# The rule is stated once, in the module docstring of ``guaipeca.domains``.
+# ---------------------------------------------------------------------------
+
+
+def test_an_entry_with_a_misspelled_parent_key_is_refused(tmp_path):
+    """The silent case: `parrent:` is accepted at the pin, parent becomes None."""
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:finance@1
+    label: Finance
+  - id: dom:finance.consolidation@1
+    label: Financial consolidation
+    parrent: dom:finance@1
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+    )
+    with pytest.raises(
+        DomainConfigError,
+        match=(
+            r"unknown key\(s\) parrent in the entry for "
+            r"'dom:finance\.consolidation@1'"
+        ),
+    ):
+        load_taxonomy(path)
+
+
+def test_a_misspelled_label_key_is_refused_by_the_key_rule(tmp_path):
+    """`lable:` is already refused at the pin, but by R2's shape message."""
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:finance@1
+    lable: Finance
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+    )
+    with pytest.raises(
+        DomainConfigError,
+        match=r"unknown key\(s\) lable in the entry for 'dom:finance@1'",
+    ):
+        load_taxonomy(path)
+
+
+def test_an_entry_with_two_unknown_keys_names_both(tmp_path):
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:finance@1
+    label: Finance
+  - id: dom:finance.consolidation@1
+    label: Financial consolidation
+    parrent: dom:finance@1
+    reservd: false
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+    )
+    with pytest.raises(
+        DomainConfigError,
+        match=(
+            r"unknown key\(s\) parrent, reservd in the entry for "
+            r"'dom:finance\.consolidation@1'"
+        ),
+    ):
+        load_taxonomy(path)
+
+
+def test_a_description_bearing_entry_is_accepted(tmp_path):
+    """Pins the five-key set: `description` is admitted and still dropped.
+
+    The product's own generator writes it, so a four-key allowlist would refuse
+    the product's own run input. This test is green at the pin and after; it is
+    not the discriminating AC1 case (the `parrent:` test is).
+    """
+    path = write(
+        tmp_path,
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:finance@1
+    label: Finance
+    description: Money as a system of record.
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+    )
+    taxonomy = load_taxonomy(path)
+    finance = taxonomy.entries[0]
+    assert finance.id == "dom:finance@1"
+    assert finance.label == "Finance"
+    assert finance.parent is None
+    assert not hasattr(finance, "description")
 
 
 # ---------------------------------------------------------------------------
