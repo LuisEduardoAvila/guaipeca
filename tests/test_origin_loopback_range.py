@@ -331,16 +331,32 @@ LOOPBACK_SAMPLE = (
 )
 
 # Inputs this rule does not own: refused by the predicate, or by parse_origin.
+# Each entry is identity on every supported interpreter: none of them turns on
+# a predicate answer that moved between CPython versions.  The IPv4-mapped
+# loopback spelling is deliberately absent -- see MAPPED_LOOPBACK_ORIGIN below
+# for why it cannot be stated as a fixed premise here.
 NOT_LOOPBACK = (
     "http://evil.example:3000",
     "http://192.168.1.10:3000",
     "http://0.0.0.0:3000",
-    "http://[::ffff:127.0.0.1]:3000",
     "null",
     "ftp://x",
     "http://",
     "not-an-origin",
 )
+
+# 127.0.0.1 in its IPv4-mapped IPv6 spelling -- a real input that must stay
+# covered, and the one input whose classification is not ours to state.
+# CPython gh-117566 made ``IPv6Address.is_loopback`` true for the whole
+# ``::ffff:127.0.0.0/104`` block in 3.13, and that change was backported to 3.12
+# point releases; this venv's 3.12.3 predates the backport, so ``ipaddress``
+# answers False here and True on the CI interpreter.  ``classify_bind`` inherits
+# that answer, so the rule owns this spelling exactly on the interpreters where
+# the predicate does.  Asserting either answer as a literal would make the
+# suite pass on one interpreter and fail on the other; the premise is read from
+# the predicate instead, and only its consequence is pinned.
+MAPPED_HOST = "::ffff:127.0.0.1"
+MAPPED_LOOPBACK_ORIGIN = f"http://[{MAPPED_HOST}]:3000"
 
 
 def _authority(host: str) -> str:
@@ -396,6 +412,35 @@ def test_canonicalise_origin_is_identity_off_the_loopback_arm(origin):
     """AC1/AC4: a refused origin is never rewritten, so gate B's set is unchanged."""
     assert canonicalise_origin(origin) == origin
     assert _sdk()._validate_origin(canonicalise_origin(origin)) is False
+
+
+def test_an_ipv4_mapped_loopback_origin_follows_the_predicate():
+    """The mapped spelling gets the treatment its own predicate answer implies.
+
+    On an interpreter with CPython gh-117566 (3.13, and 3.12 after the
+    backport) ``classify_bind`` answers ``LOOPBACK`` for ``::ffff:127.0.0.1``,
+    because ``ipaddress`` now calls the mapped block loopback.  The rule then
+    canonicalises it -- which is the intended behaviour, not a leak: it is
+    127.0.0.1 written another way, so it must land on the same value the plain
+    spelling does, and the SDK's literal matcher must accept it.  In front of
+    the backport (this venv's 3.12.3) the predicate answers ``EXPOSED`` and the
+    value is identity, which is equally correct: the rule's promise is "rewrite
+    what the predicate accepted", never "rewrite this literal".  Both branches
+    assert that promise; only the predicate decides which one runs.
+    """
+    sdk = _sdk()
+    canonical = canonicalise_origin(MAPPED_LOOPBACK_ORIGIN)
+
+    if classify_bind(MAPPED_HOST) == LOOPBACK:
+        # Same address as the plain spelling at the same scheme and port, so
+        # the same canonical value.
+        assert canonical == canonicalise_origin(_origin("127.0.0.1"))
+        assert canonical == "http://127.0.0.1:3000"
+        assert sdk._validate_origin(canonical) is True
+    else:
+        # Not owned by the rule: identity, and gate B's accept set unchanged.
+        assert canonical == MAPPED_LOOPBACK_ORIGIN
+        assert sdk._validate_origin(canonical) is False
 
 
 @pytest.mark.parametrize("host", LOOPBACK_SAMPLE)
