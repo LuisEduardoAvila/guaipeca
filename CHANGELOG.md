@@ -182,6 +182,16 @@ Notable changes to Guaipeca. Format loosely follows
   residual of `compare_digest` is unchanged and still documented at its
   measurement site.
 
+- **`upload` and `delete` now report `indexed` from what the index run
+  published rather than from whether it ran (issue #264).** A refused run no
+  longer returns `"indexed": true` beside `"index": {"published": false,
+  "refused_reason": …}` on the CLI's JSON output; `--no-index` still reports
+  `false` with no `index` key, and the MCP and HTTP refusal envelopes are
+  unchanged. Known limitation: a corpus literally named `all` still reports
+  `indexed: false` after a successful publish, because `index_corpus`'s
+  aggregate branch returns `{"corpora": [...]}` with no top-level `published`;
+  the repair belongs in that aggregate contract, not in the callers.
+
 ## [0.7.0] — 2026-12-19
 
 ### Migration note

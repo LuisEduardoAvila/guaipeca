@@ -5,17 +5,27 @@ whenever they *called* ``index_corpus``, so a refused run returned an object
 that contradicted itself: ``{"indexed": True, "index": {"published": False,
 "refused_reason": "domain_config"}}``.
 
-These tests drive the shared core against a **real** ``Searcher`` (the
+Five of the six tests drive the shared core against a **real** ``Searcher`` (the
 ``deployment()`` helper of ``test_domain_assignment`` — ``StubEmbedder`` and
 ``StubConverter``, no model, no network), so every assertion reads a shape
 production can actually return. They assert the specific keys ``published``,
 ``refused_reason`` and ``indexed`` and never a whole dict, so a stats key added
 to ``index.py`` later cannot break them.
 
-AC1 (refusing runs report a non-true ``indexed``) is covered on both surfaces —
-``upload`` and ``delete`` — for both observables named in the issue: a broken
-``domains.yaml`` and an index that was built and then emptied. AC2's success
-half is covered on both surfaces too.
+The sixth — the no-``published`` test — substitutes ``_LockRefusingSearcher``
+because a held corpus lock cannot be arranged in-process without making the test
+lock-flaky; the double is acceptable because its return value is
+``index.py:1625-1631``'s dict verbatim — ``{"corpus", "error"}``, no
+``published``.
+
+AC1 (refusing runs report a non-true ``indexed``) is covered for three of its
+four surface × observable combinations: upload × broken ``domains.yaml``,
+delete × broken ``domains.yaml``, and delete × emptied index. The fourth —
+upload × emptied index — is not covered here. It is reachable: an upload whose
+extension ``upload.allowed_extensions`` accepts but ``corpus.extensions`` never
+scans leaves the walk with zero files while the live generation still holds
+chunks, and it reports ``published: False`` there too. AC2's success half is
+covered on both surfaces too.
 """
 
 from __future__ import annotations
