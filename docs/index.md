@@ -7,6 +7,7 @@ entry point; this page is the map for once you are past Quick Start.
 
 | Page | What it covers |
 |---|---|
+| [`goals.md`](goals.md) | The product goals: vision, the eleven core and additional goals, the decision principles, and the success criteria. |
 | [`configuration.md`](configuration.md) | Transport selection (`stdio` / `http` / `both`), and `guaipeca config set` / `validate` / `get`. |
 | [`embedding-models.md`](embedding-models.md) | The full FastEmbed model catalogue, switching models, and per-use-case recommendations. |
 | [`MCP-TOOLS.md`](MCP-TOOLS.md) | Reference for all fourteen MCP tools, including `search` arguments, identifiers and descriptors, the agent navigation workflow, and ToC-aware features. |
