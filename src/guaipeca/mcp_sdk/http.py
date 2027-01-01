@@ -835,6 +835,23 @@ def _allowed_methods_for_path(path: str) -> str | None:
     return _ROUTE_METHODS.get(path)
 
 
+# The three paths whose endpoint runs the SDK's own Origin gate: the
+# streamable HTTP route, and the legacy SSE transport's two routes (both call
+# ``TransportSecurityMiddleware.validate_request``). One literal per route,
+# shared by the route build below and by the set ``_CorsMiddleware``
+# canonicalises an Origin for, so the guarded path and the real route cannot
+# diverge (#300). ``_ROUTE_METHODS`` spells the same paths for the preflight
+# table, which is a different question.
+_STREAMABLE_HTTP_PATH = "/mcp"
+_SSE_PATH = "/sse"
+_SSE_MESSAGE_PATH = "/messages/"
+_GATE_B_PATHS: tuple[str, ...] = (
+    _STREAMABLE_HTTP_PATH,
+    _SSE_PATH,
+    _SSE_MESSAGE_PATH,
+)
+
+
 class _CorsMiddleware:
     """Add ``Access-Control-Allow-Origin`` and answer CORS preflights.
 
@@ -864,12 +881,30 @@ class _CorsMiddleware:
     ``_allowed_methods_for_path``), and a preflight for a path the app does not
     serve is delegated to the inner app so it gets the same 404 the real
     request would (issue #75).
+
+    ``guarded_paths`` are the paths whose endpoint runs the SDK's own Origin
+    gate. On those paths, and only when no allowlist is configured, the value
+    the inner app sees is the canonical spelling of a loopback Origin
+    (``origin_policy.canonicalise_origin``): the SDK compares literals, so a
+    loopback address the pattern list does not enumerate is refused there
+    although this middleware accepted it (#300). The rewrite happens after
+    this middleware's own decision and after ``allow`` is computed, so the
+    decision is still taken on the client's bytes and the echo is still the
+    client's value. The default is empty: a middleware built without it
+    behaves exactly as before.
     """
 
-    def __init__(self, app: Any, auth_token: str | None, allowed_origins: list[str] | None) -> None:
+    def __init__(
+        self,
+        app: Any,
+        auth_token: str | None,
+        allowed_origins: list[str] | None,
+        guarded_paths: tuple[str, ...] = (),
+    ) -> None:
         self.app = app
         self.auth_token = auth_token
         self.allowed_origins = allowed_origins
+        self.guarded_paths = guarded_paths
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -914,6 +949,34 @@ class _CorsMiddleware:
             allow = matched if matched is not None else origin
         else:
             allow = "*" if not self.auth_token else "null"
+
+        # #300: the SDK's gate reads the Origin again from the scope and
+        # compares literals, so on the paths it guards the inner app is handed
+        # the canonical spelling. Deliberately below the all-must-match loop
+        # and below ``allow``: everything above decided on the raw value, and
+        # the echo must stay the client's value or a browser drops the
+        # response. Skipped under an allowlist -- gate B is built from the same
+        # entries, and an exact compare is what keeps the two legs agreeing.
+        if (
+            self.guarded_paths
+            and not self.allowed_origins
+            and origins
+            and scope["path"] in self.guarded_paths
+        ):
+            scope = {
+                **scope,
+                "headers": [
+                    (
+                        key,
+                        origin_policy.canonicalise_origin(
+                            value.decode("latin-1")
+                        ).encode("latin-1"),
+                    )
+                    if key == b"origin"
+                    else (key, value)
+                    for key, value in scope.get("headers", [])
+                ],
+            }
 
         async def send_with_cors(message: Any) -> None:
             if message["type"] == "http.response.start":
@@ -1086,14 +1149,14 @@ def _build_sse_app(
     # only when it is None) never fires: one settings object per build_app,
     # shared with the streamable app and the outer Host middleware.
     return wrapper.sse_app(
-        sse_path="/sse",
+        sse_path=_SSE_PATH,
         # "/messages/" with the trailing slash, deliberately. The SDK routes this
         # as a Mount, so the canonical path is "/messages/"; advertising
         # "/messages" makes Starlette's redirect_slashes answer a legacy
         # client's POST with a 307, which most SSE clients do not follow for a
         # POST (the request body is dropped and the session never reaches the
         # transport). The old hand-rolled server accepted both.
-        message_path="/messages/",
+        message_path=_SSE_MESSAGE_PATH,
         max_request_body_size=max_body_size,
         transport_security=transport_security,
     )
@@ -1565,7 +1628,7 @@ def build_app(
             route.app = _guard_asgi(route.app, auth_token)
 
     kwargs: dict[str, Any] = {
-        "streamable_http_path": "/mcp",
+        "streamable_http_path": _STREAMABLE_HTTP_PATH,
         # Inline JSON responses (the hand-rolled POST /mcp did not stream).
         # Response mode is deliberately not changed in this phase.
         "json_response": True,
@@ -1624,7 +1687,9 @@ def build_app(
 
     # _HostMiddleware outside _CorsMiddleware: a rejected Host is 421 before
     # auth and before the origin policy (issue #59).
-    return _HostMiddleware(_CorsMiddleware(app, auth_token, allowed_origins), security)
+    return _HostMiddleware(
+        _CorsMiddleware(app, auth_token, allowed_origins, guarded_paths=_GATE_B_PATHS), security
+    )
 
 
 # ---- uvicorn run loop -------------------------------------------------------
