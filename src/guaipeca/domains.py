@@ -21,6 +21,17 @@ fixtures, not a domain list. A taxonomy lives beside the active config file
 (``domains.override.yaml``) beside ``target_registry.json``. Both are read once,
 by the caller that builds the index, before the per-file loop: a broken
 deployment file refuses the index run and never becomes a per-document failure.
+
+Both files are closed at entry level, so a hand-typed typo cannot be discarded
+in silence. A taxonomy domain entry may carry only ``id``, ``label``,
+``parent``, ``reserved`` and ``description``; a document entry in the override
+file may carry only ``domains`` and ``clear_inferred``. Anything else is
+refused with :class:`DomainConfigError` naming the key, at ``R2a`` in
+:func:`load_taxonomy` and at ``O6`` in :func:`load_overrides`: a key the parser
+does not read is otherwise dropped, so the taxonomy and the override file must
+answer the same way to the same class of mistake. ``description`` is in the
+taxonomy set because the product's own generator writes it; the loader admits
+it, does not require it, and does not keep it on :class:`Domain`.
 """
 
 from __future__ import annotations
@@ -228,6 +239,20 @@ def load_taxonomy(path: str | os.PathLike) -> Taxonomy:
             raise DomainConfigError(
                 path, f"a domain entry must be a mapping: {raw_entry!r}"
             )
+        # R2a — no unknown keys inside a taxonomy domain entry (typo safety).
+        # The rule and its key set are stated once, in this module's docstring.
+        unknown_keys = set(raw_entry) - {
+            "id",
+            "label",
+            "parent",
+            "reserved",
+            "description",
+        }
+        if unknown_keys:
+            named = ", ".join(sorted(unknown_keys))
+            raise DomainConfigError(
+                path, f"unknown key(s) {named} in the entry for {raw_entry.get('id')!r}"
+            )
         domain_id = raw_entry.get("id")
         label = raw_entry.get("label")
         if not isinstance(domain_id, str) or not isinstance(label, str):
@@ -360,7 +385,8 @@ def load_overrides(path: str | os.PathLike, taxonomy: Taxonomy) -> Overrides:
             raise DomainConfigError(
                 path, f"a document entry must be a mapping: {source_path!r}"
             )
-        # O6 — no unknown keys inside a document entry (typo safety).
+        # O6 — no unknown keys inside a document entry (typo safety; same rule
+        # as R2a).
         unknown_keys = set(raw_entry) - {"domains", "clear_inferred"}
         if unknown_keys:
             named = ", ".join(sorted(unknown_keys))

@@ -500,6 +500,56 @@ def test_a_broken_taxonomy_refuses_the_run_and_keeps_the_generation(tmp_path):
     assert result["results"], result
 
 
+def test_an_unknown_taxonomy_key_refuses_the_run_before_publishing(tmp_path):
+    """A `parrent:` typo refuses the run and leaves the live generation alone.
+
+    The parser tests prove the message; this one proves the placement. The
+    refusal has to happen inside ``load_taxonomy``, which the corpus refresh
+    calls before the lock and before the per-file write loop, so the run
+    records it and publishes nothing.
+    """
+    searcher = deployment(
+        tmp_path,
+        {"a.md": REPORT},
+        overrides_for((str(tmp_path / "docs" / "a.md"), ["dom:finance@1"])),
+    )
+    assert searcher.index_corpus("alpha")["published"] is True
+    live = layout.read_pointer(tmp_path / "data" / "corpora" / "alpha")
+    assert live is not None
+
+    # A hand edit that misspells one key: accepted at the pin, parent dropped.
+    (tmp_path / "domains.yaml").write_text(
+        """
+taxonomy_version: 1
+domains:
+  - id: dom:finance@1
+    label: Finance
+  - id: dom:finance.consolidation@1
+    label: Financial consolidation
+    parrent: dom:finance@1
+  - id: dom:unknown@1
+    label: Unclassified
+    reserved: true
+""",
+        encoding="utf-8",
+    )
+
+    broken = Searcher(
+        searcher.config, embedding_service=StubEmbedder(), converter=StubConverter()
+    )
+    stats = broken.index_corpus("alpha")
+
+    assert stats["published"] is False
+    assert "domain configuration refused" in stats["error"]
+    assert "parrent" in stats["error"]
+    assert str(tmp_path / "domains.yaml") in stats["error"]
+    assert stats["refused_reason"] == "domain_config"
+    assert stats["generation"] is None
+    assert stats["previous_generation"] == live
+    # Nothing was published: the live pointer still names the first generation.
+    assert layout.read_pointer(broken.corpora["alpha"].index_dir) == live
+
+
 # ---------------------------------------------------------------------------
 # T5 — the document record carries the payload; the chunk carries the inherited
 # view; a zero-chunk document still has a place for its assignment (§7.6).

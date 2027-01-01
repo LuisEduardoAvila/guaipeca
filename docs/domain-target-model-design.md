@@ -634,6 +634,7 @@ taxonomy_version: 1
 domains:
   - id: dom:finance@1
     label: Finance
+    description: Money, accounts and the system of record.
   - id: dom:finance.consolidation@1
     label: Financial consolidation
     parent: dom:finance@1
@@ -648,6 +649,9 @@ without a new syntax; the version suffix is inside the id, so `dom:finance@1` an
 `dom:finance@2` are different strings and can never be confused in a stored record or a
 filter. A taxonomy is closed: an id that is not in the file is not a domain, and the reserved
 `unknown` member exists exactly once per version.
+
+An entry may also carry an optional free-text `description`; the loader admits it and does not
+require it. It is not part of the id and never appears in a report.
 
 ### 7.2 Multi-domain semantics
 
