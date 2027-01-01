@@ -72,6 +72,11 @@ INDEX_OK = {
     "files_skipped": 0,
     "errors": [],
     "duration_ms": 1,
+    "generation": "gen-stub",
+    "published": True,
+    "previous_generation": None,
+    "refused_reason": None,
+    "registry_degradation": None,
 }
 
 

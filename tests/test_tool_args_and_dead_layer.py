@@ -54,7 +54,19 @@ def server(tmp_path, monkeypatch):
             return {"documents": [], "total": 0}
 
         def index_corpus(self, corpus_name="all", force=False):
-            return {"corpus": corpus_name, "indexed": True}
+            return {
+                "corpus": corpus_name,
+                "files_indexed": 0,
+                "chunks_created": 0,
+                "files_skipped": 0,
+                "errors": [],
+                "duration_ms": 0,
+                "generation": "gen-stub",
+                "published": True,
+                "previous_generation": None,
+                "refused_reason": None,
+                "registry_degradation": None,
+            }
 
         def status(self, corpus=None):
             return {"corpora": []}

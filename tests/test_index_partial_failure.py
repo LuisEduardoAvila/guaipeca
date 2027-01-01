@@ -36,7 +36,10 @@ LOCK_FAILURE = {
     "corpora": [
         {"corpus": "epm-docs", "error": "indexing in progress for corpus epm-docs"},
         {"corpus": "lily", "files_indexed": 0, "chunks_created": 0,
-         "files_skipped": 0, "errors": [], "duration_ms": 1},
+         "files_skipped": 0, "errors": [], "duration_ms": 1,
+         "generation": "gen-stub", "published": True,
+         "previous_generation": None, "refused_reason": None,
+         "registry_degradation": None},
     ]
 }
 

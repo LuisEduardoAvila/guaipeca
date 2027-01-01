@@ -145,6 +145,11 @@ def _stats(corpus: str, indexed: int, skipped: int, chunks: int = 0) -> dict:
         "files_skipped": skipped,
         "errors": [],
         "duration_ms": 1,
+        "generation": "gen-stub",
+        "published": True,
+        "previous_generation": None,
+        "refused_reason": None,
+        "registry_degradation": None,
     }
 
 
