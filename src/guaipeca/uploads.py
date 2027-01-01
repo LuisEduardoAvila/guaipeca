@@ -488,7 +488,7 @@ def save_upload(
     if do_index and searcher is not None:
         index_result = searcher.index_corpus(corpus_name=corpus_name)
         result["index"] = index_result
-        result["indexed"] = True
+        result["indexed"] = bool(index_result.get("published"))
     else:
         result["indexed"] = False
 
@@ -669,7 +669,7 @@ def delete_upload(
     if do_index and searcher is not None:
         index_result = searcher.index_corpus(corpus_name=corpus_name)
         result["index"] = index_result
-        result["indexed"] = True
+        result["indexed"] = bool(index_result.get("published"))
     else:
         result["indexed"] = False
 

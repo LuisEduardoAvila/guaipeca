@@ -54,7 +54,19 @@ class _RecordingSearcher:
         self.calls = []
         self.index_calls = []
         self._result = result or {"results": [], "total": 0, "query": "q", "return_mode": "chunks"}
-        self._index_result = index_result or {"indexed": 0, "corpus": "test"}
+        self._index_result = index_result or {
+            "corpus": "test",
+            "files_indexed": 0,
+            "chunks_created": 0,
+            "files_skipped": 0,
+            "errors": [],
+            "duration_ms": 0,
+            "generation": "gen-stub",
+            "published": True,
+            "previous_generation": None,
+            "refused_reason": None,
+            "registry_degradation": None,
+        }
 
     def search(self, query, **kwargs):
         self.calls.append({"query": query, **kwargs})
@@ -206,7 +218,21 @@ class TestIndexToolRefuses:
         assert "guaipeca index" in text
 
     def test_index_refuses_a_valid_corpus_too(self):
-        searcher = _RecordingSearcher(index_result={"indexed": 10, "corpus": "test"})
+        searcher = _RecordingSearcher(
+            index_result={
+                "corpus": "test",
+                "files_indexed": 10,
+                "chunks_created": 0,
+                "files_skipped": 0,
+                "errors": [],
+                "duration_ms": 0,
+                "generation": "gen-stub",
+                "published": True,
+                "previous_generation": None,
+                "refused_reason": None,
+                "registry_degradation": None,
+            }
+        )
         server = _server(searcher)
 
         result = server._handle_tool_call(
