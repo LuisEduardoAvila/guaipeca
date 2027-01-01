@@ -36,8 +36,13 @@ constant says 12.
 It costs a detection floor of about 3.6e-07 absolute (1.40e-06 relative) at
 0.255: a value regression smaller than that is indistinguishable from
 reduction-order noise.  Row order, the row key set and the envelope stay exact
-and are the regression guard; the tolerance only pins values.  Re-derive the
-multiple if the fixture, the corpus set or the fusion config changes.
+and are the regression guard; the tolerance only pins values.
+``test_a_reordered_result_list_reds_the_row_replay`` exercises that guard: it
+permutes one cell's live rows in memory without moving a value, and
+``test_no_target_call_is_unchanged_on_every_cell`` reds on ``chunk_id`` -- the
+test has no sequence comparison of its own; it pairs live rows with fixture
+rows positionally, ``for got, want in zip(rows, entry["rows"])``.  Re-derive
+the multiple if the fixture, the corpus set or the fusion config changes.
 
 The matrix is valid only with ``cwd`` = the repository root and the
 repo-relative corpus strings recorded in its provenance: a chunk id hashes the
