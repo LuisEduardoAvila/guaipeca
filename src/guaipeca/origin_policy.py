@@ -17,10 +17,18 @@ leaf the other modules may depend on, never the other way round. It holds the
 scheme set is), not the response shapes. Each caller keeps its own decisions --
 403 versus 421, the ACAO echo, the UI's ``Origin: null`` and netloc rules.
 
-The loopback set is one tuple on purpose: :data:`LOOPBACK_HOSTNAMES` is derived
+The loopback spellings are one tuple on purpose: :data:`LOOPBACK_HOSTNAMES` is derived
 from :data:`LOOPBACK_AUTHORITIES`, and the SDK's Origin and Host patterns are
-built from that same tuple, so the runtime predicate and the pattern lists
-cannot disagree about which spellings are loopback (#211 AC1).
+built from that same tuple. That derivation governs *spellings* -- one alias
+edit moves every copy -- and says nothing about *addresses*: the predicate's
+accept set is the tuple's three hostnames plus all 16,777,216 addresses of
+``127.0.0.0/8`` plus ``::1``, while both SDK lists name literals. The two legs
+agree on every spelling the tuple names and disagree on every loopback address
+it does not, which is what :func:`canonicalise_origin` bridges: it maps an
+accepted loopback authority onto :data:`CANONICAL_LOOPBACK_HOST`, so the SDK's
+literal list accepts the whole set when its caller supplies that value -- on
+the guarded paths and only with no ``server.allowed_origins``, see
+``mcp_sdk.http._CorsMiddleware`` (#300).
 """
 
 from __future__ import annotations
@@ -63,8 +71,9 @@ def _authority_is_ip_literal(authority: str) -> bool:
 
 
 # The hostname spellings of the same set: every authority that is not an IP
-# literal. Derived rather than typed twice, so the runtime predicate and the
-# SDK patterns cannot split on an alias (#211 AC1).
+# literal. Derived rather than typed twice, so no copy can split on an alias
+# (#211 AC1). A *spelling* set: whether a host is a loopback address is
+# :func:`classify_bind`'s answer, never membership in this tuple.
 LOOPBACK_HOSTNAMES: tuple[str, ...] = tuple(
     authority
     for authority in LOOPBACK_AUTHORITIES
@@ -128,8 +137,11 @@ def loopback_origin_patterns() -> list[str]:
 
     An entry ending in ``:*`` matches ``<prefix><any port>``; a bare loopback
     host with no port is therefore not covered by the port patterns, so both
-    spellings are listed. Derived from :data:`LOOPBACK_AUTHORITIES` so the
-    patterns cannot disagree with the runtime predicate (#211).
+    spellings are listed. Derived from :data:`LOOPBACK_AUTHORITIES`, so every
+    spelling the tuple names is covered in both forms and a new alias is one
+    edit. A loopback address the tuple does not name -- any of
+    ``127.0.0.0/8`` other than ``127.0.0.1`` -- is not an entry here; it
+    reaches this list only through :func:`canonicalise_origin` (#300).
     """
     patterns = [
         f"{scheme}://{authority}:*"
@@ -149,7 +161,10 @@ def loopback_host_patterns() -> list[str]:
 
     The ``:*`` arm matches any port; the bare form is the Host header a client
     sends for a default-port origin. Derived from :data:`LOOPBACK_AUTHORITIES`
-    so the Host list and the Origin list share one loopback set (#211).
+    so the Host list and the Origin list share one spelling set; the Host list
+    is wider in practice because the caller appends the bind's own address
+    (``mcp_sdk.http._allowed_host_patterns``), which is how a ``127.0.0.2`` bind
+    accepts its own Host header today (#211).
     """
     patterns: list[str] = []
     for authority in LOOPBACK_AUTHORITIES:
