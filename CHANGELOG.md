@@ -70,6 +70,18 @@ Notable changes to Guaipeca. Format loosely follows
   `benchmarks/fixture-devdocs/probe-report.md` §9–§10 and
   `benchmarks/fixture-devdocs/README.md`.
 
+- **`config validate` warns when uploads accept an extension no upload-enabled
+  corpus scans.** `GuaipecaConfig.validate()` adds one `Warning:` line per
+  `upload.allowed_extensions` entry absent from the `extensions` of every corpus
+  named in `upload.allow` — `upload.allowed_extensions includes '.markdown',
+  which no upload-enabled corpus scans (docs)` — because such a file is accepted
+  by the upload and then skipped by the indexer, leaving it on disk and
+  searchable nowhere. Advisory only: `Warning:` lines, exit 0, printed by
+  `guaipeca config validate` and by the CLI commands that load the config.
+  Silent when `upload.allow` names no corpus (the shipped
+  sample keeps `allow: []`), when `upload.allow` is not a list (a type error),
+  or when every allowed extension is scanned by one of those corpora.
+
 ### Changed
 
 - **`_prove_result` is one helper per docstring gate, sequenced by
@@ -84,6 +96,18 @@ Notable changes to Guaipeca. Format loosely follows
   function no longer appears (35 before, 1 now); `config_editor.py:273`
   (`_covered_lines`, 17) and `:418` (`set_value_in_text`, 16) still appear and
   are out of scope.
+
+- **`upload` and `delete` report `indexed: true` only when the run accounted for
+  a document.** `save_upload` and `delete_upload` set `indexed` to whether the
+  reindex had published a generation, so a run that published over an empty
+  index returned `indexed: true` beside `published: true, files_indexed: 0`.
+  `indexed` is now true only when `published` is true and `files_indexed` or
+  `files_skipped` is non-zero — a generation that indexed a document or carried
+  one forward as unchanged. A published empty generation reports
+  `indexed: false`; a refused run reports `indexed: false` with
+  `published: false` and `refused_reason`; `--no-index` still reports
+  `indexed: false` and no `index` object. The nested `index` object and the
+  index publication gates are unchanged.
 
 ### Fixed
 

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from guaipeca.config import GuaipecaConfig
 from guaipeca.config_cli import decode_detail
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -631,3 +633,78 @@ def test_get_ui_token_from_file_and_env_hidden(tmp_path):
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "(set, value hidden)"
     assert "MARKER-ENV-TOKEN" not in r.stdout + r.stderr
+
+
+# ---------------------------------------------------------------------------
+# upload extensions no upload-enabled corpus scans (#307)
+# ---------------------------------------------------------------------------
+
+EXTENSION_WARNING = "upload.allowed_extensions includes"
+
+
+def _extension_warnings(warnings: list[str]) -> list[str]:
+    return [w for w in warnings if EXTENSION_WARNING in w]
+
+
+def _named_extensions(warnings: list[str]) -> list[str]:
+    return [
+        match for w in warnings for match in re.findall(r"includes '([^']*)'", w)
+    ]
+
+
+def _shipped_sample() -> GuaipecaConfig:
+    """The shipped file itself.
+
+    Not ``tests/user/fixtures/sample-config.yaml``: that copy's docstring claims
+    byte-identity with ``config/guaipeca.yaml`` and the two have drifted.
+    """
+    return GuaipecaConfig.from_yaml(
+        str(PROJECT_ROOT / "config" / "guaipeca.yaml"), validate_types=False
+    )
+
+
+def test_validate_prints_upload_extension_warning_and_stays_exit_zero(tmp_path):
+    """AC-D1-1 through the command the issue names: stderr names both."""
+    (tmp_path / "docs").mkdir()
+    cfg = _write(
+        tmp_path,
+        "corpora:\n"
+        "  - name: docs\n"
+        f"    path: {tmp_path / 'docs'}\n"
+        "    extensions: [.md]\n"
+        "upload:\n"
+        "  allow: [docs]\n"
+        "  allowed_extensions: [.md, .markdown]\n",
+    )
+
+    r = _run_cli("--config", str(cfg), "config", "validate")
+
+    assert r.returncode == 0, r.stderr
+    assert f"Config is valid: {cfg}" in r.stdout
+    warning_lines = [line for line in r.stderr.splitlines() if EXTENSION_WARNING in line]
+    assert any(".markdown" in line and "docs" in line for line in warning_lines), r.stderr
+    assert _error_lines(r.stderr) == []
+
+
+def test_shipped_sample_has_no_upload_extension_warning():
+    """AC-D1-2: the shipped file accepts no uploads, so its count is zero."""
+    cfg = _shipped_sample()
+
+    assert cfg.upload.allow == []
+    assert _extension_warnings(cfg.validate()) == []
+
+
+def test_shipped_sample_warns_about_nine_extensions_once_docs_accepts_uploads():
+    """AC-D1-2's fixture side, built from the shipped file's bytes."""
+    cfg = _shipped_sample()
+    cfg.upload.allow = ["docs"]
+
+    named = _named_extensions(_extension_warnings(cfg.validate()))
+
+    assert len(named) == 9, named
+    assert set(named) == {
+        ".markdown", ".doc", ".pptx", ".ppt", ".xlsx",
+        ".xls", ".html", ".htm", ".csv",
+    }
+    for scanned in (".md", ".txt", ".pdf", ".docx"):
+        assert scanned not in named

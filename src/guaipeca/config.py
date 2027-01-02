@@ -853,7 +853,12 @@ class GuaipecaConfig:
         return None
 
     def validate(self) -> list[str]:
-        """Validate config and return list of warnings."""
+        """Validate config and return list of advisory warnings.
+
+        Covers duplicate corpus names, missing corpus paths, an
+        ``upload.allowed_extensions`` entry no corpus in ``upload.allow``
+        scans, and a ``server.max_body_size`` above 100 MB.
+        """
         warnings = []
         seen_names = set()
         for c in self.corpora:
@@ -875,6 +880,31 @@ class GuaipecaConfig:
                 continue
             if not os.path.isdir(c.path):
                 warnings.append(f"Corpus path does not exist: {c.path} ({c.name})")
+        # Advisory, not a refusal: an extension the upload surface accepts but
+        # no upload-enabled corpus scans is accepted by the API and then
+        # stepped over by the indexer, so the document sits on disk and is
+        # searchable nowhere. One line per extension, naming the corpora the
+        # extension would have to be scanned by. `upload.allow` naming no
+        # corpus — and a non-list value, which type_errors() refuses and which
+        # would make `name in allow` a substring test — leaves nothing to
+        # compare against, so the rule stays silent there rather than warning
+        # about the whole upload list. Same rule as the path check above: a
+        # field with an error is not also warned about.
+        if isinstance(self.upload.allow, list):
+            upload_corpora = [
+                c
+                for c in self.corpora
+                if isinstance(c.name, str) and c.name in self.upload.allow
+            ]
+            if upload_corpora:
+                scanned = {ext for c in upload_corpora for ext in c.extensions}
+                names = ", ".join(c.name for c in upload_corpora)
+                for ext in self.upload.allowed_extensions:
+                    if ext not in scanned:
+                        warnings.append(
+                            f"upload.allowed_extensions includes {ext!r}, "
+                            f"which no upload-enabled corpus scans ({names})"
+                        )
         # Advisory, not a refusal: a cap above 100 MB is memory pressure on a
         # constrained host, but it is the operator's call. It lives here rather
         # than in type_errors() so `config validate` (and `_load_config`) print

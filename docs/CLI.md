@@ -37,7 +37,15 @@ refuses on the MCP side (indexing is CLI-only — run `guaipeca index <corpus>`)
 `serve`, `config`, and `ui` are CLI-only. The read/upload/delete commands
 (`get-chunk`, `get-document`,
 `list-documents`, `list-folders`, `get-toc`, `upload`, `delete`) print the
-same JSON payloads the MCP server returns by default. The most-scripted
+same JSON payloads the MCP server returns by default. `guaipeca upload` and `guaipeca delete`
+index the corpus by default, so their payloads carry `indexed`. It is `true` only when the
+indexing run published a generation that accounted for at least one document — one indexed
+(`files_indexed`), or one carried forward as unchanged (`files_skipped`) — and `false`
+otherwise. A run that publishes over an empty index returns `indexed: false` beside
+`index: {published: true, files_indexed: 0, files_skipped: 0, …}`; a refused run returns
+`indexed: false` with `published: false` and a `refused_reason`; `--no-index` returns
+`indexed: false` and no `index` object. The nested `index` object is the index result and is
+unchanged. The most-scripted
 commands — `search`, `status`, `index`, `list-targets`, `uploads-status`,
 `uploads-prune`, and
 `uploads-adopt` — print human-readable text by

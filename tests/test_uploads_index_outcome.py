@@ -5,27 +5,24 @@ whenever they *called* ``index_corpus``, so a refused run returned an object
 that contradicted itself: ``{"indexed": True, "index": {"published": False,
 "refused_reason": "domain_config"}}``.
 
-Five of the six tests drive the shared core against a **real** ``Searcher`` (the
-``deployment()`` helper of ``test_domain_assignment`` — ``StubEmbedder`` and
-``StubConverter``, no model, no network), so every assertion reads a shape
+Seven of the eight tests drive the shared core against a **real** ``Searcher``
+(the ``deployment()`` helper of ``test_domain_assignment`` — ``StubEmbedder``
+and ``StubConverter``, no model, no network), so every assertion reads a shape
 production can actually return. They assert the specific keys ``published``,
 ``refused_reason`` and ``indexed`` and never a whole dict, so a stats key added
 to ``index.py`` later cannot break them.
 
-The sixth — the no-``published`` test — substitutes ``_LockRefusingSearcher``
+The eighth — the no-``published`` test — substitutes ``_LockRefusingSearcher``
 because a held corpus lock cannot be arranged in-process without making the test
 lock-flaky; the double is acceptable because its return value is
 ``index.py:1625-1631``'s dict verbatim — ``{"corpus", "error"}``, no
 ``published``.
 
-AC1 (refusing runs report a non-true ``indexed``) is covered for three of its
-four surface × observable combinations: upload × broken ``domains.yaml``,
-delete × broken ``domains.yaml``, and delete × emptied index. The fourth —
-upload × emptied index — is not covered here. It is reachable: an upload whose
-extension ``upload.allowed_extensions`` accepts but ``corpus.extensions`` never
-scans leaves the walk with zero files while the live generation still holds
-chunks, and it reports ``published: False`` there too. AC2's success half is
-covered on both surfaces too.
+AC1 (a run that indexed nothing reports a non-true ``indexed``) is covered for
+both surfaces and both shapes: a run the indexer refuses (broken ``domains.yaml``,
+or an emptied index over a live generation) and a run that publishes a generation
+accounting for no document (an upload the scan steps over, and a delete that
+leaves nothing to scan). AC2's success half is covered on both surfaces too.
 """
 
 from __future__ import annotations
@@ -36,7 +33,7 @@ from guaipeca.config import UploadConfig
 from guaipeca.uploads import delete_upload, save_upload
 
 
-def _upload_config(searcher, corpus_name: str = "alpha"):
+def _upload_config(searcher, corpus_name: str = "alpha", allowed_extensions=(".md",)):
     """Give the deployment's config the upload section production carries.
 
     ``deployment()`` builds the corpus and the index dirs but no ``upload``
@@ -44,7 +41,7 @@ def _upload_config(searcher, corpus_name: str = "alpha"):
     core and the searcher, so attaching it here is the production arrangement.
     """
     searcher.config.upload = UploadConfig(
-        allow=[corpus_name], allowed_extensions=[".md"]
+        allow=[corpus_name], allowed_extensions=list(allowed_extensions)
     )
     return searcher.config
 
@@ -137,6 +134,58 @@ def test_delete_reports_not_indexed_when_the_index_was_emptied(tmp_path):
     assert result["deleted"] is True
     assert result["index"]["published"] is False
     assert result["index"]["refused_reason"] == "empty_scan"
+    assert result["indexed"] is False
+
+
+def test_upload_reports_not_indexed_when_the_scan_steps_over_the_file(tmp_path):
+    """guaipeca#307: an uploadable extension the corpus's scan never reads.
+
+    The corpus scans ``.md`` and the upload surface accepts ``.markdown``, so
+    the file is saved and the index run publishes a generation that accounts
+    for no document at all — ``files_indexed`` and ``files_skipped`` are both
+    zero. Reporting ``indexed: True`` beside that would tell the client the
+    document is searchable when nothing was indexed.
+    """
+    searcher = deployment(tmp_path, {})
+    config = _upload_config(searcher, allowed_extensions=(".md", ".markdown"))
+
+    result = save_upload(
+        config,
+        "alpha",
+        "b.markdown",
+        REPORT.encode("utf-8"),
+        do_index=True,
+        searcher=searcher,
+    )
+
+    assert result["saved"] is True
+    assert result["index"]["published"] is True
+    assert result["index"]["files_indexed"] == 0
+    assert result["indexed"] is False
+
+
+def test_delete_reports_not_indexed_when_the_run_indexes_no_documents(tmp_path):
+    """The delete surface obeys the same rule as the upload surface.
+
+    Deleting the only document of a corpus with no live generation leaves the
+    run nothing to index: it publishes a deliberately empty generation, so
+    ``indexed`` must not claim the corpus holds a document.
+    """
+    searcher = deployment(tmp_path, {})
+    config = _upload_config(searcher)
+
+    saved = save_upload(
+        config, "alpha", "note.md", REPORT.encode("utf-8"), do_index=False
+    )
+    assert saved["saved"] is True
+
+    result = delete_upload(
+        config, "alpha", "note.md", do_index=True, searcher=searcher
+    )
+
+    assert result["deleted"] is True
+    assert result["index"]["published"] is True
+    assert result["index"]["files_indexed"] == 0
     assert result["indexed"] is False
 
 

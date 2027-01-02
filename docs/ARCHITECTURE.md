@@ -286,6 +286,13 @@ The `delete` MCP tool and `DELETE /documents` HTTP endpoint remove files from up
 
 Once the CLI reindex runs, it detects the removed file via `_scan_files()` → `deleted = set(self._file_hashes.keys()) - current_files`, removes its hash, and relies on the stale chunk cleanup above (index-time rebuild + search-time filtering). Until then, search-time filtering means the removed file's chunks are never returned even though they are still in the served generation. A `force=True` reindex is not needed for correctness.
 
+For the CLI `upload` and `delete` commands — the only upload/delete surfaces that reindex — the
+result's `indexed` field is true only when the indexing run published a generation that accounted
+for at least one document: `published` is true and `files_indexed` or `files_skipped` is
+non-zero. A run that publishes over an empty index (`published: true`, `files_indexed: 0`,
+`files_skipped: 0`) reports `indexed: false`. The index layer's publication gates are unchanged;
+this is only the report the upload layer gives.
+
 ## Service Construction
 
 Location: `services.py`
@@ -649,7 +656,8 @@ allowed (there is no alphanumeric allowlist). `CorpusIndex.__init__` repeats the
 check with a `ValueError` naming the corpus, so a hand-built config cannot
 escape either.
 `GuaipecaConfig.validate()` is separate: it returns warnings (duplicate names,
-missing paths, a `server.max_body_size` above 100 MB), printed as `Warning:` and
+missing paths, an `upload.allowed_extensions` entry no corpus in `upload.allow` scans, a
+`server.max_body_size` above 100 MB), printed as `Warning:` and
 never a failure.
 
 **Config CLI.** `config_cli.py` implements `config validate` and `config get`.

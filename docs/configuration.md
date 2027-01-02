@@ -87,11 +87,25 @@ a `server.allowed_origins` wildcard, an unmatchable `server.allowed_hosts`
 entry) print as `Error:` lines and exit 1; the guards run only for a
 transport that opens a socket — `transport: http` or `both`, or the value
 passed to `--transport`, resolved exactly as `serve --transport` resolves
-it. Warnings — a corpus path that does not exist, a
-duplicate corpus name — print as `Warning:` and still exit 0; a blank
+it. Warnings — a corpus path that does not exist, a duplicate corpus name, an
+`upload.allowed_extensions` entry that none of the corpora named in `upload.allow` scans — print
+as `Warning:` and still exit 0; a blank
 `corpora[].path` or `indexing.data_dir`, or one that spells the working
 directory, is an `Error:` instead. The bundled sample config is not refused.
 On success it prints `Config is valid: <path>`.
+
+An upload extension no upload-enabled corpus scans prints one `Warning:` per extension, naming
+the corpora in `upload.allow`:
+
+```text
+Warning: upload.allowed_extensions includes '.markdown', which no upload-enabled corpus scans (docs)
+```
+
+The upload accepts the file and the indexer steps over it, so the document is saved but
+searchable nowhere. The advisory is silent when `upload.allow` names no corpus (including the
+shipped sample's `allow: []`), and when `upload.allow` is not a list its type error is reported
+instead. Add the extension to the corpus's `extensions`, or remove it from
+`upload.allowed_extensions`.
 
 A file that cannot be decoded (malformed YAML, a missing required corpora key,
 a non-mapping section) stops with one `Error: could not load config:` line:
