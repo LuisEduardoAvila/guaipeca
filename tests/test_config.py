@@ -10,6 +10,8 @@ declaration is the only place a default is written.
 from __future__ import annotations
 
 import logging
+import re
+from pathlib import Path
 
 import pytest
 import yaml
@@ -93,6 +95,29 @@ def _write(tmp_path, data: dict, name: str = "guaipeca.yaml") -> str:
     path = tmp_path / name
     path.write_text(yaml.dump(data), encoding="utf-8")
     return str(path)
+
+
+PROJECT_ROOT = Path(__file__).parent.parent
+_EXTENSION_WARNING_MARKER = "upload.allowed_extensions includes"
+
+
+def _extension_warnings(warnings: list[str]) -> list[str]:
+    """Only the warnings the upload-extension/scan-contract rule emits."""
+    return [w for w in warnings if _EXTENSION_WARNING_MARKER in w]
+
+
+def _named_extensions(warnings: list[str]) -> list[str]:
+    """The extension each upload-contract warning names, in order."""
+    return [
+        match for w in warnings for match in re.findall(r"includes '([^']*)'", w)
+    ]
+
+
+def _shipped_sample() -> GuaipecaConfig:
+    """The shipped sample config as it is written, types not validated."""
+    return GuaipecaConfig.from_yaml(
+        str(PROJECT_ROOT / "config" / "guaipeca.yaml"), validate_types=False
+    )
 
 
 def _warnings(caplog) -> list[str]:
@@ -471,3 +496,129 @@ class TestConfigValidation:
                 "chunking": {"max_size": 1000, "overlap": 1000}}
         with pytest.raises(ValueError, match=r"must be less than"):
             GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+    # guaipeca#307 - an upload extension no upload-enabled corpus scans
+
+    def test_upload_extension_warning_names_the_extension_and_the_corpus(self, tmp_path):
+        """The warning is assertable by extension and by corpus name."""
+        (tmp_path / "docs").mkdir()
+        data = {
+            "corpora": [
+                {"name": "docs", "path": str(tmp_path / "docs"),
+                 "extensions": [".md", ".txt"]},
+            ],
+            "upload": {"allow": ["docs"],
+                       "allowed_extensions": [".md", ".markdown"]},
+        }
+        cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+        warnings = _extension_warnings(cfg.validate())
+
+        assert len(warnings) == 1, warnings
+        assert ".markdown" in warnings[0]
+        assert "docs" in warnings[0]
+
+    @pytest.mark.parametrize(
+        "scan,upload",
+        [
+            ([".md", ".txt", ".pdf", ".docx"], [".md", ".txt"]),
+            ([".md", ".txt"], [".md", ".txt"]),
+        ],
+    )
+    def test_upload_extension_rule_is_silent_when_the_upload_list_is_scanned(
+        self, tmp_path, scan, upload
+    ):
+        """Scanned-but-not-uploadable is the reversal the AC calls legitimate."""
+        data = {
+            "corpora": [
+                {"name": "docs", "path": str(tmp_path), "extensions": scan},
+            ],
+            "upload": {"allow": ["docs"], "allowed_extensions": upload},
+        }
+        cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
+
+        assert _extension_warnings(cfg.validate()) == []
+
+    def test_shipped_sample_warns_about_nine_extensions_once_docs_accepts_uploads(self):
+        """The fixture's count, re-derived from the shipped bytes rather than trusted."""
+        cfg = _shipped_sample()
+        cfg.upload.allow = ["docs"]
+
+        named = _named_extensions(_extension_warnings(cfg.validate()))
+
+        assert len(named) == 9, named
+        assert set(named) == {
+            ".markdown", ".doc", ".pptx", ".ppt", ".xlsx",
+            ".xls", ".html", ".htm", ".csv",
+        }
+        for scanned in (".md", ".txt", ".pdf", ".docx"):
+            assert scanned not in named
+
+    def test_shipped_sample_is_silent_when_it_accepts_no_uploads(self):
+        """The shipped file's extension-warning count stays zero."""
+        cfg = _shipped_sample()
+
+        assert cfg.upload.allow == []
+        assert _extension_warnings(cfg.validate()) == []
+
+    def test_upload_extension_rule_is_silent_when_no_corpus_accepts_uploads(self, tmp_path):
+        """An allow list naming no corpus, and zero corpora, have nothing to compare."""
+        (tmp_path / "docs").mkdir()
+        no_matching_corpus = {
+            "corpora": [{"name": "docs", "path": str(tmp_path / "docs")}],
+            "upload": {"allow": ["nope"], "allowed_extensions": [".xlsx"]},
+        }
+        no_corpora = {
+            "corpora": [],
+            "upload": {"allow": ["docs"], "allowed_extensions": [".xlsx"]},
+        }
+
+        for data in (no_matching_corpus, no_corpora):
+            cfg = GuaipecaConfig.from_yaml(_write(tmp_path, data))
+            assert _extension_warnings(cfg.validate()) == []
+
+    def test_upload_allow_as_a_string_is_not_a_substring_test(self, tmp_path):
+        """A str allow would make ``"docs" in allow`` match ``"mydocs2"``."""
+        (tmp_path / "docs").mkdir()
+        cfg = GuaipecaConfig(
+            corpora=[
+                CorpusConfig(name="docs", path=str(tmp_path / "docs"),
+                             extensions=[".md"]),
+            ],
+            upload=UploadConfig(allow=["docs"], allowed_extensions=[".markdown"]),
+        )
+        cfg.upload.allow = "mydocs2"
+
+        assert _extension_warnings(cfg.validate()) == []
+
+    def test_upload_allow_string_from_yaml_reports_its_type_error_only(self, tmp_path):
+        """A field type_errors() refuses is not also warned about by this rule."""
+        (tmp_path / "docs").mkdir()
+        cfg_path = tmp_path / "string-allow.yaml"
+        cfg_path.write_text(
+            "corpora:\n"
+            "  - name: docs\n"
+            f"    path: {tmp_path / 'docs'}\n"
+            "    extensions: [.md]\n"
+            "upload:\n"
+            "  allow: docs\n"
+            "  allowed_extensions: [.markdown]\n",
+            encoding="utf-8",
+        )
+        cfg = GuaipecaConfig.from_yaml(str(cfg_path), validate_types=False)
+
+        assert any("upload.allow" in error for error in cfg.type_errors())
+        assert _extension_warnings(cfg.validate()) == []
+
+    def test_default_upload_extensions_warn_once_a_corpus_accepts_uploads(self, tmp_path):
+        """The constructor defaults: 13 uploadable extensions, .md/.txt scanned."""
+        cfg = GuaipecaConfig(
+            corpora=[CorpusConfig(name="alpha", path=str(tmp_path))],
+            upload=UploadConfig(allow=["alpha"]),
+        )
+
+        named = _named_extensions(_extension_warnings(cfg.validate()))
+
+        assert len(named) == 11, named
+        assert ".md" not in named
+        assert ".txt" not in named
