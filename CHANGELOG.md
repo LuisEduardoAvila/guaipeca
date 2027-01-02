@@ -70,6 +70,21 @@ Notable changes to Guaipeca. Format loosely follows
   `benchmarks/fixture-devdocs/probe-report.md` §9–§10 and
   `benchmarks/fixture-devdocs/README.md`.
 
+### Changed
+
+- **`_prove_result` is one helper per docstring gate, sequenced by
+  `_prove_result` (#216).** `src/guaipeca/config_editor.py` now defines
+  `_prove_structural`, `_prove_shape`, `_prove_value`, `_prove_strict_load` and
+  `_prove_serve_guards` in the documented gate order, and `_prove_result` — same
+  seven parameters, same five-gate docstring — is those five calls and nothing
+  else. The gate bodies moved verbatim: message text, line anchors, gate order,
+  the shape gate's field list, `apply_env_token=False` and the serve guards'
+  fixed strings are unchanged, and no test changed. Under
+  `ruff check src --select C901 --config 'lint.mccabe.max-complexity=15'` the
+  function no longer appears (35 before, 1 now); `config_editor.py:273`
+  (`_covered_lines`, 17) and `:418` (`set_value_in_text`, 16) still appear and
+  are out of scope.
+
 ### Fixed
 
 - **A column-0 `#` line after a `##` section is no longer treated as a new

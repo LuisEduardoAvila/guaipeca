@@ -649,40 +649,14 @@ def _field_node(section: MappingNode | None, name: str) -> yaml.Node | None:
     return found
 
 
-def _prove_result(
+def _prove_structural(
     original_text: str,
     new_text: str,
     section: str,
     key: str,
-    value: object,
-    staged_path: str,
     path: str,
-) -> None:
-    """Prove the staged edit before it may replace the original.
-
-    Five gates, each a refusal on one line anchored to *path*:
-
-    1. **Structural.** Compose both texts; every node outside the target
-       ``section.key`` value must be identical in type, tag, value and order.
-    2. **Shape.** The five weakly-typed fields serve depends on must hold a
-       shape it accepts in the composed result: a plain/quoted scalar (a
-       string) for ``server.host``, ``ui.host``, ``embedding.cache_dir`` and
-       ``indexing.data_dir``; a sequence of such scalars for
-       ``upload.allowed_extensions``. A missing section or key is fine: the
-       loader fills a default.
-    3. **Value.** The staged target must decode to the requested *value*,
-       type-aware: bool is not int, int is not float, str stays str, None
-       stays None. This is independent of rendering: a corrupted render -
-       a comma or quote swallowed by the surrounding context - fails here
-       even when every other gate reads the composed tree fine.
-    4. **Strict load.** The staged file must load as a ``GuaipecaConfig``
-       with the environment token override off - the file as written, not the
-       calling shell.
-    5. **Serve guards.** When the staged transport opens a socket, the three
-       pre-construction server guards (bind exposure, origin and host
-       allowlists) must pass on it; the UI bind and `ui.allowed_hosts` guards
-       always run because `guaipeca ui` binds regardless of `server.transport`.
-    """
+) -> MappingNode:
+    """Gate 1: compose both texts and compare every node outside the target."""
     try:
         orig_root = yaml.compose(original_text)
         new_root = yaml.compose(new_text)
@@ -717,7 +691,11 @@ def _prove_result(
         raise ValueError(_fmt(path, 1,
                                "the file uses a recursive structure; "
                                "the edit cannot be proved")) from None
+    return new_root
 
+
+def _prove_shape(new_text: str, new_root: MappingNode, path: str) -> dict:
+    """Gate 2: the five weakly-typed fields serve depends on."""
     # Shape, judged on the composed result and its decoded form: the node
     # must be a plain/quoted scalar (a block scalar, mapping or sequence
     # here would crash serve), and the scalar must DECODE to a string
@@ -813,7 +791,18 @@ def _prove_result(
         raise ValueError(_fmt(path, section_line(entry),
                               "upload.allowed_extensions must be a sequence of strings; "
                               "the edit would leave serve unable to start"))
+    return decoded
 
+
+def _prove_value(
+    decoded: dict,
+    new_root: MappingNode,
+    section: str,
+    key: str,
+    value: object,
+    path: str,
+) -> None:
+    """Gate 3: the staged target must decode to the requested value."""
     # Value gate: the staged target must DECODE to the requested value,
     # judged on the decoded file, not on how it was rendered. Type-aware:
     # bool is not int, int is not float, str stays str, None stays None.
@@ -829,6 +818,9 @@ def _prove_result(
         raise ValueError(_fmt(path, vline,
                               f"the staged {section}.{key} does not decode to the requested value"))
 
+
+def _prove_strict_load(staged_path: str, path: str) -> GuaipecaConfig:
+    """Gate 4: the staged file must load as written, one fixed line if not."""
     try:
         cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
     except yaml.YAMLError:
@@ -845,7 +837,11 @@ def _prove_result(
         # Fixed, value-free text, and chain nothing.
         raise ValueError(
             f"{path}: the edited config would not load with the current checks") from None
+    return cfg
 
+
+def _prove_serve_guards(cfg: GuaipecaConfig, path: str) -> None:
+    """Gate 5: the pre-construction server and UI serve guards."""
     from .mcp_sdk.http import (
         _allowed_origin_patterns,
         _check_bind_exposure_and_announce,
@@ -897,6 +893,47 @@ def _prove_result(
         raise ValueError(
             f"{path}: ui.allowed_hosts is invalid: an entry carries a scheme "
             "or an '*' that is not a trailing ':*' wildcard") from None
+
+
+def _prove_result(
+    original_text: str,
+    new_text: str,
+    section: str,
+    key: str,
+    value: object,
+    staged_path: str,
+    path: str,
+) -> None:
+    """Prove the staged edit before it may replace the original.
+
+    Each gate is a refusal on one line anchored to *path*:
+
+    1. **Structural.** Compose both texts; every node outside the target
+       ``section.key`` value must be identical in type, tag, value and order.
+    2. **Shape.** The five weakly-typed fields serve depends on must hold a
+       shape it accepts in the composed result: a plain/quoted scalar (a
+       string) for ``server.host``, ``ui.host``, ``embedding.cache_dir`` and
+       ``indexing.data_dir``; a sequence of such scalars for
+       ``upload.allowed_extensions``. A missing section or key is fine: the
+       loader fills a default.
+    3. **Value.** The staged target must decode to the requested *value*,
+       type-aware: bool is not int, int is not float, str stays str, None
+       stays None. This is independent of rendering: a corrupted render -
+       a comma or quote swallowed by the surrounding context - fails here
+       even when every other gate reads the composed tree fine.
+    4. **Strict load.** The staged file must load as a ``GuaipecaConfig``
+       with the environment token override off - the file as written, not the
+       calling shell.
+    5. **Serve guards.** When the staged transport opens a socket, the three
+       pre-construction server guards (bind exposure, origin and host
+       allowlists) must pass on it; the UI bind and `ui.allowed_hosts` guards
+       always run because `guaipeca ui` binds regardless of `server.transport`.
+    """
+    new_root = _prove_structural(original_text, new_text, section, key, path)
+    decoded = _prove_shape(new_text, new_root, path)
+    _prove_value(decoded, new_root, section, key, value, path)
+    cfg = _prove_strict_load(staged_path, path)
+    _prove_serve_guards(cfg, path)
 
 
 def write_config_value(
