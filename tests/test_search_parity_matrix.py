@@ -36,8 +36,13 @@ constant says 12.
 It costs a detection floor of about 3.6e-07 absolute (1.40e-06 relative) at
 0.255: a value regression smaller than that is indistinguishable from
 reduction-order noise.  Row order, the row key set and the envelope stay exact
-and are the regression guard; the tolerance only pins values.  Re-derive the
-multiple if the fixture, the corpus set or the fusion config changes.
+and are the regression guard; the tolerance only pins values.
+``test_a_reordered_result_list_reds_the_row_replay`` exercises that guard: it
+permutes one cell's live rows in memory without moving a value, and
+``test_no_target_call_is_unchanged_on_every_cell`` reds on ``chunk_id`` -- the
+test has no sequence comparison of its own; it pairs live rows with fixture
+rows positionally, ``for got, want in zip(rows, entry["rows"])``.  Re-derive
+the multiple if the fixture, the corpus set or the fusion config changes.
 
 The matrix is valid only with ``cwd`` = the repository root and the
 repo-relative corpus strings recorded in its provenance: a chunk id hashes the
@@ -46,6 +51,7 @@ source path **string**.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -488,3 +494,47 @@ def test_a_single_raw_ulp_perturbation_inside_the_tolerance(
             assert injected_rows[chunk_id]["score"] == row["score"], chunk_id
     assert injected_rows[_TARGET_ROW]["distance"] == plain_rows[_TARGET_ROW]["distance"]
     assert injected_rows[_TARGET_ROW]["raw_score"] == bumped["after"]
+
+
+def test_a_reordered_result_list_reds_the_row_replay(tmp_path, monkeypatch, embedder):
+    """A value-neutral rotation of the ``top_k=3`` cell's rows reds on ``chunk_id``.
+
+    It rotates that cell's live result list by one in memory, after the sort, and
+    replays the guarded test's own pairing -- ``zip(rows, entry["rows"])`` through
+    ``_assert_row`` -- so the red is a ``chunk_id`` mismatch produced by that
+    positional pairing, not a score difference.  ``corpora=[alpha,beta]`` is not
+    the target: its exact ``score`` tie would make the rotation value-neutral
+    through float equality, the one tie this file refuses to adjudicate.
+    """
+    matrix = _matrix()
+    cell = next(c for c in matrix["cells"] if c["id"] == "top_k=3")
+    assert cell["id"] != _TIE_CELL, cell["id"]  # only exact-tie cell; see _TIE_CELL
+    entry = cell["calls"][0]
+    fixture_ids = [row["chunk_id"] for row in entry["rows"]]
+    before_digest = hashlib.sha256(MATRIX_PATH.read_bytes()).hexdigest()
+
+    searcher = _build(tmp_path, monkeypatch, embedder, matrix)
+    original_search = searcher.search
+
+    def rotated_search(query, **call_kwargs):
+        result = original_search(query, **call_kwargs)
+        if call_kwargs == cell["call"]["kwargs"]:
+            rows = result["results"]
+            assert sorted(r["chunk_id"] for r in rows) == sorted(fixture_ids), rows
+            result["results"] = rows[1:] + rows[:1]
+        return result
+
+    monkeypatch.setattr(searcher, "search", rotated_search)
+    rotated = searcher.search(entry["query"], **cell["call"]["kwargs"])["results"]
+    assert [r["chunk_id"] for r in rotated] == fixture_ids[1:] + fixture_ids[:1]
+
+    # The replay's pairing, driven through the helper it calls.  The detail
+    # tuple is compared as text: assertion rewriting renders it into the message.
+    with pytest.raises(AssertionError) as raised:
+        _assert_row(cell["id"], rotated[0], entry["rows"][0])
+    want_detail = f"('top_k=3', 'chunk_id', {fixture_ids[1]!r}, {fixture_ids[0]!r})"
+    assert want_detail in str(raised.value), raised.value
+
+    after_digest = hashlib.sha256(MATRIX_PATH.read_bytes()).hexdigest()
+    print("fixture digest before/after:", before_digest, after_digest)
+    assert after_digest == before_digest, (before_digest, after_digest)
