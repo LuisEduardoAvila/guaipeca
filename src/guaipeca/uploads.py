@@ -488,7 +488,13 @@ def save_upload(
     if do_index and searcher is not None:
         index_result = searcher.index_corpus(corpus_name=corpus_name)
         result["index"] = index_result
-        result["indexed"] = bool(index_result.get("published"))
+        # "indexed" means this run published a generation that accounted for
+        # at least one document, either by indexing it or by carrying its
+        # chunks forward; a run that published over an empty index is not a
+        # success report (guaipeca#307).
+        result["indexed"] = bool(index_result.get("published")) and bool(
+            index_result.get("files_indexed") or index_result.get("files_skipped")
+        )
     else:
         result["indexed"] = False
 
@@ -669,7 +675,10 @@ def delete_upload(
     if do_index and searcher is not None:
         index_result = searcher.index_corpus(corpus_name=corpus_name)
         result["index"] = index_result
-        result["indexed"] = bool(index_result.get("published"))
+        # The same rule as save_upload: see the comment there.
+        result["indexed"] = bool(index_result.get("published")) and bool(
+            index_result.get("files_indexed") or index_result.get("files_skipped")
+        )
     else:
         result["indexed"] = False
 

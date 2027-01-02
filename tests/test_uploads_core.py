@@ -20,8 +20,8 @@ class FakeSearcher:
         self.calls.append(corpus_name)
         return {
             "corpus": corpus_name,
-            "files_indexed": 0,
-            "chunks_created": 0,
+            "files_indexed": 1,
+            "chunks_created": 1,
             "files_skipped": 0,
             "errors": [],
             "duration_ms": 0,
