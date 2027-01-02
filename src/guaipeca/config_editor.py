@@ -656,7 +656,7 @@ def _prove_structural(
     key: str,
     path: str,
 ) -> MappingNode:
-    """Gate 1 of five: compose both texts and compare every node outside the target."""
+    """Gate 1: compose both texts and compare every node outside the target."""
     try:
         orig_root = yaml.compose(original_text)
         new_root = yaml.compose(new_text)
@@ -695,7 +695,7 @@ def _prove_structural(
 
 
 def _prove_shape(new_text: str, new_root: MappingNode, path: str) -> dict:
-    """Gate 2 of five: the five weakly-typed fields serve depends on."""
+    """Gate 2: the five weakly-typed fields serve depends on."""
     # Shape, judged on the composed result and its decoded form: the node
     # must be a plain/quoted scalar (a block scalar, mapping or sequence
     # here would crash serve), and the scalar must DECODE to a string
@@ -802,7 +802,7 @@ def _prove_value(
     value: object,
     path: str,
 ) -> None:
-    """Gate 3 of five: the staged target must decode to the requested value."""
+    """Gate 3: the staged target must decode to the requested value."""
     # Value gate: the staged target must DECODE to the requested value,
     # judged on the decoded file, not on how it was rendered. Type-aware:
     # bool is not int, int is not float, str stays str, None stays None.
@@ -820,7 +820,7 @@ def _prove_value(
 
 
 def _prove_strict_load(staged_path: str, path: str) -> GuaipecaConfig:
-    """Gate 4 of five: the staged file must load as written, one fixed line if not."""
+    """Gate 4: the staged file must load as written, one fixed line if not."""
     try:
         cfg = GuaipecaConfig.from_yaml(staged_path, apply_env_token=False)
     except yaml.YAMLError:
@@ -841,7 +841,7 @@ def _prove_strict_load(staged_path: str, path: str) -> GuaipecaConfig:
 
 
 def _prove_serve_guards(cfg: GuaipecaConfig, path: str) -> None:
-    """Gate 5 of five: the pre-construction server and UI serve guards."""
+    """Gate 5: the pre-construction server and UI serve guards."""
     from .mcp_sdk.http import (
         _allowed_origin_patterns,
         _check_bind_exposure_and_announce,
@@ -906,7 +906,7 @@ def _prove_result(
 ) -> None:
     """Prove the staged edit before it may replace the original.
 
-    Five gates, each a refusal on one line anchored to *path*:
+    Each gate is a refusal on one line anchored to *path*:
 
     1. **Structural.** Compose both texts; every node outside the target
        ``section.key`` value must be identical in type, tag, value and order.
