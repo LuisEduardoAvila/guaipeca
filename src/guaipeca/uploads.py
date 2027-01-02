@@ -310,7 +310,10 @@ def save_upload(
 
     Returns:
         Result dict with the saved path and optional index stats, or an
-        ``{"error": ...}`` dict.
+        ``{"error": ...}`` dict. ``"indexed"`` is true only when the run
+        published a generation that accounted for at least one document
+        (``files_indexed`` or ``files_skipped`` non-zero); with ``do_index``
+        false it is false and no ``"index"`` key is present.
     """
     # Validate corpus exists and is upload-enabled
     if corpus_name not in config.upload.allow:
@@ -543,7 +546,10 @@ def delete_upload(
 
     Returns:
         Result dict describing the deletion and optional index stats, or an
-        ``{"error": ...}`` dict. When the file is deleted but the manifest
+        ``{"error": ...}`` dict. ``"indexed"`` follows the same rule as
+        ``save_upload``: true only when the run published a generation that
+        accounted for at least one document (``files_indexed`` or
+        ``files_skipped`` non-zero). When the file is deleted but the manifest
         write fails, the result carries ``"manifest_updated": False`` with
         ``"deleted": True``; run ``uploads_prune`` with ``apply=true`` to clear
         the stale entry.

@@ -246,6 +246,7 @@ server:
 upload:
   allow: ["epm-docs"]  # corpora that accept file uploads
   max_file_size: 52428800  # 50MB
+  # config validate warns for an extension here that no corpus in upload.allow scans
   allowed_extensions: [.md, .txt, .pdf, .docx]
   auto_index: true  # MCP upload/delete: the reindex is refused (indexing is CLI-only)
   # replace:                  # per-corpus permission to overwrite a file the
@@ -264,6 +265,14 @@ search:
 The YAML above is the whole required surface: `corpora`, plus whatever `embedding` /
 `chunking` / `server` / `upload` / `search` values you want to override. Safe defaults fill the
 rest.
+
+**Upload extensions.** `upload.allowed_extensions` is the set `guaipeca upload` accepts; each
+corpus indexes only the `extensions` in its own entry. A file whose extension is in the upload
+list but in no corpus named in `upload.allow` is saved and then stepped over by the indexer, so
+`guaipeca config validate` — and every CLI command that loads the config — prints a `Warning:`
+line per such extension; the warning is advisory and `config validate` still exits 0. Fix it by
+adding the extension to the corpus's `extensions`, or removing it from
+`upload.allowed_extensions`. The warning is silent when `upload.allow` names no corpus.
 
 **Transport.** `server.transport` is `both` by default, which opens a stdio pipe *and* an HTTP
 port on `server.host:server.port`. For a client that launches Guaipeca as a subprocess — the MCP

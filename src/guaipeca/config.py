@@ -853,7 +853,12 @@ class GuaipecaConfig:
         return None
 
     def validate(self) -> list[str]:
-        """Validate config and return list of warnings."""
+        """Validate config and return list of advisory warnings.
+
+        Covers duplicate corpus names, missing corpus paths, an
+        ``upload.allowed_extensions`` entry no corpus in ``upload.allow``
+        scans, and a ``server.max_body_size`` above 100 MB.
+        """
         warnings = []
         seen_names = set()
         for c in self.corpora:
